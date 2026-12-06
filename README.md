@@ -1,0 +1,81 @@
+# TaltosPLC
+
+Nyílt forráskódú, **TIA Portal-szerű PLC programozó környezet** és **ESP32 alapú PLC** –
+ipari automatizálás oktatására és otthoni automatizálásra.
+
+![TaltosPLC Studio](docs/screenshot.png)
+
+## Mit tud a 0.1-es verzió?
+
+**TaltosPLC Studio** (programozó felület)
+- Projektnavigátor, eszközkonfiguráció, PLC-változótábla, megfigyelő- és kényszerítőtáblák
+- **LAD (létra)** és **FBD (funkcióblokk)** szerkesztő – ugyanaz a program mindkét nézetben
+- Húzd-és-ejtsd utasításlista a TIA Portal V20 „Basic instructions” szerkezetében
+- TIA-s gyorsbillentyűk (Shift+F2/F3/F7/F8), operandus-szerkesztés Tab-bal, „változó definiálása”
+- Fordítás hibalistával, visszavonás/újra, másolás/beillesztés, automatikus mentés
+- **Beépített szimulátor (PLCSIM-szerű)**: kapcsolók, nyomógombok, analóg csúszka, LED-ek
+- **Online megfigyelés**: zöld áramút, élő értékek, időzítők/számlálók belső állapota
+- Letöltés USB-n az ESP32-re, RUN/STOP/MRES, diagnosztika, online ≡ offline összehasonlítás
+- Példaprojektek: öntartás, közlekedési lámpa, darabszámlálás, analóg skálázás
+
+**Utasítások**: bitlogika (érintkezők, tekercsek, S/R, SR/RS, P/N élek, R_TRIG/F_TRIG, SET_BF/RESET_BF),
+időzítők (TP, TON, TOF, TONR), számlálók (CTU, CTD, CTUD), összehasonlítók (==, <>, >=, <=, >, <, IN_RANGE, OUT_RANGE),
+matematika (ADD, SUB, MUL, DIV, MOD, NEG, INC, DEC, ABS, MIN, MAX, LIMIT, SQR, SQRT), MOVE,
+konvertálás (CONV, ROUND, TRUNC, CEIL, FLOOR, NORM_X, SCALE_X), szó-logika (AND, OR, XOR, INV),
+léptetés (SHL, SHR, ROL, ROR), programvezérlés (JMP, JMPN, LABEL, RET).
+
+**TaltosPLC Runtime** (ESP32 firmware)
+- Bájtkódot futtató virtuális gép – letöltéskor nincs újrafordítás, pár tized másodperc
+- Siemens-szerű memóriamodell: %I, %Q, %M (big-endian szavak, mint az S7-ben)
+- Program a flash-ben, áramszünet után automatikus RUN; hiba esetén kimenetek kikapcsolva
+- Analóg bemenet 0..27648 tartományban (Siemens-konvenció), állapotjelző RGB LED
+- Támogatott lapok: ESP32-C6 SuperMini (alap), ESP32 DevKit, ESP32-S3, ESP32-C3
+
+## Gyors indulás (Windows)
+
+1. Töltsd le a legújabb építést: **Actions → Építés és tesztek → TaltosPLC-Windows** (vagy a Releases oldalról).
+   - `TaltosPLC-Studio-…-telepito.exe` – telepíthető asztali alkalmazás
+   - `TaltosPLC-Studio-…-hordozhato.exe` – telepítés nélkül futtatható
+   - `TaltosPLC-webes-inditoval.zip` – Edge/Chrome-ban futó változat
+2. A firmware feltöltése az ESP32-re (egyszer): Arduino IDE 2, „esp32 by Espressif Systems” 3.x,
+   `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`, **Tools → USB CDC On Boot: Enabled**, Upload.
+3. Studio: *Célrendszer → ESP32 (USB) → Online kapcsolat → Letöltés*.
+
+## Felépítés
+
+```
+app/                 TaltosPLC Studio (HTML/JS, keretrendszer nélkül)
+  src/core.js        adatmodell, utasításkészlet, fordító, szimulátor VM, protokoll-keretezés
+  src/render.js      LAD és FBD rajzolás (SVG)
+  src/link.js        kommunikáció a PLC-vel (Web Serial)
+  src/ui.js          felület
+firmware/TaltosPLC_Runtime/
+  tplc_vm.h          a virtuális gép C++-ban (bitre azonos a szimulátorral)
+  TaltosPLC_Runtime.ino  ESP32 runtime: lábak, soros protokoll, tárolás
+desktop/             Electron asztali alkalmazás
+launcher/            Windows indító a webes változathoz
+tests/               egységtesztek, JS<->C++ keresztellenőrzés, firmware protokollteszt, felület-tesztek
+tools/build.js       egyfájlos változat: dist/TaltosPLC.html
+```
+
+## Fejlesztés
+
+```
+node tests/core.test.js                       # egységtesztek
+g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host
+node tests/cross_check.js 400                 # 400 véletlen program: JS és C++ VM egyezik-e
+g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim
+node tests/firmware_protocol.test.js          # a firmware PC-n futtatva, valódi protokollal
+node tools/build.js                           # dist/TaltosPLC.html
+```
+
+## Ütemterv
+
+- **0.2** – FC, FB + példány-DB, globális DB; firmware telepítése egy gombbal a Studio-ból
+- **0.3** – remanens változók, watchdog, WiFi (letöltés és megfigyelés kábel nélkül), NTP óra és időprogramok
+- **0.4** – HMI szerkesztő és kezelőpanel (ESP32 kijelző és web), Modbus RTU/TCP, MQTT / Home Assistant
+- **később** – saját PLC hardver (24 V I/O modulok, DIN-sín), PID, további utasítások
+
+---
+A SIMATIC, STEP 7 és TIA Portal a Siemens AG védjegyei. A TaltosPLC független projekt, nem kapcsolódik a Siemenshez.
+Licenc: MIT

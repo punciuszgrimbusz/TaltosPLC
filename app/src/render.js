@@ -1,0 +1,714 @@
+/*
+ * TaltosPLC Studio - létra (LAD) és funkcióblokk (FBD) megjelenítés SVG-ben
+ * Ugyanazt a hálózat-fát rajzolja ki két nézetben.
+ * Licenc: MIT
+ */
+(function (root) {
+  'use strict';
+  const T = root.TPLC;
+  const NS = 'http://www.w3.org/2000/svg';
+
+  function S(tag, attrs, parent) {
+    const e = document.createElementNS(NS, tag);
+    if (attrs) for (const k in attrs) if (attrs[k] !== undefined && attrs[k] !== null) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, x, y, s, cls, anchor, attrs) {
+    const t = S('text', Object.assign({ x, y, class: cls || '', 'text-anchor': anchor || 'middle' }, attrs || {}), parent);
+    t.textContent = s;
+    return t;
+  }
+  const textW = (s, px) => (s ? String(s).length : 0) * (px || 6.6);
+
+  // ------------------------------------------------------------------
+  // Operandus megjelenítése (cím + szimbolikus név, mint a TIA-ban)
+  // ------------------------------------------------------------------
+  function opDisplay(text, ctx) {
+    const s = String(text == null ? '' : text).trim();
+    if (!s) return { l1: '', l2: '<??.?>', cls: 'op-missing' };
+    const o = T.parseOperand(s, ctx.symbols);
+    if (o.error) return { l1: '', l2: s, cls: 'op-bad', o: null };
+    if (o.kind === 'const') return { l1: '', l2: s, cls: 'op-const', o };
+    if (o.tag) return { l1: o.addr, l2: '"' + o.tag + '"', cls: 'op-tag', o };
+    const t = ctx.addrTags && ctx.addrTags.get(o.addr);
+    if (t) return { l1: o.addr, l2: '"' + t + '"', cls: 'op-tag', o };
+    return { l1: '', l2: o.addr, cls: 'op-abs', o };
+  }
+  function monValue(o, ctx) {
+    if (!ctx.monitor || !o || o.kind !== 'mem') return null;
+    const v = T.readOperandValue(ctx.monitor.mem, o);
+    if (v === null) return null;
+    return T.formatValue(v, o.type);
+  }
+  function opText(g, x, y, text, ctx, key, anchor, opts) {
+    opts = opts || {};
+    const d = opDisplay(text, ctx);
+    const a = anchor || 'middle';
+    const grp = S('g', { class: 'opnd ' + d.cls, 'data-op': key }, g);
+    const w = Math.max(40, textW(d.l2) + 8, textW(d.l1, 5.8) + 8);
+    const rx = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
+    S('rect', { x: rx, y: y - 25, width: w, height: 30, class: 'op-hit' }, grp);
+    if (d.l1) txt(grp, x, y - 13, d.l1, 'op-addr', a);
+    txt(grp, x, y, d.l2, 'op-name', a);
+    if (opts.showValue !== false) {
+      const mv = monValue(d.o, ctx);
+      if (mv !== null && d.o && d.o.type !== T.T.BOOL) {
+        const vx = opts.valueX !== undefined ? opts.valueX : x;
+        const vy = opts.valueY !== undefined ? opts.valueY : y + 13;
+        txt(grp, vx, vy, mv, 'op-value', opts.valueAnchor || a);
+      }
+    }
+    return d;
+  }
+
+  // ------------------------------------------------------------------
+  // Áramút-számítás monitorozáshoz (a trace bitekből)
+  // ------------------------------------------------------------------
+  function traceBit(ctx, id) {
+    if (!ctx.monitor || !ctx.monitor.valid) return null;
+    const i = ctx.monitor.traceMap[id];
+    if (i === undefined) return null;
+    return (ctx.monitor.trace[i >> 3] >> (i & 7)) & 1;
+  }
+  function computePower(series, pin, ctx, out) {
+    let p = pin;
+    for (const it of series.items) {
+      if (it.t === 'P') {
+        let any = 0;
+        it.branches.forEach((br) => { const r = computePower(br, p, ctx, out); any = any || r; });
+        out.set(it.id, { in: p, out: any });
+        p = any;
+      } else {
+        const tb = traceBit(ctx, it.id);
+        const o = tb === null ? 0 : tb;
+        out.set(it.id, { in: p, out: o });
+        p = o;
+      }
+    }
+    return p;
+  }
+
+  // ------------------------------------------------------------------
+  // LAD elrendezés
+  // ------------------------------------------------------------------
+  const CW = 96, RY = 44, LH = 70, PAD = 12;
+
+  function wire(g, x1, y1, x2, y2, on) { if (x1 === x2 && y1 === y2) return; S('line', { x1, y1, x2, y2, class: on ? 'w on' : 'w' }, g); }
+
+  function layoutLad(node, ctx) {
+    if (node.t === 'S') return layoutSeriesLad(node, ctx);
+    if (node.t === 'P') return layoutParLad(node, ctx);
+    if (node.t === 'C') return layoutContact(node, ctx);
+    if (node.t === 'O') return layoutCoil(node, ctx);
+    if (node.t === 'B') return T.BOX[node.k] && T.BOX[node.k].cmp ? layoutCmp(node, ctx) : layoutBoxLad(node, ctx);
+    return { w: 20, h: LH, ry: RY, draw() {} };
+  }
+
+  function seriesSlots(g, s, xs, y, h) {
+    // Beszúrási helyek a soros elemek között (drag & drop)
+    xs.forEach((x, i) => {
+      S('rect', { x: x - 9, y: y - 16, width: 18, height: 32, rx: 4, class: 'slot', 'data-slot': s.id + '|' + i }, g);
+    });
+  }
+
+  function layoutSeriesLad(s, ctx) {
+    const items = s.items.map((it) => layoutLad(it, ctx));
+    if (!items.length) {
+      return { w: 48, h: LH, ry: RY, draw(g, x, y, pw) {
+        wire(g, x, y + RY, x + 48, y + RY, pw && pw.in);
+        S('rect', { x: x + 14, y: y + RY - 10, width: 20, height: 20, class: 'empty-slot', 'data-slot': s.id + '|0' }, g);
+      } };
+    }
+    const ry = Math.max(...items.map((i) => i.ry));
+    const h = Math.max(...items.map((i) => ry - i.ry + i.h));
+    const w = items.reduce((a, i) => a + i.w, 0) + 10;
+    return {
+      w, h, ry,
+      draw(g, x, y, pwIn) {
+        let cx = x;
+        const slotX = [cx + 3];
+        let p = pwIn ? pwIn.in : 0;
+        s.items.forEach((it, i) => {
+          const L = items[i];
+          const pw = ctx.power ? ctx.power.get(it.id) : null;
+          L.draw(g, cx, y + ry - L.ry, pw || { in: p, out: p });
+          cx += L.w;
+          slotX.push(cx);
+          if (pw) p = pw.out;
+        });
+        wire(g, cx, y + ry, x + w, y + ry, p);
+        slotX[slotX.length - 1] = cx + 5;
+        seriesSlots(g, s, slotX, y + ry, h);
+      },
+    };
+  }
+
+  function layoutParLad(par, ctx) {
+    const brs = par.branches.map((b) => layoutSeriesLad(b, ctx));
+    const inner = Math.max(...brs.map((b) => b.w));
+    const w = inner + PAD * 2;
+    const h = brs.reduce((a, b) => a + b.h, 0) + 6 * (brs.length - 1);
+    const ry = brs[0].ry;
+    return {
+      w, h, ry,
+      draw(g, x, y, pw) {
+        const pin = pw ? pw.in : 0;
+        let cy = y;
+        const ys = [];
+        const outs = [];
+        par.branches.forEach((b, i) => {
+          const L = brs[i];
+          const by = cy + L.ry;
+          ys.push(by);
+          wire(g, x, by, x + PAD, by, pin);
+          L.draw(g, x + PAD, cy, { in: pin, out: pin });
+          // a rövidebb ág kiegészítése
+          let bout = pin;
+          if (ctx.power) {
+            const last = b.items.length ? b.items[b.items.length - 1] : null;
+            const lp = last && ctx.power.get(last.id);
+            if (lp) bout = lp.out;
+          }
+          outs.push(bout);
+          wire(g, x + PAD + L.w, by, x + w - PAD, by, bout);
+          wire(g, x + w - PAD, by, x + w, by, bout);
+          cy += L.h + 6;
+        });
+        // függőleges összekötők
+        wire(g, x + 1, ys[0], x + 1, ys[ys.length - 1], pin);
+        const anyOut = outs.some(Boolean);
+        wire(g, x + w - 1, ys[0], x + w - 1, ys[ys.length - 1], anyOut);
+        // ág-kijelölő (párhuzamos ág kijelölése)
+        S('rect', { x: x - 3, y: ys[0] - 4, width: 8, height: ys[ys.length - 1] - ys[0] + 8, class: 'par-hit', 'data-id': par.id }, g);
+      },
+    };
+  }
+
+  function selBox(g, el, x, y, w, h, ctx) {
+    const cls = ['elem-bg'];
+    if (ctx.sel && ctx.sel.has(el.id)) cls.push('sel');
+    if (ctx.errIds && ctx.errIds.has(el.id)) cls.push('err');
+    S('rect', { x: x + 3, y, width: w - 6, height: h, rx: 6, class: cls.join(' '), 'data-id': el.id }, g);
+  }
+
+  function layoutContact(el, ctx) {
+    const def = T.CONTACTS[el.k] || {};
+    const hasMem = def.mem;
+    const h = hasMem ? LH + 30 : LH;
+    return {
+      w: CW, h, ry: RY,
+      draw(g, x, y, pw) {
+        const gg = S('g', { class: 'elem contact', 'data-id': el.id }, g);
+        selBox(gg, el, x, y + 2, CW, h - 4, ctx);
+        const cy = y + RY;
+        const a = x + 34, b = x + 62;
+        const on = pw && pw.out;
+        wire(gg, x, cy, a, cy, pw && pw.in);
+        wire(gg, b, cy, x + CW, cy, on);
+        if (el.k === 'NOT') {
+          S('rect', { x: a - 4, y: cy - 12, width: b - a + 8, height: 24, class: 'sym' + (on ? ' on' : '') }, gg);
+          txt(gg, (a + b) / 2, cy + 4, 'NOT', 'sym-t');
+          return;
+        }
+        S('line', { x1: a, y1: cy - 14, x2: a, y2: cy + 14, class: 'sym' + (on ? ' on' : '') }, gg);
+        S('line', { x1: b, y1: cy - 14, x2: b, y2: cy + 14, class: 'sym' + (on ? ' on' : '') }, gg);
+        if (on) S('rect', { x: a, y: cy - 14, width: b - a, height: 28, class: 'sym-fill' }, gg);
+        if (el.k === 'NC') S('line', { x1: a + 4, y1: cy + 12, x2: b - 4, y2: cy - 12, class: 'sym' + (on ? ' on' : '') }, gg);
+        if (el.k === 'P' || el.k === 'N') txt(gg, (a + b) / 2, cy + 5, el.k, 'sym-t');
+        opText(gg, x + CW / 2, y + RY - 20, el.op, ctx, el.id + '|op');
+        if (hasMem) opText(gg, x + CW / 2, y + RY + 40, el.mem || '', Object.assign({}, ctx, { placeholder: true }), el.id + '|mem');
+      },
+    };
+  }
+
+  function layoutCoil(el, ctx) {
+    const def = T.COILS[el.k] || {};
+    const extra = def.mem || def.count ? 30 : 0;
+    const h = LH + extra;
+    const wide = ['SET_BF', 'RESET_BF', 'JMP', 'JMPN', 'RET'].indexOf(el.k) >= 0;
+    const w = wide ? CW + 20 : CW;
+    return {
+      w, h, ry: RY,
+      draw(g, x, y, pw) {
+        const gg = S('g', { class: 'elem coil', 'data-id': el.id }, g);
+        selBox(gg, el, x, y + 2, w, h - 4, ctx);
+        const cy = y + RY;
+        const on = pw && pw.in;
+        const a = x + w / 2 - 15, b = x + w / 2 + 15;
+        wire(gg, x, cy, a, cy, on);
+        wire(gg, b, cy, x + w, cy, on);
+        S('path', { d: `M ${a + 6} ${cy - 14} Q ${a - 3} ${cy} ${a + 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
+        S('path', { d: `M ${b - 6} ${cy - 14} Q ${b + 3} ${cy} ${b - 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
+        const letter = { '=': '', '/': '/', S: 'S', R: 'R', P: 'P', N: 'N', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET' }[el.k];
+        if (letter) txt(gg, (a + b) / 2, cy + 4, letter, wide ? 'sym-t small' : 'sym-t');
+        if (el.k === 'RET') return;
+        if (def.label) {
+          const L = String(el.op || '').trim();
+          const grp = S('g', { class: 'opnd ' + (L ? 'op-const' : 'op-missing'), 'data-op': el.id + '|op' }, gg);
+          S('rect', { x: x + 10, y: y + 6, width: w - 20, height: 22, class: 'op-hit' }, grp);
+          txt(grp, x + w / 2, y + RY - 20, L || '<???>', 'op-name');
+          return;
+        }
+        opText(gg, x + w / 2, y + RY - 20, el.op, ctx, el.id + '|op');
+        if (def.mem) opText(gg, x + w / 2, y + RY + 40, el.mem || '', ctx, el.id + '|mem');
+        if (def.count) {
+          const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|n' }, gg);
+          S('rect', { x: x + 10, y: y + RY + 24, width: w - 20, height: 20, class: 'op-hit' }, grp);
+          txt(grp, x + w / 2, y + RY + 38, 'N = ' + (el.n || '?'), 'op-name');
+        }
+      },
+    };
+  }
+
+  function dtLabel(el, b) {
+    if (!b.dtypes) return b.sub || '';
+    const d1 = el.dt || b.dt || '???';
+    if (b.dt2types) return d1 + ' to ' + (el.dt2 || b.dt2 || '???');
+    return d1;
+  }
+
+  function layoutCmp(el, ctx) {
+    const b = T.BOX[el.k];
+    const w = CW + 16, h = 128, ry = 62;
+    return {
+      w, h, ry,
+      draw(g, x, y, pw) {
+        const gg = S('g', { class: 'elem box cmp', 'data-id': el.id }, g);
+        selBox(gg, el, x, y + 2, w, h - 4, ctx);
+        const cy = y + ry;
+        const bx = x + w / 2 - 26, bw = 52;
+        wire(gg, x, cy, bx, cy, pw && pw.in);
+        wire(gg, bx + bw, cy, x + w, cy, pw && pw.out);
+        S('rect', { x: bx, y: cy - 16, width: bw, height: 36, rx: 2, class: 'box-r' + (pw && pw.out ? ' on' : '') }, gg);
+        txt(gg, x + w / 2, cy + 2, b.title, 'box-title');
+        const dtg = S('g', { class: 'dt', 'data-op': el.id + '|dt' }, gg);
+        txt(dtg, x + w / 2, cy + 15, dtLabel(el, b), 'box-dt');
+        opText(gg, x + w / 2, cy - 22, (el.pins || {}).IN1, ctx, el.id + '|pin:IN1', 'middle', { valueY: cy - 50, showValue: true });
+        opText(gg, x + w / 2, cy + 50, (el.pins || {}).IN2, ctx, el.id + '|pin:IN2', 'middle', { valueY: cy + 63 });
+      },
+    };
+  }
+
+  function boxGeometry(el) {
+    const b = T.BOX[el.k];
+    const left = [{ flow: true, n: b.flowIn }].concat(b.in.map((p) => ({ n: p.n, pin: p })));
+    const right = [{ flow: true, n: b.flowOut }].concat(b.out.map((p) => ({ n: p.n, pin: p })));
+    const rows = Math.max(left.length, right.length);
+    const titleW = Math.max(textW(b.title, 8) + 30, textW(dtLabel(el, b), 6) + 24);
+    const BW = Math.max(96, titleW);
+    return { b, left, right, rows, BW };
+  }
+
+  function layoutBoxLad(el, ctx) {
+    const G = boxGeometry(el);
+    const { b, left, right, rows, BW } = G;
+    const OPL = 108, OPR = right.length > 1 ? 108 : 28;
+    const top = b.top || b.inst ? 34 : 12;
+    const y0 = top;
+    const ry = y0 + 24 + 14;
+    const boxH = 24 + rows * 26 + 6;
+    const bottom = b.bottom ? 40 : 10;
+    const h = y0 + boxH + bottom + 6;
+    const w = OPL + BW + OPR;
+    return {
+      w, h, ry,
+      draw(g, x, y, pw) {
+        const gg = S('g', { class: 'elem box', 'data-id': el.id }, g);
+        selBox(gg, el, x, y + 2, w, h - 4, ctx);
+        const bx = x + OPL, by = y + y0;
+        const on = pw && pw.out;
+        S('rect', { x: bx, y: by, width: BW, height: boxH, rx: 3, class: 'box-r' + (on ? ' on' : '') }, gg);
+        txt(gg, bx + BW / 2, by + 15, b.title, 'box-title');
+        const dl = dtLabel(el, b);
+        if (dl) {
+          const dtg = S('g', { class: b.dtypes ? 'dt' : '', 'data-op': b.dtypes ? el.id + '|dt' : undefined }, gg);
+          txt(dtg, bx + BW / 2, by + 28, dl, 'box-dt');
+        }
+        if (b.inst) {
+          const ig = S('g', { class: 'opnd ' + (el.inst ? 'op-inst' : 'op-missing'), 'data-op': el.id + '|inst' }, gg);
+          S('rect', { x: bx - 10, y: y + 4, width: BW + 20, height: 22, class: 'op-hit' }, ig);
+          txt(ig, bx + BW / 2, y + 20, el.inst ? '"' + el.inst + '"' : '<???>', 'op-name');
+        }
+        if (b.top) opText(gg, bx + BW / 2, y + 26, (el.pins || {})[b.top.n], ctx, el.id + '|pin:' + b.top.n);
+        left.forEach((p, i) => {
+          const py = y + ry + i * 26;
+          if (p.flow) {
+            wire(gg, x, py, bx, py, pw && pw.in);
+            if (p.n) txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
+          } else {
+            S('line', { x1: bx - 12, y1: py, x2: bx, y2: py, class: 'pin' }, gg);
+            txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
+            opText(gg, bx - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: bx - 16, valueAnchor: 'end' });
+          }
+        });
+        right.forEach((p, i) => {
+          const py = y + ry + i * 26;
+          if (p.flow) {
+            wire(gg, bx + BW, py, x + w, py, on);
+            if (p.n) txt(gg, bx + BW - 6, py + 4, p.n, 'pin-n', 'end');
+          } else {
+            S('line', { x1: bx + BW, y1: py, x2: bx + BW + 12, y2: py, class: 'pin' }, gg);
+            txt(gg, bx + BW - 6, py + 4, p.n, 'pin-n', 'end');
+            opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start' });
+          }
+        });
+        if (b.bottom) opText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
+        // Időzítő / számláló belső értéke online módban
+        if (ctx.monitor && ctx.monitor.valid && b.inst && ctx.monitor.instOffset) {
+          const off = ctx.monitor.instOffset[el.inst ? el.inst.toLowerCase() : ''];
+          if (off !== undefined) {
+            const m = ctx.monitor.mem[3];
+            const v = ((m[off] << 24) | (m[off + 1] << 16) | (m[off + 2] << 8) | m[off + 3]) | 0;
+            const s = b.inst === 16 ? T.formatTime(v) : String(v);
+            txt(gg, bx + BW / 2, by + boxH - 6, s, 'box-live');
+          }
+        }
+      },
+    };
+  }
+
+  function renderLad(net, ctx) {
+    const root = net.root;
+    if (ctx.monitor && ctx.monitor.valid) { ctx.power = new Map(); computePower(root, 1, ctx, ctx.power); } else ctx.power = null;
+    const L = layoutSeriesLad(root, ctx);
+    const W = Math.max(L.w + 40, 400), H = L.h + 20;
+    const svg = S('svg', { class: 'net-svg lad', width: W * ctx.zoom, height: H * ctx.zoom, viewBox: `0 0 ${W} ${H}` });
+    const g = S('g', {}, svg);
+    const powered = !!(ctx.monitor && ctx.monitor.valid);
+    S('line', { x1: 10, y1: 4, x2: 10, y2: H - 4, class: 'rail' + (powered ? ' on' : '') }, g);
+    wire(g, 10, 10 + L.ry, 18, 10 + L.ry, powered);
+    L.draw(g, 18, 10, { in: powered ? 1 : 0, out: powered ? 1 : 0 });
+    return svg;
+  }
+
+  // ------------------------------------------------------------------
+  // FBD: a soros/párhuzamos fa átalakítása kapukká és dobozokká
+  // ------------------------------------------------------------------
+  class FbdUnsupported extends Error {}
+
+  function buildFbd(items, src) {
+    let terms = [];
+    let cur = src;
+    for (let i = 0; i < items.length; i++) {
+      const el = items[i];
+      if (el.t === 'C' && el.k === 'NOT') {
+        cur = combine(cur, terms); terms = [];
+        if (!cur) cur = { kind: 'const1' };
+        cur = { kind: 'gate', op: 'NOT', inputs: [cur], el };
+        continue;
+      }
+      if (el.t === 'C') { terms.push({ kind: 'term', el }); continue; }
+      if (T.isInlineBox(el)) { terms.push({ kind: 'box', el, flow: null }); continue; }
+      if (el.t === 'P') {
+        const hasOut = el.branches.some((b) => b.items.some((x) => { let o = false; T.walk(x, (q) => { if (T.isOutput(q)) o = true; }); return o; }));
+        if (!hasOut) {
+          terms.push({ kind: 'gate', op: '>=1', inputs: el.branches.map((b) => buildFbd(b.items, null)), el });
+          continue;
+        }
+        if (i !== items.length - 1) throw new FbdUnsupported('Kimenetet tartalmazó ág után további elem következik.');
+        const srcNode = combine(cur, terms) || { kind: 'const1' };
+        return { kind: 'fan', src: srcNode, branches: el.branches.map((b) => buildFbd(b.items, { kind: 'tap' })), el };
+      }
+      // kimenet (tekercs vagy doboz)
+      const inp = combine(cur, terms); terms = [];
+      cur = { kind: el.t === 'O' ? 'coil' : 'box', el, flow: inp || { kind: 'const1' } };
+    }
+    if (terms.length) cur = combine(cur, terms);
+    return cur;
+  }
+  function combine(cur, terms) {
+    if (!terms.length) return cur;
+    const inputs = (cur ? [cur] : []).concat(terms);
+    if (inputs.length === 1) return inputs[0];
+    return { kind: 'gate', op: '&', inputs };
+  }
+
+  // FBD jelértékek (monitorozás)
+  function fbdSignal(n, ctx) {
+    if (!ctx.monitor || !ctx.monitor.valid) return null;
+    switch (n.kind) {
+      case 'const1': case 'tap': return n.sig !== undefined ? n.sig : 1;
+      case 'term': {
+        if (n.el.k === 'P' || n.el.k === 'N') return traceBit(ctx, n.el.id);
+        const o = T.parseOperand(n.el.op, ctx.symbols);
+        if (o.error) return null;
+        const v = T.readOperandValue(ctx.monitor.mem, o);
+        return n.el.k === 'NC' ? (v ? 0 : 1) : v;
+      }
+      case 'gate': {
+        const vs = n.inputs.map((x) => fbdSignal(x, ctx));
+        if (vs.some((v) => v === null)) return null;
+        if (n.op === '&') return vs.every(Boolean) ? 1 : 0;
+        if (n.op === '>=1') return vs.some(Boolean) ? 1 : 0;
+        return vs[0] ? 0 : 1;
+      }
+      case 'box': case 'coil': return traceBit(ctx, n.el.id);
+    }
+    return null;
+  }
+
+  const FW = 46; // kapu szélessége
+  function layoutFbd(n, ctx) {
+    switch (n.kind) {
+      case 'const1': return { w: 30, h: 28, oy: 14, draw(g, x, y) { txt(g, x + 10, y + 18, '1', 'op-const'); } };
+      case 'tap': return { w: 24, h: 28, oy: 14, draw(g, x, y) { n.tapPos = { x, y: y + 14 }; } };
+      case 'term': return layoutFbdTerm(n, ctx);
+      case 'gate': return layoutFbdGate(n, ctx);
+      case 'coil': return layoutFbdCoil(n, ctx);
+      case 'box': return layoutFbdBox(n, ctx);
+      case 'fan': return layoutFbdFan(n, ctx);
+    }
+    return { w: 10, h: 10, oy: 5, draw() {} };
+  }
+
+  function layoutFbdTerm(n, ctx) {
+    const el = n.el;
+    const d = opDisplay(el.op, ctx);
+    const edge = el.k === 'P' || el.k === 'N';
+    const lw = Math.max(70, textW(d.l2) + 16, textW(d.l1, 5.8) + 16);
+    if (edge) {
+      const w = Math.max(lw, 70) + 50, h = 92;
+      return { w, h, oy: 46, neg: false, draw(g, x, y) {
+        const gg = S('g', { class: 'elem term', 'data-id': el.id }, g);
+        selBox(gg, el, x - 2, y, w + 4, h, ctx);
+        const bx = x + w - 46;
+        S('rect', { x: bx, y: y + 30, width: 34, height: 32, rx: 2, class: 'box-r' }, gg);
+        txt(gg, bx + 17, y + 51, el.k, 'box-title');
+        opText(gg, bx + 17, y + 24, el.op, ctx, el.id + '|op');
+        opText(gg, bx + 17, y + 84, el.mem || '', ctx, el.id + '|mem');
+        S('line', { x1: bx + 34, y1: y + 46, x2: x + w, y2: y + 46, class: 'w' }, gg);
+      } };
+    }
+    return { w: lw, h: 34, oy: 22, neg: el.k === 'NC', draw(g, x, y) {
+      const gg = S('g', { class: 'elem term', 'data-id': el.id }, g);
+      selBox(gg, el, x - 2, y - 2, lw + 4, 34, ctx);
+      opText(gg, x + lw - 6, y + 26, el.op, ctx, el.id + '|op', 'end');
+    } };
+  }
+
+  function stackInputs(inputs, ctx) {
+    const Ls = inputs.map((i) => layoutFbd(i, ctx));
+    const iw = Math.max(0, ...Ls.map((l) => l.w));
+    let cy = 0;
+    const pos = Ls.map((l) => { const p = cy; cy += l.h + 6; return p; });
+    return { Ls, iw, h: cy - 6, pos };
+  }
+
+  function layoutFbdGate(n, ctx) {
+    const st = stackInputs(n.inputs, ctx);
+    const gx = st.iw + 18;
+    const pinYs = st.Ls.map((l, i) => st.pos[i] + l.oy);
+    const shift = Math.max(0, 26 - pinYs[0]);
+    const gy0 = pinYs[0] + shift - 26, gy1 = pinYs[pinYs.length - 1] + shift + 14;
+    const gh = Math.max(44, gy1 - gy0);
+    const h = Math.max(st.h + shift, gy0 + gh) + 4;
+    const oy = Math.round(gy0 + Math.max(26, gh / 2));
+    const w = gx + FW + 16;
+    return { w, h, oy, draw(g, x, y) {
+      const sig = fbdSignal(n, ctx);
+      st.Ls.forEach((L, i) => {
+        const iy = y + shift + st.pos[i];
+        const lx = x + st.iw - L.w;
+        L.draw(g, lx, iy);
+        const py = iy + L.oy;
+        const isig = fbdSignal(n.inputs[i], ctx);
+        wire(g, x + st.iw, py, x + gx, py, isig);
+        if (L.neg) S('circle', { cx: x + gx - 4, cy: py, r: 4, class: 'neg' }, g);
+      });
+      const gg = S('g', { class: 'gate', 'data-id': n.el ? n.el.id : undefined }, g);
+      S('rect', { x: x + gx, y: y + gy0, width: FW, height: gh, rx: 2, class: 'box-r' + (sig ? ' on' : '') }, gg);
+      txt(gg, x + gx + FW / 2, y + gy0 + 16, n.op === 'NOT' ? '1' : n.op, 'box-title');
+      if (n.op === 'NOT') S('circle', { cx: x + gx + FW + 4, cy: y + oy, r: 4, class: 'neg' }, gg);
+      wire(g, x + gx + FW + (n.op === 'NOT' ? 8 : 0), y + oy, x + w, y + oy, sig);
+    } };
+  }
+
+  function layoutFbdCoil(n, ctx) {
+    const el = n.el;
+    const def = T.COILS[el.k] || {};
+    const L = layoutFbd(n.flow, ctx);
+    const label = { '=': '=', '/': '=', S: 'S', R: 'R', P: 'P=', N: 'N=', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET' }[el.k] || '=';
+    const bw = Math.max(46, textW(label, 8) + 16);
+    const oyBox = 44;
+    const shift = Math.max(0, oyBox - L.oy);
+    const lshift = Math.max(0, L.oy - oyBox);
+    const bx = L.w + 18;
+    const extra = def.mem || def.count ? 34 : 0;
+    const h = Math.max(L.h + shift, lshift + oyBox + 22 + extra) + 4;
+    const w = bx + bw + 30;
+    return { w, h, oy: lshift + oyBox, draw(g, x, y) {
+      L.draw(g, x, y + shift);
+      const py = y + lshift + oyBox;
+      const isig = fbdSignal(n.flow, ctx);
+      wire(g, x + L.w, y + shift + L.oy, x + bx - 8, y + shift + L.oy, isig);
+      if (shift + L.oy !== lshift + oyBox) wire(g, x + bx - 8, y + shift + L.oy, x + bx - 8, py, isig);
+      wire(g, x + bx - 8, py, x + bx, py, isig);
+      if (el.k === '/') S('circle', { cx: x + bx - 4, cy: py, r: 4, class: 'neg' }, g);
+      const gg = S('g', { class: 'elem coil', 'data-id': el.id }, g);
+      selBox(gg, el, x + bx - 14, y + lshift + 4, bw + 28, oyBox + 20 + extra, ctx);
+      S('rect', { x: x + bx, y: py - 14, width: bw, height: 30, rx: 2, class: 'box-r' + (isig ? ' on' : '') }, gg);
+      txt(gg, x + bx + bw / 2, py + 5, label, 'box-title');
+      if (el.k === 'RET') return;
+      if (def.label) {
+        const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|op' }, gg);
+        S('rect', { x: x + bx - 6, y: py - 40, width: bw + 12, height: 22, class: 'op-hit' }, grp);
+        txt(grp, x + bx + bw / 2, py - 24, el.op || '<???>', 'op-name');
+      } else opText(gg, x + bx + bw / 2, py - 20, el.op, ctx, el.id + '|op');
+      if (def.mem) opText(gg, x + bx + bw / 2, py + 44, el.mem || '', ctx, el.id + '|mem');
+      if (def.count) {
+        const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|n' }, gg);
+        S('rect', { x: x + bx, y: py + 20, width: bw, height: 20, class: 'op-hit' }, grp);
+        txt(grp, x + bx + bw / 2, py + 34, 'N = ' + (el.n || '?'), 'op-name');
+      }
+    } };
+  }
+
+  function layoutFbdBox(n, ctx) {
+    const el = n.el;
+    const G = boxGeometry(el);
+    const { b, left, right, rows, BW } = G;
+    const inlineCmp = b.cmp;
+    const L = n.flow ? layoutFbd(n.flow, ctx) : null;
+    const OPL = 104;
+    const OPR = right.length > 1 ? 104 : 26;
+    const top = b.top || b.inst ? 34 : 10;
+    const ry = top + 24 + 14;
+    // összehasonlító FBD-ben: IN1, IN2 bemenetként, kimenet jobbra
+    const lrows = inlineCmp ? [{ n: 'IN1', pin: b.in[0] }, { n: 'IN2', pin: b.in[1] }] : left;
+    const nrows = inlineCmp ? 2 : rows;
+    const boxH = 24 + nrows * 26 + 6;
+    const firstRowY = ry;
+    const shift = L ? Math.max(0, firstRowY - L.oy) : 0;
+    const lshift = L ? Math.max(0, L.oy - firstRowY) : 0;
+    const lx = L ? L.w + 18 : 0;
+    const bx = lx + OPL;
+    const bottom = b.bottom ? 40 : 8;
+    const h = Math.max(L ? L.h + shift : 0, lshift + top + boxH + bottom) + 4;
+    const w = bx + BW + OPR;
+    const oy = lshift + ry;
+    return { w, h, oy, draw(g, x, y) {
+      const isig = L ? fbdSignal(n.flow, ctx) : null;
+      if (L) L.draw(g, x, y + shift);
+      const gg = S('g', { class: 'elem box', 'data-id': el.id }, g);
+      selBox(gg, el, x + lx - 6, y + lshift, w - lx + 6, top + boxH + bottom, ctx);
+      const X = x + bx, Y = y + lshift + top;
+      const osig = fbdSignal(n, ctx);
+      S('rect', { x: X, y: Y, width: BW, height: boxH, rx: 3, class: 'box-r' + (osig ? ' on' : '') }, gg);
+      txt(gg, X + BW / 2, Y + 15, b.title, 'box-title');
+      const dl = dtLabel(el, b);
+      if (dl) { const dtg = S('g', { class: b.dtypes ? 'dt' : '', 'data-op': b.dtypes ? el.id + '|dt' : undefined }, gg); txt(dtg, X + BW / 2, Y + 28, dl, 'box-dt'); }
+      if (b.inst) {
+        const ig = S('g', { class: 'opnd ' + (el.inst ? 'op-inst' : 'op-missing'), 'data-op': el.id + '|inst' }, gg);
+        S('rect', { x: X - 10, y: y + lshift + 4, width: BW + 20, height: 22, class: 'op-hit' }, ig);
+        txt(ig, X + BW / 2, y + lshift + 20, el.inst ? '"' + el.inst + '"' : '<???>', 'op-name');
+      }
+      if (b.top) opText(gg, X + BW / 2, y + lshift + 26, (el.pins || {})[b.top.n], ctx, el.id + '|pin:' + b.top.n);
+      lrows.forEach((p, i) => {
+        const py = y + lshift + ry + i * 26;
+        if (p.flow) {
+          if (L) {
+            const fy = y + shift + L.oy;
+            wire(g, x + L.w, fy, x + bx - 10, fy, isig);
+            if (fy !== py) wire(g, x + bx - 10, fy, x + bx - 10, py, isig);
+            wire(g, x + bx - 10, py, X, py, isig);
+          }
+          if (p.n) txt(gg, X + 6, py + 4, p.n, 'pin-n', 'start');
+        } else {
+          S('line', { x1: X - 12, y1: py, x2: X, y2: py, class: 'pin' }, gg);
+          txt(gg, X + 6, py + 4, p.n, 'pin-n', 'start');
+          opText(gg, X - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: X - 16, valueAnchor: 'end' });
+        }
+      });
+      const rrows = inlineCmp ? [{ flow: true, n: '' }] : right;
+      rrows.forEach((p, i) => {
+        const py = y + lshift + ry + i * 26;
+        if (p.flow) {
+          wire(gg, X + BW, py, x + w, py, osig);
+          if (p.n) txt(gg, X + BW - 6, py + 4, p.n, 'pin-n', 'end');
+        } else {
+          S('line', { x1: X + BW, y1: py, x2: X + BW + 12, y2: py, class: 'pin' }, gg);
+          txt(gg, X + BW - 6, py + 4, p.n, 'pin-n', 'end');
+          opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start' });
+        }
+      });
+      if (b.bottom) opText(gg, X + BW / 2, Y + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
+    } };
+  }
+
+  function layoutFbdFan(n, ctx) {
+    const S1 = layoutFbd(n.src, ctx);
+    const brs = n.branches.map((b) => layoutFbd(b, ctx));
+    const bh = brs.reduce((a, l) => a + l.h + 10, -10);
+    const shift = Math.max(0, brs[0].oy - S1.oy);
+    const w = S1.w + 24 + Math.max(...brs.map((l) => l.w));
+    const h = Math.max(S1.h + shift, bh) + 4;
+    return { w, h, oy: S1.oy + shift, draw(g, x, y) {
+      S1.draw(g, x, y + shift);
+      const sig = fbdSignal(n.src, ctx);
+      const fx = x + S1.w + 10;
+      const sy = y + shift + S1.oy;
+      wire(g, x + S1.w, sy, fx, sy, sig);
+      let cy = y;
+      const taps = [];
+      n.branches.forEach((b, i) => {
+        // a "tap" csomópontok jelértéke a forrásé
+        setTapSig(b, sig);
+        brs[i].draw(g, fx + 14, cy);
+        taps.push(cy);
+        cy += brs[i].h + 10;
+      });
+      const tapYs = [];
+      n.branches.forEach((b) => collectTaps(b, tapYs));
+      tapYs.forEach((tp) => { wire(g, fx, tp.y, tp.x + 24, tp.y, sig); });
+      const ys = tapYs.map((t) => t.y).concat([sy]);
+      wire(g, fx, Math.min(...ys), fx, Math.max(...ys), sig);
+      S('circle', { cx: fx, cy: sy, r: 3, class: 'dot' }, g);
+    } };
+  }
+  function setTapSig(n, sig) {
+    if (!n) return;
+    if (n.kind === 'tap') { n.sig = sig === null ? 0 : sig; return; }
+    if (n.flow) setTapSig(n.flow, sig);
+    if (n.inputs) n.inputs.forEach((i) => setTapSig(i, sig));
+  }
+  function collectTaps(n, out) {
+    if (!n) return;
+    if (n.kind === 'tap' && n.tapPos) out.push(n.tapPos);
+    if (n.flow) collectTaps(n.flow, out);
+    if (n.inputs) n.inputs.forEach((i) => collectTaps(i, out));
+    if (n.branches) n.branches.forEach((i) => collectTaps(i, out));
+  }
+
+  function renderFbd(net, ctx) {
+    let tree;
+    try {
+      tree = net.root.items.length ? buildFbd(net.root.items, null) : null;
+    } catch (e) {
+      if (!(e instanceof FbdUnsupported)) throw e;
+      const svg = S('svg', { class: 'net-svg fbd', width: 520 * ctx.zoom, height: 50 * ctx.zoom, viewBox: '0 0 520 50' });
+      txt(svg, 12, 30, 'Ez a hálózat FBD-ben nem ábrázolható (' + e.message + ') – válts LAD nézetre.', 'fbd-msg', 'start');
+      return svg;
+    }
+    if (!tree) {
+      const svg = S('svg', { class: 'net-svg fbd', width: 400 * ctx.zoom, height: 60 * ctx.zoom, viewBox: '0 0 400 60' });
+      S('rect', { x: 14, y: 16, width: 30, height: 30, class: 'empty-slot', 'data-slot': net.root.id + '|0' }, svg);
+      txt(svg, 56, 36, 'Húzz ide egy utasítást', 'fbd-msg', 'start');
+      return svg;
+    }
+    const L = layoutFbd(tree, ctx);
+    const W = Math.max(L.w + 40, 400), H = L.h + 24;
+    const svg = S('svg', { class: 'net-svg fbd', width: W * ctx.zoom, height: H * ctx.zoom, viewBox: `0 0 ${W} ${H}` });
+    const g = S('g', {}, svg);
+    L.draw(g, 16, 12);
+    // végén beszúrási hely
+    S('rect', { x: 16 + L.w + 4, y: 12 + L.oy - 14, width: 18, height: 28, rx: 4, class: 'slot', 'data-slot': net.root.id + '|' + net.root.items.length }, g);
+    return svg;
+  }
+
+  function renderNetwork(net, ctx) {
+    return ctx.lang === 'FBD' ? renderFbd(net, ctx) : renderLad(net, ctx);
+  }
+
+  root.TPLC_RENDER = { renderNetwork, opDisplay, computePower };
+})(typeof self !== 'undefined' ? self : this);

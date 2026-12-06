@@ -1,0 +1,110 @@
+name: Építés és tesztek
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tesztek:
+    name: Tesztek (mag, keresztellenőrzés, firmware-protokoll)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Egységtesztek
+        run: node tests/core.test.js
+      - name: JS <-> C++ virtuális gép keresztellenőrzés
+        run: |
+          g++ -O2 -std=c++17 -Wall -Wextra -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host
+          node tests/cross_check.js 400
+      - name: Firmware protokollteszt (PC-n futtatott firmware)
+        run: |
+          g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim
+          node tests/firmware_protocol.test.js
+
+  firmware:
+    name: Firmware (${{ matrix.board.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - { name: esp32c6, fqbn: 'esp32:esp32:esp32c6:CDCOnBoot=cdc' }
+          - { name: esp32c3, fqbn: 'esp32:esp32:esp32c3:CDCOnBoot=cdc' }
+          - { name: esp32s3, fqbn: 'esp32:esp32:esp32s3:CDCOnBoot=cdc' }
+          - { name: esp32, fqbn: 'esp32:esp32:esp32' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: ESP32 alaplapcsomag telepítése
+        run: |
+          arduino-cli config init --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+      - name: Fordítás
+        run: arduino-cli compile --fqbn "${{ matrix.board.fqbn }}" --warnings default --output-dir "build/${{ matrix.board.name }}" firmware/TaltosPLC_Runtime
+      - name: Átnevezés
+        run: |
+          cd "build/${{ matrix.board.name }}"
+          for f in TaltosPLC_Runtime.ino*.bin; do mv "$f" "${f/TaltosPLC_Runtime.ino/TaltosPLC-${{ matrix.board.name }}}"; done
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board.name }}
+          path: build/${{ matrix.board.name }}/*.bin
+
+  windows:
+    name: Windows alkalmazás
+    needs: [tesztek, firmware]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Felület egyfájlos változata
+        run: node tools/build.js
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'firmware-*', path: desktop/firmware, merge-multiple: true }
+      - name: Fájlok előkészítése
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/app | Out-Null
+          Copy-Item dist/TaltosPLC.html desktop/app/index.html
+          Copy-Item -Recurse firmware/TaltosPLC_Runtime desktop/firmware/TaltosPLC_Runtime
+      - name: Electron csomagolás
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npx electron-builder --win --x64 --publish never
+      - name: Hordozható zip (böngészős indítóval)
+        shell: pwsh
+        run: |
+          $z = "TaltosPLC-webes"
+          New-Item -ItemType Directory -Force $z, "$z/tools", "$z/firmware" | Out-Null
+          Copy-Item dist/TaltosPLC.html "$z/TaltosPLC_Studio.html"
+          Copy-Item launcher/* $z -Recurse
+          Copy-Item assets/icon.ico "$z/tools/icon.ico"
+          Copy-Item -Recurse firmware/TaltosPLC_Runtime "$z/firmware/TaltosPLC_Runtime"
+          Copy-Item desktop/firmware/*.bin "$z/firmware/"
+          Compress-Archive -Path "$z/*" -DestinationPath "desktop/dist/TaltosPLC-webes-inditoval.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TaltosPLC-Windows
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.zip
+      - name: Kiadás (csak verziócímkénél, pl. v0.1.0)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktop/dist/*.exe
+            desktop/dist/*.zip
+            desktop/firmware/*.bin

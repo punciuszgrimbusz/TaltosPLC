@@ -1,0 +1,28 @@
+﻿TaltosPLC Studio 0.1.0 – gyors indulás (Windows)
+=================================================
+
+1) INDÍTÁS
+   Kattints duplán: TaltosPLC_Studio_inditasa.bat
+   (A Studio a gépen lévő Microsoft Edge-ben vagy Chrome-ban nyílik meg, saját
+   ablakban, internet nélkül is működik.)
+   Asztali ikonhoz egyszer futtasd: Parancsikon_letrehozasa.bat
+
+2) PRÓBA HARDVER NÉLKÜL
+   A Studio a beépített szimulátorral indul. Letöltés (Ctrl+L) -> Betöltés,
+   majd jobb oldalt "Online eszközök": kapcsolgasd a bemeneteket.
+   Megfigyelés (Ctrl+M): zölden látszik az áramút.
+
+3) ESP32 ELŐKÉSZÍTÉSE (egyszer kell)
+   Arduino IDE 2 + "esp32 by Espressif Systems" (3.x) alaplapcsomag.
+   Nyisd meg: firmware\TaltosPLC_Runtime\TaltosPLC_Runtime.ino
+   Tools -> Board: ESP32C6 Dev Module (C6 SuperMini-hez)
+   Tools -> USB CDC On Boot: Enabled      <-- FONTOS!
+   Upload. Siker esetén a lap RGB LED-je lassan kéken villog.
+
+4) PROGRAM LETÖLTÉSE AZ ESP32-RE
+   Studio: Célrendszer -> "ESP32 (USB)" -> Online kapcsolat -> válaszd ki a portot
+   -> Letöltés. A lapon: BOOT gomb = %I0.0 ("Start"), kék LED = %Q0.0 ("Motor").
+   A program áramszünet után is megmarad, és magától RUN-ban indul.
+
+A projektet a Mentés (Ctrl+S) .taltos fájlba menti.
+Forráskód és újdonságok: https://github.com/punciuszgrimbusz/TaltosPLC

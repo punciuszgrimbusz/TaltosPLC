@@ -1,0 +1,33 @@
+{
+  "name": "taltosplc-studio",
+  "productName": "TaltosPLC Studio",
+  "version": "0.1.0",
+  "description": "TaltosPLC Studio – TIA Portal-szerű PLC programozó környezet ESP32-höz",
+  "main": "main.js",
+  "author": "TaltosPLC",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.4.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "hu.taltosplc.studio",
+    "productName": "TaltosPLC Studio",
+    "files": ["main.js", "preload.js", "icon.ico", "app/**"],
+    "extraResources": [{ "from": "firmware", "to": "firmware", "filter": ["**/*"] }],
+    "win": { "target": ["nsis", "portable"], "icon": "icon.ico" },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "TaltosPLC Studio",
+      "artifactName": "TaltosPLC-Studio-${version}-telepito.${ext}"
+    },
+    "portable": { "artifactName": "TaltosPLC-Studio-${version}-hordozhato.${ext}" }
+  }
+}
