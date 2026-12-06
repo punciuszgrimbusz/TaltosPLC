@@ -1,0 +1,392 @@
+/*
+ * TaltosPLC Runtime - ESP32 firmware
+ *
+ * Ezt a programot EGYSZER kell feltölteni az ESP32-re (Arduino IDE-vel, vagy
+ * később a TaltosPLC Studio "Firmware telepítése" gombjával). Utána a létra/FBD
+ * programokat a TaltosPLC Studio tölti le USB-n keresztül, újrafordítás nélkül.
+ *
+ * Arduino IDE beállítások:
+ *   - Alaplapkezelő: "esp32" by Espressif Systems, 3.x verzió
+ *   - Alaplap: ESP32C6 Dev Module (C6 SuperMini-hez), vagy a saját lapod
+ *   - Tools > USB CDC On Boot: Enabled   (C3/C6/S3 natív USB esetén KÖTELEZŐ)
+ *   - Tools > Partition Scheme: Default (SPIFFS-sel) – a program a LittleFS-be kerül
+ *
+ * Licenc: MIT
+ */
+#include <Arduino.h>
+#include <LittleFS.h>
+#include "tplc_vm.h"
+
+#define TPLC_FW_VERSION "0.1.0"
+
+#if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
+#error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
+#endif
+
+using namespace tplc;
+
+// --------------------------------------------------------------------------
+// Állapot
+// --------------------------------------------------------------------------
+enum PlcState : uint8_t { ST_STOP = 0, ST_RUN = 1, ST_FAULT = 2 };
+
+static VM vm;
+static uint8_t progBuf[16384];
+static uint32_t progLen = 0;
+static uint8_t dlBuf[16384];
+static uint32_t dlSize = 0, dlGot = 0;
+static bool dlActive = false;
+
+static ImageInfo info;
+static bool hasProg = false;
+static PlcState state = ST_STOP;
+static uint8_t minCycleMs = 5;
+static PinMap pins[64];
+static uint8_t pinCount = 0;
+static int statusGpio = -1;
+
+static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
+
+static const char *PROG_FILE = "/program.tplc";
+static const char *RUN_FILE = "/autorun";
+
+// --------------------------------------------------------------------------
+// Lábak (GPIO) kezelése
+// --------------------------------------------------------------------------
+static bool gpioReserved(uint8_t g) {
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  return g == 12 || g == 13 || (g >= 24 && g <= 30);
+#elif defined(CONFIG_IDF_TARGET_ESP32C3)
+  return g == 18 || g == 19 || (g >= 11 && g <= 17);
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+  return g == 19 || g == 20 || (g >= 26 && g <= 32);
+#else
+  return g == 1 || g == 3 || (g >= 6 && g <= 11);
+#endif
+}
+
+static void releasePins() {
+  for (uint8_t i = 0; i < pinCount; i++) {
+    if (pins[i].kind == PK_DO || pins[i].kind == PK_DI) pinMode(pins[i].gpio, INPUT);
+  }
+  pinCount = 0;
+  statusGpio = -1;
+}
+
+static void writeDo(const PinMap &p, uint8_t v) {
+  if (p.flags & 1) v = !v;
+  digitalWrite(p.gpio, v ? HIGH : LOW);
+}
+
+static void configurePins() {
+  releasePins();
+  for (uint16_t i = 0; i < info.pinCount && i < 64; i++) {
+    const uint8_t *e = info.pins + i * 5;
+    PinMap p = { e[0], e[1], e[2], e[3], e[4] };
+    if (gpioReserved(p.gpio)) continue;
+    switch (p.kind) {
+      case PK_DI: pinMode(p.gpio, (p.flags & 2) ? INPUT_PULLUP : INPUT); break;
+      case PK_DO: pinMode(p.gpio, OUTPUT); writeDo(p, 0); break;
+      case PK_AI: analogReadResolution(12); break;
+      case PK_STATUS: statusGpio = p.gpio; break;
+      default: continue;
+    }
+    pins[pinCount++] = p;
+  }
+}
+
+static void readInputs() {
+  for (uint8_t i = 0; i < pinCount; i++) {
+    const PinMap &p = pins[i];
+    if (p.kind == PK_DI) {
+      uint8_t v = digitalRead(p.gpio) ? 1 : 0;
+      if (p.flags & 1) v = !v;
+      if (p.byte < SIZE_I) { if (v) vm.I[p.byte] |= (1 << p.bit); else vm.I[p.byte] &= ~(1 << p.bit); }
+    } else if (p.kind == PK_AI) {
+      // 0..4095 -> 0..27648 (Siemens-szabvány szerinti analóg tartomány)
+      uint32_t raw = analogRead(p.gpio);
+      int32_t v = (int32_t)((raw * 27648UL) / 4095UL);
+      if (p.byte + 1 < SIZE_I) { vm.I[p.byte] = (v >> 8) & 0xFF; vm.I[p.byte + 1] = v & 0xFF; }
+    }
+  }
+}
+
+static void writeOutputs(bool allOff) {
+  for (uint8_t i = 0; i < pinCount; i++) {
+    const PinMap &p = pins[i];
+    if (p.kind != PK_DO) continue;
+    uint8_t v = 0;
+    if (!allOff && p.byte < SIZE_Q) v = (vm.Q[p.byte] >> p.bit) & 1;
+    writeDo(p, v);
+  }
+}
+
+// --------------------------------------------------------------------------
+// Állapotjelző RGB LED (RUN zöld, STOP sárga, hiba piros, nincs program kék)
+// --------------------------------------------------------------------------
+static void statusLed() {
+  if (statusGpio < 0) return;
+  static uint32_t last = 0;
+  static uint8_t lastKey = 255;
+  uint32_t now = millis();
+  bool blink = (now / 500) & 1;
+  uint8_t r = 0, g = 0, b = 0, key;
+  if (!hasProg) { b = blink ? 20 : 0; key = blink ? 1 : 2; }
+  else if (state == ST_RUN) { g = 20; key = 3; }
+  else if (state == ST_FAULT) { r = blink ? 30 : 0; key = blink ? 4 : 5; }
+  else { r = 20; g = 12; key = 6; }
+  if (key == lastKey && now - last < 1000) return;
+  last = now; lastKey = key;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  rgbLedWrite(statusGpio, r, g, b);
+#else
+  neopixelWrite(statusGpio, r, g, b);
+#endif
+}
+
+// --------------------------------------------------------------------------
+// Program betöltése / mentése
+// --------------------------------------------------------------------------
+static bool loadImage(const uint8_t *img, uint32_t len) {
+  ImageInfo h;
+  if (parseImage(img, len, h) != 0) return false;
+  if (img != progBuf) memcpy(progBuf, img, len);
+  progLen = len;
+  parseImage(progBuf, progLen, info);
+  vm.setProgram(info.code, info.codeLen);
+  minCycleMs = info.minCycleMs ? info.minCycleMs : 5;
+  configurePins();
+  hasProg = true;
+  return true;
+}
+
+static void saveAutorun(bool run) {
+  File f = LittleFS.open(RUN_FILE, "w");
+  if (f) { f.write((uint8_t)(run ? 1 : 0)); f.close(); }
+}
+
+static bool loadFromFlash() {
+  File f = LittleFS.open(PROG_FILE, "r");
+  if (!f) return false;
+  uint32_t n = f.size();
+  if (n > sizeof progBuf) { f.close(); return false; }
+  f.read(progBuf, n);
+  f.close();
+  return loadImage(progBuf, n);
+}
+
+static void goStop() {
+  state = ST_STOP;
+  writeOutputs(true);
+}
+
+static bool goRun() {
+  if (!hasProg) return false;
+  vm.fault[0] = 0;
+  state = ST_RUN;
+  cycleMaxUs = 0;
+  lastCycleMs = millis() - minCycleMs;
+  return true;
+}
+
+// --------------------------------------------------------------------------
+// Soros protokoll: A5 5A len(2) cmd payload crc16(2)
+// --------------------------------------------------------------------------
+enum Cmd : uint8_t {
+  C_INFO = 0x01, C_STOP = 0x02, C_RUN = 0x03, C_MEMRESET = 0x04,
+  C_DL_BEGIN = 0x10, C_DL_DATA = 0x11, C_DL_END = 0x12,
+  C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
+};
+enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
+
+static uint8_t rx[2200];
+static uint16_t rxLen = 0;
+static uint8_t tx[2200];
+
+static void sendFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
+  uint16_t len = n + 1;
+  tx[0] = 0xA5; tx[1] = 0x5A; tx[2] = len & 0xFF; tx[3] = len >> 8; tx[4] = cmd;
+  if (n) memcpy(tx + 5, p, n);
+  uint16_t c = crc16(tx + 4, len);
+  tx[4 + len] = c & 0xFF; tx[5 + len] = c >> 8;
+  Serial.write(tx, 6 + len);
+}
+static void reply(uint8_t cmd, uint8_t st) { sendFrame(cmd | 0x80, &st, 1); }
+
+static void putU32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
+  switch (cmd) {
+    case C_INFO: {
+      static uint8_t o[132];
+      memset(o, 0, sizeof o);
+      o[0] = S_OK; o[1] = state; o[2] = hasProg;
+      putU32(o + 4, hasProg ? info.crc : 0);
+      putU32(o + 8, cycleLastUs); putU32(o + 12, cycleMaxUs);
+      putU32(o + 16, millis()); putU32(o + 20, scanCount);
+      strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
+      strncpy((char *)o + 36, ESP.getChipModel(), 15);
+      if (hasProg) strncpy((char *)o + 52, info.name, 15);
+      strncpy((char *)o + 68, vm.fault, 63);
+      sendFrame(cmd | 0x80, o, sizeof o);
+      break;
+    }
+    case C_STOP: goStop(); saveAutorun(false); reply(cmd, S_OK); break;
+    case C_RUN: if (goRun()) { saveAutorun(true); reply(cmd, S_OK); } else reply(cmd, S_NOPROG); break;
+    case C_MEMRESET: vm.memReset(); reply(cmd, S_OK); break;
+
+    case C_DL_BEGIN: {
+      if (n < 4) { reply(cmd, S_BADARG); break; }
+      uint32_t sz = getU32(p);
+      if (sz < 36 || sz > sizeof dlBuf) { reply(cmd, S_BADARG); break; }
+      goStop();
+      dlSize = sz; dlGot = 0; dlActive = true;
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_DL_DATA: {
+      if (!dlActive || n < 4) { reply(cmd, S_BADARG); break; }
+      uint32_t off = getU32(p);
+      uint16_t len = n - 4;
+      if (off + len > dlSize) { reply(cmd, S_BADARG); break; }
+      memcpy(dlBuf + off, p + 4, len);
+      if (off + len > dlGot) dlGot = off + len;
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_DL_END: {
+      if (!dlActive || dlGot != dlSize) { reply(cmd, S_BADARG); break; }
+      dlActive = false;
+      ImageInfo h;
+      if (parseImage(dlBuf, dlSize, h) != 0) { reply(cmd, S_CRC); break; }
+      File f = LittleFS.open(PROG_FILE, "w");
+      if (!f || f.write(dlBuf, dlSize) != dlSize) { if (f) f.close(); reply(cmd, S_FLASH); break; }
+      f.close();
+      vm.memReset();
+      loadImage(dlBuf, dlSize);
+      goStop();
+      reply(cmd, S_OK);
+      break;
+    }
+
+    case C_READ: {
+      // count, (area, off16, len16)*count  ->  status + adatok
+      if (n < 1) { reply(cmd, S_BADARG); break; }
+      uint8_t cnt = p[0];
+      if (n < 1 + cnt * 5) { reply(cmd, S_BADARG); break; }
+      static uint8_t o[2050];
+      uint16_t w = 1;
+      o[0] = S_OK;
+      for (uint8_t i = 0; i < cnt; i++) {
+        const uint8_t *q = p + 1 + i * 5;
+        uint8_t area = q[0];
+        uint16_t off = q[1] | (q[2] << 8), len = q[3] | (q[4] << 8);
+        uint16_t size;
+        uint8_t *src = vm.areaPtr(area, size);
+        if (!src || off + len > size || w + len > sizeof o) { o[0] = S_BADARG; w = 1; break; }
+        memcpy(o + w, src + off, len);
+        w += len;
+      }
+      sendFrame(cmd | 0x80, o, w);
+      break;
+    }
+    case C_WRITE: {
+      if (n < 5) { reply(cmd, S_BADARG); break; }
+      uint8_t area = p[0];
+      uint16_t off = p[1] | (p[2] << 8), len = p[3] | (p[4] << 8);
+      uint16_t size;
+      uint8_t *dst = vm.areaPtr(area, size);
+      if (!dst || area > A_X || off + len > size || n < 5 + len) { reply(cmd, S_BADARG); break; }
+      memcpy(dst + off, p + 5, len);
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_WRITE_BIT: {
+      if (n < 5) { reply(cmd, S_BADARG); break; }
+      vm.setBit(p[0], p[1] | (p[2] << 8), p[3] & 7, p[4]);
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_FORCE: {
+      // area(0=I,1=Q), off16, bit, mode(0=ki,1=0-ra,2=1-re)
+      if (n < 5 || p[0] > 1) { reply(cmd, S_BADARG); break; }
+      uint16_t off = p[1] | (p[2] << 8);
+      uint8_t bit = p[3] & 7, mode = p[4];
+      if (off >= 64) { reply(cmd, S_BADARG); break; }
+      if (mode == 0) vm.forceMask[p[0]][off] &= ~(1 << bit);
+      else {
+        vm.forceMask[p[0]][off] |= (1 << bit);
+        if (mode == 2) vm.forceVal[p[0]][off] |= (1 << bit); else vm.forceVal[p[0]][off] &= ~(1 << bit);
+      }
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_FORCE_CLEAR: memset(vm.forceMask, 0, sizeof vm.forceMask); reply(cmd, S_OK); break;
+    default: reply(cmd, S_UNKNOWN); break;
+  }
+}
+
+static void pollSerial() {
+  int avail;
+  while ((avail = Serial.available()) > 0) {
+    int c = Serial.read();
+    if (c < 0) break;
+    if (rxLen >= sizeof rx) rxLen = 0;
+    rx[rxLen++] = (uint8_t)c;
+    // szinkronizálás az A5 5A fejlécre
+    if (rxLen == 1 && rx[0] != 0xA5) { rxLen = 0; continue; }
+    if (rxLen == 2 && rx[1] != 0x5A) { rxLen = (rx[1] == 0xA5) ? 1 : 0; if (rxLen) rx[0] = 0xA5; continue; }
+    if (rxLen >= 4) {
+      uint16_t len = rx[2] | (rx[3] << 8);
+      if (len < 1 || len > sizeof rx - 6) { rxLen = 0; continue; }
+      if (rxLen == (uint16_t)(len + 6)) {
+        uint16_t c16 = crc16(rx + 4, len);
+        if ((rx[4 + len] | (rx[5 + len] << 8)) == c16) handleFrame(rx[4], rx + 5, len - 1);
+        rxLen = 0;
+      }
+    }
+  }
+}
+
+// --------------------------------------------------------------------------
+void setup() {
+  Serial.setRxBufferSize(2048);
+  Serial.begin(115200);
+  if (!LittleFS.begin(true)) {
+    strncpy(vm.fault, "LittleFS hiba - ellenorizd a Partition Scheme-et", sizeof vm.fault - 1);
+  }
+  if (loadFromFlash()) {
+    File f = LittleFS.open(RUN_FILE, "r");
+    bool autorun = f && f.read() == 1;
+    if (f) f.close();
+    if (autorun) goRun(); else goStop();
+  }
+}
+
+void loop() {
+  pollSerial();
+  uint32_t now = millis();
+  bool worked = false;
+  if (state == ST_RUN) {
+    if ((uint32_t)(now - lastCycleMs) >= minCycleMs) {
+      worked = true;
+      lastCycleMs = now;
+      uint32_t t0 = micros();
+      readInputs();
+      bool ok = vm.scan(now);
+      if (ok) writeOutputs(false);
+      else { state = ST_FAULT; writeOutputs(true); }
+      cycleLastUs = micros() - t0;
+      if (cycleLastUs > cycleMaxUs) cycleMaxUs = cycleLastUs;
+      scanCount++;
+    }
+  } else {
+    // STOP-ban is frissítjük a bemeneti tükörképet a megfigyeléshez
+    static uint32_t lastIn = 0;
+    if (hasProg && now - lastIn >= 20) { lastIn = now; readInputs(); }
+  }
+  statusLed();
+  // Ha most nem volt ciklus, adjunk időt a rendszernek (watchdog, USB)
+  if (!worked) delay(1);
+}

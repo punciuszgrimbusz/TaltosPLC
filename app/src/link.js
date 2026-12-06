@@ -1,0 +1,146 @@
+/*
+ * TaltosPLC Studio - kommunikáció a PLC-vel (protokoll-kliens)
+ * A szállítóréteg cserélhető: Web Serial (USB), később TCP/WiFi, tesztben folyamat-cső.
+ * Licenc: MIT
+ */
+(function (root, factory) {
+  const api = factory(typeof module === 'object' && module.exports ? require('./core.js') : root.TPLC);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TPLC_LINK = api;
+})(typeof self !== 'undefined' ? self : this, function (TPLC) {
+  'use strict';
+  const { CMD, frame, FrameParser } = TPLC;
+
+  const STATUS_TEXT = { 0: 'OK', 1: 'Hiba', 2: 'Hibás paraméter', 3: 'Nincs program a PLC-ben', 4: 'Hibás programkép (CRC)', 5: 'Flash írási hiba', 6: 'Ismeretlen parancs' };
+
+  class PlcError extends Error {}
+
+  class PlcLink {
+    // transport: { write(Uint8Array): Promise, close(): Promise }  -- az adatokat a feed()-del kapjuk
+    constructor(transport) {
+      this.t = transport;
+      this.queue = Promise.resolve();
+      this.pending = null;
+      this.parser = new FrameParser((cmd, payload) => this._onFrame(cmd, payload));
+      this.closed = false;
+    }
+    feed(bytes) { this.parser.push(bytes); }
+    _onFrame(cmd, payload) {
+      const p = this.pending;
+      if (p && cmd === (p.cmd | 0x80)) {
+        this.pending = null;
+        clearTimeout(p.timer);
+        p.resolve(payload);
+      }
+    }
+    // Egy kérés-válasz, sorba állítva
+    request(cmd, payload, timeoutMs) {
+      const run = () => new Promise((resolve, reject) => {
+        if (this.closed) { reject(new PlcError('Nincs kapcsolat')); return; }
+        const timer = setTimeout(() => {
+          if (this.pending && this.pending.timer === timer) this.pending = null;
+          reject(new PlcError('Nem válaszol a PLC (időtúllépés)'));
+        }, timeoutMs || 1500);
+        this.pending = { cmd, resolve, reject, timer };
+        Promise.resolve(this.t.write(frame(cmd, payload || []))).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
+      });
+      const pr = this.queue.then(run, run);
+      this.queue = pr.catch(() => {});
+      return pr;
+    }
+    async simple(cmd, payload, timeoutMs) {
+      const r = await this.request(cmd, payload, timeoutMs);
+      if (r[0] !== 0) throw new PlcError(STATUS_TEXT[r[0]] || 'Hiba ' + r[0]);
+      return r;
+    }
+    async info(timeoutMs) {
+      const r = await this.request(CMD.INFO, [], timeoutMs);
+      const u32 = (o) => (r[o] | (r[o + 1] << 8) | (r[o + 2] << 16) | (r[o + 3] << 24)) >>> 0;
+      const str = (o, n) => { const s = r.slice(o, o + n); const z = s.indexOf(0); return new TextDecoder().decode(z >= 0 ? s.slice(0, z) : s); };
+      return {
+        state: ['STOP', 'RUN', 'HIBA'][r[1]] || '?', hasProgram: !!r[2], crc: u32(4),
+        cycleUs: u32(8), cycleMaxUs: u32(12), uptimeMs: u32(16), scans: u32(20),
+        firmware: str(24, 12), chip: str(36, 16), programName: str(52, 16), fault: str(68, 64),
+      };
+    }
+    run() { return this.simple(CMD.RUN); }
+    stop() { return this.simple(CMD.STOP); }
+    memReset() { return this.simple(CMD.MEMRESET); }
+    async download(image, onProgress) {
+      const n = image.length;
+      await this.simple(CMD.DL_BEGIN, [n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, n >>> 24], 3000);
+      const CH = 128;
+      for (let off = 0; off < n; off += CH) {
+        const part = image.subarray(off, Math.min(n, off + CH));
+        await this.simple(CMD.DL_DATA, [off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF, off >>> 24, ...part], 2000);
+        if (onProgress) onProgress(Math.min(1, (off + part.length) / n));
+      }
+      await this.simple(CMD.DL_END, [], 5000);
+    }
+    // ranges: [{area, off, len}] -> [Uint8Array...]
+    async read(ranges) {
+      const p = [ranges.length];
+      for (const r of ranges) p.push(r.area, r.off & 0xFF, r.off >> 8, r.len & 0xFF, r.len >> 8);
+      const res = await this.simple(CMD.READ, p, 1500);
+      const out = [];
+      let at = 1;
+      for (const r of ranges) { out.push(res.slice(at, at + r.len)); at += r.len; }
+      return out;
+    }
+    write(area, off, bytes) { return this.simple(CMD.WRITE, [area, off & 0xFF, off >> 8, bytes.length & 0xFF, bytes.length >> 8, ...bytes]); }
+    writeBit(area, off, bit, v) { return this.simple(CMD.WRITE_BIT, [area, off & 0xFF, off >> 8, bit, v ? 1 : 0]); }
+    force(area, off, bit, mode) { return this.simple(CMD.FORCE, [area, off & 0xFF, off >> 8, bit, mode]); }
+    forceClear() { return this.simple(CMD.FORCE_CLEAR); }
+    async close() { this.closed = true; if (this.pending) { clearTimeout(this.pending.timer); this.pending.reject(new PlcError('Kapcsolat bontva')); this.pending = null; } try { await this.t.close(); } catch (e) { /* */ } }
+  }
+
+  // --- Web Serial szállítóréteg (Chrome / Edge / Electron) ---
+  async function openWebSerial(port, onStatus) {
+    await port.open({ baudRate: 115200, bufferSize: 8192 });
+    // DTR/RTS elengedése, hogy ne maradjon reset/boot módban (ESP32 automatikus reset áramkör)
+    try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (e) { /* nem minden port támogatja */ }
+    const writer = port.writable.getWriter();
+    let reader = null;
+    let link = null;
+    let stopped = false;
+    const transport = {
+      write: (b) => writer.write(b),
+      close: async () => {
+        stopped = true;
+        try { if (reader) await reader.cancel(); } catch (e) { /* */ }
+        try { writer.releaseLock(); } catch (e) { /* */ }
+        try { await port.close(); } catch (e) { /* */ }
+      },
+    };
+    link = new PlcLink(transport);
+    (async () => {
+      while (!stopped && port.readable) {
+        reader = port.readable.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) link.feed(value);
+          }
+        } catch (e) {
+          if (onStatus && !stopped) onStatus('lost', e);
+        } finally {
+          try { reader.releaseLock(); } catch (e) { /* */ }
+        }
+        if (!stopped) { stopped = true; link.closed = true; if (onStatus) onStatus('lost'); }
+      }
+    })();
+    return link;
+  }
+
+  // Kapcsolódás után megvárjuk, amíg a PLC válaszol (az ESP újraindulhat a port megnyitásakor)
+  async function waitForPlc(link, tries) {
+    let lastErr = null;
+    for (let i = 0; i < (tries || 12); i++) {
+      try { return await link.info(400); } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 250)); }
+    }
+    throw lastErr || new PlcError('Nem válaszol a PLC');
+  }
+
+  return { PlcLink, PlcError, openWebSerial, waitForPlc, STATUS_TEXT };
+});

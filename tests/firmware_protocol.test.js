@@ -1,0 +1,106 @@
+// A valódi firmware-kódot PC-n futtatja (tests/fw_sim/fw_sim), és a Studio protokoll-kliensével
+// végigpróbálja: info, letöltés, RUN, olvasás, írás, kényszerítés, újraindítás utáni automatikus RUN.
+// Futtatás: node tests/firmware_protocol.test.js
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const T = require('../app/src/core.js');
+const { PlcLink } = require('../app/src/link.js');
+
+const fsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-'));
+function startFw() {
+  const p = spawn(path.join(__dirname, 'fw_sim', 'fw_sim'), [], { env: Object.assign({}, process.env, { TPLC_FS: fsDir }) });
+  const link = new PlcLink({ write: (b) => new Promise((res) => p.stdin.write(Buffer.from(b), res)), close: async () => { p.stdin.end(); p.kill(); } });
+  p.stdout.on('data', (d) => link.feed(d));
+  return { p, link };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  let fw = startFw();
+  let L = fw.link;
+  let info = await L.info();
+  assert.strictEqual(info.hasProgram, false);
+  assert.strictEqual(info.firmware, '0.1.0');
+  console.log('  ok  INFO üres PLC:', info.chip, info.state);
+
+  // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
+  const p = T.createProject();
+  p.device.pins = [];
+  p.tags = [];
+  p.blocks[0].networks = [
+    T.newNetwork([{ t: 'C', k: 'NO', op: '%I0.0' }, { t: 'B', k: 'TON', dt: '', dt2: '', inst: 'T1', pins: { PT: 'T#300ms', ET: '%MD10' } }, { t: 'O', k: '=', op: '%Q0.0' }]),
+    T.newNetwork([{ t: 'C', k: 'NO', op: '%I0.1' }, { t: 'B', k: 'CTU', dt: 'Int', dt2: '', inst: 'C1', pins: { R: '', PV: '3', CV: '%MW20' } }, { t: 'O', k: '=', op: '%Q0.1' }]),
+  ];
+  const r = T.compileProject(p);
+  assert.ok(r.ok, JSON.stringify(r.errors));
+  let prog = 0;
+  await L.download(r.image, (f) => { prog = f; });
+  assert.strictEqual(prog, 1);
+  info = await L.info();
+  assert.strictEqual(info.hasProgram, true);
+  assert.strictEqual(info.crc, r.crc);
+  assert.strictEqual(info.state, 'STOP');
+  console.log('  ok  letöltés (' + r.image.length + ' bájt), CRC egyezik');
+
+  await L.run();
+  await L.write(0, 0, [0x01]); // %I0.0 = 1 (nincs bekötött láb, így megmarad)
+  await sleep(150);
+  let [q] = await L.read([{ area: 1, off: 0, len: 1 }]);
+  assert.strictEqual(q[0] & 1, 0);
+  await sleep(300);
+  [q] = await L.read([{ area: 1, off: 0, len: 1 }]);
+  assert.strictEqual(q[0] & 1, 1);
+  const [md] = await L.read([{ area: 2, off: 10, len: 4 }]);
+  assert.strictEqual((md[0] << 24 | md[1] << 16 | md[2] << 8 | md[3]) >>> 0, 300);
+  console.log('  ok  RUN + TON időzítés valós időben');
+
+  for (let i = 0; i < 3; i++) { await L.writeBit(0, 0, 1, 1); await sleep(30); await L.writeBit(0, 0, 1, 0); await sleep(30); }
+  const [mw, tr] = await L.read([{ area: 2, off: 20, len: 2 }, { area: 5, off: 0, len: 1 }]);
+  assert.strictEqual((mw[0] << 8) | mw[1], 3);
+  [q] = await L.read([{ area: 1, off: 0, len: 1 }]);
+  assert.strictEqual((q[0] >> 1) & 1, 1);
+  assert.ok(tr.length === 1);
+  console.log('  ok  számláló + írás + trace olvasás');
+
+  await L.force(1, 0, 0, 1); // %Q0.0 kényszerítése 0-ra
+  await sleep(60);
+  [q] = await L.read([{ area: 1, off: 0, len: 1 }]);
+  assert.strictEqual(q[0] & 1, 0);
+  await L.forceClear();
+  await sleep(60);
+  [q] = await L.read([{ area: 1, off: 0, len: 1 }]);
+  assert.strictEqual(q[0] & 1, 1);
+  console.log('  ok  kényszerítés (force) be/ki');
+
+  info = await L.info();
+  assert.strictEqual(info.state, 'RUN');
+  assert.ok(info.scans > 10);
+  await L.close();
+  await sleep(100);
+
+  // Újraindítás: a program a "flash"-ből töltődik és RUN-ban indul
+  fw = startFw(); L = fw.link;
+  await sleep(100);
+  info = await L.info();
+  assert.strictEqual(info.hasProgram, true);
+  assert.strictEqual(info.state, 'RUN');
+  assert.strictEqual(info.crc, r.crc);
+  console.log('  ok  újraindítás után a program megmarad és fut');
+
+  // Hibás kép elutasítása
+  const bad = Uint8Array.from(r.image); bad[bad.length - 1] ^= 0xFF;
+  await assert.rejects(() => L.download(bad), /CRC/);
+  info = await L.info();
+  assert.strictEqual(info.hasProgram, true);
+  console.log('  ok  sérült programkép elutasítva, a régi megmarad');
+
+  await L.stop();
+  info = await L.info();
+  assert.strictEqual(info.state, 'STOP');
+  await L.close();
+  console.log('\nFirmware-protokoll teszt: minden rendben.');
+  process.exit(0);
+})().catch((e) => { console.error('HIBA:', e); process.exit(1); });

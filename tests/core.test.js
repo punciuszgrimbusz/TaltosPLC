@@ -1,0 +1,257 @@
+// Futtatás: node tests/core.test.js
+const assert = require('assert');
+const E = require('../app/src/core.js');
+let passed = 0;
+function test(name, fn) { try { fn(); passed++; console.log('  ok  ' + name); } catch (e) { console.log('  HIBA ' + name + '\n       ' + (e.stack || e).toString().split('\n').slice(0, 3).join('\n       ')); process.exitCode = 1; } }
+
+function proj(tags, nets, extra) {
+  const p = E.createProject();
+  p.tags = tags.map(([name, type, addr]) => ({ name, type, addr }));
+  p.blocks[0].networks = nets.map((items) => {
+    const n = E.newNetwork(Array.isArray(items) ? items : items.items);
+    if (!Array.isArray(items)) Object.assign(n, { label: items.label || '' });
+    return n;
+  });
+  p.device.pins = [];
+  Object.assign(p, extra || {});
+  return p;
+}
+const NO = (op) => ({ t: 'C', k: 'NO', op });
+const NC = (op) => ({ t: 'C', k: 'NC', op });
+const CO = (k, op, x) => Object.assign({ t: 'O', k, op }, x || {});
+const BX = (k, pins, x) => Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: E.BOX[k].inst ? k + '_DB' : '', pins }, x || {});
+const PAR = (...brs) => ({ t: 'P', branches: brs.map((items) => ({ t: 'S', items })) });
+
+function mk(p) {
+  const r = E.compileProject(p);
+  assert.ok(r.ok, 'fordítási hiba: ' + JSON.stringify(r.errors));
+  const vm = new E.VM(); vm.load(r.image);
+  const sym = r.symbols;
+  const io = {
+    vm, r,
+    set(name, v) { const o = E.parseOperand(name, sym); if (o.type === E.T.BOOL) vm.setBit(o.area, o.offset, o.bit, v); else vm.wrVal({ area: o.area, off: o.offset, bit: o.bit, type: o.type }, v, o.type); },
+    get(name) { const o = E.parseOperand(name, sym); return E.readOperandValue(vm.mem, o); },
+    scan(t) { const ok = vm.scan(t); assert.ok(ok, 'VM hiba: ' + vm.fault); },
+  };
+  return io;
+}
+
+console.log('Operandusok');
+test('időállandók', () => {
+  assert.strictEqual(E.parseTime('T#5s'), 5000);
+  assert.strictEqual(E.parseTime('T#1m30s'), 90000);
+  assert.strictEqual(E.parseTime('T#250ms'), 250);
+  assert.strictEqual(E.parseTime('t#1h2m3s4ms'), 3723004);
+  assert.strictEqual(E.formatTime(90250), 'T#1m30s250ms');
+});
+test('címek', () => {
+  assert.deepStrictEqual(E.parseAddress('%I0.3'), { area: 0, offset: 0, bit: 3, width: 0, text: '%I0.3' });
+  assert.strictEqual(E.parseAddress('mw10').width, 2);
+  assert.strictEqual(E.parseAddress('%Q1.8'), null);
+});
+test('változótábla típusellenőrzés', () => {
+  const s = E.buildSymbols([{ name: 'A', type: 'Int', addr: '%M0.0' }, { name: 'B', type: 'Int', addr: '%MW2' }]);
+  assert.strictEqual(s.errors.length, 1);
+  assert.ok(s.map.has('b'));
+});
+
+console.log('Bitlogika');
+test('öntartás', () => {
+  const io = mk(proj([['Start', 'Bool', '%I0.0'], ['Stop', 'Bool', '%I0.1'], ['Motor', 'Bool', '%Q0.0']],
+    [[PAR([NO('"Start"')], [NO('"Motor"')]), NC('"Stop"'), CO('=', '"Motor"')]]));
+  io.scan(0); assert.strictEqual(io.get('"Motor"'), 0);
+  io.set('"Start"', 1); io.scan(10); assert.strictEqual(io.get('"Motor"'), 1);
+  io.set('"Start"', 0); io.scan(20); assert.strictEqual(io.get('"Motor"'), 1);
+  io.set('"Stop"', 1); io.scan(30); assert.strictEqual(io.get('"Motor"'), 0);
+  io.set('"Stop"', 0); io.scan(40); assert.strictEqual(io.get('"Motor"'), 0);
+});
+test('set / reset / negált tekercs, több kimenet', () => {
+  const io = mk(proj([], [[NO('%I0.0'), PAR([CO('S', '%M0.0')], [CO('/', '%M0.1')])], [NO('%I0.1'), CO('R', '%M0.0')]]));
+  io.scan(0); assert.strictEqual(io.get('%M0.0'), 0); assert.strictEqual(io.get('%M0.1'), 1);
+  io.set('%I0.0', 1); io.scan(1); assert.strictEqual(io.get('%M0.0'), 1); assert.strictEqual(io.get('%M0.1'), 0);
+  io.set('%I0.0', 0); io.scan(2); assert.strictEqual(io.get('%M0.0'), 1);
+  io.set('%I0.1', 1); io.scan(3); assert.strictEqual(io.get('%M0.0'), 0);
+});
+test('P/N érintkező és tekercs, rejtett élbit', () => {
+  const io = mk(proj([], [[{ t: 'C', k: 'P', op: '%I0.0', mem: '%M10.0' }, CO('=', '%M0.0')], [{ t: 'C', k: 'N', op: '%I0.0' }, CO('=', '%M0.1')], [NO('%I0.0'), CO('P', '%M0.2', { mem: '%M10.1' })]]));
+  io.scan(0); assert.strictEqual(io.get('%M0.0'), 0);
+  io.set('%I0.0', 1); io.scan(1); assert.strictEqual(io.get('%M0.0'), 1); assert.strictEqual(io.get('%M0.2'), 1);
+  io.scan(2); assert.strictEqual(io.get('%M0.0'), 0); assert.strictEqual(io.get('%M0.2'), 0);
+  io.set('%I0.0', 0); io.scan(3); assert.strictEqual(io.get('%M0.1'), 1);
+  io.scan(4); assert.strictEqual(io.get('%M0.1'), 0);
+});
+test('SR / RS dominancia', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('SR', { OP: '%M0.0', R1: '%I0.1' }), CO('=', '%M0.1')], [NO('%I0.0'), BX('RS', { OP: '%M0.2', S1: '%I0.1' })]]));
+  io.set('%I0.0', 1); io.set('%I0.1', 1); io.scan(0);
+  assert.strictEqual(io.get('%M0.0'), 0); assert.strictEqual(io.get('%M0.2'), 1);
+  io.set('%I0.1', 0); io.scan(1); assert.strictEqual(io.get('%M0.0'), 1); assert.strictEqual(io.get('%M0.1'), 1);
+});
+test('SET_BF / RESET_BF', () => {
+  const io = mk(proj([], [[NO('%I0.0'), CO('SET_BF', '%M0.6', { n: 4 })], [NO('%I0.1'), CO('RESET_BF', '%M0.7', { n: 2 })]]));
+  io.set('%I0.0', 1); io.scan(0); assert.strictEqual(io.get('%MB0'), 0xC0); assert.strictEqual(io.get('%MB1'), 0x03);
+  io.set('%I0.1', 1); io.scan(1); assert.strictEqual(io.get('%MB0'), 0xC0 & 0x7F); assert.strictEqual(io.get('%MB1'), 0x02);
+});
+
+console.log('Időzítők');
+test('TON', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('TON', { PT: 'T#1s', ET: '%MD4' }), CO('=', '%Q0.0')]]));
+  io.set('%I0.0', 1); io.scan(1000); assert.strictEqual(io.get('%Q0.0'), 0);
+  io.scan(1500); assert.strictEqual(io.get('%MD4'), 500);
+  io.scan(1999); assert.strictEqual(io.get('%Q0.0'), 0);
+  io.scan(2000); assert.strictEqual(io.get('%Q0.0'), 1); assert.strictEqual(io.get('%MD4'), 1000);
+  io.scan(9000); assert.strictEqual(io.get('%MD4'), 1000);
+  io.set('%I0.0', 0); io.scan(9001); assert.strictEqual(io.get('%Q0.0'), 0); assert.strictEqual(io.get('%MD4'), 0);
+});
+test('TON időtúlcsordulás (millis átfordulás)', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('TON', { PT: 'T#100ms' }), CO('=', '%Q0.0')]]));
+  io.set('%I0.0', 1); io.scan(0xFFFFFFF0); io.scan(0x20); assert.strictEqual(io.get('%Q0.0'), 0);
+  io.scan(0x60); assert.strictEqual(io.get('%Q0.0'), 1);
+});
+test('TOF', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('TOF', { PT: 'T#1s', ET: '%MD4' }), CO('=', '%Q0.0')]]));
+  io.set('%I0.0', 1); io.scan(0); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.set('%I0.0', 0); io.scan(100); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.scan(1099); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.scan(1100); assert.strictEqual(io.get('%Q0.0'), 0); assert.strictEqual(io.get('%MD4'), 1000);
+  io.set('%I0.0', 1); io.scan(1200); assert.strictEqual(io.get('%Q0.0'), 1); assert.strictEqual(io.get('%MD4'), 0);
+});
+test('TP', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('TP', { PT: 'T#1s' }), CO('=', '%Q0.0')]]));
+  io.set('%I0.0', 1); io.scan(0); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.set('%I0.0', 0); io.scan(500); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.set('%I0.0', 1); io.scan(600); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.scan(1000); assert.strictEqual(io.get('%Q0.0'), 0);
+  io.scan(3000); assert.strictEqual(io.get('%Q0.0'), 0);
+});
+test('TONR', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('TONR', { R: '%I0.1', PT: 'T#1s', ET: '%MD4' }), CO('=', '%Q0.0')]]));
+  io.set('%I0.0', 1); io.scan(0); io.scan(600);
+  io.set('%I0.0', 0); io.scan(700); assert.strictEqual(io.get('%MD4'), 600);
+  io.set('%I0.0', 1); io.scan(5000); io.scan(5399); assert.strictEqual(io.get('%Q0.0'), 0);
+  io.scan(5400); assert.strictEqual(io.get('%Q0.0'), 1);
+  io.set('%I0.1', 1); io.scan(5500); assert.strictEqual(io.get('%Q0.0'), 0); assert.strictEqual(io.get('%MD4'), 0);
+});
+
+console.log('Számlálók');
+test('CTU / CTD / CTUD', () => {
+  const io = mk(proj([], [
+    [NO('%I0.0'), BX('CTU', { R: '%I0.1', PV: '3', CV: '%MW10' }), CO('=', '%Q0.0')],
+    [NO('%I0.0'), BX('CTD', { LD: '%I0.1', PV: '2', CV: '%MW12' }), CO('=', '%Q0.1')],
+    [NO('%I0.0'), BX('CTUD', { CD: '%I0.2', R: '', LD: '', PV: '2', QD: '%M0.0', CV: '%MW14' }), CO('=', '%Q0.2')],
+  ]));
+  for (let i = 0; i < 3; i++) { io.set('%I0.0', 1); io.scan(i * 2); io.set('%I0.0', 0); io.scan(i * 2 + 1); }
+  assert.strictEqual(io.get('%MW10'), 3); assert.strictEqual(io.get('%Q0.0'), 1);
+  assert.strictEqual(io.vm.rdVal({ area: 2, off: 12, type: E.T.INT }, E.T.INT), -3); assert.strictEqual(io.get('%Q0.1'), 1);
+  assert.strictEqual(io.get('%MW14'), 3); assert.strictEqual(io.get('%Q0.2'), 1);
+  io.set('%I0.1', 1); io.scan(100); assert.strictEqual(io.get('%MW10'), 0); assert.strictEqual(io.get('%MW12'), 2);
+  io.set('%I0.2', 1); io.scan(101); assert.strictEqual(io.get('%MW14'), 2);
+  io.set('%I0.2', 0); io.scan(102); io.set('%I0.2', 1); io.scan(103); io.set('%I0.2', 0); io.scan(104); io.set('%I0.2', 1); io.scan(105);
+  assert.strictEqual(io.get('%MW14'), 0); assert.strictEqual(io.get('%M0.0'), 1);
+});
+
+console.log('Összehasonlítás, matematika, mozgatás');
+test('CMP és tartomány', () => {
+  const io = mk(proj([['V', 'Int', '%MW0'], ['R', 'Real', '%MD4']], [
+    [BX('CMP_GT', { IN1: '"V"', IN2: '10' }), CO('=', '%M10.0')],
+    [BX('IN_RANGE', { MIN: '0', VAL: '"V"', MAX: '20' }), CO('=', '%M10.1')],
+    [BX('CMP_LE', { IN1: '"R"', IN2: '2.5' }, { dt: 'Real' }), CO('=', '%M10.2')],
+  ]));
+  io.set('"V"', 15); io.set('"R"', 2.5); io.scan(0);
+  assert.strictEqual(io.get('%M10.0'), 1); assert.strictEqual(io.get('%M10.1'), 1); assert.strictEqual(io.get('%M10.2'), 1);
+  io.set('"V"', 25); io.scan(1); assert.strictEqual(io.get('%M10.1'), 0);
+});
+test('ADD túlcsordulás ENO, DIV nullával, MOD, MUL DInt', () => {
+  const io = mk(proj([['A', 'Int', '%MW0'], ['D', 'DInt', '%MD10']], [
+    [BX('ADD', { IN1: '"A"', IN2: '1', OUT: '%MW2' }), CO('=', '%M20.0')],
+    [BX('DIV', { IN1: '"A"', IN2: '%MW30', OUT: '%MW4' }), CO('=', '%M20.1')],
+    [BX('MOD', { IN1: '-7', IN2: '3', OUT: '%MW6' })],
+    [BX('MUL', { IN1: '"D"', IN2: '100000', OUT: '%MD14' }, { dt: 'DInt' }), CO('=', '%M20.2')],
+  ]));
+  io.set('"A"', 32767); io.set('"D"', 30000); io.scan(0);
+  assert.strictEqual(io.get('%MW2'), 0x8000); assert.strictEqual(io.get('%M20.0'), 0);
+  assert.strictEqual(io.get('%M20.1'), 0);
+  assert.strictEqual(io.vm.rdVal({ area: 2, off: 6, type: E.T.INT }, E.T.INT), -1);
+  assert.strictEqual(io.get('%M20.2'), 0);
+  assert.strictEqual(io.vm.rdVal({ area: 2, off: 14, type: E.T.DINT }, E.T.DINT), Math.imul(30000, 100000));
+});
+test('MOVE, CONV, ROUND, NORM_X, SCALE_X', () => {
+  const io = mk(proj([['AI', 'Int', '%IW2'], ['N', 'Real', '%MD0'], ['S', 'Int', '%MW4'], ['R', 'Real', '%MD8'], ['K', 'DInt', '%MD12']], [
+    [BX('NORM_X', { MIN: '0', VALUE: '"AI"', MAX: '27648', OUT: '"N"' })],
+    [BX('SCALE_X', { MIN: '0', VALUE: '"N"', MAX: '100', OUT: '"S"' })],
+    [BX('MOVE', { IN: '2.5', OUT1: '"R"' }, { dt: 'Real' })],
+    [BX('ROUND', { IN: '"R"', OUT: '"K"' })],
+    [BX('CONV', { IN: '"S"', OUT: '%MD16' }, { dt: 'Int', dt2: 'Real' })],
+  ]));
+  io.set('"AI"', 13824); io.scan(0);
+  assert.strictEqual(io.get('"N"'), 0.5); assert.strictEqual(io.get('"S"'), 50);
+  assert.strictEqual(io.get('"K"'), 2);
+  assert.strictEqual(io.vm.rdVal({ area: 2, off: 16, type: E.T.REAL }, E.T.REAL), 50);
+});
+test('szó-logika és léptetés', () => {
+  const io = mk(proj([], [
+    [BX('AND_W', { IN1: '16#F0F0', IN2: '16#FF00', OUT: '%MW0' })],
+    [BX('SHL', { IN: '16#0001', N: '4', OUT: '%MW2' })],
+    [BX('ROR', { IN: '16#0001', N: '1', OUT: '%MW4' })],
+    [BX('INV', { IN: '16#00FF', OUT: '%MW6' })],
+  ]));
+  io.scan(0);
+  assert.strictEqual(io.get('%MW0'), 0xF000); assert.strictEqual(io.get('%MW2'), 0x10);
+  assert.strictEqual(io.get('%MW4'), 0x8000); assert.strictEqual(io.get('%MW6'), 0xFF00);
+});
+test('EN=0 esetén nincs végrehajtás', () => {
+  const io = mk(proj([], [[NO('%I0.0'), BX('MOVE', { IN: '5', OUT1: '%MW0' }), CO('=', '%M2.0')]]));
+  io.scan(0); assert.strictEqual(io.get('%MW0'), 0); assert.strictEqual(io.get('%M2.0'), 0);
+  io.set('%I0.0', 1); io.scan(1); assert.strictEqual(io.get('%MW0'), 5); assert.strictEqual(io.get('%M2.0'), 1);
+});
+
+console.log('Programvezérlés');
+test('JMP / címke / RET', () => {
+  const io = mk(proj([], [
+    [NO('%I0.0'), CO('JMP', 'L1')],
+    [CO('=', '%M0.0')],
+    { label: 'L1', items: [NO('%I0.1'), CO('RET', '')] },
+    [CO('=', '%M0.1')],
+  ]));
+  io.scan(0); assert.strictEqual(io.get('%M0.0'), 1); assert.strictEqual(io.get('%M0.1'), 1);
+  io.vm.memReset(); io.set('%I0.0', 1); io.set('%I0.1', 1); io.scan(1);
+  assert.strictEqual(io.get('%M0.0'), 0); assert.strictEqual(io.get('%M0.1'), 0);
+});
+test('végtelen ciklus -> hiba', () => {
+  const p = proj([], [{ label: 'L1', items: [CO('JMP', 'L1')] }]);
+  const r = E.compileProject(p); const vm = new E.VM(); vm.load(r.image);
+  assert.strictEqual(vm.scan(0), false); assert.ok(/Ciklusidő/.test(vm.fault));
+});
+
+console.log('Fordítási hibák');
+test('hiányzó operandus, ismeretlen változó, lezáratlan hálózat, típushiba', () => {
+  const r = E.compileProject(proj([['X', 'Real', '%MD0']], [[NO('')], [NO('"Nincs"'), CO('=', '%M0.0')], [BX('ADD', { IN1: '"X"', IN2: '1', OUT: '%MW0' })]]));
+  assert.ok(!r.ok);
+  const msgs = r.errors.map((e) => e.msg).join('\n');
+  assert.ok(/nincs lezárva/.test(msgs)); assert.ok(/Hiányzó operandus/.test(msgs)); assert.ok(/Ismeretlen változó/.test(msgs)); assert.ok(/típuseltérés/.test(msgs));
+});
+test('foglalt GPIO hibát ad', () => {
+  const p = E.createProject(); p.device.pins.push({ addr: '%Q1.0', kind: 'DO', gpio: 12 });
+  const r = E.compileProject(p); assert.ok(r.errors.some((e) => /foglalt/.test(e.msg)));
+});
+
+console.log('Fa-szerkesztés');
+test('párhuzamos ág nyitása és törlés utáni rendrakás', () => {
+  const root = E.ensureIds({ t: 'S', items: [NO('a'), NO('b'), CO('=', 'c')] });
+  const [a, b] = root.items;
+  E.wrapParallel(root, [a.id, b.id], NO('d'));
+  assert.strictEqual(root.items[0].t, 'P'); assert.strictEqual(root.items[0].branches[0].items.length, 2);
+  const d = root.items[0].branches[1].items[0];
+  E.removeNode(root, d.id);
+  assert.strictEqual(root.items.length, 3); assert.strictEqual(root.items[0].op, 'a');
+});
+
+console.log('Protokoll');
+test('keretezés oda-vissza', () => {
+  const got = [];
+  const fp = new E.FrameParser((c, p) => got.push([c, Array.from(p)]));
+  const f = E.frame(0x20, [1, 2, 3]);
+  fp.push([0x00, 0xA5, 0x13, ...f.slice(0, 5)]); fp.push(f.slice(5));
+  assert.deepStrictEqual(got, [[0x20, [1, 2, 3]]]);
+});
+
+console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

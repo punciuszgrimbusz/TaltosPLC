@@ -1,0 +1,607 @@
+/*
+ * TaltosPLC Runtime - virtuális gép (bájtkód-végrehajtó)
+ *
+ * Hordozható C++ (nincs Arduino-függőség), így PC-n is fordítható és tesztelhető.
+ * A viselkedésnek BITRE AZONOSNAK kell lennie az IDE szimulátorával
+ * (app/src/core.js, VM osztály). A tests/cross_check.js ezt ellenőrzi.
+ *
+ * Licenc: MIT
+ */
+#pragma once
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+namespace tplc {
+
+enum Area : uint8_t { A_I = 0, A_Q = 1, A_M = 2, A_X = 3, A_K = 4, A_T = 5, A_NONE = 15 };
+enum Type : uint8_t { T_BOOL = 1, T_BYTE, T_WORD, T_DWORD, T_INT, T_DINT, T_REAL, T_TIME };
+
+static const uint16_t SIZE_I = 64, SIZE_Q = 64, SIZE_M = 1024, SIZE_X = 2048;
+static const uint16_t MAX_TRACE = 1024;
+static const uint32_t MAX_STEPS = 200000;
+
+enum Op : uint8_t {
+  OP_END = 0x00, OP_PUSH1 = 0x01, OP_PUSH0 = 0x02, OP_DUP = 0x03, OP_DROP = 0x04, OP_SWAP = 0x05,
+  OP_AND = 0x06, OP_OR = 0x07, OP_NOT = 0x08, OP_ORU = 0x09, OP_CLR = 0x0A,
+  OP_CT_NO = 0x10, OP_CT_NC = 0x11, OP_CT_P = 0x12, OP_CT_N = 0x13,
+  OP_COIL = 0x20, OP_COILN = 0x21, OP_SET = 0x22, OP_RST = 0x23, OP_PCOIL = 0x24, OP_NCOIL = 0x25,
+  OP_SET_BF = 0x26, OP_RESET_BF = 0x27,
+  OP_TRACE = 0x30, OP_BOX = 0x40,
+  OP_JMP = 0x50, OP_JMPN = 0x51, OP_RET = 0x52,
+};
+
+enum Box : uint8_t {
+  B_SR = 1, B_RS = 2, B_R_TRIG = 3, B_F_TRIG = 4, B_P_TRIG = 5, B_N_TRIG = 6,
+  B_TP = 10, B_TON = 11, B_TOF = 12, B_TONR = 13,
+  B_CTU = 20, B_CTD = 21, B_CTUD = 22,
+  B_CMP_EQ = 30, B_CMP_NE = 31, B_CMP_GE = 32, B_CMP_LE = 33, B_CMP_GT = 34, B_CMP_LT = 35,
+  B_IN_RANGE = 36, B_OUT_RANGE = 37,
+  B_ADD = 40, B_SUB = 41, B_MUL = 42, B_DIV = 43, B_MOD = 44, B_NEG = 45, B_ABS = 46, B_INC = 47, B_DEC = 48,
+  B_MIN = 49, B_MAX = 50, B_LIMIT = 51, B_SQR = 52, B_SQRT = 53,
+  B_MOVE = 60,
+  B_CONV = 70, B_ROUND = 71, B_TRUNC = 72, B_CEIL = 73, B_FLOOR = 74, B_NORM_X = 75, B_SCALE_X = 76,
+  B_AND_W = 80, B_OR_W = 81, B_XOR_W = 82, B_INV = 83, B_SHR = 85, B_SHL = 86, B_ROR = 87, B_ROL = 88,
+};
+
+enum PinKind : uint8_t { PK_DI = 1, PK_DO = 2, PK_AI = 3, PK_STATUS = 4 };
+struct PinMap { uint8_t kind, byte, bit, gpio, flags; };
+
+struct Operand { uint8_t area, type, bit; uint16_t off; uint32_t raw; };
+
+// A programkép fejléce (lásd core.js compileProject)
+struct ImageInfo {
+  uint8_t version, minCycleMs;
+  uint16_t pinCount, codeLen, traceCount, xSize, mSize;
+  char name[16];
+  uint32_t crc;
+  const uint8_t *pins;
+  const uint8_t *code;
+};
+
+static inline uint32_t crc32(const uint8_t *d, uint32_t n) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (uint32_t i = 0; i < n; i++) {
+    c ^= d[i];
+    for (int k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+  }
+  return c ^ 0xFFFFFFFFu;
+}
+static inline uint16_t crc16(const uint8_t *d, uint32_t n) {
+  uint16_t c = 0xFFFF;
+  for (uint32_t i = 0; i < n; i++) {
+    c ^= (uint16_t)d[i] << 8;
+    for (int k = 0; k < 8; k++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
+  }
+  return c;
+}
+
+// 0: OK, egyébként hibakód
+static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
+  if (len < 36 || img[0] != 'T' || img[1] != 'P' || img[2] != 'L' || img[3] != 'C') return 1;
+  h.version = img[4];
+  if (h.version != 1) return 2;
+  h.minCycleMs = img[5];
+  h.pinCount = img[6] | (img[7] << 8);
+  h.codeLen = img[8] | (img[9] << 8);
+  h.traceCount = img[10] | (img[11] << 8);
+  h.xSize = img[12] | (img[13] << 8);
+  h.mSize = img[14] | (img[15] << 8);
+  memcpy(h.name, img + 16, 15); h.name[15] = 0;
+  h.crc = (uint32_t)img[32] | ((uint32_t)img[33] << 8) | ((uint32_t)img[34] << 16) | ((uint32_t)img[35] << 24);
+  uint32_t need = 36u + h.pinCount * 5u + h.codeLen;
+  if (need != len) return 3;
+  if (crc32(img + 36, len - 36) != h.crc) return 4;
+  if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE) return 5;
+  h.pins = img + 36;
+  h.code = img + 36 + h.pinCount * 5;
+  return 0;
+}
+
+// ---------------------------------------------------------------
+// Típuskezelés (a JS változat "double" számhordozóját követjük,
+// így a két implementáció pontosan ugyanazt számolja)
+// ---------------------------------------------------------------
+static inline uint8_t typeSize(uint8_t t) {
+  switch (t) { case T_BYTE: return 1; case T_WORD: case T_INT: return 2; case T_BOOL: return 0; default: return 4; }
+}
+static inline bool rangeOf(uint8_t t, double &lo, double &hi) {
+  switch (t) {
+    case T_BYTE: lo = 0; hi = 255; return true;
+    case T_WORD: lo = 0; hi = 65535; return true;
+    case T_DWORD: lo = 0; hi = 4294967295.0; return true;
+    case T_INT: lo = -32768; hi = 32767; return true;
+    case T_DINT: case T_TIME: lo = -2147483648.0; hi = 2147483647.0; return true;
+  }
+  return false;
+}
+// JS ToInt32 / ToUint32 megfelelője
+static inline uint32_t toU32(double v) {
+  if (!isfinite(v)) return 0;
+  double t = trunc(v);
+  double m = fmod(t, 4294967296.0);
+  if (m < 0) m += 4294967296.0;
+  return (uint32_t)m;
+}
+static inline double wrapT(uint8_t t, double v) {
+  switch (t) {
+    case T_BOOL: return v != 0 ? 1 : 0;
+    case T_BYTE: return (double)(toU32(v) & 0xFFu);
+    case T_WORD: return (double)(toU32(v) & 0xFFFFu);
+    case T_DWORD: return (double)toU32(v);
+    case T_INT: return (double)(int16_t)(uint16_t)(toU32(v) & 0xFFFFu);
+    case T_DINT: case T_TIME: return (double)(int32_t)toU32(v);
+    case T_REAL: return (double)(float)v;
+  }
+  return v;
+}
+static inline double realToInt(double v) {
+  if (!isfinite(v)) return 0;
+  if (v >= 2147483647.0) return 2147483647.0;
+  if (v <= -2147483648.0) return -2147483648.0;
+  return trunc(v);
+}
+static inline double roundHalfEven(double x) {
+  if (!isfinite(x)) return x;
+  double f = floor(x), d = x - f;
+  if (d > 0.5) return f + 1;
+  if (d < 0.5) return f;
+  return fmod(f, 2.0) == 0 ? f : f + 1;
+}
+static inline float bitsToFloat(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static inline uint32_t floatToBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+static inline double fr(double v) { return (double)(float)v; }
+
+class VM {
+ public:
+  uint8_t I[SIZE_I], Q[SIZE_Q], M[SIZE_M], X[SIZE_X];
+  uint8_t trace[MAX_TRACE / 8];
+  uint8_t forceMask[2][64], forceVal[2][64];
+  const uint8_t *code = nullptr;
+  uint16_t codeLen = 0;
+  char fault[64];
+
+  VM() { clearAll(); }
+
+  void clearAll() {
+    memset(I, 0, sizeof I); memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X);
+    memset(trace, 0, sizeof trace); memset(forceMask, 0, sizeof forceMask); memset(forceVal, 0, sizeof forceVal);
+    fault[0] = 0;
+  }
+  void memReset() {
+    memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X); memset(trace, 0, sizeof trace);
+  }
+  void setProgram(const uint8_t *c, uint16_t n) { code = c; codeLen = n; fault[0] = 0; }
+
+  uint8_t *areaPtr(uint8_t a, uint16_t &size) {
+    switch (a) {
+      case A_I: size = SIZE_I; return I;
+      case A_Q: size = SIZE_Q; return Q;
+      case A_M: size = SIZE_M; return M;
+      case A_X: size = SIZE_X; return X;
+      case A_T: size = sizeof trace; return trace;
+    }
+    size = 0; return nullptr;
+  }
+
+  // Egy ciklus. now = millis(). Igaz, ha rendben lefutott.
+  bool scan(uint32_t now) {
+    if (!code) return false;
+    applyForce(0);
+    sp = 0;
+    uint32_t pc = 0, steps = 0;
+    for (;;) {
+      if (++steps > MAX_STEPS) return die("Ciklusido-tullepes (vegtelen ciklus?)");
+      if (pc >= codeLen) return die("Programszamlalo a kodon kivul");
+      uint8_t op = code[pc++];
+      switch (op) {
+        case OP_END: applyForce(1); return true;
+        case OP_PUSH1: if (!push(1)) return false; break;
+        case OP_PUSH0: if (!push(0)) return false; break;
+        case OP_DUP: { if (!sp) return die("Ures verem"); if (!push(st[sp - 1])) return false; break; }
+        case OP_DROP: if (!sp) return die("Veremalulcsordulas"); sp--; break;
+        case OP_SWAP: { if (sp < 2) return die("Veremalulcsordulas"); uint8_t t = st[sp - 1]; st[sp - 1] = st[sp - 2]; st[sp - 2] = t; break; }
+        case OP_AND: { if (sp < 2) return die("Veremalulcsordulas"); sp--; st[sp - 1] &= st[sp]; break; }
+        case OP_OR: { if (sp < 2) return die("Veremalulcsordulas"); sp--; st[sp - 1] |= st[sp]; break; }
+        case OP_NOT: if (!sp) return die("Ures verem"); st[sp - 1] = !st[sp - 1]; break;
+        case OP_ORU: { if (sp < 3) return die("Veremalulcsordulas"); uint8_t o = st[--sp]; uint8_t in = st[--sp]; st[sp - 1] |= o; st[sp++] = in; break; }
+        case OP_CLR: sp = 0; break;
+        case OP_CT_NO: case OP_CT_NC: {
+          Operand o = dec(pc); pc += 5;
+          if (!sp) return die("Ures verem");
+          uint8_t v = rdBool(o); if (op == OP_CT_NC) v = !v;
+          st[sp - 1] = st[sp - 1] && v;
+          break;
+        }
+        case OP_CT_P: case OP_CT_N: {
+          Operand o = dec(pc); pc += 5; Operand m = dec(pc); pc += 5;
+          if (!sp) return die("Ures verem");
+          uint8_t v = rdBool(o), old = rdBool(m);
+          uint8_t edge = op == OP_CT_P ? (v && !old) : (!v && old);
+          wrBool(m, v);
+          st[sp - 1] = st[sp - 1] && edge;
+          break;
+        }
+        case OP_COIL: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); wrBool(o, st[sp - 1]); break; }
+        case OP_COILN: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); wrBool(o, !st[sp - 1]); break; }
+        case OP_SET: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); if (st[sp - 1]) wrBool(o, 1); break; }
+        case OP_RST: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); if (st[sp - 1]) wrBool(o, 0); break; }
+        case OP_PCOIL: case OP_NCOIL: {
+          Operand o = dec(pc); pc += 5; Operand m = dec(pc); pc += 5;
+          if (!sp) return die("Ures verem");
+          uint8_t r = st[sp - 1], old = rdBool(m);
+          wrBool(o, op == OP_PCOIL ? (r && !old) : (!r && old));
+          wrBool(m, r);
+          break;
+        }
+        case OP_SET_BF: case OP_RESET_BF: {
+          Operand o = dec(pc); pc += 5; uint16_t n = code[pc] | (code[pc + 1] << 8); pc += 2;
+          if (!sp) return die("Ures verem");
+          if (st[sp - 1] && o.area <= A_X) {
+            uint16_t size; uint8_t *p = areaPtr(o.area, size);
+            uint16_t off = o.off; uint8_t bit = o.bit;
+            for (uint16_t i = 0; i < n; i++) {
+              if (off >= size) break;
+              if (op == OP_SET_BF) p[off] |= (1 << bit); else p[off] &= ~(1 << bit);
+              if (++bit > 7) { bit = 0; off++; }
+            }
+          }
+          break;
+        }
+        case OP_TRACE: {
+          uint16_t id = code[pc] | (code[pc + 1] << 8); pc += 2;
+          if (!sp) return die("Ures verem");
+          if (id < MAX_TRACE) { if (st[sp - 1]) trace[id >> 3] |= 1 << (id & 7); else trace[id >> 3] &= ~(1 << (id & 7)); }
+          break;
+        }
+        case OP_JMP: case OP_JMPN: {
+          uint16_t t = code[pc] | (code[pc + 1] << 8); pc += 2;
+          if (!sp) return die("Ures verem");
+          uint8_t r = st[sp - 1];
+          if ((op == OP_JMP && r) || (op == OP_JMPN && !r)) pc = t;
+          break;
+        }
+        case OP_RET: if (!sp) return die("Ures verem"); if (st[sp - 1]) { applyForce(1); return true; } break;
+        case OP_BOX: {
+          uint8_t id = code[pc], dt = code[pc + 1], dt2 = code[pc + 2];
+          uint16_t inst = code[pc + 3] | (code[pc + 4] << 8);
+          uint8_t n = code[pc + 5];
+          pc += 6;
+          if (n > 8) return die("Tul sok operandus");
+          Operand ops[8];
+          for (uint8_t i = 0; i < n; i++) { ops[i] = dec(pc); pc += 5; }
+          if (!execBox(id, dt, dt2, inst, ops, n, now)) return false;
+          break;
+        }
+        default: return die("Ismeretlen utasitas");
+      }
+    }
+  }
+
+  // --- memória (big-endian, mint az S7) ---
+  uint8_t getBit(uint8_t a, uint16_t off, uint8_t bit) {
+    uint16_t size; uint8_t *p = areaPtr(a, size);
+    if (!p || off >= size) return 0;
+    return (p[off] >> bit) & 1;
+  }
+  void setBit(uint8_t a, uint16_t off, uint8_t bit, uint8_t v) {
+    uint16_t size; uint8_t *p = areaPtr(a, size);
+    if (!p || off >= size || a > A_X) return;
+    if (v) p[off] |= (1 << bit); else p[off] &= ~(1 << bit);
+  }
+  uint32_t readRaw(uint8_t a, uint16_t off, uint8_t size) {
+    uint16_t asz; uint8_t *p = areaPtr(a, asz);
+    if (!p || off + size > asz) return 0;
+    if (size == 1) return p[off];
+    if (size == 2) return ((uint32_t)p[off] << 8) | p[off + 1];
+    return ((uint32_t)p[off] << 24) | ((uint32_t)p[off + 1] << 16) | ((uint32_t)p[off + 2] << 8) | p[off + 3];
+  }
+  void writeRaw(uint8_t a, uint16_t off, uint8_t size, uint32_t v) {
+    uint16_t asz; uint8_t *p = areaPtr(a, asz);
+    if (!p || a > A_X || off + size > asz) return;
+    if (size == 1) p[off] = v & 0xFF;
+    else if (size == 2) { p[off] = (v >> 8) & 0xFF; p[off + 1] = v & 0xFF; }
+    else { p[off] = v >> 24; p[off + 1] = (v >> 16) & 0xFF; p[off + 2] = (v >> 8) & 0xFF; p[off + 3] = v & 0xFF; }
+  }
+
+ private:
+  uint8_t st[32];
+  uint8_t sp = 0;
+
+  bool die(const char *msg) { strncpy(fault, msg, sizeof fault - 1); fault[sizeof fault - 1] = 0; return false; }
+  bool push(uint8_t v) { if (sp >= 32) return die("Veremtulcsordulas"); st[sp++] = v ? 1 : 0; return true; }
+
+  void applyForce(uint8_t which) {
+    uint8_t *m = which == 0 ? I : Q;
+    for (int i = 0; i < 64; i++) if (forceMask[which][i]) m[i] = (m[i] & ~forceMask[which][i]) | (forceVal[which][i] & forceMask[which][i]);
+  }
+
+  Operand dec(uint32_t pc) {
+    Operand o;
+    uint8_t at = code[pc];
+    o.area = at >> 4; o.type = at & 15;
+    if (o.area == A_K) { o.raw = (uint32_t)code[pc + 1] | ((uint32_t)code[pc + 2] << 8) | ((uint32_t)code[pc + 3] << 16) | ((uint32_t)code[pc + 4] << 24); o.bit = 0; o.off = 0; }
+    else { o.bit = code[pc + 1]; o.off = code[pc + 2] | (code[pc + 3] << 8); o.raw = 0; }
+    return o;
+  }
+  uint8_t rdBool(const Operand &o) {
+    if (o.area == A_K) return o.raw ? 1 : 0;
+    if (o.area == A_NONE) return 0;
+    if (o.type == T_BOOL) return getBit(o.area, o.off, o.bit);
+    return readRaw(o.area, o.off, typeSize(o.type)) ? 1 : 0;
+  }
+  void wrBool(const Operand &o, uint8_t v) {
+    if (o.area > A_X) return;
+    if (o.type == T_BOOL) setBit(o.area, o.off, o.bit, v);
+  }
+  double convert(double v, uint8_t src, uint8_t as) {
+    if (as == src || !as) return v;
+    if (as == T_REAL) return fr(v);
+    if (src == T_REAL) return wrapT(as, realToInt(v));
+    return wrapT(as, v);
+  }
+  double rdVal(const Operand &o, uint8_t as) {
+    if (o.area == A_NONE) return 0;
+    double v; uint8_t src = o.type;
+    if (o.area == A_K) {
+      if (src == T_REAL) v = bitsToFloat(o.raw);
+      else if (src == T_BYTE || src == T_WORD || src == T_DWORD) v = (double)o.raw;
+      else v = (double)(int32_t)o.raw;
+    } else if (src == T_BOOL) v = getBit(o.area, o.off, o.bit);
+    else {
+      uint32_t raw = readRaw(o.area, o.off, typeSize(src));
+      if (src == T_REAL) v = bitsToFloat(raw);
+      else v = wrapT(src, (double)raw);
+    }
+    return convert(v, src, as);
+  }
+  void wrVal(const Operand &o, double v, uint8_t srcType) {
+    if (o.area > A_X) return;
+    uint8_t dst = o.type;
+    double x = convert(v, srcType, dst);
+    if (dst == T_BOOL) { setBit(o.area, o.off, o.bit, x != 0); return; }
+    if (dst == T_REAL) writeRaw(o.area, o.off, 4, floatToBits((float)x));
+    else writeRaw(o.area, o.off, typeSize(dst), toU32(x));
+  }
+  int32_t xr32(uint16_t o) { return (int32_t)readRaw(A_X, o, 4); }
+  void xw32(uint16_t o, int32_t v) { writeRaw(A_X, o, 4, (uint32_t)v); }
+  uint8_t xrb(uint16_t o) { return o < SIZE_X ? X[o] : 0; }
+  void xwb(uint16_t o, uint8_t v) { if (o < SIZE_X) X[o] = v; }
+
+  bool execBox(uint8_t id, uint8_t dt, uint8_t dt2, uint16_t inst, Operand *ops, uint8_t n, uint32_t now) {
+    if (!sp) return die("Ures verem");
+    // Összehasonlítók: áramút ÉS feltétel
+    if (id >= B_CMP_EQ && id <= B_CMP_LT) {
+      if (n < 2) return die("Hibas operandusszam");
+      double a = rdVal(ops[0], dt), c = rdVal(ops[1], dt);
+      bool r = false;
+      switch (id) {
+        case B_CMP_EQ: r = a == c; break; case B_CMP_NE: r = a != c; break;
+        case B_CMP_GE: r = a >= c; break; case B_CMP_LE: r = a <= c; break;
+        case B_CMP_GT: r = a > c; break; case B_CMP_LT: r = a < c; break;
+      }
+      st[sp - 1] = st[sp - 1] && r;
+      return true;
+    }
+    if (id == B_IN_RANGE || id == B_OUT_RANGE) {
+      if (n < 3) return die("Hibas operandusszam");
+      double mn = rdVal(ops[0], dt), v = rdVal(ops[1], dt), mx = rdVal(ops[2], dt);
+      bool inr = v >= mn && v <= mx;
+      st[sp - 1] = st[sp - 1] && (id == B_IN_RANGE ? inr : !inr);
+      return true;
+    }
+    uint8_t en = st[--sp];
+    switch (id) {
+      case B_SR: case B_RS: {
+        uint8_t q = rdBool(ops[0]);
+        if (id == B_SR) { if (en) q = 1; if (rdBool(ops[1])) q = 0; }
+        else { if (en) q = 0; if (rdBool(ops[1])) q = 1; }
+        wrBool(ops[0], q); return push(q);
+      }
+      case B_R_TRIG: case B_F_TRIG: {
+        uint8_t old = xrb(inst) & 1;
+        uint8_t q = id == B_R_TRIG ? (en && !old) : (!en && old);
+        xwb(inst, (en ? 1 : 0) | (q ? 2 : 0));
+        return push(q);
+      }
+      case B_P_TRIG: case B_N_TRIG: {
+        uint8_t old = rdBool(ops[0]);
+        uint8_t q = id == B_P_TRIG ? (en && !old) : (!en && old);
+        wrBool(ops[0], en);
+        return push(q);
+      }
+      case B_TP: case B_TON: case B_TOF: case B_TONR: {
+        int64_t et = xr32(inst);
+        uint32_t start = (uint32_t)xr32(inst + 4);
+        int64_t base = xr32(inst + 8);
+        uint8_t fl = xrb(inst + 12);
+        uint8_t prevIn = fl & 1, q = (fl >> 1) & 1, run = (fl >> 2) & 1;
+        uint8_t oi = 0, reset = 0;
+        if (id == B_TONR) reset = rdBool(ops[oi++]);
+        int64_t pt = (int64_t)rdVal(ops[oi++], T_TIME);
+        if (pt < 0) pt = 0;
+        const Operand &etOp = ops[oi++];
+        int64_t elapsed = (uint32_t)(now - start);
+        if (id == B_TON) {
+          if (en) {
+            if (!prevIn) { start = now; et = 0; }
+            else et = elapsed < pt ? elapsed : pt;
+            if (et >= pt) et = pt;
+            q = et >= pt;
+          } else { et = 0; q = 0; }
+        } else if (id == B_TOF) {
+          if (en) { q = 1; et = 0; run = 0; }
+          else {
+            if (prevIn) { start = now; run = 1; et = 0; }
+            else if (run) et = elapsed < pt ? elapsed : pt;
+            if (run && et >= pt) { et = pt; run = 0; q = 0; }
+          }
+        } else if (id == B_TP) {
+          if (en && !prevIn && !run) { start = now; run = 1; et = 0; }
+          if (run) {
+            int64_t e2 = (uint32_t)(now - start);
+            et = e2 < pt ? e2 : pt;
+            if (et >= pt) { et = pt; run = 0; }
+          }
+          if (!run && !en) et = 0;
+          q = run;
+        } else {
+          if (en) {
+            if (!prevIn) { start = now; base = et; }
+            int64_t s = base + (int64_t)(uint32_t)(now - start);
+            et = s < pt ? s : pt;
+          } else if (prevIn) { base = et; }
+          if (reset) { et = 0; base = 0; start = now; }
+          q = et >= pt;
+        }
+        fl = (en ? 1 : 0) | (q ? 2 : 0) | (run ? 4 : 0);
+        xw32(inst, (int32_t)et); xw32(inst + 4, (int32_t)start); xw32(inst + 8, (int32_t)base); xwb(inst + 12, fl);
+        wrVal(etOp, (double)et, T_TIME);
+        return push(q);
+      }
+      case B_CTU: case B_CTD: case B_CTUD: {
+        int64_t cv = xr32(inst);
+        uint8_t fl = xrb(inst + 4);
+        double lo, hi; if (!rangeOf(dt, lo, hi)) rangeOf(T_INT, lo, hi);
+        bool out;
+        if (id == B_CTU) {
+          uint8_t rs = rdBool(ops[0]); double pv = rdVal(ops[1], dt);
+          if (rs) cv = 0; else if (en && !(fl & 1) && cv < hi) cv++;
+          fl = (fl & ~1) | (en ? 1 : 0);
+          xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
+          wrVal(ops[2], (double)cv, dt);
+          out = cv >= pv;
+        } else if (id == B_CTD) {
+          uint8_t ld = rdBool(ops[0]); double pv = rdVal(ops[1], dt);
+          if (ld) cv = (int64_t)pv; else if (en && !(fl & 2) && cv > lo) cv--;
+          fl = (fl & ~2) | (en ? 2 : 0);
+          xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
+          wrVal(ops[2], (double)cv, dt);
+          out = cv <= 0;
+        } else {
+          uint8_t cd = rdBool(ops[0]), rs = rdBool(ops[1]), ld = rdBool(ops[2]);
+          double pv = rdVal(ops[3], dt);
+          if (rs) cv = 0;
+          else if (ld) cv = (int64_t)pv;
+          else {
+            if (en && !(fl & 1) && cv < hi) cv++;
+            if (cd && !(fl & 2) && cv > lo) cv--;
+          }
+          fl = (en ? 1 : 0) | (cd ? 2 : 0);
+          xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
+          wrBool(ops[4], cv <= 0);
+          wrVal(ops[5], (double)cv, dt);
+          out = cv >= pv;
+        }
+        return push(out);
+      }
+    }
+    // EN/ENO dobozok
+    if (!en) return push(0);
+    uint8_t eno = 1;
+    bool isReal = dt == T_REAL;
+    double lo = 0, hi = 0; bool hasRng = rangeOf(dt, lo, hi);
+    auto fitInt = [&](double v) -> double { if (!isReal && hasRng && (v < lo || v > hi)) eno = 0; return wrapT(dt, v); };
+    switch (id) {
+      case B_ADD: case B_SUB: case B_MUL: case B_DIV: case B_MOD: case B_MIN: case B_MAX: {
+        double a = rdVal(ops[0], dt), b = rdVal(ops[1], dt), r = 0;
+        if (isReal) {
+          if (id == B_ADD) r = fr(a + b); else if (id == B_SUB) r = fr(a - b);
+          else if (id == B_MUL) r = fr(a * b);
+          else if (id == B_DIV) { r = fr(a / b); if (!isfinite(r)) eno = 0; }
+          else if (id == B_MIN) r = a < b ? a : b; else if (id == B_MAX) r = a > b ? a : b;
+          else return die("MOD nem Real");
+        } else {
+          if (id == B_ADD) r = fitInt(a + b);
+          else if (id == B_SUB) r = fitInt(a - b);
+          else if (id == B_MUL) {
+            double exact = a * b;
+            if (dt == T_INT) r = fitInt(exact);
+            else if (exact < lo || exact > hi) { eno = 0; r = (double)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)b); }
+            else r = exact;
+          } else if (id == B_DIV) { if (b == 0) { eno = 0; r = 0; } else r = fitInt(trunc(a / b)); }
+          else if (id == B_MOD) { if (b == 0) { eno = 0; r = 0; } else r = wrapT(dt, (double)((int64_t)a % (int64_t)b)); }
+          else if (id == B_MIN) r = a < b ? a : b; else r = a > b ? a : b;
+        }
+        wrVal(ops[2], r, dt); break;
+      }
+      case B_NEG: { double a = rdVal(ops[0], dt); wrVal(ops[1], isReal ? -a : fitInt(-a), dt); break; }
+      case B_ABS: { double a = rdVal(ops[0], dt); wrVal(ops[1], isReal ? fabs(a) : fitInt(fabs(a)), dt); break; }
+      case B_INC: case B_DEC: { double a = rdVal(ops[0], dt); wrVal(ops[0], fitInt(id == B_INC ? a + 1 : a - 1), dt); break; }
+      case B_LIMIT: {
+        double mn = rdVal(ops[0], dt), v = rdVal(ops[1], dt), mx = rdVal(ops[2], dt);
+        if (mn > mx) eno = 0;
+        wrVal(ops[3], v < mn ? mn : (v > mx ? mx : v), dt); break;
+      }
+      case B_SQR: { double a = rdVal(ops[0], T_REAL); wrVal(ops[1], fr(a * a), T_REAL); break; }
+      case B_SQRT: { double a = rdVal(ops[0], T_REAL); if (a < 0) eno = 0; wrVal(ops[1], fr(sqrt(a)), T_REAL); break; }
+      case B_MOVE: { double a = rdVal(ops[0], dt); wrVal(ops[1], a, dt); break; }
+      case B_CONV: {
+        double a = rdVal(ops[0], dt), r;
+        double lo2 = 0, hi2 = 0; rangeOf(dt2, lo2, hi2);
+        if (dt2 == T_REAL) r = fr(a);
+        else if (dt == T_REAL) {
+          double iv = roundHalfEven(a);
+          if (!isfinite(iv) || iv < lo2 || iv > hi2) eno = 0;
+          r = wrapT(dt2, realToInt(iv));
+        } else {
+          if (a < lo2 || a > hi2) eno = 0;
+          r = wrapT(dt2, a);
+        }
+        wrVal(ops[1], r, dt2); break;
+      }
+      case B_ROUND: case B_TRUNC: case B_CEIL: case B_FLOOR: {
+        double a = rdVal(ops[0], T_REAL);
+        double r = id == B_ROUND ? roundHalfEven(a) : id == B_TRUNC ? trunc(a) : id == B_CEIL ? ceil(a) : floor(a);
+        double lo2 = 0, hi2 = 0; rangeOf(dt2, lo2, hi2);
+        if (!isfinite(r) || r < lo2 || r > hi2) eno = 0;
+        wrVal(ops[1], wrapT(dt2, realToInt(r)), dt2); break;
+      }
+      case B_NORM_X: {
+        double fmn = fr(rdVal(ops[0], dt)), fv = fr(rdVal(ops[1], dt)), fmx = fr(rdVal(ops[2], dt));
+        double den = fr(fmx - fmn);
+        double r = den == 0 ? 0 : fr(fr(fv - fmn) / den);
+        if (den == 0) eno = 0;
+        wrVal(ops[3], r, T_REAL); break;
+      }
+      case B_SCALE_X: {
+        double fmn = fr(rdVal(ops[0], dt)), v = rdVal(ops[1], T_REAL), fmx = fr(rdVal(ops[2], dt));
+        double r = fr(fr(v * fr(fmx - fmn)) + fmn);
+        if (isReal) wrVal(ops[3], r, T_REAL);
+        else {
+          double ri = realToInt(roundHalfEven(r));
+          if (ri < lo || ri > hi) eno = 0;
+          wrVal(ops[3], wrapT(dt, ri), dt);
+        }
+        break;
+      }
+      case B_AND_W: case B_OR_W: case B_XOR_W: {
+        uint32_t a = toU32(rdVal(ops[0], dt)), b = toU32(rdVal(ops[1], dt));
+        uint32_t r = id == B_AND_W ? (a & b) : id == B_OR_W ? (a | b) : (a ^ b);
+        wrVal(ops[2], wrapT(dt, (double)r), dt); break;
+      }
+      case B_INV: { uint32_t a = toU32(rdVal(ops[0], dt)); wrVal(ops[1], wrapT(dt, (double)(~a)), dt); break; }
+      case B_SHR: case B_SHL: case B_ROR: case B_ROL: {
+        uint32_t a = toU32(rdVal(ops[0], dt));
+        int32_t nn = (int32_t)rdVal(ops[1], T_INT);
+        uint32_t bits = typeSize(dt) * 8, r;
+        if (nn < 0) nn = 0;
+        uint32_t k = (uint32_t)nn;
+        uint32_t mask = bits == 32 ? 0xFFFFFFFFu : ((1u << bits) - 1);
+        if (id == B_SHR) r = k >= bits ? 0 : (a >> k);
+        else if (id == B_SHL) r = k >= bits ? 0 : (a << k);
+        else {
+          k %= bits;
+          if (k == 0) r = a;
+          else if (id == B_ROR) r = ((a >> k) | (a << (bits - k))) & mask;
+          else r = ((a << k) | (a >> (bits - k))) & mask;
+        }
+        wrVal(ops[2], wrapT(dt, (double)r), dt); break;
+      }
+      default: return die("Nem tamogatott utasitas");
+    }
+    return push(eno);
+  }
+};
+
+}  // namespace tplc

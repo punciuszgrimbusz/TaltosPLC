@@ -1,0 +1,32 @@
+// PC-s futtató a firmware virtuális gépéhez (keresztellenőrzéshez).
+// Fordítás: g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include "tplc_vm.h"
+
+static void hex(const uint8_t *p, int n) { for (int i = 0; i < n; i++) printf("%02x", p[i]); }
+
+int main(int argc, char **argv) {
+  if (argc < 3) { fprintf(stderr, "hasznalat: vm_host image.bin scenario.txt\n"); return 2; }
+  FILE *f = fopen(argv[1], "rb"); if (!f) return 3;
+  std::vector<uint8_t> img; int c; while ((c = fgetc(f)) != EOF) img.push_back((uint8_t)c); fclose(f);
+  tplc::ImageInfo h;
+  int e = tplc::parseImage(img.data(), (uint32_t)img.size(), h);
+  if (e) { printf("IMAGE_ERR %d\n", e); return 1; }
+  static tplc::VM vm;
+  vm.setProgram(h.code, h.codeLen);
+  FILE *s = fopen(argv[2], "r"); if (!s) return 4;
+  char cmd[8];
+  while (fscanf(s, "%7s", cmd) == 1) {
+    if (cmd[0] == 'W') { unsigned a, off, v; if (fscanf(s, "%u %u %u", &a, &off, &v) != 3) return 5; uint16_t sz; uint8_t *p = vm.areaPtr(a, sz); if (p && off < sz) p[off] = (uint8_t)v; }
+    else if (cmd[0] == 'S') {
+      unsigned long now; if (fscanf(s, "%lu", &now) != 1) return 6;
+      bool ok = vm.scan((uint32_t)now);
+      printf("Q:"); hex(vm.Q, 8); printf(" M:"); hex(vm.M, 128); printf(" X:"); hex(vm.X, 256); printf(" T:"); hex(vm.trace, 32);
+      printf(" F:%d\n", ok ? 0 : 1);
+      if (!ok) break;
+    }
+  }
+  return 0;
+}
