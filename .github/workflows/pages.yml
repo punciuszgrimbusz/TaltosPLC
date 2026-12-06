@@ -25,7 +25,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Gyors tesztek
-        run: node tests/core.test.js
+        run: |
+          node tests/core.test.js
+          node tests/blocks.test.js
       - name: Egyfájlos változat
         run: |
           node tools/build.js

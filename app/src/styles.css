@@ -316,3 +316,27 @@ body.dark .seg button { background: var(--panel); }
 body.dark .seg button.on { background: var(--brand2); }
 body.dark .ib, body.dark .tb { color: var(--text); }
 body.dark .tb.run svg { color: var(--ok); }
+
+/* 0.2: blokk-interfész, DB-szerkesztő, új blokk párbeszéd */
+.iface { margin: 4px 14px 6px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); }
+.iface-h { display: flex; align-items: center; gap: 6px; padding: 6px 10px; cursor: pointer; user-select: none; background: var(--panel2); border-radius: 8px; }
+.iface-h b { color: var(--heading); }
+.iface-h .tw { color: var(--muted); width: 14px; }
+.iface-t { margin: 0; }
+.iface-t th { position: static; }
+.iface-t tr.sec td, table.grid tr.sec td { background: var(--panel2); padding: 4px 8px; height: auto; }
+.addrow { margin-left: 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 1px 8px; cursor: pointer; font-size: 12px; }
+.addrow:hover { border-color: var(--sel); }
+.iface-t td.num { font-family: var(--mono); font-size: 11px; }
+.blk-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+.blk-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px; border: 2px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; color: var(--text); font-size: 12px; text-align: center; }
+.blk-card svg { width: 40px; height: 40px; color: var(--heading); }
+.blk-card:hover:not(:disabled) { border-color: var(--sel); }
+.blk-card.on { border-color: var(--accent); background: rgba(227,169,43,.10); }
+.blk-card:disabled { opacity: .4; cursor: default; }
+.ti .tl { overflow: hidden; text-overflow: ellipsis; }
+.net-svg .box-r.call { stroke: var(--brand2); stroke-width: 2; }
+body.dark .net-svg .box-r.call { stroke: #6ea8e0; }
+.net-svg .box-r.missing { stroke: var(--err); stroke-dasharray: 5 3; }
+.net-svg .op-local .op-name { fill: #8a4fc4; }
+body.dark .net-svg .op-local .op-name { fill: #c9a2f2; }

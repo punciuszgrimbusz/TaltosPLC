@@ -5,10 +5,12 @@ ipari automatizálás oktatására és otthoni automatizálásra.
 
 ![TaltosPLC Studio](docs/screenshot.png)
 
-## Mit tud a 0.1-es verzió?
+## Mit tud a 0.2-es verzió?
 
 **TaltosPLC Studio** (programozó felület)
 - Projektnavigátor, eszközkonfiguráció, PLC-változótábla, megfigyelő- és kényszerítőtáblák
+- **Programblokkok:** OB1 (főciklus), OB100 (indítás), **FC**, **FB + példány-DB**, **globális DB** – blokk-interfész
+  (Input/Output/InOut/Static/Temp/Return), `#lokális` és `"DB".változó` hivatkozás, FB-n belüli időzítők példányonként
 - **LAD (létra)** és **FBD (funkcióblokk)** szerkesztő – ugyanaz a program mindkét nézetben
 - Húzd-és-ejtsd utasításlista a TIA Portal V20 „Basic instructions” szerkezetében
 - TIA-s gyorsbillentyűk (Shift+F2/F3/F7/F8), operandus-szerkesztés Tab-bal, „változó definiálása”
@@ -79,7 +81,7 @@ node tools/build.js                           # dist/TaltosPLC.html
 
 ## Ütemterv
 
-- **0.2** – FC, FB + példány-DB, globális DB; firmware telepítése egy gombbal a Studio-ból
+- **0.2** – ✓ FC, FB + példány-DB, globális DB, OB100 · hátravan: firmware telepítése egy gombbal a Studio-ból
 - **0.3** – remanens változók, watchdog, WiFi (letöltés és megfigyelés kábel nélkül), NTP óra és időprogramok
 - **0.4** – HMI szerkesztő és kezelőpanel (ESP32 kijelző és web), Modbus RTU/TCP, MQTT / Home Assistant
 - **később** – saját PLC hardver (24 V I/O modulok, DIN-sín), PID, további utasítások

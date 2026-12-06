@@ -26,6 +26,14 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `desktop/` | Electron keret (`select-serial-port` kezelés) |
 | `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
 
+### Blokkok (0.2)
+`project.blocks`: OB1 (Main), OB100 (Startup), FC, FB (`iface`: Input/Output/InOut/Static/Temp, FC-nél `Return`),
+DB (globális: `vars` kezdőértékkel; példány: `instanceOf`). Memóriaterületek: I, Q, M, X (rejtett példánymemória OB/FC-ben),
+**D** (összes DB, S7 "standard" elrendezés), **L** (Temp-verem, blokkonként keret), **DI** (az aktuális FB példány-DB-je).
+Operandusok: `#Lokális`, `"DB".Változó`, `%DB1.DBW2`. Hívás: `{t:'B', k:'CALL', block, inst, pins}` → `OP_CALL`
+(paraméterek másolása be/ki, a hívott blokk saját L-kerettel; FB-ben az időzítők/élbitek a példány-DB-ben, 0x8000 jelzővel).
+Programkép v2: 48 bájtos fejléc + blokktábla + DB kezdőértékek + kód.
+
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),
 `O` (tekercs: = / S R P N SET_BF RESET_BF JMP JMPN RET), `B` (doboz: `k` = BOX kulcs, `dt`, `dt2`, `inst`, `pins`).
@@ -45,11 +53,11 @@ Minden levélelem után `TRACE` → a megfigyelés ebből rajzolja a zöld áram
 
 ## Tesztek (minden változtatás után)
 ```
-node tests/core.test.js
+node tests/core.test.js && node tests/blocks.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
-python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots
+python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.
@@ -64,7 +72,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 
 ## Ütemterv
 - **Most:** UI csiszolása a szimulátorral, a felhasználó hibajelentései alapján; utána ESP32 teszt.
-- **0.2:** FC, FB + példány-DB, globális DB; firmware telepítése gombbal (esptool-js).
+- **0.2 (kész):** FC, FB + példány-DB, globális DB, OB100. Hátravan: firmware telepítése gombbal (esptool-js).
 - **0.3:** remanens változók, watchdog, WiFi, NTP óra és időprogramok.
 - **0.4:** HMI (kijelző + web), Modbus RTU/TCP, MQTT / Home Assistant.
 - **Később:** saját hardver (24 V I/O, DIN-sín), PID.

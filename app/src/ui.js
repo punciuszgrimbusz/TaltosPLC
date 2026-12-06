@@ -121,7 +121,25 @@
     treeOpen: new Set(['proj', 'plc', 'blocks', 'tagsF', 'watchF']),
   };
   const proj = () => S.project;
-  const block = () => S.project.blocks[0];
+  const blockById = (id) => S.project.blocks.find((b) => b.id === id);
+  const mainBlock = () => S.project.blocks.find((b) => b.type === 'OB' && b.number === 1) || S.project.blocks[0];
+  const blockTab = (b) => 'block:' + b.id;
+  const mainTab = () => blockTab(mainBlock());
+  const activeBlock = () => (S.active && S.active.startsWith('block:') ? blockById(S.active.slice(6)) : null);
+  // A szerkesztett kódblokk (OB/FC/FB); ha DB vagy más fül aktív, a főciklus
+  const block = () => { const b = activeBlock(); return b && b.type !== 'DB' ? b : mainBlock(); };
+  const inCodeEditor = () => { const b = activeBlock(); return !!b && b.type !== 'DB'; };
+  const blockLabel = (b) => `${b.name} [${b.type}${b.number}]`;
+  const findBlockByName = (n) => S.project.blocks.find((b) => b.name.toLowerCase() === String(n || '').toLowerCase());
+  const TYPE_ORDER = { OB: 0, FB: 1, FC: 2, DB: 3 };
+  const sortedBlocks = () => S.project.blocks.slice().sort((a, b) => (TYPE_ORDER[a.type] - TYPE_ORDER[b.type]) || (a.number - b.number));
+  // Operandus-értelmezési környezet: globális változók, DB-k és a blokk lokális változói
+  function symCtxFor(b) {
+    const c = S.compiled;
+    const base = c && c.symCtx ? c.symCtx : { map: T.buildSymbols(S.project.tags).map, dbs: new Map(), dbByNum: new Map() };
+    const ifc = c && b && c.ifaces && c.ifaces[b.id];
+    return Object.assign({}, base, { locals: ifc ? ifc.locals : new Map() });
+  }
   function log(type, msg) {
     const d = new Date();
     S.log.unshift({ t: d.toTimeString().slice(0, 8), type, msg });
@@ -182,6 +200,10 @@
     if (!dl) return;
     dl.innerHTML = '';
     for (const t of S.project.tags) if (t.name) dl.append(h('option', { value: '"' + t.name + '"', label: t.addr + '  ' + t.type }));
+    const b = S.project && activeBlock();
+    if (b && b.iface) for (const sn of Object.keys(b.iface)) if (Array.isArray(b.iface[sn])) for (const v of b.iface[sn]) if (v && v.name) dl.append(h('option', { value: '#' + v.name, label: sn + '  ' + v.type }));
+    if (b && b.type === 'FC' && b.iface.Return && b.iface.Return !== 'Void') dl.append(h('option', { value: '#Ret_Val', label: 'Return  ' + b.iface.Return }));
+    if (S.compiled && S.compiled.dbs) for (const d of S.compiled.dbs.values()) for (const v of d.vars.values()) dl.append(h('option', { value: `"${d.name}".${v.name}`, label: T.dbAddrText(d.num, v.rel, v.bit, v.type) + '  ' + T.TYPE_NAME[v.type] }));
   }
 
   // ==================================================================
@@ -304,8 +326,11 @@
     const hasKids = !!opts.kids;
     const open = S.treeOpen.has(key);
     const row = h('div', { class: 'ti' + (opts.on ? ' on' : '') + (opts.dis ? ' dis' : ''), style: { paddingLeft: 8 + (opts.depth || 0) * 14 + 'px' }, title: opts.title,
+      draggable: opts.drag ? 'true' : undefined,
+      ondragstart: opts.drag ? (e) => startDrag(e, opts.drag) : undefined, ondragend: opts.drag ? endDrag : undefined,
+      oncontextmenu: opts.ctx ? (e) => { e.preventDefault(); opts.ctx(e); } : undefined,
       onclick: () => { if (hasKids) { if (open) S.treeOpen.delete(key); else S.treeOpen.add(key); renderTree(); } if (opts.f && !opts.dis) opts.f(); } },
-    h('span', { class: 'tw' }, hasKids ? (open ? '▾' : '▸') : ''), h('span', { html: icon }), h('span', {}, label), opts.badge !== undefined ? h('span', { class: 'badge' }, opts.badge) : null);
+    h('span', { class: 'tw' }, hasKids ? (open ? '▾' : '▸') : ''), h('span', { html: icon }), h('span', { class: 'tl' }, label), opts.badge !== undefined ? h('span', { class: 'badge' }, opts.badge) : null);
     return [row, hasKids && open ? opts.kids() : null];
   }
   function renderTree() {
@@ -313,15 +338,22 @@
     tr.innerHTML = '';
     const p = S.project;
     const prof = T.PROFILES[p.device.profile] || {};
-    const errCount = S.compiled ? S.compiled.errors.length : 0;
     const body = h('div', { class: 'body' },
       treeItem('proj', IC.folder, p.name || 'Projekt', { kids: () => [
         treeItem('plc', IC.plc, `${p.device.name} [${prof.name || '?'}]`, { depth: 1, kids: () => [
           treeItem('dev', IC.device, 'Eszközkonfiguráció', { depth: 2, on: S.active === 'device', f: () => openTab('device') }),
           treeItem('online', IC.diag, 'Online és diagnosztika', { depth: 2, f: () => { S.card = 'online'; renderCards(); } }),
           treeItem('blocks', IC.folder, 'Programblokkok', { depth: 2, kids: () => [
-            treeItem('addblk', IC.add, 'Új blokk hozzáadása', { depth: 3, dis: true, title: 'FC / FB / DB – a következő verzióban' }),
-            treeItem('main', IC.block, 'Main [OB1]', { depth: 3, on: S.active === 'block:0', f: () => openTab('block:0'), badge: errCount ? '⚠ ' + errCount : undefined }),
+            treeItem('addblk', IC.add, 'Új blokk hozzáadása', { depth: 3, f: addBlockDialog }),
+            ...sortedBlocks().map((b) => {
+              const n = S.compiled ? S.compiled.errors.filter((e) => e.blockId === b.id).length : 0;
+              return treeItem('b-' + b.id, blockIcon(b), blockLabel(b), {
+                depth: 3, on: S.active === blockTab(b), f: () => openTab(blockTab(b)), badge: n ? '⚠ ' + n : undefined,
+                title: b.type === 'DB' && b.instanceOf ? `Példány-DB: ${b.instanceOf}` : (b.comment || ''),
+                drag: b.type === 'FC' || b.type === 'FB' ? 'blk:' + b.id : undefined,
+                ctx: (e) => blockContextMenu(e, b),
+              });
+            }),
           ] }),
           treeItem('tagsF', IC.folder, 'PLC-változók', { depth: 2, kids: () => [
             treeItem('tags', IC.tags, 'Alapértelmezett változótábla', { depth: 3, on: S.active === 'tags', f: () => openTab('tags'), badge: p.tags.length }),
@@ -339,7 +371,7 @@
 
   // ---------------- Fülek ----------------
   function tabTitle(id) {
-    if (id === 'block:0') return 'Main [OB1]';
+    if (id.startsWith('block:')) { const b = blockById(id.slice(6)); return b ? blockLabel(b) : '?'; }
     if (id === 'tags') return 'PLC-változók';
     if (id === 'device') return 'Eszközkonfiguráció';
     if (id.startsWith('watch:')) { const w = S.project.watch[+id.slice(6)]; return w ? w.name : '?'; }
@@ -347,6 +379,8 @@
   }
   function openTab(id) {
     if (S.tabs.indexOf(id) < 0) S.tabs.push(id);
+    setTimeout(updateTagList, 0);
+    if (S.active !== id && id.startsWith('block:')) S.sel = { net: -1, ids: [] };
     S.active = id;
     closeOpEditor();
     renderTabs(); renderTree(); renderEditor(); renderInsp();
@@ -359,7 +393,8 @@
   function renderTabs() {
     const t = $('#tabs');
     t.innerHTML = '';
-    S.tabs = S.tabs.filter((id) => !id.startsWith('watch:') || S.project.watch[+id.slice(6)]);
+    S.tabs = S.tabs.filter((id) => (!id.startsWith('watch:') || S.project.watch[+id.slice(6)]) && (!id.startsWith('block:') || blockById(id.slice(6))));
+    if (S.active && S.tabs.indexOf(S.active) < 0) S.active = S.tabs[S.tabs.length - 1] || null;
     for (const id of S.tabs) t.append(h('div', { class: 'tab' + (S.active === id ? ' on' : ''), onclick: () => openTab(id) }, tabTitle(id), h('button', { class: 'x', title: 'Bezárás', onclick: (e) => { e.stopPropagation(); closeTab(id); } }, '×')));
   }
 
@@ -372,7 +407,7 @@
     ed.classList.remove('toggle-mode');
     const a = S.active;
     if (!a) { ed.append(h('div', { class: 'empty-ed' }, h('div', { html: IC.logo, style: { width: '64px', opacity: .6 } }), 'Nyiss meg egy elemet a projektnavigátorban.')); return; }
-    if (a.startsWith('block:')) renderBlockEditor(ed);
+    if (a.startsWith('block:')) { const b = blockById(a.slice(6)); if (!b) return; if (b.type === 'DB') renderDbEditor(ed, b); else renderBlockEditor(ed); }
     else if (a === 'tags') renderTagEditor(ed);
     else if (a === 'device') renderDeviceEditor(ed);
     else if (a.startsWith('watch:')) renderWatchEditor(ed, +a.slice(6));
@@ -385,19 +420,50 @@
     const c = S.compiled;
     const addrTags = new Map();
     for (const t of S.project.tags) { const a = T.parseAddress(t.addr); if (a && t.name) addrTags.set(a.text, t.name); }
-    return { symbols: c ? c.symbols : T.buildSymbols(S.project.tags), addrTags, sel: new Set(S.sel.ids), errIds: S.errIds, monitor: monCtx(), lang: block().lang, zoom: S.zoom };
+    void c;
+    return { symbols: symCtxFor(block()), addrTags, sel: new Set(S.sel.ids), errIds: S.errIds, monitor: monCtx(), lang: block().lang, zoom: S.zoom, callDef };
   }
   function monitorValid() {
     if (!S.compiled) return false;
     if (S.target === 'sim') return !!S.sim.vm && S.sim.loadedCrc === S.compiled.crc;
     return !!S.plc && S.plc.crc === S.compiled.crc && S.plc.hasProgram;
   }
+  // FB megfigyelésekor a kiválasztott példány-DB kezdőcíme
+  function fbInstances(fb) { return S.project.blocks.filter((d) => d.type === 'DB' && d.instanceOf && d.instanceOf.toLowerCase() === fb.name.toLowerCase()); }
+  function monDiBase(b) {
+    if (!b || b.type !== 'FB' || !S.compiled) return null;
+    const list = fbInstances(b);
+    if (!list.length) return null;
+    S.monInst = S.monInst || {};
+    let nm = S.monInst[b.id];
+    if (!nm || !list.some((d) => d.name === nm)) nm = S.monInst[b.id] = list[0].name;
+    const info = S.compiled.dbs.get(nm.toLowerCase());
+    return info ? info.base : null;
+  }
   function monCtx() {
     if (!S.monitor || !S.snap || !S.compiled) return null;
+    const b = block();
+    const diBase = monDiBase(b);
     const instOffset = {};
-    for (const i of S.compiled.instances) instOffset[i.name.toLowerCase()] = i.offset;
-    return { mem: S.snap.mem, trace: S.snap.trace, traceMap: S.compiled.traceMap, valid: monitorValid(), instOffset };
+    for (const i of S.compiled.instances) {
+      if (!i.rel) instOffset[i.name.toLowerCase()] = { area: 3, off: i.offset };
+      else if (i.blockId === b.id && diBase !== null) instOffset[i.name.toLowerCase()] = { area: 6, off: diBase + i.offset };
+    }
+    return { mem: S.snap.mem, trace: S.snap.trace, traceMap: S.compiled.traceMap, valid: monitorValid(), instOffset, diBase };
   }
+  // Blokkhívás "doboz-definíciója" a hívott blokk interfészéből
+  function callDef(el) {
+    const cb = S.project.blocks.find((b) => (b.type === 'FC' || b.type === 'FB') && b.name.toLowerCase() === String(el.block || '').toLowerCase());
+    if (!cb) return { key: 'CALL', title: el.block || '???', sub: 'nem létezik', flowIn: 'EN', flowOut: 'ENO', in: [], out: [], isCall: true, missing: true };
+    const ifc = cb.iface || {};
+    const pin = (v) => ({ n: v.name, t: v.type, opt: true });
+    const ins = [].concat(ifc.Input || [], ifc.InOut || []).filter((v) => v && v.name).map(pin);
+    const outs = (ifc.Output || []).filter((v) => v && v.name).map(pin);
+    if (cb.type === 'FC' && ifc.Return && ifc.Return !== 'Void') outs.unshift({ n: 'Ret_Val', t: ifc.Return });
+    return { key: 'CALL', title: cb.name, sub: cb.type + cb.number, flowIn: 'EN', flowOut: 'ENO', in: ins, out: outs, inst: cb.type === 'FB' ? 1 : 0, isCall: true, block: cb };
+  }
+  const boxDefOf = (el) => (el.k === 'CALL' ? callDef(el) : T.BOX[el.k]);
+  const boxPins = (el) => { const b = boxDefOf(el); return b.isCall ? b.in.concat(b.out) : T.boxOperandPins(b); };
 
   function renderBlockEditor(ed) {
     const b = block();
@@ -429,10 +495,17 @@
       h('div', { class: 'tsep' }),
       h('button', { class: 'tb' + (S.monitor ? ' active' : ''), html: IC.monitor + '<span>Megfigyelés</span>', onclick: toggleMonitor }),
     );
+    const kindText = b.type === 'OB' ? (b.number === 1 ? 'Főciklus – ciklikusan fut' : 'Indítás – RUN-ba lépéskor egyszer fut') : b.type === 'FC' ? 'Függvény (FC) – nincs saját memóriája' : 'Funkcióblokk (FB) – példány-DB-ben tárolja az állapotát';
+    const instSel = b.type === 'FB' && S.monitor ? (() => {
+      const list = fbInstances(b);
+      monDiBase(b);
+      return h('label', { class: 'hint', style: { marginLeft: '14px' } }, 'Megfigyelt példány: ',
+        list.length ? h('select', { onchange: (e) => { S.monInst[b.id] = e.target.value; refreshEditorLive(true); updateValueCells(); } }, list.map((d) => h('option', { value: d.name, selected: S.monInst && S.monInst[b.id] === d.name }, d.name))) : h('i', {}, 'nincs példány-DB'));
+    })() : null;
     const head = h('div', { class: 'blockhead' },
-      h('h2', {}, 'Main [OB1]', h('span', { style: { fontWeight: 400, color: 'var(--muted)', fontSize: '12px', marginLeft: '10px' } }, 'Főciklus – ciklikusan fut')),
+      h('h2', {}, blockLabel(b), h('span', { style: { fontWeight: 400, color: 'var(--muted)', fontSize: '12px', marginLeft: '10px' } }, kindText), instSel),
       h('textarea', { rows: 1, placeholder: 'Blokk megjegyzés…', onchange: (e) => mutate(() => { b.comment = e.target.value; }, { keepEditor: true }) }, b.comment || ''));
-    ed.append(bar, head);
+    ed.append(bar, head, renderIfaceEditor(b));
     if (S.monitor) {
       const valid = monitorValid();
       let msg;
@@ -445,6 +518,303 @@
     ed.append(h('div', { class: 'drop-new', 'data-newnet': '1', onclick: addNetworkEnd }, '+ Új hálózat (vagy húzz ide egy utasítást)'));
   }
   function edBtn(svg, title, f) { return h('button', { class: 'ib', title, html: svg, onclick: f }); }
+
+  // ---------- blokk-interfész (Input/Output/InOut/Static/Temp/Return) ----------
+  const SEC_DESC = { Input: 'bemenő paraméterek', Output: 'kimenő paraméterek', InOut: 'be- és kimenő paraméterek', Static: 'megmaradó belső változók (példány-DB)', Temp: 'átmeneti változók (minden hívásnál törlődnek)' };
+  function renderIfaceEditor(b) {
+    S.ifaceOpen = S.ifaceOpen || {};
+    if (S.ifaceOpen[b.id] === undefined) S.ifaceOpen[b.id] = b.type !== 'OB';
+    const open = S.ifaceOpen[b.id];
+    const secs = T.IFACE_SECTIONS[b.type] || [];
+    const isFB = b.type === 'FB';
+    const lay = S.compiled && S.compiled.ifaces ? S.compiled.ifaces[b.id] : null;
+    const wrap = h('div', { class: 'iface' });
+    const count = secs.reduce((a, sn) => a + (b.iface[sn] || []).length, 0);
+    wrap.append(h('div', { class: 'iface-h', onclick: () => { S.ifaceOpen[b.id] = !open; renderEditor(); } },
+      h('span', { class: 'tw' }, open ? '▾' : '▸'), h('b', {}, 'Blokk-interfész'), h('span', { class: 'hint' }, ` – ${count} változó` + (b.type === 'FC' && b.iface.Return !== 'Void' ? `, visszatérési érték: ${b.iface.Return}` : '') + ' · hivatkozás a hálózatban: #Név')));
+    if (!open) return wrap;
+    const types = T.ELEM_TYPES;
+    const rows = [];
+    const setV = (sn, i, f, v) => ifaceSet(b, sn, i, f, v);
+    for (const sn of secs) {
+      const list = b.iface[sn] || [];
+      rows.push(h('tr', { class: 'sec' }, h('td', { colspan: isFB ? 7 : 6 }, h('b', {}, sn), h('span', { class: 'hint' }, ' – ' + SEC_DESC[sn]),
+        h('button', { class: 'addrow', title: 'Új változó', onclick: () => { mutate(() => list.push({ name: newVarName(b, sn), type: sn === 'Input' || sn === 'Output' ? 'Bool' : 'Int', default: '', comment: '' })); } }, '+ új'))));
+      list.forEach((v, i) => {
+        const loc = lay && lay.locals.get(String(v.name || '').toLowerCase());
+        const offTxt = loc ? (loc.type === T.T.BOOL ? `${loc.offset}.${loc.bit}` : `${loc.offset}.0`) : '';
+        rows.push(h('tr', { 'data-if': sn + ':' + i },
+          h('td', { class: 'num' }, sn === 'Temp' ? 'L' : isFB ? 'DI' : 'L'),
+          h('td', {}, h('input', { value: v.name, onchange: (e) => setV(sn, i, 'name', e.target.value.trim()) })),
+          h('td', {}, h('select', { onchange: (e) => setV(sn, i, 'type', e.target.value) }, types.map((t) => h('option', { value: t, selected: t === v.type }, t)))),
+          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: v.default || '', placeholder: 'alapérték', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
+          h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '' }),
+          h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', onchange: (e) => setV(sn, i, 'comment', e.target.value) })),
+          h('td', { class: 'act', title: offTxt ? 'Eltolás: ' + offTxt : '' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
+      });
+    }
+    if (b.type === 'FC') {
+      rows.push(h('tr', { class: 'sec' }, h('td', { colspan: 6 }, h('b', {}, 'Return'), h('span', { class: 'hint' }, ' – visszatérési érték (#Ret_Val): '),
+        h('select', { onchange: (e) => mutate(() => { b.iface.Return = e.target.value; }) }, ['Void'].concat(types).map((t) => h('option', { value: t, selected: t === b.iface.Return }, t === 'Void' ? 'Void (nincs)' : t))))));
+    }
+    wrap.append(h('table', { class: 'grid iface-t' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), isFB ? h('th', {}, 'Alapérték') : null, h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
+      h('tbody', {}, rows)));
+    return wrap;
+  }
+  function newVarName(b, sn) {
+    const base = { Input: 'Be', Output: 'Ki', InOut: 'BeKi', Static: 'Stat', Temp: 'Temp' }[sn] || 'Valtozo';
+    const used = new Set();
+    for (const k of Object.keys(b.iface || {})) if (Array.isArray(b.iface[k])) b.iface[k].forEach((v) => used.add(String(v.name).toLowerCase()));
+    for (let n = 1; n < 999; n++) if (!used.has((base + n).toLowerCase())) return base + n;
+    return base + Date.now();
+  }
+  // Operandus-hivatkozások cseréje az egész projektben
+  function replaceOperands(fn, onlyBlock) {
+    for (const bl of S.project.blocks) {
+      if (bl.type === 'DB' || (onlyBlock && bl !== onlyBlock)) continue;
+      for (const net of bl.networks) T.walk(net.root, (el) => {
+        if (el.op) el.op = fn(el.op);
+        if (el.mem) el.mem = fn(el.mem);
+        if (el.pins) for (const k in el.pins) if (el.pins[k]) el.pins[k] = fn(el.pins[k]);
+      });
+    }
+    if (!onlyBlock) for (const w of S.project.watch) for (const r of w.rows) r.op = fn(r.op);
+  }
+  const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function ifaceSet(b, sn, i, f, v) {
+    const list = b.iface[sn];
+    const old = list[i][f];
+    if (old === v) return;
+    mutate(() => {
+      list[i][f] = v;
+      if (f === 'name' && old) {
+        // hivatkozások: #Régi a blokkon belül, paraméterlábak a hívásokban, "Példány".Régi
+        const re = new RegExp('^#"?' + reEsc(old) + '"?$', 'i');
+        replaceOperands((x) => (re.test(x) ? '#' + v : x), b);
+        if (sn !== 'Temp' && sn !== 'Static') {
+          for (const bl of S.project.blocks) if (bl.networks) for (const net of bl.networks) T.walk(net.root, (el) => {
+            if (el.t === 'B' && el.k === 'CALL' && String(el.block).toLowerCase() === b.name.toLowerCase() && el.pins && el.pins[old] !== undefined) { el.pins[v] = el.pins[old]; delete el.pins[old]; }
+          });
+        }
+        if (b.type === 'FB') for (const d of fbInstances(b)) {
+          const re2 = new RegExp('^"' + reEsc(d.name) + '"\\."?' + reEsc(old) + '"?$', 'i');
+          replaceOperands((x) => (re2.test(x) ? `"${d.name}".${v}` : x));
+        }
+      }
+    });
+  }
+
+  // ---------- adatblokk (DB) szerkesztő ----------
+  function renderDbEditor(ed, db) {
+    const info = S.compiled && S.compiled.dbs ? S.compiled.dbs.get(db.name.toLowerCase()) : null;
+    const types = T.ELEM_TYPES;
+    const head = h('div', { class: 'edbar' },
+      h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, blockLabel(db)),
+      h('span', { class: 'hint' }, db.instanceOf ? `Példány-DB – a(z) "${db.instanceOf}" FB állapotát tárolja. A változókat az FB interfészében szerkesztheted.` : 'Globális adatblokk – hivatkozás: "' + db.name + '".Változó vagy %DB' + db.number + '.DBW…'),
+      h('div', { class: 'grow' }),
+      h('button', { class: 'tb' + (S.monitor ? ' active' : ''), html: IC.monitor + '<span>Megfigyelés</span>', onclick: toggleMonitor }),
+      db.instanceOf ? h('button', { class: 'tb', html: IC.block + '<span>FB megnyitása</span>', onclick: () => { const fb = findBlockByName(db.instanceOf); if (fb) openTab(blockTab(fb)); } }) : null);
+    const rows = [];
+    const offOf = (name) => { const v = info && info.vars.get(String(name || '').toLowerCase()); return v ? (v.type === T.T.BOOL ? `${v.rel}.${v.bit}` : `${v.rel}.0`) : ''; };
+    if (db.instanceOf) {
+      const fb = findBlockByName(db.instanceOf);
+      if (fb && fb.iface) for (const sn of ['Input', 'Output', 'InOut', 'Static']) {
+        const list = (fb.iface[sn] || []).filter((v) => v && v.name);
+        if (!list.length) continue;
+        rows.push(h('tr', { class: 'sec' }, h('td', { colspan: 6 }, h('b', {}, sn))));
+        list.forEach((v) => rows.push(h('tr', {}, h('td', { class: 'num' }, ''), h('td', { style: { padding: '0 6px' } }, v.name), h('td', { style: { padding: '0 6px' } }, v.type), h('td', { class: 'num' }, offOf(v.name)),
+          h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, v.default || ''), h('td', { class: 'val', 'data-dbv': v.name }))));
+      }
+      if (info && info.size) rows.push(h('tr', {}, h('td', { colspan: 6, class: 'hint', style: { padding: '4px 8px' } }, `Méret: ${info.size} bájt (benne az FB belső időzítői/számlálói és élbitjei).`)));
+    } else {
+      const list = db.vars;
+      list.forEach((v, i) => rows.push(h('tr', {},
+        h('td', { class: 'num' }, i + 1),
+        h('td', {}, h('input', { value: v.name, onchange: (e) => dbVarSet(db, i, 'name', e.target.value.trim()) })),
+        h('td', {}, h('select', { onchange: (e) => dbVarSet(db, i, 'type', e.target.value) }, types.map((t) => h('option', { value: t, selected: t === v.type }, t)))),
+        h('td', { class: 'num' }, offOf(v.name)),
+        h('td', {}, h('input', { value: v.start || '', placeholder: 'kezdőérték', onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
+        h('td', { class: 'val', 'data-dbv': v.name }),
+        h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', onchange: (e) => dbVarSet(db, i, 'comment', e.target.value) })),
+        h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕')))));
+      rows.push(h('tr', { class: 'new' }, h('td', { class: 'num' }, '+'), h('td', { colspan: 7 }, h('input', { placeholder: '<Új változó – írd be a nevét>', onchange: (e) => {
+        const nm = e.target.value.trim(); if (!nm) return;
+        mutate(() => list.push({ name: nm, type: 'Int', start: '', comment: '' }));
+      } }))));
+    }
+    const hdr = db.instanceOf
+      ? h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Alapérték'), h('th', {}, 'Megfigyelt érték'))
+      : h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Kezdőérték'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}));
+    ed.append(head, h('div', { class: 'tblwrap' }, h('table', { class: 'grid' }, h('thead', {}, hdr), h('tbody', {}, rows))),
+      h('div', { class: 'tblwrap hint' }, 'A kezdőértékek letöltéskor és memóriatörléskor (MRES) töltődnek be. Az eltolás a DB-n belüli bájt.bit cím (S7 "standard" elrendezés).'));
+    updateValueCells();
+  }
+  function dbVarSet(db, i, f, v) {
+    const old = db.vars[i][f];
+    if (old === v) return;
+    mutate(() => {
+      db.vars[i][f] = v;
+      if (f === 'name' && old) {
+        const re = new RegExp('^"' + reEsc(db.name) + '"\\."?' + reEsc(old) + '"?$', 'i');
+        replaceOperands((x) => (re.test(x) ? `"${db.name}".${v}` : x));
+      }
+    });
+  }
+
+  // ---------- új blokk, átnevezés, törlés ----------
+  function nextNumber(type) {
+    const used = new Set(S.project.blocks.filter((b) => b.type === type).map((b) => b.number));
+    for (let n = 1; n < 60000; n++) if (!used.has(n)) return n;
+    return 1;
+  }
+  function uniqueBlockName(base) {
+    let n = 1, nm = base;
+    const has = (x) => S.project.blocks.some((b) => b.name.toLowerCase() === x.toLowerCase()) || S.project.tags.some((t) => (t.name || '').toLowerCase() === x.toLowerCase());
+    while (has(nm)) nm = base + '_' + (++n);
+    return nm;
+  }
+  function addBlockDialog(preset) {
+    let type = preset || 'FC';
+    const hasStartup = S.project.blocks.some((b) => b.type === 'OB' && b.number === 100);
+    const nameI = h('input', {});
+    const numI = h('input', { type: 'number', min: 1 });
+    const langS = h('select', {}, h('option', { value: 'LAD' }, 'LAD (létra)'), h('option', { value: 'FBD' }, 'FBD (funkcióblokk)'));
+    const dbKind = h('select', {}, h('option', { value: '' }, 'Globális DB'), ...S.project.blocks.filter((b) => b.type === 'FB').map((fb) => h('option', { value: fb.name }, `Példány-DB: ${fb.name} [FB${fb.number}]`)));
+    const rowLang = h('div', { class: 'row' }, h('label', {}, 'Nyelv'), langS);
+    const rowDb = h('div', { class: 'row' }, h('label', {}, 'DB típusa'), dbKind);
+    const desc = h('p', { class: 'hint' });
+    const cards = h('div', { class: 'blk-cards' });
+    const DEFS = {
+      OB: { t: 'Szervezőblokk (OB100)', d: 'Indítási blokk: RUN-ba lépéskor egyszer fut le, a főciklus előtt. Kezdeti értékek beállítására.', base: 'Startup' },
+      FB: { t: 'Funkcióblokk (FB)', d: 'Saját memóriával (példány-DB) rendelkező blokk – pl. egy motor vagy szelep vezérlése, amit többször is felhasználsz.', base: 'FB' },
+      FC: { t: 'Függvény (FC)', d: 'Memória nélküli, paraméterezhető blokk – számítások, ismétlődő logika.', base: 'FC' },
+      DB: { t: 'Adatblokk (DB)', d: 'Változók tárolása (globális DB), vagy egy FB példány-DB-je.', base: 'Data_block' },
+    };
+    const sel = (t) => {
+      type = t;
+      $$('.blk-card', cards).forEach((c) => c.classList.toggle('on', c.dataset.t === t));
+      desc.textContent = DEFS[t].d;
+      nameI.value = t === 'OB' ? 'Startup' : uniqueBlockName(DEFS[t].base + '_' + nextNumber(t));
+      numI.value = t === 'OB' ? 100 : nextNumber(t);
+      numI.disabled = t === 'OB';
+      rowLang.style.display = t === 'DB' ? 'none' : '';
+      rowDb.style.display = t === 'DB' ? '' : 'none';
+    };
+    for (const t of ['OB', 'FB', 'FC', 'DB']) {
+      const dis = t === 'OB' && hasStartup;
+      cards.append(h('button', { class: 'blk-card', 'data-t': t, disabled: dis, title: dis ? 'Az OB100 már létezik' : '', onclick: () => sel(t), html: blockIcon({ type: t }) + `<span>${DEFS[t].t}</span>` }));
+    }
+    dbKind.addEventListener('change', () => { if (dbKind.value) nameI.value = uniqueBlockName(dbKind.value + '_DB'); });
+    const body = h('div', {}, cards, desc,
+      h('div', { class: 'row' }, h('label', {}, 'Név'), nameI),
+      h('div', { class: 'row' }, h('label', {}, 'Szám'), numI),
+      rowLang, rowDb);
+    setTimeout(() => sel(type), 0);
+    return modal('Új blokk hozzáadása', body, [{ label: 'Mégse', value: false }, { label: 'Létrehozás', value: true, cls: 'pri' }], { enter: true, width: '620px' }).then((ok) => {
+      if (!ok) return null;
+      const name = nameI.value.trim();
+      if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(name)) { toast('Érvénytelen név: betűvel kezdődjön, és csak betűt, számot, aláhúzást tartalmazzon.', 'err'); return null; }
+      if (findBlockByName(name)) { toast('Már létezik ilyen nevű blokk.', 'err'); return null; }
+      const num = type === 'OB' ? 100 : Math.max(1, parseInt(numI.value, 10) || nextNumber(type));
+      if (S.project.blocks.some((b) => b.type === type && b.number === num)) { toast(`${type}${num} már létezik.`, 'err'); return null; }
+      const b = { id: T.newId(), name, type, number: num };
+      if (type === 'DB') { if (dbKind.value) b.instanceOf = dbKind.value; else b.vars = []; }
+      else { b.lang = langS.value; b.networks = [T.newNetwork([])]; b.iface = {}; }
+      mutate(() => { S.project.blocks.push(b); T.normalizeProject(S.project); });
+      openTab(blockTab(b));
+      toast(`Létrehozva: ${blockLabel(b)}`, 'ok');
+      return b;
+    });
+  }
+  function blockIcon(b) {
+    const t = b.type === 'OB' ? 'OB' : b.type;
+    return `<svg viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="15.3" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" font-family="Segoe UI, Arial">${t}</text></svg>`;
+  }
+  function blockContextMenu(e, b) {
+    const items = [{ head: blockLabel(b) }, { l: 'Megnyitás', f: () => openTab(blockTab(b)) }];
+    if (!(b.type === 'OB' && b.number === 1)) {
+      items.push({ l: 'Átnevezés…', f: () => renameBlock(b) });
+      items.push({ l: 'Szám módosítása…', f: () => renumberBlock(b) });
+    }
+    if (b.type === 'FB') items.push({ l: 'Új példány-DB…', f: () => createInstanceDb(b).then((d) => d && openTab(blockTab(d))) });
+    if (b.type !== 'DB') items.push({ l: 'Nyelv: ' + (b.lang === 'LAD' ? 'váltás FBD-re' : 'váltás LAD-ra'), f: () => mutate(() => { b.lang = b.lang === 'LAD' ? 'FBD' : 'LAD'; }) });
+    if (!(b.type === 'OB' && b.number === 1)) items.push('-', { l: 'Törlés', f: () => deleteBlock(b) });
+    ctxMenu(e.clientX, e.clientY, items);
+  }
+  async function renameBlock(b) {
+    const inp = h('input', { value: b.name, style: { width: '100%' } });
+    const ok = await modal('Blokk átnevezése', h('div', {}, h('div', { class: 'row' }, h('label', {}, 'Új név'), inp)), [{ label: 'Mégse', value: false }, { label: 'Átnevezés', value: true, cls: 'pri' }], { enter: true });
+    if (!ok) return;
+    const nn = inp.value.trim(), old = b.name;
+    if (!nn || nn === old) return;
+    if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nn)) { toast('Érvénytelen név.', 'err'); return; }
+    if (findBlockByName(nn)) { toast('Már létezik ilyen nevű blokk.', 'err'); return; }
+    mutate(() => {
+      b.name = nn;
+      for (const bl of S.project.blocks) {
+        if (bl.type === 'DB' && bl.instanceOf && bl.instanceOf.toLowerCase() === old.toLowerCase()) bl.instanceOf = nn;
+        if (bl.networks) for (const net of bl.networks) T.walk(net.root, (el) => {
+          if (el.t === 'B' && el.k === 'CALL') {
+            if (String(el.block).toLowerCase() === old.toLowerCase()) el.block = nn;
+            if (String(el.inst || '').toLowerCase() === old.toLowerCase()) el.inst = nn;
+          }
+        });
+      }
+      if (b.type === 'DB') { const re = new RegExp('^"' + reEsc(old) + '"\\.', 'i'); replaceOperands((x) => x.replace(re, `"${nn}".`)); }
+    });
+  }
+  async function renumberBlock(b) {
+    const inp = h('input', { type: 'number', min: 1, value: b.number });
+    const ok = await modal('Blokk száma', h('div', {}, h('div', { class: 'row' }, h('label', {}, b.type + ' szám'), inp)), [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true });
+    if (!ok) return;
+    const n = parseInt(inp.value, 10);
+    if (!(n >= 1) || (b.type === 'OB')) return;
+    if (S.project.blocks.some((x) => x !== b && x.type === b.type && x.number === n)) { toast(`${b.type}${n} már létezik.`, 'err'); return; }
+    mutate(() => { b.number = n; });
+  }
+  async function deleteBlock(b) {
+    const insts = b.type === 'FB' ? fbInstances(b) : [];
+    const text = `Biztosan törlöd: ${blockLabel(b)}?` + (insts.length ? ` A példány-DB-i (${insts.map((d) => d.name).join(', ')}) is törlődnek.` : '') + ' A hívásai a programban hibásak lesznek.';
+    if (!(await confirmBox('Blokk törlése', text, 'Törlés'))) return;
+    mutate(() => { S.project.blocks = S.project.blocks.filter((x) => x !== b && insts.indexOf(x) < 0); });
+    renderAll();
+  }
+  async function createInstanceDb(fb, suggested) {
+    const nameI = h('input', { value: suggested || uniqueBlockName(fb.name + '_DB') });
+    const numI = h('input', { type: 'number', min: 1, value: nextNumber('DB') });
+    const ok = await modal('Példány-DB létrehozása', h('div', {}, h('p', { style: { marginTop: 0 } }, `A(z) ${fb.name} [FB${fb.number}] minden példánya saját adatblokkban tárolja az állapotát.`),
+      h('div', { class: 'row' }, h('label', {}, 'Név'), nameI), h('div', { class: 'row' }, h('label', {}, 'Szám'), numI)), [{ label: 'Mégse', value: false }, { label: 'Létrehozás', value: true, cls: 'pri' }], { enter: true });
+    if (!ok) return null;
+    const nm = nameI.value.trim(), num = parseInt(numI.value, 10) || nextNumber('DB');
+    if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm) || findBlockByName(nm)) { toast('Érvénytelen vagy már létező név.', 'err'); return null; }
+    if (S.project.blocks.some((x) => x.type === 'DB' && x.number === num)) { toast(`DB${num} már létezik.`, 'err'); return null; }
+    const d = { id: T.newId(), name: nm, type: 'DB', number: num, instanceOf: fb.name };
+    mutate(() => S.project.blocks.push(d));
+    return d;
+  }
+  // Hívási beállítások FB-hez (mint a TIA "Call options"): új vagy meglévő példány-DB
+  async function chooseInstance(fb) {
+    const list = fbInstances(fb);
+    const sel = h('select', {}, h('option', { value: '' }, '– Új példány-DB létrehozása –'), list.map((d) => h('option', { value: d.name }, `${d.name} [DB${d.number}]`)));
+    const nameI = h('input', { value: uniqueBlockName(fb.name + '_DB') });
+    const row = h('div', { class: 'row' }, h('label', {}, 'Új DB neve'), nameI);
+    sel.addEventListener('change', () => { row.style.display = sel.value ? 'none' : ''; });
+    const ok = await modal('Hívási beállítások', h('div', {}, h('p', { style: { marginTop: 0 } }, `A(z) ${fb.name} [FB${fb.number}] hívásához példány-DB kell.`),
+      h('div', { class: 'row' }, h('label', {}, 'Példány-DB'), sel), row), [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true });
+    if (!ok) return null;
+    if (sel.value) return sel.value;
+    const nm = nameI.value.trim();
+    if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm) || findBlockByName(nm)) { toast('Érvénytelen vagy már létező név.', 'err'); return null; }
+    mutate(() => S.project.blocks.push({ id: T.newId(), name: nm, type: 'DB', number: nextNumber('DB'), instanceOf: fb.name }), { render: false });
+    return nm;
+  }
+  async function insertCall(ni, cb, where) {
+    if (cb.id === block().id) { toast('Egy blokk nem hívhatja önmagát.', 'err'); return; }
+    let inst = '';
+    if (cb.type === 'FB') { inst = await chooseInstance(cb); if (!inst) return; }
+    insertElement(ni, { t: 'B', k: 'CALL', block: cb.name, inst, pins: {} }, where);
+  }
 
   function renderNetworkBox(net, ni, ctx) {
     const collapsed = S.collapsed.has(net.id);
@@ -500,6 +870,7 @@
         bn.textContent = !S.snap ? (S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.') : valid ? (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz · zöld: áram · kitöltött: zárt · 1/0: a változó értéke.' : 'Megfigyelés – zöld vonal: áram folyik · kitöltött érintkező: zárt (kék: zárt, de nem kap áramot) · 1/0: a változó értéke.') : 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
       }
     } else if (S.active === 'tags' || S.active.startsWith('watch:')) updateValueCells();
+    if (S.active && S.active.startsWith('block:')) updateValueCells();
   }
 
   // ---------- kapcsolgatás (teszt üzemmód) ----------
@@ -513,9 +884,11 @@
     return S.project.device.pins.some((p) => p.kind === 'DI' && (T.parseAddress(p.addr) || {}).text === o.addr);
   }
   async function toggleOperand(text) {
-    const syms = S.compiled ? S.compiled.symbols : T.buildSymbols(S.project.tags);
+    const syms = symCtxFor(block());
     const o = T.parseOperand(text, syms);
     if (o.error || o.kind !== 'mem' || o.type !== T.T.BOOL) { toast('Ez az operandus nem kapcsolható (csak Bool változó vagy bitcím).', 'err'); return; }
+    if (o.area === T.AREA.L) { toast('Temp változót nem lehet kívülről kapcsolni (csak a blokk futása alatt létezik).', 'err'); return; }
+    if (o.area === T.AREA.DI) { const base = monDiBase(block()); if (base === null) { toast('Ehhez az FB-hez nincs példány-DB.', 'err'); return; } o.area = T.AREA.D; o.offset += base; }
     if (!onlineReady()) return;
     try {
       if (S.target === 'sim') {
@@ -556,7 +929,7 @@
   function netIndexOf(el) { const b = el.closest('.network'); return b ? +b.dataset.net : -1; }
   function selectNet(ni) { S.sel = { net: ni, ids: [] }; }
   function onEditorClick(e) {
-    if (!S.active || !S.active.startsWith('block:')) return;
+    if (!inCodeEditor()) return;
     closeCtxMenu();
     if (S.toggleMode && !e.target.closest('input,textarea,button')) {
       const hit = e.target.closest('[data-id]');
@@ -564,7 +937,7 @@
       if (hit && netBox) {
         const el = T.findNode(block().networks[+netBox.dataset.net].root, hit.getAttribute('data-id'));
         if (el && el.t === 'C' && el.k !== 'NOT') { toggleOperand(el.op); return; }
-        if (el && el.t === 'B' && T.BOX[el.k].top) { toggleOperand((el.pins || {})[T.BOX[el.k].top.n]); return; }
+        if (el && el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].top) { toggleOperand((el.pins || {})[T.BOX[el.k].top.n]); return; }
       }
       return;
     }
@@ -637,7 +1010,7 @@
     else if (!el.inst || !oldB.inst || oldB.instPrefix !== nb.instPrefix) el.inst = nextInstanceName(nb);
   }
   function onEditorContext(e) {
-    if (!S.active || !S.active.startsWith('block:')) return;
+    if (!inCodeEditor()) return;
     const netBox = e.target.closest('.network');
     if (!netBox || e.target.closest('input,textarea')) return;
     e.preventDefault();
@@ -664,6 +1037,15 @@
         if (d.noOp) el.op = '';
         if (d.count && !el.n) el.n = 1;
       }) });
+    } else if (el && el.t === 'B' && el.k === 'CALL') {
+      const cb = findBlockByName(el.block);
+      items.push({ head: 'Blokkhívás: ' + (el.block || '?') });
+      if (cb) items.push({ l: `${blockLabel(cb)} megnyitása`, f: () => openTab(blockTab(cb)) });
+      if (cb && cb.type === 'FB') {
+        items.push({ l: 'Példány-DB módosítása…', f: async () => { const nm = await chooseInstance(cb); if (nm) mutate(() => { el.inst = nm; }); } });
+        const d = findBlockByName(el.inst);
+        if (d) items.push({ l: `Példány-DB megnyitása (${d.name})`, f: () => openTab(blockTab(d)) });
+      }
     } else if (el && el.t === 'B') {
       const fam = FAMILIES.find((f) => f.indexOf(el.k) >= 0);
       const b = T.BOX[el.k];
@@ -721,8 +1103,8 @@
   function expectedType(el, key) {
     if (key === 'op' || key === 'mem') return el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].label ? null : 'Bool';
     if (key.startsWith('pin:') && el.t === 'B') {
-      const b = T.BOX[el.k];
-      const pin = T.boxOperandPins(b).find((p) => p.n === key.slice(4));
+      const b = boxDefOf(el);
+      const pin = boxPins(el).find((p) => p.n === key.slice(4));
       if (!pin) return null;
       if (pin.t === 'dt') return el.dt || b.dt;
       if (pin.t === 'dt2') return el.dt2 || b.dt2;
@@ -786,7 +1168,8 @@
   // Ismeretlen változónév -> felajánljuk a létrehozását (mint a TIA "Változó definiálása")
   function maybeDefineTag(ni, id, field, v) {
     if (!v || field === 'n' || field === 'inst') return;
-    const o = T.parseOperand(v, T.buildSymbols(S.project.tags));
+    const o = T.parseOperand(v, symCtxFor(block()));
+    if (o.unknownLocal) { defineLocalDialog(ni, id, field, o.unknownLocal); return; }
     if (!o.unknownTag) return;
     const net = block().networks[ni];
     const el = T.findNode(net.root, id);
@@ -800,11 +1183,27 @@
       });
     });
   }
+  // Ismeretlen #név -> felvétel a blokk interfészébe
+  function defineLocalDialog(ni, id, field, name) {
+    const b = block();
+    const secs = (T.IFACE_SECTIONS[b.type] || []);
+    const net = b.networks[ni];
+    const el = net && T.findNode(net.root, id);
+    const want = (el && expectedType(el, field)) || 'Bool';
+    const secS = h('select', {}, secs.map((sn) => h('option', { value: sn, selected: sn === (b.type === 'FB' ? 'Static' : 'Temp') }, sn)));
+    const typeS = h('select', {}, T.ELEM_TYPES.map((t) => h('option', { value: t, selected: t === want }, t)));
+    return modal('Lokális változó definiálása', h('div', {}, h('p', { style: { marginTop: 0 } }, `A(z) #${name} még nincs a(z) ${blockLabel(b)} interfészében. Felvegyem?`),
+      h('div', { class: 'row' }, h('label', {}, 'Szakasz'), secS), h('div', { class: 'row' }, h('label', {}, 'Adattípus'), typeS)),
+    [{ label: 'Mégse', value: false }, { label: 'Felvétel', value: true, cls: 'pri' }], { enter: true }).then((ok) => {
+      if (!ok) return;
+      mutate(() => { b.iface[secS.value] = b.iface[secS.value] || []; b.iface[secS.value].push({ name, type: typeS.value, default: '', comment: '' }); });
+    });
+  }
   function usedRanges() {
     const used = { 0: new Set(), 1: new Set(), 2: new Set() };
     const mark = (a, w) => { if (!a || a.area > 2) return; if (w === 0) used[a.area].add(a.offset * 8 + a.bit); else for (let i = 0; i < w * 8; i++) used[a.area].add(a.offset * 8 + i); };
     for (const t of S.project.tags) { const a = T.parseAddress(t.addr); if (a) mark(a, a.width); }
-    for (const net of block().networks) T.walk(net.root, (el) => {
+    for (const bl of S.project.blocks) for (const net of (bl.networks || [])) T.walk(net.root, (el) => {
       const ops = [el.op, el.mem].concat(Object.values(el.pins || {}));
       for (const s of ops) { const a = T.parseAddress(s); if (a) mark(a, a.width); }
     });
@@ -852,7 +1251,7 @@
     closeOpEditor();
     const [id] = splitKey(key);
     const el = T.findNode(block().networks[ni].root, id);
-    if (!el || el.t !== 'B') return;
+    if (!el || el.t !== 'B' || !T.BOX[el.k]) return;
     const b = T.BOX[el.k];
     const ed = $('#editor');
     const r = anchor.getBoundingClientRect(), er = ed.getBoundingClientRect();
@@ -866,7 +1265,7 @@
   // ---------- beszúrás ----------
   function nextInstanceName(b) {
     const used = new Set();
-    for (const net of block().networks) T.walk(net.root, (x) => { if (x.t === 'B' && x.inst) used.add(x.inst.toLowerCase()); });
+    for (const bl of S.project.blocks) for (const net of (bl.networks || [])) T.walk(net.root, (x) => { if (x.t === 'B' && x.inst) used.add(x.inst.toLowerCase()); });
     for (let n = 0; n < 1000; n++) {
       const nm = b.instPrefix.endsWith('_') ? b.instPrefix + n + '_DB' : b.instPrefix + (n ? '_' + n : '');
       if (!used.has(nm.toLowerCase())) return nm;
@@ -875,7 +1274,7 @@
   }
   function prepareNew(el) {
     T.ensureIds(el);
-    if (el.t === 'B' && T.BOX[el.k].inst && !el.inst) el.inst = nextInstanceName(T.BOX[el.k]);
+    if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && !el.inst) el.inst = nextInstanceName(T.BOX[el.k]);
     if (el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].count && !el.n) el.n = 1;
     return el;
   }
@@ -883,7 +1282,8 @@
     if (el.t === 'C') return el.k === 'NOT' ? null : 'op';
     if (el.t === 'O') return el.k === 'RET' ? null : 'op';
     if (el.t === 'B') {
-      const b = T.BOX[el.k];
+      const b = boxDefOf(el);
+      if (b.isCall) { const p = b.in[0] || b.out[0]; return p ? 'pin:' + p.n : null; }
       if (b.top) return 'pin:' + b.top.n;
       const p = b.in.find((x) => !(x.t === 'Bool' && !x.opt && false));
       return p ? 'pin:' + p.n : (b.out[0] ? 'pin:' + b.out[0].n : null);
@@ -929,7 +1329,7 @@
     return block().networks.length - 1;
   }
   function quickInsert(kind) {
-    if (!S.active || !S.active.startsWith('block:')) openTab('block:0');
+    if (!inCodeEditor()) openTab(mainTab());
     const ni = targetNet();
     if (kind === 'BOX') { boxPicker(ni); return; }
     const el = kind === 'NO' ? { t: 'C', k: 'NO', op: '' } : kind === 'NC' ? { t: 'C', k: 'NC', op: '' } : { t: 'O', k: '=', op: '' };
@@ -980,7 +1380,7 @@
     const ed = $('#editor'); ed.scrollTop = ed.scrollHeight;
   }
   async function deleteSel() {
-    if (!S.active || !S.active.startsWith('block:')) return;
+    if (!inCodeEditor()) return;
     const ni = S.sel.net;
     const net = block().networks[ni];
     if (!net) return;
@@ -997,7 +1397,7 @@
     markSelection();
   }
   function copySel() {
-    if (!S.active || !S.active.startsWith('block:') || S.sel.net < 0) return;
+    if (!inCodeEditor() || S.sel.net < 0) return;
     const net = block().networks[S.sel.net];
     if (!net) return;
     if (S.sel.ids.length) {
@@ -1009,11 +1409,11 @@
   }
   function reId(node) { delete node.id; if (node.t === 'S') node.items.forEach(reId); if (node.t === 'P') node.branches.forEach(reId); return T.ensureIds(node); }
   function pasteSel() {
-    if (!S.clipboard || !S.active || !S.active.startsWith('block:')) return;
+    if (!S.clipboard || !inCodeEditor()) return;
     if (S.clipboard.kind === 'net') {
       const n = T.cloneTree(S.clipboard.data);
       n.id = T.newId(); reId(n.root);
-      T.walk(n.root, (el) => { if (el.t === 'B' && T.BOX[el.k].inst) el.inst = ''; });
+      T.walk(n.root, (el) => { if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst) el.inst = ''; });
       const at = S.sel.net >= 0 ? S.sel.net + 1 : block().networks.length;
       mutate(() => { T.walk(n.root, (el) => prepareNew(el)); block().networks.splice(at, 0, n); });
       S.sel = { net: at, ids: [] };
@@ -1022,7 +1422,7 @@
     }
     const ni = targetNet();
     const els = T.cloneTree(S.clipboard.data).map((e) => reId(e));
-    els.forEach((e) => T.walk({ t: 'S', items: [e] }, (x) => { if (x.t === 'B' && T.BOX[x.k].inst) x.inst = ''; }));
+    els.forEach((e) => T.walk({ t: 'S', items: [e] }, (x) => { if (x.t === 'B' && T.BOX[x.k] && T.BOX[x.k].inst) x.inst = ''; }));
     let ref = S.sel.net === ni && S.sel.ids.length ? S.sel.ids[S.sel.ids.length - 1] : null;
     mutate(() => {
       const root = block().networks[ni].root;
@@ -1039,6 +1439,10 @@
   // ---------- húzd és ejtsd ----------
   let dragItem = null;
   function catalogItemFromKey(k) {
+    if (k.startsWith('blk:')) {
+      const b = blockById(k.slice(4));
+      return b ? { ready: true, call: b, name: b.name } : null;
+    }
     const [c, i] = k.split(':').map(Number);
     return T.CATALOG[c] && T.CATALOG[c].items[i];
   }
@@ -1062,21 +1466,22 @@
     e.preventDefault();
     const it = catalogItemFromKey(dragItem);
     endDrag();
-    if (!it || !it.ready || !it.mk) return;
-    const el = it.mk();
+    if (!it || !it.ready || (!it.mk && !it.call)) return;
+    const put = (ni, where) => (it.call ? insertCall(ni, it.call, where) : insertElement(ni, it.mk(), where));
     if (e.target.closest('.drop-new')) {
+      if (it.call && it.call.id === block().id) { toast('Egy blokk nem hívhatja önmagát.', 'err'); return; }
       mutate(() => { block().networks.push(T.newNetwork([])); }, { render: false });
-      insertElement(block().networks.length - 1, el);
+      put(block().networks.length - 1, {});
       return;
     }
     const netBox = e.target.closest('.network');
     if (!netBox) return;
     const ni = +netBox.dataset.net;
     const slot = e.target.closest('[data-slot]');
-    if (slot) { const [sid, idx] = slot.getAttribute('data-slot').split('|'); insertElement(ni, el, { slot: { seriesId: sid, index: +idx } }); return; }
+    if (slot) { const [sid, idx] = slot.getAttribute('data-slot').split('|'); put(ni, { slot: { seriesId: sid, index: +idx } }); return; }
     const ref = e.target.closest('[data-id]');
-    if (ref && !ref.classList.contains('par-hit')) { insertElement(ni, el, { ref: ref.getAttribute('data-id') }); return; }
-    insertElement(ni, el, {});
+    if (ref && !ref.classList.contains('par-hit')) { put(ni, { ref: ref.getAttribute('data-id') }); return; }
+    put(ni, {});
   }
 
   // ==================================================================
@@ -1122,19 +1527,32 @@
     // átnevezéskor a program hivatkozásait is frissítjük (mint a TIA)
     if (f === 'name' && old) {
       const from = '"' + old + '"', to = '"' + v + '"';
-      for (const net of block().networks) T.walk(net.root, (el) => {
-        if (el.op === from) el.op = to;
-        if (el.mem === from) el.mem = to;
-        if (el.pins) for (const k in el.pins) if (el.pins[k] === from) el.pins[k] = to;
-      });
-      for (const w of S.project.watch) for (const r of w.rows) if (r.op === from) r.op = to;
+      replaceOperands((x) => (x === from ? to : x));
     }
     afterChange({ render: false });
     const errs = tagErrors();
     $$('#editor tr[data-row]').forEach((tr) => { const r = +tr.dataset.row; tr.classList.toggle('bad', errs.has(r)); tr.title = errs.get(r) || ''; });
   }
   function updateValueCells() {
-    const syms = S.compiled ? S.compiled.symbols : T.buildSymbols(S.project.tags);
+    const ab = activeBlock();
+    if (ab && S.compiled && S.compiled.dbs) {
+      const mem = S.monitor && S.snap ? S.snap.mem : null;
+      if (ab.type === 'DB') {
+        const info = S.compiled.dbs.get(ab.name.toLowerCase());
+        $$('#editor td[data-dbv]').forEach((td) => {
+          const v = info && info.vars.get(td.dataset.dbv.toLowerCase());
+          td.textContent = mem && v ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: 6, offset: v.abs, bit: v.bit, type: v.type }), v.type) : '';
+        });
+        return;
+      }
+      const base = ab.type === 'FB' ? monDiBase(ab) : null;
+      const ifc = S.compiled.ifaces[ab.id];
+      $$('#editor td[data-ifv]').forEach((td) => {
+        const loc = ifc && td.dataset.ifv && ifc.locals.get(td.dataset.ifv.toLowerCase());
+        td.textContent = mem && loc && base !== null ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: loc.area, offset: loc.offset, bit: loc.bit, type: loc.type }, base), loc.type) : '';
+      });
+    }
+    const syms = symCtxFor(null);
     if (S.active === 'tags') {
       $$('#editor td[data-val]').forEach((td) => {
         const t = S.project.tags[+td.dataset.val];
@@ -1242,7 +1660,7 @@
   function renderWatchEditor(ed, wi) {
     const w = S.project.watch[wi];
     if (!w) return;
-    const syms = S.compiled ? S.compiled.symbols : T.buildSymbols(S.project.tags);
+    const syms = symCtxFor(null);
     const fmts = ['DEC', 'HEX', 'BIN', 'Bool', 'Time'];
     const setRow = (i, f, v, rerender) => { S.undo.push(JSON.stringify(S.project)); S.redo = []; w.rows[i][f] = v; afterChange({ render: false }); if (rerender) renderEditor(); };
     const rows = w.rows.map((r, i) => {
@@ -1297,7 +1715,7 @@
   }
   async function modifyNow(w) {
     if (!onlineReady()) return;
-    const syms = S.compiled.symbols;
+    const syms = symCtxFor(null);
     let n = 0;
     try {
       for (const r of w.rows) {
@@ -1322,7 +1740,7 @@
   }
   async function applyForces(w) {
     if (!onlineReady()) return;
-    const syms = S.compiled.symbols;
+    const syms = symCtxFor(null);
     let n = 0;
     try {
       for (const r of w.rows) {
@@ -1376,16 +1794,19 @@
   function gotoMessage(e) {
     if (e.where === 'tag') { openTab('tags'); setTimeout(() => { const r = $(`#editor tr[data-row="${e.index}"] input`); if (r) r.focus(); }, 30); return; }
     if (e.where === 'device') { openTab('device'); return; }
+    if (e.blockId && !(e.network !== undefined)) { const b = blockById(e.blockId); if (b) openTab(blockTab(b)); return; }
     if (e.network !== undefined) {
+      const b = (e.blockId && blockById(e.blockId)) || mainBlock();
+      openTab(blockTab(b));
       S.sel = { net: e.network, ids: e.elem ? [e.elem] : [] };
-      openTab('block:0');
+      renderEditor();
       const nb = $(`#editor .network[data-net="${e.network}"]`);
       if (nb) nb.scrollIntoView({ block: 'center' });
     }
   }
   function propsPanel() {
     const el = selectedElement();
-    if (S.active && S.active.startsWith('block:') && S.sel.net >= 0 && !el) {
+    if (inCodeEditor() && S.sel.net >= 0 && !el) {
       const net = block().networks[S.sel.net];
       if (!net) return h('div', { class: 'hint' }, 'Nincs kijelölés.');
       return h('div', { class: 'props' },
@@ -1412,6 +1833,12 @@
       else if (!d.noOp) field('Operandus', 'op', 'pl. "Motor" vagy %Q0.0');
       if (d.mem) field('Élbit (memória)', 'mem', 'üres = automatikus');
       if (d.count) field('Bitek száma (N)', 'n');
+    } else if (el.t === 'B' && el.k === 'CALL') {
+      const d = callDef(el);
+      rows.push(h('label', {}, 'Hívott blokk'), h('b', {}, d.missing ? `${el.block} (nem létezik!)` : blockLabel(d.block)));
+      if (d.inst) rows.push(h('label', {}, 'Példány-DB'), h('select', { onchange: (e) => mutate(() => { el.inst = e.target.value; }) }, fbInstances(d.block).map((x) => h('option', { selected: x.name === el.inst }, x.name))));
+      for (const p of d.in) field(p.n + ' (' + p.t + ', bemenet)', 'pin:' + p.n);
+      for (const p of d.out) field(p.n + ' (' + p.t + ', kimenet)', 'pin:' + p.n);
     } else if (el.t === 'B') {
       const b = T.BOX[el.k];
       rows.push(h('label', {}, 'Utasítás'), h('b', {}, b.title + '  –  ' + b.desc));
@@ -1478,6 +1905,13 @@
     function drawCats() {
       cats.innerHTML = '';
       const q = S.search.trim().toLowerCase();
+      const callables = sortedBlocks().filter((b) => (b.type === 'FC' || b.type === 'FB') && (!q || b.name.toLowerCase().includes(q)));
+      const bopen = q || !S.catOpen.has('blk-closed');
+      cats.append(h('div', { class: 'cat' },
+        h('div', { class: 'ch', onclick: () => { if (S.catOpen.has('blk-closed')) S.catOpen.delete('blk-closed'); else S.catOpen.add('blk-closed'); drawCats(); } }, h('span', { class: 'tw' }, bopen ? '▾' : '▸'), 'Projekt blokkjai (FC / FB)'),
+        bopen ? (callables.length ? callables.map((b) => h('div', { class: 'ci', draggable: 'true', title: 'Húzd a hálózatba a blokk meghívásához, vagy dupla kattintás',
+          ondragstart: (e) => startDrag(e, 'blk:' + b.id), ondragend: endDrag, ondblclick: () => clickInsert('blk:' + b.id) },
+        h('span', { class: 'n' }, b.name), h('span', { class: 'd' }, `${b.type}${b.number}` + (b.comment ? ' – ' + b.comment : '')))) : h('div', { class: 'ci na', style: { cursor: 'default' } }, h('span', { class: 'd' }, 'Még nincs FC vagy FB – Projektnavigátor → Új blokk hozzáadása'))) : null));
       T.CATALOG.forEach((c, ci) => {
         const items = c.items.map((it, ii) => [it, ii]).filter(([it]) => !q || it.name.toLowerCase().includes(q) || (it.desc || '').toLowerCase().includes(q) || (it.fbd || '').toLowerCase().includes(q));
         if (q && !items.length) return;
@@ -1494,9 +1928,10 @@
   }
   function clickInsert(k) {
     const it = catalogItemFromKey(k);
-    if (!it || !it.ready || !it.mk) return;
-    if (!S.active || !S.active.startsWith('block:')) openTab('block:0');
-    insertElement(targetNet(), it.mk());
+    if (!it || !it.ready || (!it.mk && !it.call)) return;
+    if (!S.active || !S.active.startsWith('block:') || (activeBlock() && activeBlock().type === 'DB')) openTab(mainTab());
+    if (it.call) insertCall(targetNet(), it.call, {});
+    else insertElement(targetNet(), it.mk());
   }
 
   function cpuState() {
@@ -1532,7 +1967,7 @@
   }
   function ioPanel(sim) {
     const pins = S.project.device.pins.filter((p) => p.kind !== 'STATUS');
-    const syms = S.compiled ? S.compiled.symbols : T.buildSymbols(S.project.tags);
+    const syms = symCtxFor(null);
     const nameFor = (addr) => { const t = S.project.tags.find((x) => (T.parseAddress(x.addr) || {}).text === addr); return t ? t.name : ''; };
     const wrap = h('div');
     if (!pins.length) wrap.append(h('div', { class: 'hint' }, 'Nincs bekötött láb az eszközkonfigurációban.'));
@@ -1620,7 +2055,8 @@
     const vm = S.sim.vm;
     if (!vm || S.sim.state !== 'RUN') return;
     const t0 = performance.now();
-    const ok = vm.scan(Math.floor(performance.now()) >>> 0);
+    const ok = vm.scan(Math.floor(performance.now()) >>> 0, !!S.sim.first);
+    S.sim.first = false;
     S.sim.cycleUs = Math.round((performance.now() - t0) * 1000);
     S.sim.scans++;
     if (!ok) {
@@ -1702,7 +2138,7 @@
     if (polling) return;
     polling = true;
     let lastInfo = 0;
-    const mem = { 0: new Uint8Array(64), 1: new Uint8Array(64), 2: new Uint8Array(1024), 3: new Uint8Array(2048) };
+    const mem = { 0: new Uint8Array(64), 1: new Uint8Array(64), 2: new Uint8Array(1024), 3: new Uint8Array(2048), 6: new Uint8Array(8192) };
     const trace = new Uint8Array(T.MAX_TRACE / 8);
     try {
       while (S.link) {
@@ -1727,6 +2163,8 @@
             const tLen = c ? Math.ceil(c.traceCount / 8) : 0;
             const ranges = [{ area: 0, off: 0, len: 16 }, { area: 1, off: 0, len: 16 }, { area: 2, off: 0, len: mLen }];
             if (xLen) ranges.push({ area: 3, off: 0, len: xLen });
+            const dLen = Math.min(8192, c ? c.dSize : 0);
+            if (dLen) ranges.push({ area: 6, off: 0, len: dLen });
             if (tLen) ranges.push({ area: 5, off: 0, len: tLen });
             // legfeljebb ~1500 bájt kérésenként
             const groups = [[]]; let sum = 0;
@@ -1792,6 +2230,7 @@
       if (prevI) vm.mem[0].set(prevI);
       S.sim.vm = vm; S.sim.loadedCrc = c.crc; S.sim.fault = ''; S.sim.scans = 0;
       S.sim.state = start ? 'RUN' : 'STOP';
+      S.sim.first = start;
       simEnsureTimer();
       log('ok', 'Letöltés a szimulátorba kész' + (start ? ', CPU: RUN.' : '.'));
       toast('Letöltve a szimulátorba' + (start ? ' – RUN' : ''), 'ok');
@@ -1820,7 +2259,7 @@
   async function cpuCmd(cmd) {
     if (S.target === 'sim') {
       if (!S.sim.vm) { toast('Előbb töltsd le a programot a szimulátorba.', 'err'); return; }
-      if (cmd === 'run') { S.sim.state = 'RUN'; S.sim.fault = ''; S.sim.vm.fault = ''; }
+      if (cmd === 'run') { if (S.sim.state !== 'RUN') S.sim.first = true; S.sim.state = 'RUN'; S.sim.fault = ''; S.sim.vm.fault = ''; }
       else if (cmd === 'stop') { S.sim.state = 'STOP'; S.sim.vm.mem[1].fill(0); }
       else if (cmd === 'mres') {
         if (!(await confirmBox('Memória törlése', 'Törlöd a memóriát (M, Q, időzítők, számlálók)? A CPU STOP állapotba kerül.', 'Törlés'))) return;
@@ -1870,11 +2309,11 @@
   }
   function loadProject(p, fileName, handle) {
     if (!p || p.format !== 'taltosplc-project') throw new Error('Ez nem TaltosPLC projektfájl.');
-    for (const b of p.blocks) for (const n of b.networks) { if (!n.id) n.id = T.newId(); T.ensureIds(n.root); }
+    T.normalizeProject(p);
     p.watch = p.watch || [];
     S.project = p; S.fileName = fileName || ''; S.fileHandle = handle || null; S.dirty = false;
     S.undo = []; S.redo = []; S.sel = { net: -1, ids: [] };
-    S.tabs = ['block:0']; S.active = 'block:0';
+    S.tabs = [mainTab()]; S.active = mainTab();
     recompile();
     renderAll();
     autosave();

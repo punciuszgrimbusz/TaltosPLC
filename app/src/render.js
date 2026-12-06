@@ -30,6 +30,7 @@
     const o = T.parseOperand(s, ctx.symbols);
     if (o.error) return { l1: '', l2: s, cls: 'op-bad', o: null };
     if (o.kind === 'const') return { l1: '', l2: s, cls: 'op-const', o };
+    if (o.sym) return { l1: o.addr || '', l2: o.sym, cls: o.local ? 'op-local' : 'op-tag', o };
     if (o.tag) return { l1: o.addr, l2: '"' + o.tag + '"', cls: 'op-tag', o };
     const t = ctx.addrTags && ctx.addrTags.get(o.addr);
     if (t) return { l1: o.addr, l2: '"' + t + '"', cls: 'op-tag', o };
@@ -37,14 +38,14 @@
   }
   function monValue(o, ctx) {
     if (!ctx.monitor || !o || o.kind !== 'mem') return null;
-    const v = T.readOperandValue(ctx.monitor.mem, o);
+    const v = T.readOperandValue(ctx.monitor.mem, o, ctx.monitor.diBase);
     if (v === null) return null;
     return T.formatValue(v, o.type);
   }
   // Operandus nyers értéke a memóriatükörből (megfigyeléskor), különben null
   function opRaw(d, ctx) {
     if (!ctx.monitor || !d || !d.o || d.o.kind !== 'mem') return null;
-    return T.readOperandValue(ctx.monitor.mem, d.o);
+    return T.readOperandValue(ctx.monitor.mem, d.o, ctx.monitor.diBase);
   }
   // Kis 1/0 jelző a Bool változók aktuális értékéhez
   function pill(g, x, y, v) {
@@ -71,9 +72,12 @@
     if (opts.showValue !== false) {
       const mv = monValue(d.o, ctx);
       if (mv !== null && d.o && d.o.type !== T.T.BOOL) {
-        const vx = opts.valueX !== undefined ? opts.valueX : x;
-        const vy = opts.valueY !== undefined ? opts.valueY : y + 13;
-        txt(grp, vx, vy, mv, 'op-value', opts.valueAnchor || a);
+        // dobozlábnál a név mellé (kifelé), érintkezőnél/összehasonlítónál alá vagy fölé
+        const tw = textW(d.l2);
+        let vx = x, vy = opts.valueY !== undefined ? opts.valueY : y + 13, va = a;
+        if (a === 'end') { vx = x - tw - 8; vy = y; va = 'end'; }
+        else if (a === 'start') { vx = x + tw + 8; vy = y; va = 'start'; }
+        txt(grp, vx, vy, mv, 'op-value', va);
       }
     }
     return d;
@@ -118,7 +122,7 @@
     if (node.t === 'P') return layoutParLad(node, ctx);
     if (node.t === 'C') return layoutContact(node, ctx);
     if (node.t === 'O') return layoutCoil(node, ctx);
-    if (node.t === 'B') return T.BOX[node.k] && T.BOX[node.k].cmp ? layoutCmp(node, ctx) : layoutBoxLad(node, ctx);
+    if (node.t === 'B') { const bd = boxDef(node, ctx); return bd && bd.cmp ? layoutCmp(node, ctx) : layoutBoxLad(node, ctx); }
     return { w: 20, h: LH, ry: RY, draw() {} };
   }
 
@@ -314,8 +318,13 @@
     };
   }
 
-  function boxGeometry(el) {
-    const b = T.BOX[el.k];
+  // Doboz-definíció: beépített utasítás vagy blokkhívás (a hívott blokk interfészéből)
+  function boxDef(el, ctx) {
+    if (el.k === 'CALL') return ctx && ctx.callDef ? ctx.callDef(el) : { title: el.block || '?', sub: '', flowIn: 'EN', flowOut: 'ENO', in: [], out: [], isCall: true };
+    return T.BOX[el.k];
+  }
+  function boxGeometry(el, ctx) {
+    const b = boxDef(el, ctx);
     const left = [{ flow: true, n: b.flowIn }].concat(b.in.map((p) => ({ n: p.n, pin: p })));
     const right = [{ flow: true, n: b.flowOut }].concat(b.out.map((p) => ({ n: p.n, pin: p })));
     const rows = Math.max(left.length, right.length);
@@ -325,9 +334,11 @@
   }
 
   function layoutBoxLad(el, ctx) {
-    const G = boxGeometry(el);
+    const G = boxGeometry(el, ctx);
     const { b, left, right, rows, BW } = G;
-    const OPL = 108, OPR = right.length > 1 ? 108 : 28;
+    const lw = (n) => { const t = (el.pins || {})[n]; if (!t) return 40; const d = opDisplay(t, ctx); return Math.max(textW(d.l2), textW(d.l1, 5.8)) + 22; };
+    const OPL = Math.max(108, ...left.filter((p) => !p.flow).map((p) => lw(p.n) + 22));
+    const OPR = right.length > 1 ? Math.max(108, ...right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)) : 28;
     const top = b.top || b.inst ? 34 : 12;
     const y0 = top;
     const ry = y0 + 24 + 14;
@@ -342,7 +353,7 @@
         selBox(gg, el, x, y + 2, w, h - 4, ctx);
         const bx = x + OPL, by = y + y0;
         const on = pw && pw.out;
-        S('rect', { x: bx, y: by, width: BW, height: boxH, rx: 3, class: 'box-r' + (on ? ' on' : '') }, gg);
+        S('rect', { x: bx, y: by, width: BW, height: boxH, rx: 3, class: 'box-r' + (on ? ' on' : '') + (b.isCall ? ' call' : '') + (b.missing ? ' missing' : '') }, gg);
         txt(gg, bx + BW / 2, by + 15, b.title, 'box-title');
         const dl = dtLabel(el, b);
         if (dl) {
@@ -379,10 +390,11 @@
         });
         if (b.bottom) opText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
         // Időzítő / számláló belső értéke online módban
-        if (ctx.monitor && ctx.monitor.valid && b.inst && ctx.monitor.instOffset) {
-          const off = ctx.monitor.instOffset[el.inst ? el.inst.toLowerCase() : ''];
-          if (off !== undefined) {
-            const m = ctx.monitor.mem[3];
+        if (ctx.monitor && ctx.monitor.valid && b.inst && !b.isCall && ctx.monitor.instOffset) {
+          const ref = ctx.monitor.instOffset[el.inst ? el.inst.toLowerCase() : ''];
+          if (ref !== undefined) {
+            const m = ctx.monitor.mem[ref.area];
+            const off = ref.off;
             const v = ((m[off] << 24) | (m[off + 1] << 16) | (m[off + 2] << 8) | m[off + 3]) | 0;
             const s = b.inst === 16 ? T.formatTime(v) : String(v);
             txt(gg, bx + BW / 2, by + boxH - 6, s, 'box-live');
@@ -457,7 +469,7 @@
         if (n.el.k === 'P' || n.el.k === 'N') return traceBit(ctx, n.el.id);
         const o = T.parseOperand(n.el.op, ctx.symbols);
         if (o.error) return null;
-        const v = T.readOperandValue(ctx.monitor.mem, o);
+        const v = T.readOperandValue(ctx.monitor.mem, o, ctx.monitor.diBase);
         return n.el.k === 'NC' ? (v ? 0 : 1) : v;
       }
       case 'gate': {
@@ -591,12 +603,13 @@
 
   function layoutFbdBox(n, ctx) {
     const el = n.el;
-    const G = boxGeometry(el);
+    const G = boxGeometry(el, ctx);
     const { b, left, right, rows, BW } = G;
     const inlineCmp = b.cmp;
     const L = n.flow ? layoutFbd(n.flow, ctx) : null;
-    const OPL = 104;
-    const OPR = right.length > 1 ? 104 : 26;
+    const lw = (n) => { const t = (el.pins || {})[n]; if (!t) return 40; const d = opDisplay(t, ctx); return Math.max(textW(d.l2), textW(d.l1, 5.8)) + 22; };
+    const OPL = Math.max(104, ...(inlineCmp ? b.in : left).filter((p) => !p.flow).map((p) => lw(p.n) + 22));
+    const OPR = right.length > 1 ? Math.max(104, ...right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)) : 26;
     const top = b.top || b.inst ? 34 : 10;
     const ry = top + 24 + 14;
     // összehasonlító FBD-ben: IN1, IN2 bemenetként, kimenet jobbra

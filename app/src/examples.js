@@ -80,6 +80,35 @@
         net('Riasztás', '', [BX('CMP_GT', { IN1: '"Szint_szazalek"', IN2: '"Hatarertek"' }), CO('=', '"Riasztas"')]),
       ], ['"Szint_nyers"', '"Szint_norm"', '"Szint_szazalek"', '"Riasztas"']),
     },
+    {
+      id: 'fb-motor', name: 'Motorvezérlés FB-vel (2 motor)', desc: 'Saját funkcióblokk két példánnyal: öntartás, késleltetett „üzemkész” jelzés és indításszámláló.',
+      make: () => {
+        const p = base('MotorFB', [
+          ['Start1', 'Bool', '%I0.0', 'BOOT gomb'], ['Stop1', 'Bool', '%I0.1', ''], ['Start2', 'Bool', '%I0.2', ''], ['Stop2', 'Bool', '%I0.3', ''],
+          ['Motor1', 'Bool', '%Q0.0', 'kék LED'], ['Motor2', 'Bool', '%Q0.1', ''], ['Kesz1', 'Bool', '%Q0.2', ''], ['Kesz2', 'Bool', '%Q0.3', ''],
+        ], [], ['"Motor1_DB".Inditasok', '"Motor2_DB".Inditasok', '"Beallitas".Felfutas']);
+        p.blocks.push({
+          name: 'Motor', type: 'FB', number: 1, lang: 'LAD', comment: 'Egy motor start-stop vezérlése',
+          iface: {
+            Input: [{ name: 'Start', type: 'Bool', default: '', comment: 'indító gomb' }, { name: 'Stop', type: 'Bool', default: '', comment: 'leállító gomb' }, { name: 'Felfutas', type: 'Time', default: 'T#2s', comment: 'felfutási idő' }],
+            Output: [{ name: 'Fut', type: 'Bool', default: '', comment: '' }, { name: 'Kesz', type: 'Bool', default: '', comment: 'felfutott' }],
+            InOut: [], Static: [{ name: 'Inditasok', type: 'Int', default: '0', comment: 'hányszor indult' }], Temp: [],
+          },
+          networks: [
+            net('Öntartás', '', [PAR([NO('#Start')], [NO('#Fut')]), NC('#Stop'), CO('=', '#Fut')]),
+            net('Felfutás', 'A motor indulása után Felfutas idővel jelez „kész”-t.', [NO('#Fut'), BX('TON', { PT: '#Felfutas' }, { inst: 'Felfutas_Idozito' }), CO('=', '#Kesz')]),
+            net('Indításszámláló', '', [{ t: 'C', k: 'P', op: '#Fut', mem: '' }, BX('INC', { 'IN/OUT': '#Inditasok' }, { dt: 'Int' })]),
+          ],
+        });
+        p.blocks.push({ name: 'Beallitas', type: 'DB', number: 1, vars: [{ name: 'Felfutas', type: 'Time', start: 'T#3s', comment: 'közös felfutási idő' }] });
+        p.blocks.push({ name: 'Motor1_DB', type: 'DB', number: 2, instanceOf: 'Motor' }, { name: 'Motor2_DB', type: 'DB', number: 3, instanceOf: 'Motor' });
+        p.blocks[0].networks = [
+          net('1. motor', '', [{ t: 'B', k: 'CALL', block: 'Motor', inst: 'Motor1_DB', pins: { Start: '"Start1"', Stop: '"Stop1"', Felfutas: '"Beallitas".Felfutas', Fut: '"Motor1"', Kesz: '"Kesz1"' } }]),
+          net('2. motor', '', [{ t: 'B', k: 'CALL', block: 'Motor', inst: 'Motor2_DB', pins: { Start: '"Start2"', Stop: '"Stop2"', Fut: '"Motor2"', Kesz: '"Kesz2"' } }]),
+        ];
+        return T.normalizeProject(p);
+      },
+    },
   ];
   for (const e of EXAMPLES) {
     const orig = e.make;
@@ -87,7 +116,7 @@
       const p = orig();
       // példánynevek kitöltése, ha üresek
       let n = 0;
-      for (const nw of p.blocks[0].networks) T.walk(nw.root, (el) => { if (el.t === 'B' && T.BOX[el.k].inst && !el.inst) el.inst = T.BOX[el.k].instPrefix + (n++) + (T.BOX[el.k].instPrefix.endsWith('_') ? 'DB' : ''); });
+      for (const nw of p.blocks[0].networks) T.walk(nw.root, (el) => { if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && !el.inst) el.inst = T.BOX[el.k].instPrefix + (n++) + (T.BOX[el.k].instPrefix.endsWith('_') ? 'DB' : ''); });
       return p;
     };
   }
