@@ -84,4 +84,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 7. **Vezetékes Ethernet** (programletöltés és online kapcsolat, mint az S7-1200-nál). C6-on SPI-s W5500-zal.
    Megjegyzés: böngészőből nem nyitható nyers TCP, és https oldalról ws:// sem → Ethernethez az asztali (Electron)
    alkalmazás vagy a PLC által kiszolgált Studio-oldal kell.
+   Első hordozólap – eddigi döntések: tápfeszültség valószínűleg **24 V DC**, lehetőleg **12 V-ról is** működjön;
+   **2 analóg bemenet** (háromvezetékes érzékelőkhöz) már az első változaton; kimenetek **MOSFET-es, pozitív oldalt
+   kapcsoló (high-side, PNP-jellegű)**. Nyitott: leválasztás, az analóg jel típusa (0–10 V / 4–20 mA / PT100).
 8. **HMI-tervező** (mint a TIA WinCC) és **ipari kommunikáció** (Modbus RTU/TCP, MQTT / Home Assistant).
