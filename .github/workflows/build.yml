@@ -87,9 +87,10 @@ jobs:
         shell: pwsh
         run: |
           $z = "TaltosPLC-webes"
-          New-Item -ItemType Directory -Force $z, "$z/tools", "$z/firmware" | Out-Null
+          New-Item -ItemType Directory -Force $z | Out-Null
+          Copy-Item -Path launcher/* -Destination $z -Recurse -Force
+          New-Item -ItemType Directory -Force "$z/firmware" | Out-Null
           Copy-Item dist/TaltosPLC.html "$z/TaltosPLC_Studio.html"
-          Copy-Item launcher/* $z -Recurse
           Copy-Item assets/icon.ico "$z/tools/icon.ico"
           Copy-Item -Recurse firmware/TaltosPLC_Runtime "$z/firmware/TaltosPLC_Runtime"
           Copy-Item desktop/firmware/*.bin "$z/firmware/"
