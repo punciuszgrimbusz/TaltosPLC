@@ -2077,7 +2077,7 @@
     if (S.link) return;
     if (S.target !== 'plc') setTarget('plc');
     if (!('serial' in navigator)) {
-      modal('Az USB-kapcsolat nem érhető el', h('div', {}, h('p', {}, 'Ez a környezet nem támogatja a soros (USB) kapcsolatot.'), h('p', {}, 'Használd a TaltosPLC Studio asztali alkalmazást, vagy nyisd meg a programot Google Chrome vagy Microsoft Edge böngészőben.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
+      modal('Az USB-kapcsolat nem érhető el', h('div', {}, h('p', {}, 'Ez a környezet nem támogatja a soros (USB) kapcsolatot.'), h('p', {}, 'Használd a TaltosPLC Studio asztali alkalmazást, vagy nyisd meg a programot Google Chrome, Microsoft Edge vagy Firefox (151-es vagy újabb) böngészőben.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
       return;
     }
     let port;
