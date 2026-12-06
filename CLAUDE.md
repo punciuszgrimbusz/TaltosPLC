@@ -70,9 +70,18 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 - Verziószám: `core.js` `VERSION`, `desktop/package.json`, firmware `TPLC_FW_VERSION`.
 - Hibajelentések: GitHub Issues (`hiba` / `ötlet` sablon); a Studio Súgó → Hibajelentés… diagnosztikát másol.
 
-## Ütemterv
-- **Most:** UI csiszolása a szimulátorral, a felhasználó hibajelentései alapján; utána ESP32 teszt.
-- **0.2 (kész):** FC, FB + példány-DB, globális DB, OB100. Hátravan: firmware telepítése gombbal (esptool-js).
-- **0.3:** remanens változók, watchdog, WiFi, NTP óra és időprogramok.
-- **0.4:** HMI (kijelző + web), Modbus RTU/TCP, MQTT / Home Assistant.
-- **Később:** saját hardver (24 V I/O, DIN-sín), PID.
+## Ütemterv (a felhasználóval egyeztetve, 2026-12-06)
+1. **Most:** szimulátoros tesztelés, a felhasználó hibajelentései alapján javítás.
+2. **ESP-teszt** (ESP32-C6 SuperMini): I/O, USB-kapcsolat, flash, ciklusidő mérése.
+3. **Egygombos firmware-telepítés** a Studio-ból (esptool-js).
+4. **Szoftveres biztosítékok:** bemeneti pergésszűrés, watchdog, remanens adatok, biztonságos indulás/leállás; WiFi.
+5. **TIA-funkciók átemelése** a tananyag szerinti sorrendben + megfelelőségi tesztprojekt (TIA vs TaltosPLC).
+   Közben indul a hardvertervezés.
+6. **Saját hardver – termékcsalád**, mint az S7-1200 CPU-változatai: hordozólap (breakout) + ház, előre definiált
+   I/O-val. Az első változat a **C6 SuperMini** modulra épül (foglalatba dugva). Védelmek: ESD, túlfeszültség,
+   tranzisztoros kimenetek, leválasztás. Később kis kijelző. A Studio eszközkonfigurációja ekkor TIA-szerű
+   **hardverkatalógus** lesz (CPU-típus kiválasztása rögzített I/O-val; a szabad GPIO-kiosztás haladó profil marad).
+7. **Vezetékes Ethernet** (programletöltés és online kapcsolat, mint az S7-1200-nál). C6-on SPI-s W5500-zal.
+   Megjegyzés: böngészőből nem nyitható nyers TCP, és https oldalról ws:// sem → Ethernethez az asztali (Electron)
+   alkalmazás vagy a PLC által kiszolgált Studio-oldal kell.
+8. **HMI-tervező** (mint a TIA WinCC) és **ipari kommunikáció** (Modbus RTU/TCP, MQTT / Home Assistant).
