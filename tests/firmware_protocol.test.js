@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.1.0');
+  assert.strictEqual(info.firmware, '0.2.0');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -96,6 +96,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   info = await L.info();
   assert.strictEqual(info.hasProgram, true);
   console.log('  ok  sérült programkép elutasítva, a régi megmarad');
+
+  // 0.2: OB100 + globális DB + FB példány-DB a valódi firmware-en
+  const p2 = T.createProject();
+  p2.device.pins = []; p2.tags = [];
+  p2.blocks.push({ name: 'Startup', type: 'OB', number: 100, lang: 'LAD', networks: [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: '77', OUT1: '%MW50' } }])] });
+  p2.blocks.push({ name: 'Adat', type: 'DB', number: 1, vars: [{ name: 'Alap', type: 'Int', start: '40' }, { name: 'Ki', type: 'Int' }] });
+  p2.blocks.push({ name: 'Szoroz', type: 'FB', number: 1, lang: 'LAD', iface: { Input: [{ name: 'Be', type: 'Int' }], Output: [{ name: 'Ki', type: 'Int' }], Static: [{ name: 'Hivas', type: 'Int' }] },
+    networks: [T.newNetwork([{ t: 'B', k: 'MUL', dt: 'Int', dt2: '', inst: '', pins: { IN1: '#Be', IN2: '3', OUT: '#Ki' } }]), T.newNetwork([{ t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '#Hivas' } }])] });
+  p2.blocks.push({ name: 'Szoroz_DB', type: 'DB', number: 2, instanceOf: 'Szoroz' });
+  p2.blocks[0].networks = [T.newNetwork([{ t: 'B', k: 'CALL', block: 'Szoroz', inst: 'Szoroz_DB', pins: { Be: '"Adat".Alap', Ki: '"Adat".Ki' } }])];
+  const r2 = T.compileProject(p2);
+  assert.ok(r2.ok, JSON.stringify(r2.errors));
+  await L.download(r2.image);
+  await L.run();
+  await sleep(150);
+  const [mw50, dArea] = await L.read([{ area: 2, off: 50, len: 2 }, { area: 6, off: 0, len: r2.dSize }]);
+  assert.strictEqual((mw50[0] << 8) | mw50[1], 77, 'OB100 lefutott');
+  const ki = r2.dbs.get('adat').vars.get('ki').abs;
+  assert.strictEqual((dArea[ki] << 8) | dArea[ki + 1], 120, 'FB: 40 * 3');
+  const hv = r2.dbs.get('szoroz_db').vars.get('hivas').abs;
+  assert.ok(((dArea[hv] << 8) | dArea[hv + 1]) > 3, 'az FB statikus számlálója nő');
+  console.log('  ok  OB100, globális DB és FB példány-DB a firmware-en');
 
   await L.stop();
   info = await L.info();

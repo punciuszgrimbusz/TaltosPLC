@@ -14,10 +14,13 @@
 
 namespace tplc {
 
-enum Area : uint8_t { A_I = 0, A_Q = 1, A_M = 2, A_X = 3, A_K = 4, A_T = 5, A_NONE = 15 };
+enum Area : uint8_t { A_I = 0, A_Q = 1, A_M = 2, A_X = 3, A_K = 4, A_T = 5, A_D = 6, A_L = 7, A_DI = 8, A_NONE = 15 };
 enum Type : uint8_t { T_BOOL = 1, T_BYTE, T_WORD, T_DWORD, T_INT, T_DINT, T_REAL, T_TIME };
 
-static const uint16_t SIZE_I = 64, SIZE_Q = 64, SIZE_M = 1024, SIZE_X = 2048;
+static const uint16_t SIZE_I = 64, SIZE_Q = 64, SIZE_M = 1024, SIZE_X = 2048, SIZE_D = 8192, SIZE_L = 2048;
+static const uint8_t MAX_CALL_DEPTH = 16;
+static const uint8_t STACK_SIZE = 64;
+static const uint16_t MAX_BLOCKS = 250;
 static const uint16_t MAX_TRACE = 1024;
 static const uint32_t MAX_STEPS = 200000;
 
@@ -29,6 +32,7 @@ enum Op : uint8_t {
   OP_SET_BF = 0x26, OP_RESET_BF = 0x27,
   OP_TRACE = 0x30, OP_BOX = 0x40,
   OP_JMP = 0x50, OP_JMPN = 0x51, OP_RET = 0x52,
+  OP_CALL = 0x60,
 };
 
 enum Box : uint8_t {
@@ -49,13 +53,17 @@ struct PinMap { uint8_t kind, byte, bit, gpio, flags; };
 
 struct Operand { uint8_t area, type, bit; uint16_t off; uint32_t raw; };
 
-// A programkép fejléce (lásd core.js compileProject)
+// A programkép fejléce (v2, lásd core.js compileProject)
+struct BlockEntry { uint16_t entry, frame, flags; };
 struct ImageInfo {
   uint8_t version, minCycleMs;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
+  uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
   uint32_t crc;
   const uint8_t *pins;
+  const uint8_t *table;
+  const uint8_t *dinit;
   const uint8_t *code;
 };
 
@@ -78,9 +86,9 @@ static inline uint16_t crc16(const uint8_t *d, uint32_t n) {
 
 // 0: OK, egyébként hibakód
 static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
-  if (len < 36 || img[0] != 'T' || img[1] != 'P' || img[2] != 'L' || img[3] != 'C') return 1;
+  if (len < 48 || img[0] != 'T' || img[1] != 'P' || img[2] != 'L' || img[3] != 'C') return 1;
   h.version = img[4];
-  if (h.version != 1) return 2;
+  if (h.version != 2) return 2;
   h.minCycleMs = img[5];
   h.pinCount = img[6] | (img[7] << 8);
   h.codeLen = img[8] | (img[9] << 8);
@@ -89,12 +97,25 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.mSize = img[14] | (img[15] << 8);
   memcpy(h.name, img + 16, 15); h.name[15] = 0;
   h.crc = (uint32_t)img[32] | ((uint32_t)img[33] << 8) | ((uint32_t)img[34] << 16) | ((uint32_t)img[35] << 24);
-  uint32_t need = 36u + h.pinCount * 5u + h.codeLen;
+  h.blockCount = img[36] | (img[37] << 8);
+  h.dSize = img[38] | (img[39] << 8);
+  h.lSize = img[40] | (img[41] << 8);
+  h.mainIdx = img[42] | (img[43] << 8);
+  h.startupIdx = img[44] | (img[45] << 8);
+  uint32_t need = 48u + h.pinCount * 5u + h.blockCount * 6u + h.dSize + h.codeLen;
   if (need != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
-  if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE) return 5;
-  h.pins = img + 36;
-  h.code = img + 36 + h.pinCount * 5;
+  if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE || h.dSize > SIZE_D || h.lSize > SIZE_L) return 5;
+  if (h.blockCount == 0 || h.blockCount > MAX_BLOCKS || h.mainIdx >= h.blockCount) return 6;
+  if (h.startupIdx != 0xFFFF && h.startupIdx >= h.blockCount) return 6;
+  h.pins = img + 48;
+  h.table = h.pins + h.pinCount * 5;
+  h.dinit = h.table + h.blockCount * 6;
+  h.code = h.dinit + h.dSize;
+  for (uint16_t i = 0; i < h.blockCount; i++) {
+    uint16_t entry = h.table[i * 6] | (h.table[i * 6 + 1] << 8);
+    if (entry >= h.codeLen) return 7;
+  }
   return 0;
 }
 
@@ -154,24 +175,33 @@ static inline double fr(double v) { return (double)(float)v; }
 
 class VM {
  public:
-  uint8_t I[SIZE_I], Q[SIZE_Q], M[SIZE_M], X[SIZE_X];
+  uint8_t I[SIZE_I], Q[SIZE_Q], M[SIZE_M], X[SIZE_X], D[SIZE_D], L[SIZE_L];
   uint8_t trace[MAX_TRACE / 8];
   uint8_t forceMask[2][64], forceVal[2][64];
   const uint8_t *code = nullptr;
   uint16_t codeLen = 0;
+  ImageInfo img;
+  bool hasImg = false;
   char fault[64];
 
   VM() { clearAll(); }
 
   void clearAll() {
     memset(I, 0, sizeof I); memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X);
+    memset(D, 0, sizeof D); memset(L, 0, sizeof L);
     memset(trace, 0, sizeof trace); memset(forceMask, 0, sizeof forceMask); memset(forceVal, 0, sizeof forceVal);
     fault[0] = 0;
   }
-  void memReset() {
-    memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X); memset(trace, 0, sizeof trace);
+  void initDB() {
+    memset(D, 0, sizeof D);
+    if (hasImg && img.dSize) memcpy(D, img.dinit, img.dSize);
   }
-  void setProgram(const uint8_t *c, uint16_t n) { code = c; codeLen = n; fault[0] = 0; }
+  void memReset() {
+    memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X); memset(L, 0, sizeof L); memset(trace, 0, sizeof trace);
+    initDB();
+  }
+  // A programkép betöltése (a kép memóriájának a VM élettartama alatt érvényesnek kell maradnia)
+  void setImage(const ImageInfo &h) { img = h; hasImg = true; code = h.code; codeLen = h.codeLen; fault[0] = 0; initDB(); }
 
   uint8_t *areaPtr(uint8_t a, uint16_t &size) {
     switch (a) {
@@ -180,55 +210,79 @@ class VM {
       case A_M: size = SIZE_M; return M;
       case A_X: size = SIZE_X; return X;
       case A_T: size = sizeof trace; return trace;
+      case A_D: size = SIZE_D; return D;
+      case A_L: size = SIZE_L; return L;
     }
     size = 0; return nullptr;
   }
 
-  // Egy ciklus. now = millis(). Igaz, ha rendben lefutott.
-  bool scan(uint32_t now) {
-    if (!code) return false;
+  // Egy ciklus. now = millis(), first = első ciklus RUN után (OB100). Igaz, ha rendben lefutott.
+  bool scan(uint32_t now, bool first = false) {
+    if (!code || !hasImg) return false;
     applyForce(0);
-    sp = 0;
-    uint32_t pc = 0, steps = 0;
+    sp = 0; sbase = 0; depth = 0; steps = 0; diBase = 0;
+    if (first && img.startupIdx != 0xFFFF) { if (!runOB(img.startupIdx, now)) return false; }
+    if (!runOB(img.mainIdx, now)) return false;
+    applyForce(1);
+    return true;
+  }
+
+  BlockEntry block(uint16_t i) {
+    BlockEntry b;
+    const uint8_t *t = img.table + i * 6;
+    b.entry = t[0] | (t[1] << 8); b.frame = t[2] | (t[3] << 8); b.flags = t[4] | (t[5] << 8);
+    return b;
+  }
+  bool runOB(uint16_t idx, uint32_t now) {
+    BlockEntry b = block(idx);
+    if (b.frame > SIZE_L) return die("Elfogyott a lokalis memoria");
+    lBase = 0; lTop = b.frame; diBase = 0;
+    memset(L, 0, b.frame);
+    sp = 0; sbase = 0;
+    return execBlock(b.entry, now);
+  }
+
+  // Egy blokk kódjának végrehajtása (END vagy RET-ig). Hamis: hiba.
+  bool execBlock(uint32_t pc, uint32_t now) {
     for (;;) {
       if (++steps > MAX_STEPS) return die("Ciklusido-tullepes (vegtelen ciklus?)");
       if (pc >= codeLen) return die("Programszamlalo a kodon kivul");
       uint8_t op = code[pc++];
       switch (op) {
-        case OP_END: applyForce(1); return true;
+        case OP_END: return true;
         case OP_PUSH1: if (!push(1)) return false; break;
         case OP_PUSH0: if (!push(0)) return false; break;
-        case OP_DUP: { if (!sp) return die("Ures verem"); if (!push(st[sp - 1])) return false; break; }
-        case OP_DROP: if (!sp) return die("Veremalulcsordulas"); sp--; break;
-        case OP_SWAP: { if (sp < 2) return die("Veremalulcsordulas"); uint8_t t = st[sp - 1]; st[sp - 1] = st[sp - 2]; st[sp - 2] = t; break; }
-        case OP_AND: { if (sp < 2) return die("Veremalulcsordulas"); sp--; st[sp - 1] &= st[sp]; break; }
-        case OP_OR: { if (sp < 2) return die("Veremalulcsordulas"); sp--; st[sp - 1] |= st[sp]; break; }
-        case OP_NOT: if (!sp) return die("Ures verem"); st[sp - 1] = !st[sp - 1]; break;
-        case OP_ORU: { if (sp < 3) return die("Veremalulcsordulas"); uint8_t o = st[--sp]; uint8_t in = st[--sp]; st[sp - 1] |= o; st[sp++] = in; break; }
-        case OP_CLR: sp = 0; break;
+        case OP_DUP: { if (sp <= sbase) return die("Ures verem"); if (!push(st[sp - 1])) return false; break; }
+        case OP_DROP: if (sp <= sbase) return die("Veremalulcsordulas"); sp--; break;
+        case OP_SWAP: { if (sp < sbase + 2) return die("Veremalulcsordulas"); uint8_t t = st[sp - 1]; st[sp - 1] = st[sp - 2]; st[sp - 2] = t; break; }
+        case OP_AND: { if (sp < sbase + 2) return die("Veremalulcsordulas"); sp--; st[sp - 1] &= st[sp]; break; }
+        case OP_OR: { if (sp < sbase + 2) return die("Veremalulcsordulas"); sp--; st[sp - 1] |= st[sp]; break; }
+        case OP_NOT: if (sp <= sbase) return die("Ures verem"); st[sp - 1] = !st[sp - 1]; break;
+        case OP_ORU: { if (sp < sbase + 3) return die("Veremalulcsordulas"); uint8_t o = st[--sp]; uint8_t in = st[--sp]; st[sp - 1] |= o; st[sp++] = in; break; }
+        case OP_CLR: sp = sbase; break;
         case OP_CT_NO: case OP_CT_NC: {
           Operand o = dec(pc); pc += 5;
-          if (!sp) return die("Ures verem");
+          if (sp <= sbase) return die("Ures verem");
           uint8_t v = rdBool(o); if (op == OP_CT_NC) v = !v;
           st[sp - 1] = st[sp - 1] && v;
           break;
         }
         case OP_CT_P: case OP_CT_N: {
           Operand o = dec(pc); pc += 5; Operand m = dec(pc); pc += 5;
-          if (!sp) return die("Ures verem");
+          if (sp <= sbase) return die("Ures verem");
           uint8_t v = rdBool(o), old = rdBool(m);
           uint8_t edge = op == OP_CT_P ? (v && !old) : (!v && old);
           wrBool(m, v);
           st[sp - 1] = st[sp - 1] && edge;
           break;
         }
-        case OP_COIL: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); wrBool(o, st[sp - 1]); break; }
-        case OP_COILN: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); wrBool(o, !st[sp - 1]); break; }
-        case OP_SET: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); if (st[sp - 1]) wrBool(o, 1); break; }
-        case OP_RST: { Operand o = dec(pc); pc += 5; if (!sp) return die("Ures verem"); if (st[sp - 1]) wrBool(o, 0); break; }
+        case OP_COIL: { Operand o = dec(pc); pc += 5; if (sp <= sbase) return die("Ures verem"); wrBool(o, st[sp - 1]); break; }
+        case OP_COILN: { Operand o = dec(pc); pc += 5; if (sp <= sbase) return die("Ures verem"); wrBool(o, !st[sp - 1]); break; }
+        case OP_SET: { Operand o = dec(pc); pc += 5; if (sp <= sbase) return die("Ures verem"); if (st[sp - 1]) wrBool(o, 1); break; }
+        case OP_RST: { Operand o = dec(pc); pc += 5; if (sp <= sbase) return die("Ures verem"); if (st[sp - 1]) wrBool(o, 0); break; }
         case OP_PCOIL: case OP_NCOIL: {
           Operand o = dec(pc); pc += 5; Operand m = dec(pc); pc += 5;
-          if (!sp) return die("Ures verem");
+          if (sp <= sbase) return die("Ures verem");
           uint8_t r = st[sp - 1], old = rdBool(m);
           wrBool(o, op == OP_PCOIL ? (r && !old) : (!r && old));
           wrBool(m, r);
@@ -236,13 +290,13 @@ class VM {
         }
         case OP_SET_BF: case OP_RESET_BF: {
           Operand o = dec(pc); pc += 5; uint16_t n = code[pc] | (code[pc + 1] << 8); pc += 2;
-          if (!sp) return die("Ures verem");
-          if (st[sp - 1] && o.area <= A_X) {
-            uint16_t size; uint8_t *p = areaPtr(o.area, size);
+          if (sp <= sbase) return die("Ures verem");
+          if (st[sp - 1] && isMem(o.area)) {
             uint16_t off = o.off; uint8_t bit = o.bit;
             for (uint16_t i = 0; i < n; i++) {
-              if (off >= size) break;
-              if (op == OP_SET_BF) p[off] |= (1 << bit); else p[off] &= ~(1 << bit);
+              uint32_t eo; uint8_t *p = res(o.area, off, eo); uint16_t lim = resLimit(o.area);
+              if (!p || eo >= lim) break;
+              if (op == OP_SET_BF) p[eo] |= (1 << bit); else p[eo] &= ~(1 << bit);
               if (++bit > 7) { bit = 0; off++; }
             }
           }
@@ -250,18 +304,18 @@ class VM {
         }
         case OP_TRACE: {
           uint16_t id = code[pc] | (code[pc + 1] << 8); pc += 2;
-          if (!sp) return die("Ures verem");
+          if (sp <= sbase) return die("Ures verem");
           if (id < MAX_TRACE) { if (st[sp - 1]) trace[id >> 3] |= 1 << (id & 7); else trace[id >> 3] &= ~(1 << (id & 7)); }
           break;
         }
         case OP_JMP: case OP_JMPN: {
           uint16_t t = code[pc] | (code[pc + 1] << 8); pc += 2;
-          if (!sp) return die("Ures verem");
+          if (sp <= sbase) return die("Ures verem");
           uint8_t r = st[sp - 1];
           if ((op == OP_JMP && r) || (op == OP_JMPN && !r)) pc = t;
           break;
         }
-        case OP_RET: if (!sp) return die("Ures verem"); if (st[sp - 1]) { applyForce(1); return true; } break;
+        case OP_RET: if (sp <= sbase) return die("Ures verem"); if (st[sp - 1]) return true; break;
         case OP_BOX: {
           uint8_t id = code[pc], dt = code[pc + 1], dt2 = code[pc + 2];
           uint16_t inst = code[pc + 3] | (code[pc + 4] << 8);
@@ -273,43 +327,116 @@ class VM {
           if (!execBox(id, dt, dt2, inst, ops, n, now)) return false;
           break;
         }
+        case OP_CALL: {
+          uint8_t idx = code[pc];
+          uint16_t inst = code[pc + 1] | (code[pc + 2] << 8);
+          uint8_t nb = code[pc + 3];
+          pc += 4;
+          uint32_t bindAt = pc;
+          pc += (uint32_t)nb * 11;
+          if (pc > codeLen) return die("Hibas hivas");
+          if (sp <= sbase) return die("Veremalulcsordulas");
+          uint8_t en = st[--sp];
+          if (!en) { if (!push(0)) return false; break; }
+          if (!hasImg || idx >= img.blockCount) return die("Hianyzo blokk");
+          if (++depth > MAX_CALL_DEPTH) return die("Tul mely blokkhivas");
+          BlockEntry cb = block(idx);
+          uint16_t newL = lTop;
+          if ((uint32_t)newL + cb.frame > SIZE_L) return die("Elfogyott a lokalis memoria");
+          memset(L + newL, 0, cb.frame);
+          uint16_t newDi = inst == 0xFFFF ? 0 : inst;
+          uint16_t svL = lBase, svDi = diBase, svTop = lTop; uint8_t svSb = sbase;
+          // bemenetek: a hívó környezetében olvasunk, a hívottéba írunk
+          for (uint8_t i = 0; i < nb; i++) {
+            uint32_t q = bindAt + i * 11;
+            uint8_t dir = code[q];
+            if (!(dir & 1)) continue;
+            Operand p = dec(q + 1), a = dec(q + 6);
+            double v = rdVal(a, p.type);
+            lBase = newL; diBase = newDi;
+            wrVal(p, v, p.type);
+            lBase = svL; diBase = svDi;
+          }
+          lBase = newL; diBase = newDi; lTop = newL + cb.frame; sbase = sp;
+          if (!execBlock(cb.entry, now)) return false;
+          // kimenetek: a hívott környezetéből olvasunk
+          double outv[32]; uint8_t no = 0;
+          for (uint8_t i = 0; i < nb && no < 32; i++) {
+            uint32_t q = bindAt + i * 11;
+            if (!(code[q] & 2)) continue;
+            Operand p = dec(q + 1);
+            outv[no++] = rdVal(p, p.type);
+          }
+          sp = sbase;
+          lBase = svL; diBase = svDi; lTop = svTop; sbase = svSb;
+          no = 0;
+          for (uint8_t i = 0; i < nb && no < 32; i++) {
+            uint32_t q = bindAt + i * 11;
+            if (!(code[q] & 2)) continue;
+            Operand p = dec(q + 1), a = dec(q + 6);
+            wrVal(a, outv[no++], p.type);
+          }
+          depth--;
+          if (!push(1)) return false;
+          break;
+        }
         default: return die("Ismeretlen utasitas");
       }
     }
   }
 
   // --- memória (big-endian, mint az S7) ---
-  uint8_t getBit(uint8_t a, uint16_t off, uint8_t bit) {
-    uint16_t size; uint8_t *p = areaPtr(a, size);
-    if (!p || off >= size) return 0;
-    return (p[off] >> bit) & 1;
+  // Címfeloldás: terület + eltolás -> puffer és tényleges eltolás (eo)
+  uint8_t *res(uint8_t a, uint32_t off, uint32_t &eo) {
+    switch (a) {
+      case A_I: eo = off; return I;
+      case A_Q: eo = off; return Q;
+      case A_M: eo = off; return M;
+      case A_X: eo = off; return X;
+      case A_D: eo = off; return D;
+      case A_L: eo = lBase + off; return L;
+      case A_DI: eo = diBase + off; return D;
+    }
+    eo = 0; return nullptr;
   }
-  void setBit(uint8_t a, uint16_t off, uint8_t bit, uint8_t v) {
-    uint16_t size; uint8_t *p = areaPtr(a, size);
-    if (!p || off >= size || a > A_X) return;
-    if (v) p[off] |= (1 << bit); else p[off] &= ~(1 << bit);
+  uint16_t resLimit(uint8_t a) {
+    switch (a) { case A_I: return SIZE_I; case A_Q: return SIZE_Q; case A_M: return SIZE_M; case A_X: return SIZE_X; case A_D: case A_DI: return SIZE_D; case A_L: return SIZE_L; }
+    return 0;
   }
-  uint32_t readRaw(uint8_t a, uint16_t off, uint8_t size) {
-    uint16_t asz; uint8_t *p = areaPtr(a, asz);
-    if (!p || off + size > asz) return 0;
-    if (size == 1) return p[off];
-    if (size == 2) return ((uint32_t)p[off] << 8) | p[off + 1];
-    return ((uint32_t)p[off] << 24) | ((uint32_t)p[off + 1] << 16) | ((uint32_t)p[off + 2] << 8) | p[off + 3];
+  static bool isMem(uint8_t a) { return a <= A_X || a == A_D || a == A_L || a == A_DI; }
+  uint8_t getBit(uint8_t a, uint32_t off, uint8_t bit) {
+    uint32_t eo; uint8_t *p = res(a, off, eo);
+    if (!p || eo >= resLimit(a)) return 0;
+    return (p[eo] >> bit) & 1;
   }
-  void writeRaw(uint8_t a, uint16_t off, uint8_t size, uint32_t v) {
-    uint16_t asz; uint8_t *p = areaPtr(a, asz);
-    if (!p || a > A_X || off + size > asz) return;
-    if (size == 1) p[off] = v & 0xFF;
-    else if (size == 2) { p[off] = (v >> 8) & 0xFF; p[off + 1] = v & 0xFF; }
-    else { p[off] = v >> 24; p[off + 1] = (v >> 16) & 0xFF; p[off + 2] = (v >> 8) & 0xFF; p[off + 3] = v & 0xFF; }
+  void setBit(uint8_t a, uint32_t off, uint8_t bit, uint8_t v) {
+    uint32_t eo; uint8_t *p = res(a, off, eo);
+    if (!p || eo >= resLimit(a)) return;
+    if (v) p[eo] |= (1 << bit); else p[eo] &= ~(1 << bit);
+  }
+  uint32_t readRaw(uint8_t a, uint32_t off, uint8_t size) {
+    uint32_t eo; uint8_t *p = res(a, off, eo);
+    if (!p || eo + size > resLimit(a)) return 0;
+    if (size == 1) return p[eo];
+    if (size == 2) return ((uint32_t)p[eo] << 8) | p[eo + 1];
+    return ((uint32_t)p[eo] << 24) | ((uint32_t)p[eo + 1] << 16) | ((uint32_t)p[eo + 2] << 8) | p[eo + 3];
+  }
+  void writeRaw(uint8_t a, uint32_t off, uint8_t size, uint32_t v) {
+    uint32_t eo; uint8_t *p = res(a, off, eo);
+    if (!p || eo + size > resLimit(a)) return;
+    if (size == 1) p[eo] = v & 0xFF;
+    else if (size == 2) { p[eo] = (v >> 8) & 0xFF; p[eo + 1] = v & 0xFF; }
+    else { p[eo] = v >> 24; p[eo + 1] = (v >> 16) & 0xFF; p[eo + 2] = (v >> 8) & 0xFF; p[eo + 3] = v & 0xFF; }
   }
 
  private:
-  uint8_t st[32];
-  uint8_t sp = 0;
+  uint8_t st[STACK_SIZE];
+  uint8_t sp = 0, sbase = 0, depth = 0;
+  uint16_t lBase = 0, lTop = 0, diBase = 0;
+  uint32_t steps = 0;
 
   bool die(const char *msg) { strncpy(fault, msg, sizeof fault - 1); fault[sizeof fault - 1] = 0; return false; }
-  bool push(uint8_t v) { if (sp >= 32) return die("Veremtulcsordulas"); st[sp++] = v ? 1 : 0; return true; }
+  bool push(uint8_t v) { if (sp >= STACK_SIZE) return die("Veremtulcsordulas"); st[sp++] = v ? 1 : 0; return true; }
 
   void applyForce(uint8_t which) {
     uint8_t *m = which == 0 ? I : Q;
@@ -326,12 +453,12 @@ class VM {
   }
   uint8_t rdBool(const Operand &o) {
     if (o.area == A_K) return o.raw ? 1 : 0;
-    if (o.area == A_NONE) return 0;
+    if (!isMem(o.area)) return 0;
     if (o.type == T_BOOL) return getBit(o.area, o.off, o.bit);
     return readRaw(o.area, o.off, typeSize(o.type)) ? 1 : 0;
   }
   void wrBool(const Operand &o, uint8_t v) {
-    if (o.area > A_X) return;
+    if (!isMem(o.area)) return;
     if (o.type == T_BOOL) setBit(o.area, o.off, o.bit, v);
   }
   double convert(double v, uint8_t src, uint8_t as) {
@@ -341,8 +468,8 @@ class VM {
     return wrapT(as, v);
   }
   double rdVal(const Operand &o, uint8_t as) {
-    if (o.area == A_NONE) return 0;
     double v; uint8_t src = o.type;
+    if (o.area != A_K && !isMem(o.area)) return 0;
     if (o.area == A_K) {
       if (src == T_REAL) v = bitsToFloat(o.raw);
       else if (src == T_BYTE || src == T_WORD || src == T_DWORD) v = (double)o.raw;
@@ -356,20 +483,22 @@ class VM {
     return convert(v, src, as);
   }
   void wrVal(const Operand &o, double v, uint8_t srcType) {
-    if (o.area > A_X) return;
+    if (!isMem(o.area)) return;
     uint8_t dst = o.type;
     double x = convert(v, srcType, dst);
     if (dst == T_BOOL) { setBit(o.area, o.off, o.bit, x != 0); return; }
     if (dst == T_REAL) writeRaw(o.area, o.off, 4, floatToBits((float)x));
     else writeRaw(o.area, o.off, typeSize(dst), toU32(x));
   }
-  int32_t xr32(uint16_t o) { return (int32_t)readRaw(A_X, o, 4); }
-  void xw32(uint16_t o, int32_t v) { writeRaw(A_X, o, 4, (uint32_t)v); }
-  uint8_t xrb(uint16_t o) { return o < SIZE_X ? X[o] : 0; }
-  void xwb(uint16_t o, uint8_t v) { if (o < SIZE_X) X[o] = v; }
+  // példánymemória: X (OB/FC) vagy az aktuális FB példány-DB-je (0x8000 jelző)
+  uint8_t instArea(uint16_t o, uint32_t &eo) { if (o & 0x8000) { eo = (uint32_t)diBase + (o & 0x7FFF); return A_D; } eo = o; return A_X; }
+  int32_t xr32(uint16_t o) { uint32_t e; uint8_t a = instArea(o, e); return (int32_t)readRaw(a, e, 4); }
+  void xw32(uint16_t o, int32_t v) { uint32_t e; uint8_t a = instArea(o, e); writeRaw(a, e, 4, (uint32_t)v); }
+  uint8_t xrb(uint16_t o) { uint32_t e; uint8_t a = instArea(o, e); return (uint8_t)readRaw(a, e, 1); }
+  void xwb(uint16_t o, uint8_t v) { uint32_t e; uint8_t a = instArea(o, e); writeRaw(a, e, 1, v); }
 
   bool execBox(uint8_t id, uint8_t dt, uint8_t dt2, uint16_t inst, Operand *ops, uint8_t n, uint32_t now) {
-    if (!sp) return die("Ures verem");
+    if (sp <= sbase) return die("Ures verem");
     // Összehasonlítók: áramút ÉS feltétel
     if (id >= B_CMP_EQ && id <= B_CMP_LT) {
       if (n < 2) return die("Hibas operandusszam");

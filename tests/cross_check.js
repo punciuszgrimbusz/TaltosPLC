@@ -5,16 +5,23 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const E = require('../app/src/core.js');
+const T = E;
 
 let seed = parseInt(process.env.SEED || "12345", 10);
 const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
 const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
 const pick = (arr) => arr[ri(0, arr.length - 1)];
 
-const bitIn = () => pick(['%I0.' + ri(0, 7), '%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 3)]);
-const bitOut = () => pick(['%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 7), '%M2.' + ri(0, 7)]);
-const intOp = () => pick(['%MW' + (20 + 2 * ri(0, 8)), String(ri(-40000, 40000) % 32768), String(ri(-5, 5))]);
-const intOut = () => '%MW' + (20 + 2 * ri(0, 8));
+// Hatókör: az aktuálisan fordított blokkban elérhető lokális operandusok (#...), és a DB-változók
+let SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
+let useDB = false;
+const DBB0 = ['"Adat".b0', '"Adat".b1', '"Adat".b2'], DBI0 = ['"Adat".i0', '"Adat".i1', '"Adat".i2', '%DB1.DBW8'];
+const DBB = { get length() { return 1; } };
+const withSc = (base, extra) => (extra.length && rnd() < 0.45 ? pick(extra) : base());
+const bitIn = () => withSc(() => pick(['%I0.' + ri(0, 7), '%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 3), (useDB ? pick(DBB0) : '%M3.' + ri(0, 7))]), SC.bits);
+const bitOut = () => withSc(() => pick(['%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 7), '%M2.' + ri(0, 7), (useDB ? pick(DBB0) : '%M3.' + ri(0, 7))]), SC.bitsOut);
+const intOp = () => withSc(() => pick(['%MW' + (20 + 2 * ri(0, 8)), String(ri(-40000, 40000) % 32768), String(ri(-5, 5)), (useDB ? pick(DBI0) : '%MW' + (20 + 2 * ri(0, 8)))]), SC.ints);
+const intOut = () => withSc(() => pick(['%MW' + (20 + 2 * ri(0, 8)), (useDB ? pick(DBI0) : '%MW' + (20 + 2 * ri(0, 8)))]), SC.intsOut);
 const dintOp = () => pick(['%MD' + (40 + 4 * ri(0, 4)), String(ri(-100000, 100000)), String(ri(-3, 3) * 1000000000)]);
 const dintOut = () => '%MD' + (40 + 4 * ri(0, 4));
 const realOp = () => pick(['%MD' + (64 + 4 * ri(0, 4)), (ri(-1000, 1000) / 8).toFixed(3), '0.0']);
@@ -76,12 +83,16 @@ function randLogic(depth) {
   }
   return items;
 }
+let allowCalls = false;
 function randOutput() {
   const r = rnd();
+  if (allowCalls && r < 0.12) return callFC();
+  if (allowCalls && r < 0.24) return callFB();
   if (r < 0.45) return fixDw(randBox());
   return { t: 'O', k: pick(['=', '/', 'S', 'R', 'P', 'N', '=', '=']), op: bitOut(), mem: pick(['', '%M5.' + ri(0, 7)]) };
 }
-function randNetwork() {
+function randNetwork(calls) {
+  allowCalls = calls !== false;
   const items = randLogic(0);
   items.push(randOutput());
   if (rnd() < 0.3) items.push({ t: 'P', branches: [{ t: 'S', items: [randOutput()] }, { t: 'S', items: [{ t: 'C', k: 'NO', op: bitIn() }, randOutput()] }] });
@@ -89,17 +100,57 @@ function randNetwork() {
   return items;
 }
 
+const V = (name, type, extra) => Object.assign({ name, type }, extra || {});
+function scopeFC() {
+  return { bits: ['#X', '#Z'], bitsOut: ['#Z', '#Tb'], ints: ['#A', '#T1', '#IO', '#Ret_Val'], intsOut: ['#T1', '#IO', '#Y', '#Ret_Val'] };
+}
+function scopeFB() {
+  return { bits: ['#En', '#Q', '#S1', '#Tb'], bitsOut: ['#Q', '#S1', '#Tb'], ints: ['#N', '#Cnt', '#O', '#T1'], intsOut: ['#Cnt', '#O', '#T1'] };
+}
+function genBlocks() {
+  const blocks = [];
+  SC = scopeFC();
+  blocks.push({ name: 'Fv', type: 'FC', number: 1, lang: 'LAD',
+    iface: { Input: [V('A', 'Int'), V('X', 'Bool')], Output: [V('Y', 'Int'), V('Z', 'Bool')], InOut: [V('IO', 'Int')], Temp: [V('T1', 'Int'), V('Tb', 'Bool')], Return: 'Int' },
+    networks: Array.from({ length: ri(1, 4) }, () => T.newNetwork(randNetwork(false))) });
+  SC = scopeFB();
+  blocks.push({ name: 'Blk', type: 'FB', number: 1, lang: 'LAD',
+    iface: { Input: [V('En', 'Bool'), V('N', 'Int', { default: String(ri(-5, 5)) })], Output: [V('Q', 'Bool'), V('O', 'Int')], InOut: [], Static: [V('Cnt', 'Int', { default: String(ri(0, 3)) }), V('S1', 'Bool')], Temp: [V('T1', 'Int'), V('Tb', 'Bool')] },
+    networks: Array.from({ length: ri(1, 4) }, () => T.newNetwork(randNetwork(false))) });
+  SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
+  blocks.push({ name: 'Adat', type: 'DB', number: 1, vars: [V('b0', 'Bool', { start: pick(['TRUE', 'FALSE']) }), V('b1', 'Bool'), V('b2', 'Bool'), V('i0', 'Int', { start: String(ri(-100, 100)) }), V('i1', 'Int'), V('i2', 'Int'), V('i3', 'Int')] });
+  blocks.push({ name: 'Blk_DB1', type: 'DB', number: 2, instanceOf: 'Blk' }, { name: 'Blk_DB2', type: 'DB', number: 3, instanceOf: 'Blk' });
+  if (rnd() < 0.5) blocks.push({ name: 'Startup', type: 'OB', number: 100, lang: 'LAD', networks: [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: String(ri(-9, 9)), OUT1: '"Adat".i1' } }])] });
+  return blocks;
+}
+function callFC() {
+  return { t: 'B', k: 'CALL', block: 'Fv', inst: '', pins: { A: intOp(), X: bitIn(), Y: pick(['', intOut()]), Z: pick(['', bitOut()]), IO: intOut(), Ret_Val: pick(['', intOut()]) } };
+}
+function callFB() {
+  const pins = {};
+  if (rnd() < 0.8) pins.En = bitIn();
+  if (rnd() < 0.5) pins.N = intOp();
+  if (rnd() < 0.6) pins.Q = bitOut();
+  if (rnd() < 0.6) pins.O = intOut();
+  return { t: 'B', k: 'CALL', block: 'Blk', inst: pick(['Blk_DB1', 'Blk_DB2']), pins };
+}
+
 const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0;
+let ok = 0, skipped = 0, withCalls = 0;
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
   p.tags = []; p.device.pins = [];
-  p.blocks[0].networks = Array.from({ length: ri(2, 8) }, () => E.newNetwork(randNetwork()));
+  const withBlocks = rnd() < 0.7;
+  useDB = withBlocks;
+  if (withBlocks) p.blocks.push(...genBlocks());
+  SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
+  p.blocks[0].networks = Array.from({ length: ri(2, 8) }, () => E.newNetwork(randNetwork(withBlocks)));
   const r = E.compileProject(p);
-  if (!r.ok) { skipped++; if (skipped < 4) console.log('kihagyva:', r.errors[0].msg); continue; }
+  if (!r.ok) { skipped++; if (skipped < 6) console.log('kihagyva:', r.errors[0].msg); continue; }
+  if (withBlocks) withCalls++;
   const vm = new E.VM(); vm.load(r.image);
   const lines = [];
   const expect = [];
@@ -110,9 +161,9 @@ for (let k = 0; k < N; k++) {
     if (rnd() < 0.1) { const f = new Float32Array([ri(-20000, 20000) / pick([1, 3, 7, 0.5])]); const b = new Uint8Array(f.buffer); const off = 64 + 4 * ri(0, 4); for (let q = 0; q < 4; q++) writes.push([2, off + q, b[3 - q]]); }
     for (const [a, off, v] of writes) { vm.mem[a][off] = v; lines.push(`W ${a} ${off} ${v}`); }
     now = (now + ri(0, 300)) >>> 0;
-    lines.push(`S ${now}`);
-    const good = vm.scan(now);
-    expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1}`);
+    lines.push(`${s === 0 ? 'R' : 'S'} ${now}`);
+    const good = vm.scan(now, s === 0);
+    expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 256)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1}`);
     if (!good) break;
   }
   const imgF = path.join(tmp, 'p.bin'), scF = path.join(tmp, 's.txt');
@@ -128,4 +179,4 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal (${skipped} kihagyva fordítási hiba miatt).`);

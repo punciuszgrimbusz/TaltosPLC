@@ -17,7 +17,7 @@
 #include <LittleFS.h>
 #include "tplc_vm.h"
 
-#define TPLC_FW_VERSION "0.1.0"
+#define TPLC_FW_VERSION "0.2.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -46,6 +46,7 @@ static uint8_t pinCount = 0;
 static int statusGpio = -1;
 
 static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
+static bool firstScan = false;  // az első ciklus RUN után: OB100 (Startup) fut
 
 static const char *PROG_FILE = "/program.tplc";
 static const char *RUN_FILE = "/autorun";
@@ -153,7 +154,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   if (img != progBuf) memcpy(progBuf, img, len);
   progLen = len;
   parseImage(progBuf, progLen, info);
-  vm.setProgram(info.code, info.codeLen);
+  vm.setImage(info);
   minCycleMs = info.minCycleMs ? info.minCycleMs : 5;
   configurePins();
   hasProg = true;
@@ -184,6 +185,7 @@ static bool goRun() {
   if (!hasProg) return false;
   vm.fault[0] = 0;
   state = ST_RUN;
+  firstScan = true;
   cycleMaxUs = 0;
   lastCycleMs = millis() - minCycleMs;
   return true;
@@ -374,7 +376,8 @@ void loop() {
       lastCycleMs = now;
       uint32_t t0 = micros();
       readInputs();
-      bool ok = vm.scan(now);
+      bool ok = vm.scan(now, firstScan);
+      firstScan = false;
       if (ok) writeOutputs(false);
       else { state = ST_FAULT; writeOutputs(true); }
       cycleLastUs = micros() - t0;

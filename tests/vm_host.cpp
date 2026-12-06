@@ -15,15 +15,15 @@ int main(int argc, char **argv) {
   int e = tplc::parseImage(img.data(), (uint32_t)img.size(), h);
   if (e) { printf("IMAGE_ERR %d\n", e); return 1; }
   static tplc::VM vm;
-  vm.setProgram(h.code, h.codeLen);
+  vm.setImage(h);
   FILE *s = fopen(argv[2], "r"); if (!s) return 4;
   char cmd[8];
   while (fscanf(s, "%7s", cmd) == 1) {
     if (cmd[0] == 'W') { unsigned a, off, v; if (fscanf(s, "%u %u %u", &a, &off, &v) != 3) return 5; uint16_t sz; uint8_t *p = vm.areaPtr(a, sz); if (p && off < sz) p[off] = (uint8_t)v; }
-    else if (cmd[0] == 'S') {
+    else if (cmd[0] == 'S' || cmd[0] == 'R') {
       unsigned long now; if (fscanf(s, "%lu", &now) != 1) return 6;
-      bool ok = vm.scan((uint32_t)now);
-      printf("Q:"); hex(vm.Q, 8); printf(" M:"); hex(vm.M, 128); printf(" X:"); hex(vm.X, 256); printf(" T:"); hex(vm.trace, 32);
+      bool ok = vm.scan((uint32_t)now, cmd[0] == 'R');
+      printf("Q:"); hex(vm.Q, 8); printf(" M:"); hex(vm.M, 128); printf(" X:"); hex(vm.X, 256); printf(" D:"); hex(vm.D, 256); printf(" T:"); hex(vm.trace, 32);
       printf(" F:%d\n", ok ? 0 : 1);
       if (!ok) break;
     }
