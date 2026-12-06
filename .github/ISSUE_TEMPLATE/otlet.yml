@@ -1,0 +1,17 @@
+name: Ötlet / új funkció
+description: Javaslat új funkcióra vagy változtatásra
+labels: [ötlet]
+body:
+  - type: textarea
+    id: mit
+    attributes:
+      label: Mit szeretnél?
+    validations: { required: true }
+  - type: textarea
+    id: miert
+    attributes:
+      label: Mire használnád? (óra, otthoni automatizálás…)
+  - type: textarea
+    id: tia
+    attributes:
+      label: Hogyan működik ez a TIA Portalban? (ha van ilyen)

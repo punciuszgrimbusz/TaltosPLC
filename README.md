@@ -31,6 +31,14 @@ léptetés (SHL, SHR, ROL, ROR), programvezérlés (JMP, JMPN, LABEL, RET).
 - Analóg bemenet 0..27648 tartományban (Siemens-konvenció), állapotjelző RGB LED
 - Támogatott lapok: ESP32-C6 SuperMini (alap), ESP32 DevKit, ESP32-S3, ESP32-C3
 
+## Kipróbálás böngészőben (telepítés nélkül)
+
+**https://punciuszgrimbusz.github.io/TaltosPLC/** – mindig a legfrissebb változat. Chrome-ban vagy Edge-ben
+az ESP32-höz is tud kapcsolódni USB-n.
+
+Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztikát, és nyiss egy
+[hibajelentést](https://github.com/punciuszgrimbusz/TaltosPLC/issues/new/choose).
+
 ## Gyors indulás (Windows)
 
 1. Töltsd le a legújabb építést: **Actions → Építés és tesztek → TaltosPLC-Windows** (vagy a Releases oldalról).

@@ -1,0 +1,33 @@
+name: Hibajelentés
+description: Valami nem úgy működik, ahogy kellene
+labels: [hiba]
+body:
+  - type: textarea
+    id: mit
+    attributes:
+      label: Mit csináltál? (lépésről lépésre)
+      placeholder: "1. Megnyitottam a Közlekedési lámpa példát\n2. Letöltöttem a szimulátorba\n3. ..."
+    validations: { required: true }
+  - type: textarea
+    id: tortent
+    attributes:
+      label: Mi történt?
+    validations: { required: true }
+  - type: textarea
+    id: vart
+    attributes:
+      label: Mit vártál volna?
+  - type: dropdown
+    id: hol
+    attributes:
+      label: Hol jött elő?
+      options: [Szimulátor, ESP32 (USB), Szerkesztés közben, Egyéb]
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnosztika (Súgó → Hibajelentés… → Másolás)
+      render: text
+  - type: textarea
+    id: kep
+    attributes:
+      label: Képernyőkép (ide húzhatod be)

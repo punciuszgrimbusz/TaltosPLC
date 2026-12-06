@@ -13,6 +13,10 @@ html = html.replace(/<!-- BUILD:JS -->([\s\S]*?)<!-- \/BUILD:JS -->/, (m, block)
   const files = Array.from(block.matchAll(/src="([^"]+)"/g)).map((x) => x[1]);
   return files.map((f) => '<script>\n' + fs.readFileSync(path.join(app, f), 'utf8').replace(/<\/script/gi, '<\\/script') + '\n</script>').join('\n');
 });
+let rev = process.env.GITHUB_SHA ? process.env.GITHUB_SHA.slice(0, 7) : '';
+if (!rev) { try { rev = require('child_process').execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim(); } catch (e) { rev = 'helyi'; } }
+const stamp = rev + ' · ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
+html = html.replace('<script>', '<script>window.TPLC_BUILD = ' + JSON.stringify(stamp) + ';</script>\n<script>');
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(root, 'dist', 'TaltosPLC.html'), html);
 console.log('dist/TaltosPLC.html kész (' + Math.round(html.length / 1024) + ' kB)');

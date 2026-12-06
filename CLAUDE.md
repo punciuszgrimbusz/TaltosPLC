@@ -1,0 +1,70 @@
+# TaltosPLC – fejlesztői leírás (Claude és más fejlesztők számára)
+
+## A projekt
+TIA Portal-szerű, nyílt forráskódú PLC programozó környezet (**TaltosPLC Studio**) és ESP32 alapú
+PLC firmware (**TaltosPLC Runtime**). Elsődleges felhasználó: ipari automatizálást oktató
+mechatronikai mérnök – órákon és **otthoni automatizálásra is** használja, ezért a megbízhatóság
+(biztonságos kimenetek, megmaradó program, hibakezelés) ugyanolyan fontos, mint az oktatási érték.
+
+- A felület **magyar nyelvű**; a felhasználóval tegező, közvetlen hangnemben, magyarul beszélünk.
+- Az utasítások nevei és viselkedése a **TIA Portal V20 / S7-1200/1500** konvencióit követi
+  (TON, CTU, MOVE, NORM_X…, %I/%Q/%M címzés, big-endian szavak, 0..27648 analóg tartomány).
+- Tesztlap: **ESP32-C6 SuperMini** (BOOT = GPIO9 = %I0.0, kék LED = GPIO15 = %Q0.0, RGB = GPIO8 állapotjelző).
+- Célplatform: **Windows**. A fejlesztés és a tesztelés elsősorban a **webes változaton** (GitHub Pages) folyik;
+  az Electron exe csak keret ugyanerre.
+
+## Felépítés
+| Fájl | Szerep |
+|---|---|
+| `app/src/core.js` | adatmodell, utasításkatalógus, operandus-értelmező, **fordító** (hálózat-fa → bájtkód), **szimulátor VM**, CRC, protokoll-keretezés. UMD: böngészőben `window.TPLC`, Node-ban `require`. |
+| `app/src/render.js` | LAD és FBD SVG-rajzolás ugyanabból a fából (`window.TPLC_RENDER`) |
+| `app/src/link.js` | PLC-kommunikáció (Web Serial), `PlcLink` kérés/válasz |
+| `app/src/ui.js` | teljes felület (keretrendszer nélkül, `h()` DOM-építő) |
+| `app/src/examples.js` | példaprojektek |
+| `firmware/TaltosPLC_Runtime/tplc_vm.h` | a VM C++-ban – **bitre azonos** a `core.js` VM-mel |
+| `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino` | ESP32 runtime: lábak, soros protokoll, LittleFS |
+| `desktop/` | Electron keret (`select-serial-port` kezelés) |
+| `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
+
+### Hálózat-modell
+Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),
+`O` (tekercs: = / S R P N SET_BF RESET_BF JMP JMPN RET), `B` (doboz: `k` = BOX kulcs, `dt`, `dt2`, `inst`, `pins`).
+Minden elemnek egyedi `id`-je van. LAD és FBD ugyanezt a fát jeleníti meg.
+Fordítás: minden elem RLO-be → RLO-ki függvény; párhuzamos ág: `DUP … SWAP/ORU … DROP`.
+Minden levélelem után `TRACE` → a megfigyelés ebből rajzolja a zöld áramutat.
+
+### Invariánsok – ezeket ne törd el
+1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
+   mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
+   `double`, a Real műveletek `Math.fround` / `(float)` kerekítéssel.
+2. A programkép-formátum (`TPLC` fejléc, 36 bájt) és a soros protokoll (`A5 5A len cmd … crc16`) változásakor
+   a firmware-t is frissíteni kell; a verziót emeld.
+3. Megfigyelés közben a szerkesztő **nem cserélheti le** a DOM-elemeket (`patchNode`), különben elvész a
+   húzás/kattintás. Új élő frissítés is ezt használja.
+4. A projektfájl (`.taltos`) visszafelé kompatibilis maradjon; új mezőknek legyen alapértelmezése.
+
+## Tesztek (minden változtatás után)
+```
+node tests/core.test.js
+g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
+g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
+node tools/build.js
+python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots
+```
+A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
+Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.
+A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
+
+## Kiadás és terjesztés
+- Push a `main` ágra → **GitHub Pages** (webes változat, a felhasználó ezen tesztel) + Actions-építés
+  (tesztek, firmware 4 lapra, Windows exe artifact).
+- `v*` címke → GitHub Release az exe-kkel és a firmware-rel.
+- Verziószám: `core.js` `VERSION`, `desktop/package.json`, firmware `TPLC_FW_VERSION`.
+- Hibajelentések: GitHub Issues (`hiba` / `ötlet` sablon); a Studio Súgó → Hibajelentés… diagnosztikát másol.
+
+## Ütemterv
+- **Most:** UI csiszolása a szimulátorral, a felhasználó hibajelentései alapján; utána ESP32 teszt.
+- **0.2:** FC, FB + példány-DB, globális DB; firmware telepítése gombbal (esptool-js).
+- **0.3:** remanens változók, watchdog, WiFi, NTP óra és időprogramok.
+- **0.4:** HMI (kijelző + web), Modbus RTU/TCP, MQTT / Home Assistant.
+- **Később:** saját hardver (24 V I/O, DIN-sín), PID.

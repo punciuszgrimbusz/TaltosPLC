@@ -241,6 +241,8 @@
         { l: 'Firmware telepítése az ESP32-re…', f: firmwareHelp },
       ] },
       { name: 'Súgó', items: [
+        { l: 'Hibajelentés…', f: bugReport },
+        '-',
         { l: 'Gyorsbillentyűk', f: shortcutsHelp },
         { l: 'Első lépések', f: gettingStarted },
         { l: 'Névjegy', f: about },
@@ -1597,7 +1599,7 @@
     const st = cpuState();
     const match = S.compiled && (S.target === 'sim' ? S.sim.vm && S.sim.loadedCrc === S.compiled.crc : S.plc && S.plc.crc === S.compiled.crc);
     s.append(...[
-      h('span', {}, 'TaltosPLC Studio ' + T.VERSION),
+      h('span', { title: window.TPLC_BUILD ? 'Build: ' + window.TPLC_BUILD : '' }, 'TaltosPLC Studio ' + T.VERSION + (window.TPLC_BUILD ? ' · ' + window.TPLC_BUILD.split(' ')[0] : '')),
       h('span', {}, 'Projekt: ' + (S.project.name || '') + (S.dirty ? ' *' : '') + (S.fileName ? '  (' + S.fileName + ')' : '')),
       h('span', { class: 'sp' }),
       h('span', {}, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32 (USB)' + (S.link ? ' – csatlakoztatva' : ' – nincs kapcsolat')),
@@ -1948,9 +1950,43 @@
         h('li', {}, h('b', {}, 'Megfigyelés'), ' (Ctrl+M) – a hálózatokban zölden látszik az áramút, a dobozok mellett az aktuális értékek.')),
       h('p', { class: 'hint' }, 'Tipp: a Projektnavigátorban a Példaprojektek között kész feladatokat találsz.')), [{ label: 'Kezdjük!', value: 1, cls: 'pri' }], { width: '620px' });
   }
+  const REPO = 'https://github.com/punciuszgrimbusz/TaltosPLC';
+  function diagText(withProject) {
+    const c = S.compiled;
+    const lines = [
+      'TaltosPLC Studio ' + T.VERSION + (window.TPLC_BUILD ? ' (' + window.TPLC_BUILD + ')' : ''),
+      'Környezet: ' + (window.taltosDesktop ? 'asztali alkalmazás' : location.protocol === 'file:' ? 'helyi fájl' : location.host) + ' | ' + navigator.userAgent,
+      'Web Serial: ' + ('serial' in navigator ? 'van' : 'nincs') + ' | Téma: ' + S.theme + ' | Nyelv: ' + block().lang,
+      'Cél: ' + (S.target === 'sim' ? 'Szimulátor, CPU ' + (S.sim.vm ? S.sim.state : 'nincs program') + (S.sim.fault ? ', hiba: ' + S.sim.fault : '') : 'ESP32, ' + (S.plc ? `${S.plc.chip} FW ${S.plc.firmware} CPU ${S.plc.state}${S.plc.fault ? ' hiba: ' + S.plc.fault : ''}` : 'nincs kapcsolat')),
+      'Megfigyelés: ' + (S.monitor ? 'be' : 'ki') + ' | Kapcsolgatás: ' + (S.toggleMode ? 'be' : 'ki') + ' | Aktív fül: ' + S.active,
+      'Projekt: ' + S.project.name + ', ' + block().networks.length + ' hálózat, ' + S.project.tags.length + ' változó',
+      'Fordítás: ' + (c ? `${c.errors.length} hiba, ${c.warnings.length} figyelmeztetés, ${c.image.length} bájt, CRC ${c.crc.toString(16)}` : 'nincs'),
+    ];
+    if (c && c.errors.length) lines.push('Hibák:', ...c.errors.slice(0, 10).map((e) => '  - ' + e.msg));
+    lines.push('Napló (legutóbbi):', ...S.log.slice(0, 25).map((l) => `  ${l.t} [${l.type}] ${l.msg}`));
+    if (withProject) lines.push('', '--- PROJEKT (.taltos) ---', JSON.stringify(S.project));
+    return lines.join('\n');
+  }
+  function bugReport() {
+    const projCb = h('input', { type: 'checkbox' });
+    const ta = h('textarea', { readonly: true, style: { width: '100%', height: '220px', fontFamily: 'var(--mono)', fontSize: '11.5px', border: '1px solid var(--line)', borderRadius: '5px', padding: '6px' } }, diagText(false));
+    projCb.addEventListener('change', () => { ta.value = diagText(projCb.checked); });
+    const copy = async () => {
+      try { await navigator.clipboard.writeText(ta.value); toast('Vágólapra másolva – illeszd be a hibajelentésbe vagy a chatbe.', 'ok'); }
+      catch (e) { ta.select(); document.execCommand('copy'); toast('Vágólapra másolva.', 'ok'); }
+    };
+    const body = h('div', {},
+      h('p', { style: { marginTop: 0 } }, 'Ez a szöveg segít megtalálni a hibát. Másold ki, és illeszd be a GitHub hibajelentésbe (vagy a chatbe). Írd mellé, mit csináltál és mi történt.'),
+      ta,
+      h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' } }, projCb, 'A teljes projekt csatolása (ha a hiba egy adott programnál jön elő)'),
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
+        h('button', { class: 'btn pri', onclick: copy }, 'Másolás a vágólapra'),
+        h('button', { class: 'btn', onclick: async () => { await copy(); window.open(REPO + '/issues/new?template=hiba.yml', '_blank'); } }, 'Másolás és GitHub hibajelentés megnyitása')));
+    modal('Hibajelentés', body, [{ label: 'Bezárás', value: 1 }], { width: '720px' });
+  }
   function about() {
     modal('Névjegy', h('div', {}, h('p', {}, h('b', {}, 'TaltosPLC Studio ' + T.VERSION)), h('p', {}, 'Nyílt forráskódú, TIA Portal-szerű PLC programozó környezet ESP32 alapú vezérlőkhöz – oktatásra és otthoni automatizálásra.'),
-      h('p', {}, 'Nyelvek: LAD, FBD · Célrendszer: beépített szimulátor, ESP32 (USB)'), h('p', { class: 'hint' }, 'A SIMATIC, STEP 7 és TIA Portal a Siemens AG védjegyei; a TaltosPLC független projekt, nem kapcsolódik a Siemenshez.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
+      h('p', {}, 'Nyelvek: LAD, FBD · Célrendszer: beépített szimulátor, ESP32 (USB)'), h('p', {}, h('a', { href: REPO, target: '_blank' }, REPO)), h('p', { class: 'hint' }, 'A SIMATIC, STEP 7 és TIA Portal a Siemens AG védjegyei; a TaltosPLC független projekt, nem kapcsolódik a Siemenshez.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
   }
 
   // ==================================================================
@@ -2001,6 +2037,8 @@
   // Indítás
   // ==================================================================
   function init() {
+    window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
+    window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();
     let restored = false;
     try {
