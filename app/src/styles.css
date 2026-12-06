@@ -132,7 +132,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .net-svg .sym { stroke: var(--ink); stroke-width: 2; fill: none; }
 .net-svg rect.sym { fill: var(--box-bg); }
 .net-svg .sym.on { stroke: var(--flow); }
-.net-svg .sym-fill { fill: rgba(27,178,90,.25); }
+.net-svg .sym-fill { fill: rgba(47,123,234,.22); }
+.net-svg .sym-fill.on { fill: rgba(27,178,90,.30); }
+.net-svg .op-pill rect { stroke-width: 1; }
+.net-svg .op-pill.on rect { fill: var(--ok); stroke: var(--ok); }
+.net-svg .op-pill.off rect { fill: var(--box-bg); stroke: var(--muted); }
+.net-svg .op-pill text { font-size: 9.5px; font-weight: 700; text-anchor: middle; }
+.net-svg .op-pill.on text { fill: #fff; }
+.net-svg .op-pill.off text { fill: var(--muted); }
 .net-svg .sym-t { font-size: 12px; font-weight: 700; fill: var(--ink); }
 .net-svg .sym-t.small { font-size: 9px; }
 .net-svg .pin { stroke: var(--ink); stroke-width: 1.4; }

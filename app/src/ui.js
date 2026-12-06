@@ -438,7 +438,7 @@
       let msg;
       if (!S.snap) msg = S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.';
       else if (!valid) msg = 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
-      ed.append(h('div', { class: 'mon-banner' + (msg ? '' : ' ok'), id: 'mon-banner' }, msg || (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz. Zöld: áram folyik.' : 'Megfigyelés bekapcsolva – zöld: áram folyik.')));
+      ed.append(h('div', { class: 'mon-banner' + (msg ? '' : ' ok'), id: 'mon-banner' }, msg || (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz · zöld: áram · kitöltött: zárt · 1/0: a változó értéke.' : 'Megfigyelés – zöld vonal: áram folyik · kitöltött érintkező: zárt (kék: zárt, de nem kap áramot) · 1/0: a változó értéke.')));
     }
     const ctx = edCtx();
     b.networks.forEach((net, ni) => ed.append(renderNetworkBox(net, ni, ctx)));
@@ -497,7 +497,7 @@
         const valid = monitorValid();
         const ok = S.snap && valid;
         bn.className = 'mon-banner' + (ok ? ' ok' : '');
-        bn.textContent = !S.snap ? (S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.') : valid ? (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz. Zöld: áram folyik.' : 'Megfigyelés bekapcsolva – zöld: áram folyik.') : 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
+        bn.textContent = !S.snap ? (S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.') : valid ? (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz · zöld: áram · kitöltött: zárt · 1/0: a változó értéke.' : 'Megfigyelés – zöld vonal: áram folyik · kitöltött érintkező: zárt (kék: zárt, de nem kap áramot) · 1/0: a változó értéke.') : 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
       }
     } else if (S.active === 'tags' || S.active.startsWith('watch:')) updateValueCells();
   }

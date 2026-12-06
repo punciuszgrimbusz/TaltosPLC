@@ -41,6 +41,17 @@
     if (v === null) return null;
     return T.formatValue(v, o.type);
   }
+  // Operandus nyers értéke a memóriatükörből (megfigyeléskor), különben null
+  function opRaw(d, ctx) {
+    if (!ctx.monitor || !d || !d.o || d.o.kind !== 'mem') return null;
+    return T.readOperandValue(ctx.monitor.mem, d.o);
+  }
+  // Kis 1/0 jelző a Bool változók aktuális értékéhez
+  function pill(g, x, y, v) {
+    const pg = S('g', { class: 'op-pill ' + (v ? 'on' : 'off') }, g);
+    S('rect', { x, y, width: 15, height: 12, rx: 6 }, pg);
+    txt(pg, x + 7.5, y + 9.5, v ? '1' : '0', '');
+  }
   function opText(g, x, y, text, ctx, key, anchor, opts) {
     opts = opts || {};
     const d = opDisplay(text, ctx);
@@ -51,6 +62,12 @@
     S('rect', { x: rx, y: y - 25, width: w, height: 30, class: 'op-hit' }, grp);
     if (d.l1) txt(grp, x, y - 13, d.l1, 'op-addr', a);
     txt(grp, x, y, d.l2, 'op-name', a);
+    d.raw = opRaw(d, ctx);
+    if (d.raw !== null && d.o.type === T.T.BOOL && opts.pill !== false) {
+      const tw = textW(d.l2);
+      const px = a === 'middle' ? x + tw / 2 + 5 : a === 'start' ? x + tw + 5 : x - tw - 20;
+      pill(grp, px, y - 10, d.raw);
+    }
     if (opts.showValue !== false) {
       const mv = monValue(d.o, ctx);
       if (mv !== null && d.o && d.o.type !== T.T.BOOL) {
@@ -204,6 +221,9 @@
         const cy = y + RY;
         const a = x + 34, b = x + 62;
         const on = pw && pw.out;
+        const cd = el.k === 'NOT' ? null : opDisplay(el.op, ctx);
+        const raw = opRaw(cd, ctx);
+        const closed = raw === null ? on : el.k === 'NO' ? !!raw : el.k === 'NC' ? !raw : on;
         wire(gg, x, cy, a, cy, pw && pw.in);
         wire(gg, b, cy, x + CW, cy, on);
         if (el.k === 'NOT') {
@@ -213,7 +233,7 @@
         }
         S('line', { x1: a, y1: cy - 14, x2: a, y2: cy + 14, class: 'sym' + (on ? ' on' : '') }, gg);
         S('line', { x1: b, y1: cy - 14, x2: b, y2: cy + 14, class: 'sym' + (on ? ' on' : '') }, gg);
-        if (on) S('rect', { x: a, y: cy - 14, width: b - a, height: 28, class: 'sym-fill' }, gg);
+        if (closed) S('rect', { x: a, y: cy - 14, width: b - a, height: 28, class: 'sym-fill' + (on ? ' on' : '') }, gg);
         if (el.k === 'NC') S('line', { x1: a + 4, y1: cy + 12, x2: b - 4, y2: cy - 12, class: 'sym' + (on ? ' on' : '') }, gg);
         if (el.k === 'P' || el.k === 'N') txt(gg, (a + b) / 2, cy + 5, el.k, 'sym-t');
         opText(gg, x + CW / 2, y + RY - 20, el.op, ctx, el.id + '|op');
@@ -238,6 +258,10 @@
         const a = x + w / 2 - 15, b = x + w / 2 + 15;
         wire(gg, x, cy, a, cy, on);
         wire(gg, b, cy, x + w, cy, on);
+        if (!def.label && !def.noOp && !def.count) {
+          const raw = opRaw(opDisplay(el.op, ctx), ctx);
+          if (raw) S('rect', { x: a + 3, y: cy - 12, width: b - a - 6, height: 24, rx: 11, class: 'sym-fill' + (on ? ' on' : '') }, gg);
+        }
         S('path', { d: `M ${a + 6} ${cy - 14} Q ${a - 3} ${cy} ${a + 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
         S('path', { d: `M ${b - 6} ${cy - 14} Q ${b + 3} ${cy} ${b - 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
         const letter = { '=': '', '/': '/', S: 'S', R: 'R', P: 'P', N: 'N', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET' }[el.k];
@@ -548,6 +572,7 @@
       const gg = S('g', { class: 'elem coil', 'data-id': el.id }, g);
       selBox(gg, el, x + bx - 14, y + lshift + 4, bw + 28, oyBox + 20 + extra, ctx);
       S('rect', { x: x + bx, y: py - 14, width: bw, height: 30, rx: 2, class: 'box-r' + (isig ? ' on' : '') }, gg);
+      if (!def.label && !def.noOp && !def.count && opRaw(opDisplay(el.op, ctx), ctx)) S('rect', { x: x + bx + 3, y: py - 11, width: bw - 6, height: 24, rx: 2, class: 'sym-fill' }, gg);
       txt(gg, x + bx + bw / 2, py + 5, label, 'box-title');
       if (el.k === 'RET') return;
       if (def.label) {
