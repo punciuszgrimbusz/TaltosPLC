@@ -53,19 +53,22 @@
     trash: svgI('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
     zin: svgI('<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 11h6M11 8v6"/>'),
     zout: svgI('<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 11h6"/>'),
+    hand: svgI('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5V4a1.5 1.5 0 0 1 3 0v6m0-4.5a1.5 1.5 0 0 1 3 0V11m0-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-3l-3-5a1.5 1.5 0 0 1 2.5-1.6L8 15"/>'),
+    moon: svgI('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>'),
+    sun: svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
     chip: svgI('<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/><circle cx="12" cy="12" r="3"/>'),
   };
   const LADI = {
-    NO: '<svg viewBox="0 0 40 24"><path d="M2 12h13M25 12h13M15 5v14M25 5v14" stroke="#24364a" stroke-width="2" fill="none"/></svg>',
-    NC: '<svg viewBox="0 0 40 24"><path d="M2 12h13M25 12h13M15 5v14M25 5v14M16 18l8-12" stroke="#24364a" stroke-width="2" fill="none"/></svg>',
-    COIL: '<svg viewBox="0 0 40 24"><path d="M2 12h12M26 12h12M16 5q-4 7 0 14M24 5q4 7 0 14" stroke="#24364a" stroke-width="2" fill="none"/></svg>',
-    BOX: '<svg viewBox="0 0 40 24"><path d="M2 12h10M28 12h10" stroke="#24364a" stroke-width="2"/><rect x="12" y="3" width="16" height="18" rx="1" stroke="#24364a" stroke-width="2" fill="#fff"/><text x="20" y="15" font-size="8" text-anchor="middle" fill="#24364a">??</text></svg>',
-    BRANCH: '<svg viewBox="0 0 40 24"><path d="M2 6h36M8 6v12h24V6" stroke="#24364a" stroke-width="2" fill="none"/><circle cx="8" cy="6" r="2" fill="#e3a92b"/></svg>',
-    DEL: '<svg viewBox="0 0 40 24"><path d="M14 6h12M17 6V4h6v2M15 6l1 14h8l1-14" stroke="#b83232" stroke-width="2" fill="none"/></svg>',
-    NET: '<svg viewBox="0 0 40 24"><path d="M6 3v18M6 12h28" stroke="#24364a" stroke-width="2"/><path d="M26 8v8M22 12h8" stroke="#e3a92b" stroke-width="2.4"/></svg>',
-    AND: '<svg viewBox="0 0 40 24"><rect x="12" y="3" width="16" height="18" stroke="#24364a" stroke-width="2" fill="#fff"/><text x="20" y="15" font-size="10" text-anchor="middle" fill="#24364a">&amp;</text><path d="M2 8h10M2 16h10M28 12h10" stroke="#24364a" stroke-width="2"/></svg>',
-    OR: '<svg viewBox="0 0 40 24"><rect x="11" y="3" width="18" height="18" stroke="#24364a" stroke-width="2" fill="#fff"/><text x="20" y="15" font-size="8" text-anchor="middle" fill="#24364a">&gt;=1</text><path d="M2 8h9M2 16h9M29 12h9" stroke="#24364a" stroke-width="2"/></svg>',
-    ASSIGN: '<svg viewBox="0 0 40 24"><rect x="14" y="5" width="16" height="14" stroke="#24364a" stroke-width="2" fill="#fff"/><text x="22" y="15.5" font-size="10" text-anchor="middle" fill="#24364a">=</text><path d="M2 12h12" stroke="#24364a" stroke-width="2"/></svg>',
+    NO: '<svg viewBox="0 0 40 24"><path d="M2 12h13M25 12h13M15 5v14M25 5v14" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
+    NC: '<svg viewBox="0 0 40 24"><path d="M2 12h13M25 12h13M15 5v14M25 5v14M16 18l8-12" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
+    COIL: '<svg viewBox="0 0 40 24"><path d="M2 12h12M26 12h12M16 5q-4 7 0 14M24 5q4 7 0 14" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
+    BOX: '<svg viewBox="0 0 40 24"><path d="M2 12h10M28 12h10" stroke="currentColor" stroke-width="2"/><rect x="12" y="3" width="16" height="18" rx="1" stroke="currentColor" stroke-width="2" fill="none"/><text x="20" y="15" font-size="8" text-anchor="middle" fill="currentColor">??</text></svg>',
+    BRANCH: '<svg viewBox="0 0 40 24"><path d="M2 6h36M8 6v12h24V6" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="8" cy="6" r="2" fill="#e3a92b"/></svg>',
+    DEL: '<svg viewBox="0 0 40 24"><path d="M14 6h12M17 6V4h6v2M15 6l1 14h8l1-14" stroke="#d64545" stroke-width="2" fill="none"/></svg>',
+    NET: '<svg viewBox="0 0 40 24"><path d="M6 3v18M6 12h28" stroke="currentColor" stroke-width="2"/><path d="M26 8v8M22 12h8" stroke="#e3a92b" stroke-width="2.4"/></svg>',
+    AND: '<svg viewBox="0 0 40 24"><rect x="12" y="3" width="16" height="18" stroke="currentColor" stroke-width="2" fill="none"/><text x="20" y="15" font-size="10" text-anchor="middle" fill="currentColor">&amp;</text><path d="M2 8h10M2 16h10M28 12h10" stroke="currentColor" stroke-width="2"/></svg>',
+    OR: '<svg viewBox="0 0 40 24"><rect x="11" y="3" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"/><text x="20" y="15" font-size="8" text-anchor="middle" fill="currentColor">&gt;=1</text><path d="M2 8h9M2 16h9M29 12h9" stroke="currentColor" stroke-width="2"/></svg>',
+    ASSIGN: '<svg viewBox="0 0 40 24"><rect x="14" y="5" width="16" height="14" stroke="currentColor" stroke-width="2" fill="none"/><text x="22" y="15.5" font-size="10" text-anchor="middle" fill="currentColor">=</text><path d="M2 12h12" stroke="currentColor" stroke-width="2"/></svg>',
   };
 
   function toast(msg, kind, ms) {
@@ -111,7 +114,8 @@
     sim: { vm: null, state: 'STOP', timer: null, loadedCrc: null, cycleUs: 0, scans: 0, fault: '' },
     link: null, plc: null, port: null,
     monitor: false, snap: null,
-    insp: 'info', card: 'instr',
+    insp: 'info', card: 'instr', toggleMode: false, forceHintShown: false,
+    theme: (() => { try { return localStorage.getItem('taltosplc.theme') || 'light'; } catch (e) { return 'light'; } })(),
     log: [], clipboard: null,
     collapsed: new Set(), catOpen: new Set([0, 1, 2]), search: '',
     treeOpen: new Set(['proj', 'plc', 'blocks', 'tagsF', 'watchF']),
@@ -216,6 +220,8 @@
         '-',
         { l: 'Létra (LAD) nézet', f: () => setLang('LAD') },
         { l: 'Funkcióblokk (FBD) nézet', f: () => setLang('FBD') },
+        '-',
+        { l: S.theme === 'dark' ? 'Világos mód' : 'Sötét mód', f: toggleTheme },
       ] },
       { name: 'PLC', items: [
         { l: 'Fordítás', k: 'Ctrl+B', f: compileCmd },
@@ -227,6 +233,7 @@
         { l: 'Kapcsolat bontása', f: disconnectPlc, dis: !S.link },
         '-',
         { l: 'Megfigyelés be/ki', k: 'Ctrl+M', f: toggleMonitor },
+        { l: (S.toggleMode ? '✓ ' : '') + 'Kapcsolgatás kattintással', k: 'Ctrl+E', f: () => setToggleMode(!S.toggleMode) },
         { l: 'CPU indítása (RUN)', f: () => cpuCmd('run') },
         { l: 'CPU leállítása (STOP)', f: () => cpuCmd('stop') },
         { l: 'Memória törlése (MRES)', f: () => cpuCmd('mres') },
@@ -278,10 +285,13 @@
         h('button', { class: S.target === 'plc' ? 'on' : '', onclick: () => setTarget('plc') }, 'ESP32 (USB)')),
       S.target === 'plc' ? (S.link ? tb(IC.offline, 'Kapcsolat bontása', disconnectPlc) : tb(IC.online, 'Online kapcsolat', connectPlc, { title: 'Kapcsolódás az ESP32-höz USB-n (Ctrl+K)' })) : null,
       tb(IC.monitor, 'Megfigyelés', toggleMonitor, { active: S.monitor, title: 'Megfigyelés be/ki (Ctrl+M)' }),
+      h('label', { class: 'tb toggle-chk' + (S.toggleMode ? ' active' : ''), title: 'Bekapcsolva a kattintás nem szerkeszt, hanem az érintkező operandusát kapcsolja be/ki (Ctrl+E)' },
+        h('input', { type: 'checkbox', checked: S.toggleMode, onchange: (e) => setToggleMode(e.target.checked) }), h('span', { html: IC.hand }), h('span', {}, 'Kapcsolgatás')),
       h('div', { class: 'tsep' }),
       tb(IC.run, '', () => cpuCmd('run'), { cls: 'run', title: 'CPU indítása (RUN)', dis: !canCpu() }),
       tb(IC.stop, '', () => cpuCmd('stop'), { cls: 'stop', title: 'CPU leállítása (STOP)', dis: !canCpu() }),
       h('div', { class: 'grow' }),
+      tb(S.theme === 'dark' ? IC.sun : IC.moon, '', toggleTheme, { title: S.theme === 'dark' ? 'Világos mód' : 'Sötét mód' }),
       h('span', { class: 'chip', title: 'CPU állapota' }, h('span', { class: 'dotled ' + ({ RUN: 'run', STOP: 'stop', HIBA: 'err' }[st] || '') }), (S.target === 'sim' ? 'Szimulátor: ' : 'ESP32: ') + (st || 'nincs kapcsolat')),
     ].filter(Boolean));
   }
@@ -355,7 +365,9 @@
   function renderEditor() {
     const ed = $('#editor');
     closeOpEditor();
+    closeCtxMenu();
     ed.innerHTML = '';
+    ed.classList.remove('toggle-mode');
     const a = S.active;
     if (!a) { ed.append(h('div', { class: 'empty-ed' }, h('div', { html: IC.logo, style: { width: '64px', opacity: .6 } }), 'Nyiss meg egy elemet a projektnavigátorban.')); return; }
     if (a.startsWith('block:')) renderBlockEditor(ed);
@@ -387,6 +399,7 @@
 
   function renderBlockEditor(ed) {
     const b = block();
+    ed.classList.toggle('toggle-mode', !!S.toggleMode);
     const bar = h('div', { class: 'edbar' },
       h('div', { class: 'seg', title: 'Programozási nyelv' },
         h('button', { class: b.lang === 'LAD' ? 'on' : '', onclick: () => setLang('LAD') }, 'LAD'),
@@ -423,7 +436,7 @@
       let msg;
       if (!S.snap) msg = S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.';
       else if (!valid) msg = 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
-      ed.append(h('div', { class: 'mon-banner' + (msg ? '' : ' ok'), id: 'mon-banner' }, msg || 'Megfigyelés bekapcsolva – zöld: áram folyik.'));
+      ed.append(h('div', { class: 'mon-banner' + (msg ? '' : ' ok'), id: 'mon-banner' }, msg || (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz. Zöld: áram folyik.' : 'Megfigyelés bekapcsolva – zöld: áram folyik.')));
     }
     const ctx = edCtx();
     b.networks.forEach((net, ni) => ed.append(renderNetworkBox(net, ni, ctx)));
@@ -444,33 +457,96 @@
     return box;
   }
 
-  // Megfigyelés közbeni frissítés: csak az SVG-k cseréje
+  // Az új SVG-t a régire "foltozzuk": a meglévő DOM-elemek megmaradnak,
+  // így megfigyelés közben sem szakad meg a húzás, kattintás vagy kijelölés.
+  function patchNode(o, n) {
+    if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) { o.replaceWith(n); return; }
+    if (o.nodeType === 3) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+    if (o.nodeType !== 1) return;
+    for (const a of Array.from(o.attributes)) if (!n.hasAttribute(a.name) && !(a.name === 'class' && false)) o.removeAttribute(a.name);
+    for (const a of Array.from(n.attributes)) {
+      let v = a.value;
+      if (a.name === 'class' && o.classList && o.classList.contains('hot')) v += ' hot';
+      if (o.getAttribute(a.name) !== v) o.setAttribute(a.name, v);
+    }
+    const oc = o.childNodes, nc = Array.from(n.childNodes);
+    if (oc.length !== nc.length) { o.replaceChildren(...nc); return; }
+    for (let i = 0; i < nc.length; i++) patchNode(oc[i], nc[i]);
+  }
+  // Megfigyelés közbeni frissítés
   function refreshEditorLive(force) {
     if (!S.active) return;
     if (S.active.startsWith('block:')) {
       if (!force && !S.monitor) return;
+      if (dragItem && !force) return;
       const ctx = edCtx();
       $$('#editor .network').forEach((box) => {
         const ni = +box.dataset.net;
         const net = block().networks[ni];
         if (!net) return;
         const body = box.querySelector('.net-body');
-        body.innerHTML = '';
-        body.append(R.renderNetwork(net, ctx));
+        const fresh = R.renderNetwork(net, ctx);
+        const old = body.firstElementChild;
+        if (old && old.nodeName === fresh.nodeName) patchNode(old, fresh);
+        else { body.innerHTML = ''; body.append(fresh); }
       });
       const bn = $('#mon-banner');
       if (bn && S.monitor) {
         const valid = monitorValid();
         const ok = S.snap && valid;
         bn.className = 'mon-banner' + (ok ? ' ok' : '');
-        bn.textContent = !S.snap ? (S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.') : valid ? 'Megfigyelés bekapcsolva – zöld: áram folyik.' : 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
+        bn.textContent = !S.snap ? (S.target === 'sim' ? 'Megfigyelés: a szimulátorba még nincs program letöltve (Letöltés gomb).' : 'Megfigyelés: nincs kapcsolat a PLC-vel.') : valid ? (S.toggleMode ? 'Kapcsolgatás: kattints egy érintkezőre a be/ki kapcsoláshoz. Zöld: áram folyik.' : 'Megfigyelés bekapcsolva – zöld: áram folyik.') : 'Az online (PLC-ben lévő) és az offline program eltér – az áramút nem jeleníthető meg. Töltsd le a programot!';
       }
     } else if (S.active === 'tags' || S.active.startsWith('watch:')) updateValueCells();
+  }
+
+  // ---------- kapcsolgatás (teszt üzemmód) ----------
+  function setToggleMode(on) {
+    S.toggleMode = on;
+    if (on) { closeOpEditor(); if (!S.monitor) { S.monitor = true; if (S.target === 'sim') S.snap = simSnapshot(); } }
+    renderAll();
+    if (on) toast('Kapcsolgatás bekapcsolva: kattints egy érintkezőre az operandusa átbillentéséhez.', 'ok');
+  }
+  function isMappedInput(o) {
+    return S.project.device.pins.some((p) => p.kind === 'DI' && (T.parseAddress(p.addr) || {}).text === o.addr);
+  }
+  async function toggleOperand(text) {
+    const syms = S.compiled ? S.compiled.symbols : T.buildSymbols(S.project.tags);
+    const o = T.parseOperand(text, syms);
+    if (o.error || o.kind !== 'mem' || o.type !== T.T.BOOL) { toast('Ez az operandus nem kapcsolható (csak Bool változó vagy bitcím).', 'err'); return; }
+    if (!onlineReady()) return;
+    try {
+      if (S.target === 'sim') {
+        const vm = S.sim.vm;
+        const cur = vm.getBit(o.area, o.offset, o.bit);
+        const forced = o.area <= 1 && (vm.forceMask[o.area][o.offset] >> o.bit) & 1;
+        if (forced) await setForce(o, cur ? 1 : 2);
+        else vm.setBit(o.area, o.offset, o.bit, cur ? 0 : 1);
+        if (o.area === 1 && !forced) toast('Kimenetet a program minden ciklusban felülírhat – tartós állításhoz használd a kényszerítést.');
+      } else {
+        const mem = S.snap ? S.snap.mem : null;
+        const cur = mem ? (mem[o.area][o.offset] >> o.bit) & 1 : 0;
+        if (o.area === 0 && isMappedInput(o)) {
+          await setForce(o, cur ? 1 : 2);
+          if (!S.forceHintShown) { S.forceHintShown = true; toast('Bekötött bemenet: a PLC-n kényszerítéssel kapcsolom. Megszüntetés: Online eszközök → Kényszerítések törlése.', '', 7000); }
+        } else await S.link.writeBit(o.area, o.offset, o.bit, cur ? 0 : 1);
+      }
+      log('info', `Kapcsolás: ${o.tag ? '"' + o.tag + '"' : o.addr}`);
+      refreshEditorLive(true);
+      updateCardsLive();
+    } catch (e) { toast('Kapcsolási hiba: ' + e.message, 'err'); }
   }
 
   function setLang(l) {
     if (block().lang === l) return;
     mutate(() => { block().lang = l; });
+  }
+  function applyTheme() { document.body.classList.toggle('dark', S.theme === 'dark'); }
+  function toggleTheme() {
+    S.theme = S.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('taltosplc.theme', S.theme); } catch (e) { /* */ }
+    applyTheme();
+    renderAll();
   }
   function zoom(d) { S.zoom = Math.max(0.5, Math.min(2, Math.round((S.zoom + d) * 10) / 10)); renderEditor(); }
 
@@ -479,6 +555,17 @@
   function selectNet(ni) { S.sel = { net: ni, ids: [] }; }
   function onEditorClick(e) {
     if (!S.active || !S.active.startsWith('block:')) return;
+    closeCtxMenu();
+    if (S.toggleMode && !e.target.closest('input,textarea,button')) {
+      const hit = e.target.closest('[data-id]');
+      const netBox = e.target.closest('.network');
+      if (hit && netBox) {
+        const el = T.findNode(block().networks[+netBox.dataset.net].root, hit.getAttribute('data-id'));
+        if (el && el.t === 'C' && el.k !== 'NOT') { toggleOperand(el.op); return; }
+        if (el && el.t === 'B' && T.BOX[el.k].top) { toggleOperand((el.pins || {})[T.BOX[el.k].top.n]); return; }
+      }
+      return;
+    }
     const opEl = e.target.closest('[data-op]');
     const elEl = e.target.closest('[data-id]');
     const netBox = e.target.closest('.network');
@@ -508,6 +595,107 @@
     if (S.sel.net < 0 || S.sel.ids.length !== 1) return null;
     const net = block().networks[S.sel.net];
     return net ? T.findNode(net.root, S.sel.ids[0]) : null;
+  }
+
+  // ---------- jobb klikkes (helyi) menü ----------
+  const FAMILIES = [['TP', 'TON', 'TOF', 'TONR'], ['CTU', 'CTD', 'CTUD'], ['CMP_EQ', 'CMP_NE', 'CMP_GE', 'CMP_LE', 'CMP_GT', 'CMP_LT'], ['IN_RANGE', 'OUT_RANGE'],
+    ['ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'MIN', 'MAX'], ['NEG', 'ABS'], ['INC', 'DEC'], ['SQR', 'SQRT'], ['ROUND', 'TRUNC', 'CEIL', 'FLOOR'], ['NORM_X', 'SCALE_X'],
+    ['AND_W', 'OR_W', 'XOR_W'], ['SHL', 'SHR', 'ROL', 'ROR'], ['SR', 'RS'], ['R_TRIG', 'F_TRIG'], ['P_TRIG', 'N_TRIG']];
+  function closeCtxMenu() { $$('.ctxmenu').forEach((m) => m.remove()); }
+  function ctxMenu(x, y, items) {
+    closeCtxMenu();
+    const m = h('div', { class: 'popup ctxmenu' });
+    for (const it of items) {
+      if (it === '-') { m.append(h('hr')); continue; }
+      if (it.head) { m.append(h('div', { class: 'ph' }, it.head)); continue; }
+      m.append(h('button', { class: it.on ? 'on' : '', disabled: it.dis, onclick: (e) => { e.stopPropagation(); closeCtxMenu(); it.f(); } },
+        it.sym ? h('span', { class: 'sym' }, it.sym) : null, h('span', {}, it.l), it.k ? h('kbd', {}, it.k) : null));
+    }
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.min(x, window.innerWidth - r.width - 6) + 'px';
+    m.style.top = Math.min(y, window.innerHeight - r.height - 6) + 'px';
+  }
+  function switchBox(el, k) {
+    const nb = T.BOX[k];
+    const oldPins = el.pins || {};
+    const map = { R1: 'S1', S1: 'R1' };
+    const pins = {};
+    for (const p of T.boxOperandPins(nb)) {
+      if (oldPins[p.n] !== undefined) pins[p.n] = oldPins[p.n];
+      else if (map[p.n] && oldPins[map[p.n]] !== undefined) pins[p.n] = oldPins[map[p.n]];
+    }
+    const oldB = T.BOX[el.k];
+    el.k = k;
+    el.pins = pins;
+    if (nb.dtypes && nb.dtypes.indexOf(el.dt) < 0) el.dt = nb.dt;
+    if (!nb.dtypes) el.dt = '';
+    if (nb.dt2types) { if (nb.dt2types.indexOf(el.dt2) < 0) el.dt2 = nb.dt2; } else el.dt2 = '';
+    if (!nb.inst) el.inst = '';
+    else if (!el.inst || !oldB.inst || oldB.instPrefix !== nb.instPrefix) el.inst = nextInstanceName(nb);
+  }
+  function onEditorContext(e) {
+    if (!S.active || !S.active.startsWith('block:')) return;
+    const netBox = e.target.closest('.network');
+    if (!netBox || e.target.closest('input,textarea')) return;
+    e.preventDefault();
+    closeOpEditor();
+    const ni = +netBox.dataset.net;
+    const net = block().networks[ni];
+    const hit = e.target.closest('[data-id]');
+    const el = hit ? T.findNode(net.root, hit.getAttribute('data-id')) : null;
+    if (el && (S.sel.net !== ni || S.sel.ids.indexOf(el.id) < 0)) S.sel = { net: ni, ids: [el.id] };
+    else if (!el) S.sel = { net: ni, ids: [] };
+    markSelection();
+    const fbd = block().lang === 'FBD';
+    const items = [];
+    const change = (f) => () => mutate(f);
+    if (el && el.t === 'C') {
+      items.push({ head: fbd ? 'Bemenet típusa' : 'Érintkező típusa' });
+      for (const [k, d] of Object.entries(T.CONTACTS)) items.push({ sym: d.sym, l: d.desc, on: el.k === k, f: change(() => { el.k = k; if (!d.mem) delete el.mem; }) });
+    } else if (el && el.t === 'O') {
+      items.push({ head: fbd ? 'Kimenet típusa' : 'Tekercs típusa' });
+      for (const [k, d] of Object.entries(T.COILS)) items.push({ sym: d.sym, l: d.desc, on: el.k === k, f: change(() => {
+        const wasLabel = T.COILS[el.k].label;
+        el.k = k;
+        if (d.label !== wasLabel) el.op = '';
+        if (d.noOp) el.op = '';
+        if (d.count && !el.n) el.n = 1;
+      }) });
+    } else if (el && el.t === 'B') {
+      const fam = FAMILIES.find((f) => f.indexOf(el.k) >= 0);
+      const b = T.BOX[el.k];
+      if (fam && fam.length > 1) {
+        items.push({ head: 'Utasítás cseréje' });
+        for (const k of fam) items.push({ sym: T.BOX[k].title, l: T.BOX[k].desc, on: el.k === k, f: change(() => switchBox(el, k)) });
+      }
+      if (b.dtypes && b.dtypes.length > 1) {
+        items.push({ head: b.dt2types ? 'Forrás típusa' : 'Adattípus' });
+        for (const t of b.dtypes) items.push({ l: t, on: (el.dt || b.dt) === t, f: change(() => { el.dt = t; }) });
+      }
+      if (b.dt2types) {
+        items.push({ head: 'Cél típusa' });
+        for (const t of b.dt2types) items.push({ l: t, on: (el.dt2 || b.dt2) === t, f: change(() => { el.dt2 = t; }) });
+      }
+    }
+    if (el && (el.t === 'C' || el.t === 'O' || el.t === 'B')) {
+      const k = firstEditKey(el);
+      items.push('-');
+      if (k) items.push({ l: 'Operandus szerkesztése', f: () => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(el.id + '|' + k)}"]`); if (a) startOpEdit(ni, el.id + '|' + k, a); } });
+      if (el.t === 'C' && el.k !== 'NOT') items.push({ l: 'Be/ki kapcsolás (online)', f: () => toggleOperand(el.op) });
+      items.push({ l: fbd ? 'VAGY kapcsolat a kijelölés köré' : 'Párhuzamos ág nyitása', k: 'Shift+F8', f: openBranch });
+      items.push({ l: 'Másolás', k: 'Ctrl+C', f: copySel });
+      items.push({ l: 'Beillesztés utána', k: 'Ctrl+V', dis: !S.clipboard || S.clipboard.kind !== 'elems', f: pasteSel });
+      items.push({ l: 'Törlés', k: 'Del', f: deleteSel });
+    } else {
+      items.push({ head: `${ni + 1}. hálózat` });
+      items.push({ l: 'Új hálózat beszúrása utána', f: addNetwork });
+      items.push({ l: 'Hálózat másolása', k: 'Ctrl+C', f: copySel });
+      items.push({ l: 'Beillesztés', k: 'Ctrl+V', dis: !S.clipboard, f: pasteSel });
+      items.push({ l: S.collapsed.has(net.id) ? 'Kibontás' : 'Összecsukás', f: () => { if (S.collapsed.has(net.id)) S.collapsed.delete(net.id); else S.collapsed.add(net.id); renderEditor(); } });
+      items.push({ l: 'Hálózat törlése', k: 'Del', f: deleteSel });
+    }
+    ctxMenu(e.clientX, e.clientY, items);
   }
 
   // ---------- operandus szerkesztése ----------
@@ -917,7 +1105,7 @@
         if (r) r.focus();
       } })));
     ed.append(
-      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--brand)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
+      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
         h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)')),
       h('div', { class: 'tblwrap' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Cím'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
@@ -1003,14 +1191,14 @@
     const board = h('div', { class: 'board' }, h('h4', {}, prof.name + ' – kivezetések'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' } }, prof.gpios.map((g) => {
         const p = byGpio.get(g);
-        const col = !p ? '#eef1f4' : { DI: '#d8f0ff', DO: '#ffe9c7', AI: '#e8dcff', STATUS: '#d9f5e3' }[p.kind];
-        return h('div', { style: { background: col, borderRadius: '5px', padding: '4px 8px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', border: '1px solid #dde3ea' } },
-          h('b', {}, 'GPIO' + g), h('span', { style: { color: p ? 'var(--text)' : '#9aa6b2' } }, p ? (p.kind === 'STATUS' ? 'állapot LED' : p.addr) : (prof.strapping.indexOf(g) >= 0 ? 'indító láb' : 'szabad')));
+        const col = !p ? 'rgba(127,140,155,.10)' : { DI: 'rgba(40,150,240,.20)', DO: 'rgba(245,160,30,.25)', AI: 'rgba(140,90,230,.22)', STATUS: 'rgba(30,180,90,.22)' }[p.kind];
+        return h('div', { style: { background: col, borderRadius: '5px', padding: '4px 8px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', border: '1px solid var(--line2)' } },
+          h('b', {}, 'GPIO' + g), h('span', { style: { color: p ? 'var(--text)' : 'var(--muted)' } }, p ? (p.kind === 'STATUS' ? 'állapot LED' : p.addr) : (prof.strapping.indexOf(g) >= 0 ? 'indító láb' : 'szabad')));
       })),
       h('p', { class: 'hint' }, 'Kék: bemenet · narancs: kimenet · lila: analóg · zöld: állapotjelző.'),
       h('p', { class: 'hint' }, 'A lapon lévő LED vagy gomb logikája lapgyártónként eltérhet; ha fordítva működik, kapcsold be a „Negált” jelölőt.'));
     ed.append(
-      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--brand)' } }, 'Eszközkonfiguráció – ' + d.name)),
+      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, 'Eszközkonfiguráció – ' + d.name)),
       h('div', { class: 'devwrap' },
         h('div', {},
           h('div', { class: 'devform' },
@@ -1076,7 +1264,7 @@
     } })));
     ed.append(
       h('div', { class: 'edbar' },
-        h('input', { value: w.name, style: { fontWeight: 700, color: 'var(--brand)', border: '1px solid transparent', padding: '3px 6px', borderRadius: '4px' }, onchange: (e) => mutate(() => { w.name = e.target.value.trim() || w.name; }) }),
+        h('input', { value: w.name, style: { fontWeight: 700, color: 'var(--heading)', border: '1px solid transparent', padding: '3px 6px', borderRadius: '4px' }, onchange: (e) => mutate(() => { w.name = e.target.value.trim() || w.name; }) }),
         h('div', { class: 'tsep' }),
         h('button', { class: 'tb' + (S.monitor ? ' active' : ''), html: IC.monitor + '<span>Megfigyelés</span>', onclick: toggleMonitor }),
         h('button', { class: 'tb', html: svgI('<path d="M4 20l4-1 11-11-3-3L5 16z"/>') + '<span>Kijelöltek módosítása most</span>', onclick: () => modifyNow(w) }),
@@ -1280,7 +1468,7 @@
     const fbd = block().lang === 'FBD';
     const favDefs = fbd
       ? [['0:0', LADI.AND, 'ÉS bemenet'], ['0:1', LADI.NC, 'Negált bemenet'], ['0:3', LADI.ASSIGN, 'Hozzárendelés (=)'], ['1:1', LADI.BOX.replace('??', 'TON'), 'TON'], ['2:0', LADI.BOX.replace('??', 'CTU'), 'CTU'], ['5:0', LADI.BOX.replace('??', 'MOV'), 'MOVE']]
-      : [['0:0', LADI.NO, 'Záróérintkező'], ['0:1', LADI.NC, 'Nyitóérintkező'], ['0:3', LADI.COIL, 'Tekercs'], ['0:6', LADI.COIL.replace('M16 5q', 'M16 5q').replace('</svg>', '<text x="20" y="16" font-size="9" text-anchor="middle">S</text></svg>'), 'Set'], ['0:5', LADI.COIL.replace('</svg>', '<text x="20" y="16" font-size="9" text-anchor="middle">R</text></svg>'), 'Reset'], ['1:1', LADI.BOX.replace('??', 'TON'), 'TON'], ['2:0', LADI.BOX.replace('??', 'CTU'), 'CTU']];
+      : [['0:0', LADI.NO, 'Záróérintkező'], ['0:1', LADI.NC, 'Nyitóérintkező'], ['0:3', LADI.COIL, 'Tekercs'], ['0:6', LADI.COIL.replace('M16 5q', 'M16 5q').replace('</svg>', '<text x="20" y="16" font-size="9" text-anchor="middle" fill="currentColor">S</text></svg>'), 'Set'], ['0:5', LADI.COIL.replace('</svg>', '<text x="20" y="16" font-size="9" text-anchor="middle" fill="currentColor">R</text></svg>'), 'Reset'], ['1:1', LADI.BOX.replace('??', 'TON'), 'TON'], ['2:0', LADI.BOX.replace('??', 'CTU'), 'CTU']];
     const search = h('input', { placeholder: 'Keresés az utasítások között…', value: S.search, oninput: (e) => { S.search = e.target.value; drawCats(); } });
     const favs = h('div', { class: 'favs' }, h('div', { style: { width: '100%', fontSize: '11px', color: 'var(--muted)', fontWeight: 600 } }, 'Kedvencek'),
       favDefs.map(([k, svg, title]) => h('div', { class: 'fav', draggable: 'true', title: title + ' – húzd a hálózatba, vagy kattints', html: svg, ondragstart: (e) => startDrag(e, k), ondragend: endDrag, onclick: () => clickInsert(k) })));
@@ -1326,6 +1514,7 @@
         h('button', { disabled: !canCpu(), onclick: () => cpuCmd('run') }, 'RUN'),
         h('button', { disabled: !canCpu(), onclick: () => cpuCmd('stop') }, 'STOP'),
         h('button', { disabled: !canCpu(), title: 'Memória törlése (M, időzítők, számlálók)', onclick: () => cpuCmd('mres') }, 'MRES')),
+      h('div', { class: 'btns', style: { marginTop: '6px' } }, h('button', { disabled: !canCpu(), title: 'Minden I/Q kényszerítés megszüntetése', onclick: () => clearForces(null) }, 'Kényszerítések törlése')),
       h('div', { class: 'kv', id: 'cpu-kv' }));
     body.append(
       h('div', { class: 'sect' }, h('h4', {}, 'Célrendszer'),
@@ -1746,7 +1935,7 @@
   function shortcutsHelp() {
     const k = [['Shift+F2', 'Záróérintkező / ÉS bemenet'], ['Shift+F3', 'Nyitóérintkező / negált bemenet'], ['Shift+F7', 'Tekercs / hozzárendelés'], ['Shift+F8', 'Párhuzamos ág (VAGY) a kijelölés köré'],
       ['Del', 'Kijelölt elem / üres hálózat törlése'], ['Ctrl+C / Ctrl+V', 'Elem vagy hálózat másolása / beillesztése'], ['Ctrl+Z / Ctrl+Y', 'Visszavonás / újra'], ['Ctrl+S', 'Mentés'], ['Ctrl+O', 'Megnyitás'],
-      ['Ctrl+B', 'Fordítás'], ['Ctrl+L', 'Letöltés'], ['Ctrl+K', 'Online kapcsolat'], ['Ctrl+M', 'Megfigyelés be/ki'], ['Tab', 'Operandus-szerkesztésnél: következő operandus'], ['Shift+kattintás', 'Több elem kijelölése']];
+      ['Ctrl+B', 'Fordítás'], ['Ctrl+L', 'Letöltés'], ['Ctrl+K', 'Online kapcsolat'], ['Ctrl+M', 'Megfigyelés be/ki'], ['Ctrl+E', 'Kapcsolgatás kattintással be/ki'], ['Jobb klikk', 'Típus cseréje, adattípus, műveletek'], ['Tab', 'Operandus-szerkesztésnél: következő operandus'], ['Shift+kattintás', 'Több elem kijelölése']];
     modal('Gyorsbillentyűk', h('div', { class: 'kbd-list' }, k.flatMap(([a, b]) => [h('kbd', {}, a), h('span', {}, b)])), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
   }
   function gettingStarted() {
@@ -1777,6 +1966,7 @@
     if (ctrl && e.key.toLowerCase() === 'l') { e.preventDefault(); downloadCmd(); return; }
     if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); connectPlc(); return; }
     if (ctrl && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMonitor(); return; }
+    if (ctrl && e.key.toLowerCase() === 'e') { e.preventDefault(); setToggleMode(!S.toggleMode); return; }
     if (ctrl && (e.key === '+' || e.key === '=')) { e.preventDefault(); zoom(0.1); return; }
     if (ctrl && e.key === '-') { e.preventDefault(); zoom(-0.1); return; }
     if (ctrl && e.key === '0') { e.preventDefault(); S.zoom = 1; renderEditor(); return; }
@@ -1786,7 +1976,7 @@
     if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); copySel(); return; }
     if (ctrl && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteSel(); return; }
     if (e.key === 'Delete') { e.preventDefault(); deleteSel(); return; }
-    if (e.key === 'Escape') { closeOpEditor(); closeMenus(); S.sel.ids = []; markSelection(); return; }
+    if (e.key === 'Escape') { closeOpEditor(); closeMenus(); closeCtxMenu(); S.sel.ids = []; markSelection(); return; }
     if (e.shiftKey && e.key === 'F2') { e.preventDefault(); quickInsert('NO'); return; }
     if (e.shiftKey && e.key === 'F3') { e.preventDefault(); quickInsert('NC'); return; }
     if (e.shiftKey && e.key === 'F7') { e.preventDefault(); quickInsert('COIL'); return; }
@@ -1811,6 +2001,7 @@
   // Indítás
   // ==================================================================
   function init() {
+    applyTheme();
     let restored = false;
     try {
       const raw = localStorage.getItem('taltosplc.autosave.v1');
@@ -1823,6 +2014,9 @@
     ed.addEventListener('click', onEditorClick);
     ed.addEventListener('dragover', onEditorDragOver);
     ed.addEventListener('drop', onEditorDrop);
+    ed.addEventListener('contextmenu', onEditorContext);
+    document.addEventListener('mousedown', (e) => { if (!e.target.closest('.ctxmenu')) closeCtxMenu(); });
+    window.addEventListener('blur', closeCtxMenu);
     ed.addEventListener('dragleave', (e) => { if (e.target.classList && e.target.classList.contains('drop-new')) e.target.classList.remove('hot'); });
     document.addEventListener('keydown', onKey);
     document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) closeMenus(); if (!e.target.closest('.popup,[data-op]')) $$('.popup').forEach((p) => p.remove()); });

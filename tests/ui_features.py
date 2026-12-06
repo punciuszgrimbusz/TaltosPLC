@@ -1,0 +1,76 @@
+# Kapcsolgatás kattintással, jobb klikkes menü, sötét mód, húzás megfigyelés közben
+import sys, os
+from playwright.sync_api import sync_playwright
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
+os.makedirs(out, exist_ok=True)
+url = 'file://' + os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'dist', 'TaltosPLC.html'))
+errors = []
+def ok(c, m):
+    print(('  ok  ' if c else '  HIBA ') + m)
+    if not c: errors.append(m)
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    pg = b.new_page(viewport={'width': 1600, 'height': 950})
+    pg.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
+    pg.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
+    pg.goto(url); pg.wait_for_timeout(400); pg.keyboard.press('Escape')
+    S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; ' + js + ' }')
+    pg.keyboard.press('Control+l'); pg.wait_for_timeout(200); pg.click('.modal .btn.pri'); pg.wait_for_timeout(200)
+    # Kapcsolgatás
+    pg.click('label.toggle-chk input'); pg.wait_for_timeout(300)
+    ok(S('return S.toggleMode && S.monitor'), 'kapcsolgatás bekapcsolva (megfigyeléssel)')
+    start_id = S('return S.project.blocks[0].networks[0].root.items[0].branches[0].items[0].id')
+    pg.click(f'.elem[data-id="{start_id}"] .elem-bg', force=True); pg.wait_for_timeout(300)
+    ok(S('return S.sim.vm.getBit(0,0,0)') == 1, 'Start érintkezőre kattintás -> %I0.0 = 1')
+    ok(S('return S.sim.vm.getBit(1,0,0)') == 1, 'a Motor bekapcsolt')
+    ok(pg.locator('.op-editor').count() == 0, 'kapcsolgatásnál nem nyílik operandus-szerkesztő')
+    pg.click(f'.elem[data-id="{start_id}"] .elem-bg', force=True); pg.wait_for_timeout(300)
+    ok(S('return S.sim.vm.getBit(0,0,0)') == 0 and S('return S.sim.vm.getBit(1,0,0)') == 1, 'újra kattintva %I0.0 = 0, a Motor öntartásban marad')
+    stop_id = S('return S.project.blocks[0].networks[0].root.items[1].id')
+    pg.click(f'.elem[data-id="{stop_id}"] .elem-bg', force=True); pg.wait_for_timeout(300)
+    ok(S('return S.sim.vm.getBit(1,0,0)') == 0, 'Stop kattintás -> Motor ki')
+    pg.click(f'.elem[data-id="{stop_id}"] .elem-bg', force=True); pg.wait_for_timeout(200)
+    pg.screenshot(path=f'{out}/20_toggle.png')
+    pg.click('label.toggle-chk input'); pg.wait_for_timeout(200)
+    # Jobb klikk: NO -> NC csere
+    pg.click(f'.elem[data-id="{start_id}"] .elem-bg', button='right', force=True); pg.wait_for_timeout(200)
+    ok(pg.locator('.ctxmenu').count() == 1, 'helyi menü megjelent')
+    pg.screenshot(path=f'{out}/21_ctx_contact.png')
+    pg.click('.ctxmenu button:has-text("Nyitóérintkező")'); pg.wait_for_timeout(200)
+    ok(S('return S.project.blocks[0].networks[0].root.items[0].branches[0].items[0].k') == 'NC', 'érintkező típusa NC-re cserélve')
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(150)
+    # Tekercs -> Set
+    coil_id = S('return S.project.blocks[0].networks[0].root.items[2].id')
+    pg.click(f'.elem[data-id="{coil_id}"] .elem-bg', button='right', force=True); pg.wait_for_timeout(150)
+    pg.click('.ctxmenu button:has-text("Beállítás (set)")'); pg.wait_for_timeout(150)
+    ok(S('return S.project.blocks[0].networks[0].root.items[2].k') == 'S', 'tekercs S-re cserélve')
+    # TON -> TOF, a PT megmarad
+    ton_id = S('return S.project.blocks[0].networks[1].root.items[1].id')
+    pg.click(f'.elem[data-id="{ton_id}"] .box-r', button='right', force=True); pg.wait_for_timeout(150)
+    pg.screenshot(path=f'{out}/22_ctx_box.png')
+    pg.click('.ctxmenu button:has-text("Kikapcsolás-késleltetés")'); pg.wait_for_timeout(150)
+    bx = S('return S.project.blocks[0].networks[1].root.items[1]')
+    ok(bx['k'] == 'TOF' and bx['pins'].get('PT') == 'T#3s' and bx['inst'] == 'IEC_Timer_0_DB', 'TON -> TOF, PT és példány megmaradt: %s' % bx)
+    # Hálózat helyi menü
+    pg.click('.network[data-net="1"] .net-body', button='right', position={'x': 900, 'y': 20}); pg.wait_for_timeout(150)
+    ok(pg.locator('.ctxmenu button:has-text("Új hálózat beszúrása")').count() == 1, 'hálózat helyi menü')
+    pg.keyboard.press('Escape')
+    # Sötét mód
+    pg.click('.tb[title="Sötét mód"]'); pg.wait_for_timeout(300)
+    ok(S('return document.body.classList.contains("dark")'), 'sötét mód bekapcsolva')
+    pg.keyboard.press('Control+l'); pg.wait_for_timeout(200); pg.click('.modal .btn.pri'); pg.wait_for_timeout(200)
+    pg.click('.cards-tabs button:nth-child(2)')
+    pg.click('label.toggle-chk input'); pg.wait_for_timeout(200)
+    pg.click(f'.elem[data-id="{start_id}"] .elem-bg', force=True); pg.wait_for_timeout(1500)
+    pg.screenshot(path=f'{out}/23_dark_lad.png')
+    pg.click('.seg button:nth-child(2)'); pg.wait_for_timeout(400)
+    pg.screenshot(path=f'{out}/24_dark_fbd.png')
+    # Kapcsolgatás FBD-ben is
+    pg.click(f'.elem[data-id="{start_id}"] .elem-bg', force=True); pg.wait_for_timeout(200)
+    ok(S('return S.sim.vm.getBit(0,0,0)') == 0, 'FBD-ben is kapcsolható a bemenet')
+    pg.click('.seg button:nth-child(1)'); pg.wait_for_timeout(200)
+    pg.click('label.toggle-chk input'); pg.wait_for_timeout(200)
+    pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
+    pg.screenshot(path=f'{out}/25_dark_device.png')
+    b.close()
+print('Hibák:', errors if errors else 'nincs')

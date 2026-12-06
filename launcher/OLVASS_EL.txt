@@ -1,4 +1,4 @@
-﻿TaltosPLC Studio 0.1.0 – gyors indulás (Windows)
+﻿TaltosPLC Studio 0.1.1 – gyors indulás (Windows)
 =================================================
 
 1) INDÍTÁS
@@ -11,6 +11,9 @@
    A Studio a beépített szimulátorral indul. Letöltés (Ctrl+L) -> Betöltés,
    majd jobb oldalt "Online eszközök": kapcsolgasd a bemeneteket.
    Megfigyelés (Ctrl+M): zölden látszik az áramút.
+   Kapcsolgatás (Ctrl+E): kattintásra be/ki kapcsolod az érintkezőket.
+   Jobb klikk egy elemen: típus cseréje (NO/NC, S/R, TON/TOF...).
+   Sötét mód: a jobb felső hold ikon.
 
 3) ESP32 ELŐKÉSZÍTÉSE (egyszer kell)
    Arduino IDE 2 + "esp32 by Espressif Systems" (3.x) alaplapcsomag.
