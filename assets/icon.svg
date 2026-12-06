@@ -1,11 +1,41 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#21486f"/><stop offset="1" stop-color="#12283f"/></linearGradient></defs>
-  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#g)"/>
-  <g transform="translate(30 14) scale(1.95)">
-    <path d="M30 88 L30 70 C30 56 34 47 41 40 L36 31 L45 33 L49 20 L56 31 C70 33 82 44 87 56 L89 62 C90 67 86 70 82 68 L72 64 C68 63 64 64 62 67 L58 74 C56 80 59 85 63 88 Z" fill="#e3a92b"/>
-    <path d="M41 40 C36 46 33 52 32 60 M45 36 C40 42 37 50 36 58" stroke="#b9851a" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-    <circle cx="66" cy="45" r="3" fill="#12283f"/>
+  <!-- TaltosPLC: a táltos sámándobja életfával – az ágak áramköri csomópontok, a gyökerek csatlakozótüskék -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#21486f"/><stop offset="1" stop-color="#12283f"/></linearGradient>
+    <radialGradient id="skin" cx=".45" cy=".4" r=".7"><stop offset="0" stop-color="#f7e2ad"/><stop offset="1" stop-color="#e6c06a"/></radialGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- dob pereme és bőre -->
+  <circle cx="128" cy="126" r="94" fill="#b9851a"/>
+  <circle cx="128" cy="126" r="86" fill="url(#skin)"/>
+  <!-- peremszegecsek -->
+  <g fill="#7a5410">
+    <circle cx="128" cy="35" r="3.2"/><circle cx="128" cy="217" r="3.2"/><circle cx="37" cy="126" r="3.2"/><circle cx="219" cy="126" r="3.2"/>
+    <circle cx="63.6" cy="61.6" r="3.2"/><circle cx="192.4" cy="61.6" r="3.2"/><circle cx="63.6" cy="190.4" r="3.2"/><circle cx="192.4" cy="190.4" r="3.2"/>
   </g>
-  <path d="M44 214h168" stroke="#e3a92b" stroke-width="9" stroke-linecap="round"/>
-  <path d="M60 200v28M196 200v28" stroke="#e3a92b" stroke-width="9" stroke-linecap="round"/>
+  <g stroke="#17324f" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- életfa törzse -->
+    <path d="M128 182 V78"/>
+    <!-- ágak: áramköri vonalvezetés (derékszögű törések) -->
+    <path d="M128 150 H104 V128 H86"/>
+    <path d="M128 150 H152 V128 H170"/>
+    <path d="M128 118 H110 V98 H96"/>
+    <path d="M128 118 H146 V98 H160"/>
+    <!-- gyökerek -> tüskék -->
+    <path d="M128 182 L108 198 V206"/>
+    <path d="M128 182 V206"/>
+    <path d="M128 182 L148 198 V206"/>
+  </g>
+  <!-- csomópontok (I/O) -->
+  <g fill="#17324f">
+    <circle cx="128" cy="72" r="9"/>
+    <circle cx="82" cy="128" r="7"/><circle cx="174" cy="128" r="7"/>
+    <circle cx="92" cy="98" r="6"/><circle cx="164" cy="98" r="6"/>
+  </g>
+  <g fill="#e3a92b"><circle cx="128" cy="72" r="3.5"/></g>
+  <!-- Nap és Hold, a sámándobok ősi jelei -->
+  <g fill="#c0392b">
+    <circle cx="80" cy="76" r="9"/>
+  </g>
+  <path d="M182 68 a11 11 0 1 0 0 18 a8.5 8.5 0 1 1 0-18z" fill="#17324f"/>
 </svg>

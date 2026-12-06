@@ -28,7 +28,7 @@
   }
   const svgI = (d, extra) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra || ''}>${d}</svg>`;
   const IC = {
-    logo: `<svg viewBox="20 12 76 80"><path d="M30 88 L30 70 C30 56 34 47 41 40 L36 31 L45 33 L49 20 L56 31 C70 33 82 44 87 56 L89 62 C90 67 86 70 82 68 L72 64 C68 63 64 64 62 67 L58 74 C56 80 59 85 63 88 Z" fill="#e3a92b"/><circle cx="66" cy="45" r="3" fill="#17324f"/></svg>`,
+    logo: `<svg viewBox="30 28 196 196"><circle cx="128" cy="126" r="94" fill="#b9851a"/><circle cx="128" cy="126" r="86" fill="#f1d58f"/><g stroke="#17324f" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M128 182V80M128 150H104V128H88M128 150H152V128H168M128 118H110V100H98M128 118H146V100H158M128 182L108 198V206M128 182V206M128 182L148 198V206"/></g><g fill="#17324f"><circle cx="128" cy="72" r="11"/><circle cx="84" cy="128" r="9"/><circle cx="172" cy="128" r="9"/></g><circle cx="80" cy="76" r="10" fill="#c0392b"/><path d="M182 66a12 12 0 1 0 0 20a9 9 0 1 1 0-20z" fill="#17324f"/></svg>`,
     new: svgI('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/>'),
     open: svgI('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
     save: svgI('<path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>'),
