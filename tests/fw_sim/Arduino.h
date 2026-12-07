@@ -21,10 +21,17 @@ extern uint8_t simGpio[64];
 extern uint8_t simMode[64];
 inline void pinMode(uint8_t p, uint8_t m) { simMode[p] = m; if (m == INPUT_PULLUP) simGpio[p] = 1; }
 inline void digitalWrite(uint8_t p, uint8_t v) { simGpio[p] = v; }
-inline int digitalRead(uint8_t p) { return simGpio[p]; }
 inline uint16_t analogRead(uint8_t) { return 2048; }
 inline void analogReadResolution(uint8_t) {}
 inline uint64_t nowUs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000ull + t.tv_nsec / 1000; }
+#include <stdlib.h>
+// TPLC_GPIO_PULSE="gpio,periódus_us,magas_us": a láb periodikus impulzust ad (pergés / zavarjel szimulálása)
+inline int digitalRead(uint8_t p) {
+  static int g = -2; static uint64_t per = 0, hi = 0;
+  if (g == -2) { const char *e = getenv("TPLC_GPIO_PULSE"); g = -1; if (e) { unsigned long a, b, c; if (sscanf(e, "%lu,%lu,%lu", &a, &b, &c) == 3) { g = (int)a; per = b; hi = c; } } }
+  if ((int)p == g && per) return (nowUs() % per) < hi ? 1 : 0;
+  return simGpio[p];
+}
 inline uint32_t millis() { return (uint32_t)(nowUs() / 1000); }
 // TPLC_SCAN_EXTRA_US: minden micros() hívás ennyit „késik” – így tesztelhető a ciklusidő-felügyelet
 #include <stdlib.h>

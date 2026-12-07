@@ -51,7 +51,12 @@ enum Box : uint8_t {
   B_AND_W = 80, B_OR_W = 81, B_XOR_W = 82, B_INV = 83, B_SHR = 85, B_SHL = 86, B_ROR = 87, B_ROL = 88,
 };
 
-enum PinKind : uint8_t { PK_DI = 1, PK_DO = 2, PK_AI = 3, PK_STATUS = 4 };
+enum PinKind : uint8_t { PK_DI = 1, PK_DO = 2, PK_AI = 3, PK_STATUS = 4, PK_PFAIL = 5 };
+// DI bemeneti szűrés (flags 2..5. bit = index), ms – mint az S7-1200 (alap 6,4 ms); 0 = nincs szűrés
+static const uint16_t FILTER_US[11] = { 0, 100, 200, 400, 800, 1600, 3200, 6400, 10000, 12800, 20000 };
+// Remanens tartományok (a programkép végi „RTN1” függelékből)
+struct RetainRange { uint8_t area; uint16_t off, len; };
+static const uint8_t MAX_RETAIN_RANGES = 64;
 struct PinMap { uint8_t kind, byte, bit, gpio, flags; };
 
 struct Operand { uint8_t area, type, bit; uint16_t off; uint32_t raw; };
@@ -61,6 +66,8 @@ struct BlockEntry { uint16_t entry, frame, flags; };
 struct ImageInfo {
   uint8_t version, minCycleMs;     // minCycleMs: 0 = szabadon futó ciklus (mint az S7-1200)
   uint16_t maxCycleMs;             // ciklusidő-felügyelet (0 = alapérték, 150 ms)
+  // remanens adatok (függelék): aláírás (elrendezés), mentési időköz (s), tartományok
+  uint32_t retainSig; uint16_t retainSaveS; uint8_t retainCount; const uint8_t *retainTab;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -108,7 +115,18 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.startupIdx = img[44] | (img[45] << 8);
   h.maxCycleMs = img[46] | (img[47] << 8);
   uint32_t need = 48u + h.pinCount * 5u + h.blockCount * 6u + h.dSize + h.codeLen;
-  if (need != len) return 3;
+  h.retainSig = 0; h.retainSaveS = 0; h.retainCount = 0; h.retainTab = nullptr;
+  if (len > need) {
+    // függelék: 'R''T''N''1' sig(u32) mentésiIdő(u16, s) db(u8) db×(terület u8, eltolás u16, hossz u16)
+    const uint8_t *t = img + need;
+    uint32_t rest = len - need;
+    if (rest < 11 || t[0] != 'R' || t[1] != 'T' || t[2] != 'N' || t[3] != '1') return 3;
+    h.retainSig = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16) | ((uint32_t)t[7] << 24);
+    h.retainSaveS = t[8] | (t[9] << 8);
+    h.retainCount = t[10];
+    if (h.retainCount > MAX_RETAIN_RANGES || rest != 11u + h.retainCount * 5u) return 3;
+    h.retainTab = t + 11;
+  } else if (need != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
   if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE || h.dSize > SIZE_D || h.lSize > SIZE_L) return 5;
   if (h.blockCount == 0 || h.blockCount > MAX_BLOCKS || h.mainIdx >= h.blockCount) return 6;

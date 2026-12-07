@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include "tplc_vm.h"
 
-#define TPLC_FW_VERSION "0.2.5"
+#define TPLC_FW_VERSION "0.2.6"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -57,6 +57,14 @@ static bool firstScan = false;  // az első ciklus RUN után: OB100 (Startup) fu
 
 static const char *PROG_FILE = "/program.tplc";
 static const char *RUN_FILE = "/autorun";
+static const char *RETAIN_FILE = "/retain.bin", *RETAIN_TMP = "/retain.tmp";
+// --- remanens adatok ---
+static uint32_t retainLastSave = 0, retainLastCrc = 0;
+static bool retainDirtyKnown = false;
+// --- bemeneti szűrés (lábanként) és tápkimaradás-érzékelés ---
+static uint8_t diStable[64], diCand[64];
+static uint32_t diSince[64];
+static bool pfActive = false;
 
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
@@ -93,7 +101,12 @@ static void configurePins() {
     PinMap p = { e[0], e[1], e[2], e[3], e[4] };
     if (gpioReserved(p.gpio)) continue;
     switch (p.kind) {
-      case PK_DI: pinMode(p.gpio, (p.flags & 2) ? INPUT_PULLUP : INPUT); break;
+      case PK_DI: case PK_PFAIL: {
+        pinMode(p.gpio, (p.flags & 2) ? INPUT_PULLUP : INPUT);
+        uint8_t v = digitalRead(p.gpio) ? 1 : 0; if (p.flags & 1) v = !v;
+        diStable[pinCount] = 0; diCand[pinCount] = v; diSince[pinCount] = micros();   // induláskor is a szűrési idő után érvényes
+        break;
+      }
       case PK_DO: pinMode(p.gpio, OUTPUT); writeDo(p, 0); break;
       case PK_AI: analogReadResolution(12); break;
       case PK_STATUS: statusGpio = p.gpio; break;
@@ -106,9 +119,18 @@ static void configurePins() {
 static void readInputs() {
   for (uint8_t i = 0; i < pinCount; i++) {
     const PinMap &p = pins[i];
-    if (p.kind == PK_DI) {
+    if (p.kind == PK_DI || p.kind == PK_PFAIL) {
       uint8_t v = digitalRead(p.gpio) ? 1 : 0;
       if (p.flags & 1) v = !v;
+      // szoftveres szűrés: az új szint csak akkor érvényes, ha a szűrési ideig stabil (pergésmentesítés)
+      uint32_t fus = FILTER_US[((p.flags >> 2) & 0x0F) < 11 ? ((p.flags >> 2) & 0x0F) : 0];
+      if (fus) {
+        uint32_t t = micros();
+        if (v != diCand[i]) { diCand[i] = v; diSince[i] = t; }
+        if (diCand[i] != diStable[i] && (uint32_t)(t - diSince[i]) >= fus) diStable[i] = diCand[i];
+        v = diStable[i];
+      } else diStable[i] = v;
+      if (p.kind == PK_PFAIL) { pfActive = v; continue; }
       if (p.byte < SIZE_I) { if (v) vm.I[p.byte] |= (1 << p.bit); else vm.I[p.byte] &= ~(1 << p.bit); }
     } else if (p.kind == PK_AI) {
       // 0..4095 -> 0..27648 (Siemens-szabvány szerinti analóg tartomány)
@@ -155,6 +177,71 @@ static void statusLed() {
 // --------------------------------------------------------------------------
 // Program betöltése / mentése
 // --------------------------------------------------------------------------
+// --------------------------------------------------------------------------
+// Remanens adatok: a megjelölt M- és DB-tartományok a flash-be (LittleFS) kerülnek, induláskor visszatöltődnek.
+// Fájl: 'RTD1' sig(u32) len(u32) crc(u32) adat. Atomikus csere: ideiglenes fájl + átnevezés.
+// --------------------------------------------------------------------------
+static uint8_t retainBuf[4096];
+static uint32_t retainGather() {
+  uint32_t n = 0;
+  for (uint8_t i = 0; i < info.retainCount; i++) {
+    const uint8_t *e = info.retainTab + i * 5;
+    uint16_t size; uint8_t *m = vm.areaPtr(e[0], size);
+    uint16_t off = e[1] | (e[2] << 8), len = e[3] | (e[4] << 8);
+    if (!m || off + len > size || n + len > sizeof retainBuf) continue;
+    memcpy(retainBuf + n, m + off, len); n += len;
+  }
+  return n;
+}
+static void retainScatter(const uint8_t *src, uint32_t total) {
+  uint32_t n = 0;
+  for (uint8_t i = 0; i < info.retainCount; i++) {
+    const uint8_t *e = info.retainTab + i * 5;
+    uint16_t size; uint8_t *m = vm.areaPtr(e[0], size);
+    uint16_t off = e[1] | (e[2] << 8), len = e[3] | (e[4] << 8);
+    if (!m || off + len > size || n + len > total) continue;
+    memcpy(m + off, src + n, len); n += len;
+  }
+}
+static void putLE32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static uint32_t getLE32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+// force: mentés akkor is, ha az időköz még nem telt le (STOP, letöltés, tápkimaradás)
+static void retainSave(bool force) {
+  if (!hasProg || !info.retainCount) return;
+  uint32_t now = millis();
+  if (!force && (uint32_t)(now - retainLastSave) < (uint32_t)(info.retainSaveS ? info.retainSaveS : 10) * 1000u) return;
+  retainLastSave = now;
+  uint32_t n = retainGather();
+  uint32_t c = crc32(retainBuf, n);
+  if (retainDirtyKnown && c == retainLastCrc) return;   // nincs változás: nem koptatjuk a flash-t
+  uint8_t hdr[16] = { 'R', 'T', 'D', '1' };
+  putLE32(hdr + 4, info.retainSig); putLE32(hdr + 8, n); putLE32(hdr + 12, c);
+  File f = LittleFS.open(RETAIN_TMP, "w");
+  if (!f) return;
+  bool ok = f.write(hdr, 16) == 16 && f.write(retainBuf, n) == n;
+  f.close();
+  if (!ok) return;
+  LittleFS.remove(RETAIN_FILE);
+  if (LittleFS.rename(RETAIN_TMP, RETAIN_FILE)) { retainLastCrc = c; retainDirtyKnown = true; }
+}
+// visszatöltés: csak ha az aláírás (a remanens elrendezés) egyezik
+static void retainRestore() {
+  retainDirtyKnown = false;
+  if (!info.retainCount) return;
+  File f = LittleFS.open(RETAIN_FILE, "r");
+  if (!f) return;
+  uint8_t hdr[16];
+  if (f.read(hdr, 16) == 16 && hdr[0] == 'R' && hdr[1] == 'T' && hdr[2] == 'D' && hdr[3] == '1' && getLE32(hdr + 4) == info.retainSig) {
+    uint32_t n = getLE32(hdr + 8);
+    if (n <= sizeof retainBuf && f.read(retainBuf, n) == n && crc32(retainBuf, n) == getLE32(hdr + 12)) {
+      retainScatter(retainBuf, n);
+      retainLastCrc = getLE32(hdr + 12); retainDirtyKnown = true;
+    }
+  }
+  f.close();
+}
+static void retainClear() { LittleFS.remove(RETAIN_FILE); retainDirtyKnown = false; }
+
 static bool loadImage(const uint8_t *img, uint32_t len) {
   ImageInfo h;
   if (parseImage(img, len, h) != 0) return false;
@@ -162,6 +249,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   progLen = len;
   parseImage(progBuf, progLen, info);
   vm.setImage(info);
+  retainRestore();
   minCycleMs = info.minCycleMs;
   maxCycleMs = info.maxCycleMs ? info.maxCycleMs : 150;
   configurePins();
@@ -185,6 +273,7 @@ static bool loadFromFlash() {
 }
 
 static void goStop() {
+  if (state == ST_RUN) retainSave(true);
   state = ST_STOP;
   writeOutputs(true);
 }
@@ -244,7 +333,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     }
     case C_STOP: goStop(); saveAutorun(false); reply(cmd, S_OK); break;
     case C_RUN: if (goRun()) { saveAutorun(true); reply(cmd, S_OK); } else reply(cmd, S_NOPROG); break;
-    case C_MEMRESET: vm.memReset(); reply(cmd, S_OK); break;
+    case C_MEMRESET: vm.memReset(); retainClear(); reply(cmd, S_OK); break;
 
     case C_DL_BEGIN: {
       if (n < 4) { reply(cmd, S_BADARG); break; }
@@ -273,6 +362,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       File f = LittleFS.open(PROG_FILE, "w");
       if (!f || f.write(dlBuf, dlSize) != dlSize) { if (f) f.close(); reply(cmd, S_FLASH); break; }
       f.close();
+      retainSave(true);           // a régi program remanens adatai (azonos elrendezésnél az új program megkapja)
       vm.memReset();
       loadImage(dlBuf, dlSize);
       goStop();
@@ -397,6 +487,13 @@ void loop() {
   static uint32_t lastWdt = 0;
   if (now - lastWdt >= 100) { lastWdt = now; esp_task_wdt_reset(); }
   bool worked = false;
+  // tápkimaradás-érzékelő bemenet (PFAIL láb): azonnali mentés, kimenetek ki, a ciklus szünetel
+  if (pfActive && state == ST_RUN) {
+    static bool pfDone = false;
+    readInputs();
+    if (pfActive) { if (!pfDone) { pfDone = true; writeOutputs(true); retainSave(true); } statusLed(); delay(1); return; }
+    pfDone = false;
+  }
   if (state == ST_RUN) {
     // minCycleMs == 0: szabadon futó ciklus – amint az előző kész, jön a következő (mint az S7-1200-on)
     if (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs) {
@@ -416,6 +513,7 @@ void loop() {
       else { state = ST_FAULT; writeOutputs(true); }
       if (cycleLastUs > cycleMaxUs) cycleMaxUs = cycleLastUs;
       scanCount++;
+      if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
     }
   } else {
     // STOP-ban is frissítjük a bemeneti tükörképet a megfigyeléshez

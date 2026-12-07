@@ -372,4 +372,53 @@ test('ág törlése; élbit nélküli P érintkező működik (rejtett élbit)',
   for (let i = 0; i < 6; i++) { vm.mem[0][0] = i % 2 ? 1 : 0; vm.scan(i * 10, i === 0); }
   assert.strictEqual((vm.mem[2][10] << 8) | vm.mem[2][11], 3, '3 felfutó él – segédváltozó nélkül');
 });
+
+test('bemeneti szűrés: a szűrési idő a láb flags 2..5. bitjében (alap 6,4 ms)', () => {
+  assert.strictEqual(E.INPUT_FILTERS[E.filterIndex(undefined)], 6.4);
+  assert.strictEqual(E.filterIndex(0), 0);
+  assert.strictEqual(E.INPUT_FILTERS[E.filterIndex('3,2')], 3.2);
+  assert.strictEqual(E.INPUT_FILTERS[E.filterIndex(20)], 20);
+  const p = E.createProject(); p.tags = []; p.blocks[0].networks = [];
+  p.device.pins = [{ addr: '%I0.0', kind: 'DI', gpio: 9, invert: true, pullup: true }, { addr: '%I0.1', kind: 'DI', gpio: 18, filter: 0 }, { addr: '%Q0.0', kind: 'DO', gpio: 15, filter: 20 }];
+  const r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+  assert.strictEqual(r.image[48 + 4], 1 | 2 | (7 << 2), 'DI: negált + felhúzó + 6,4 ms');
+  assert.strictEqual(r.image[48 + 5 + 4], 0, 'DI szűrés nélkül');
+  assert.strictEqual(r.image[48 + 10 + 4], 0, 'kimenetnek nincs szűrése');
+  assert.strictEqual(r.minFirmware, '0.2.0', 'a szűrés régi firmware-rel is letölthető (ott hatástalan)');
+});
+test('remanens adatok: függelék, aláírás, szimulált tápkimaradás', () => {
+  const p = E.createProject(); p.device.pins = []; p.tags = [];
+  p.device.retainM = 2;
+  p.blocks.push({ name: 'R', type: 'DB', number: 1, retain: true, vars: [{ name: 'A', type: 'Int', start: '7' }] });
+  p.blocks.push({ name: 'N', type: 'DB', number: 2, vars: [{ name: 'A', type: 'Int', start: '9' }] });
+  p.blocks[0].networks = [];
+  const r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+  assert.strictEqual(r.minFirmware, '0.2.6');
+  const h = E.readImageHeader(r.image);
+  assert.deepStrictEqual(h.retain.map((x) => [x.area, x.len]), [[2, 2], [6, r.dbs.get('r').size]]);
+  assert.strictEqual(h.retainSig, r.retain.sig);
+  assert.strictEqual(h.retainSaveS, 10);
+  const vm = new E.VM(); vm.load(r.image);
+  const ra = r.dbs.get('r').vars.get('a').abs, na = r.dbs.get('n').vars.get('a').abs;
+  vm.mem[2][1] = 11; vm.mem[2][5] = 22; vm.mem[6][ra + 1] = 33; vm.mem[6][na + 1] = 44;
+  assert.ok(vm.powerCycle());
+  assert.strictEqual(vm.mem[2][1], 11, 'MB1 remanens'); assert.strictEqual(vm.mem[2][5], 0, 'MB5 nem');
+  assert.strictEqual(vm.mem[6][ra + 1], 33, 'remanens DB megmarad'); assert.strictEqual(vm.mem[6][na + 1], 9, 'a többi DB kezdőértékre áll');
+  // más elrendezés → más aláírás
+  p.blocks[1].vars.push({ name: 'B', type: 'Int' });
+  const r2 = E.compileProject(p); assert.notStrictEqual(r2.retain.sig, r.retain.sig);
+  const vm2 = new E.VM(); vm2.load(r2.image);
+  assert.strictEqual(vm2.retainRestore(vm.retainSnapshot()), false);
+  // remanens nélküli kép: nincs függelék
+  const q = E.createProject(); q.device.pins = []; q.tags = []; q.blocks[0].networks = [];
+  const rq = E.compileProject(q); assert.strictEqual(E.readImageHeader(rq.image).retain.length, 0); assert.strictEqual(rq.minFirmware, '0.2.0');
+});
+test('tápkimaradás-érzékelő láb: cím nélkül, legfeljebb egy', () => {
+  const p = E.createProject(); p.tags = []; p.blocks[0].networks = [];
+  p.device.pins = [{ kind: 'PFAIL', gpio: 4, invert: true, pullup: true }];
+  let r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+  assert.strictEqual(r.image[48], 5); assert.strictEqual(r.minFirmware, '0.2.6');
+  p.device.pins.push({ kind: 'PFAIL', gpio: 5 });
+  r = E.compileProject(p); assert.ok(!r.ok);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

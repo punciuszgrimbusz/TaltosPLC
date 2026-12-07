@@ -16,5 +16,8 @@ struct LittleFSC {
   std::string dir;
   bool begin(bool) { const char *d = getenv("TPLC_FS"); dir = d ? d : "/tmp"; return true; }
   File open(const char *path, const char *mode) { File x; x.f = fopen((dir + path).c_str(), mode[0] == 'w' ? "wb" : "rb"); return x; }
+  bool exists(const char *path) { FILE *f = fopen((dir + path).c_str(), "rb"); if (f) fclose(f); return f != nullptr; }
+  bool remove(const char *path) { return ::remove((dir + path).c_str()) == 0; }
+  bool rename(const char *a, const char *b) { return ::rename((dir + a).c_str(), (dir + b).c_str()) == 0; }
 };
 extern LittleFSC LittleFS;

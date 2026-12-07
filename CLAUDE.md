@@ -55,6 +55,19 @@ bit2 AlwaysTRUE, bit3 AlwaysFALSE; órajelbájt bit0..7 = 10 / 5 / 2,5 / 2 / 1,2
 `(now % p) < p/2`). JS és C++ azonos (keresztellenőrzés). Engedélyezéskor a UI felveszi a változókat (FirstScan,
 Clock_1Hz…), foglalt bájtnál szabadot ajánl. `compileProject().minFirmware`: a letöltés régebbi firmware-re nem engedi.
 
+### Remanens adatok és bemeneti szűrés (0.2.6)
+**Retain** (TIA-szerű): `device.retainM` = remanens M-bájtok MB0-tól, `device.retainSaveS` = mentési időköz (alap 10 s),
+DB-n `retain: true` (globális és példány-DB is, az egész DB). A programkép végén opcionális függelék:
+`'RTN1' sig(u32) mentésiIdő(u16) db(u8) db×(terület u8, eltolás u16, hossz u16)`; `sig` = az elrendezés (tartományok +
+DB-változók) CRC-je – ha eltér, a firmware nem tölti vissza a régi adatot. Firmware: `/retain.bin` ('RTD1' sig len crc adat),
+atomikus csere (`/retain.tmp` + rename); mentés változáskor (CRC) legfeljebb az időközönként, STOP-kor, letöltés előtt és
+a **tápkimaradás-érzékelő** (`PFAIL`, láb-típus 5, cím nélkül, legfeljebb egy) jelére azonnal (ekkor kimenetek ki, a ciklus
+szünetel). Visszatöltés a `loadImage`-ben (indulás, letöltés). MRES törli. Szimulátor: `vm.powerCycle()`
+(„⏻ Ki-be” gomb), letöltéskor azonos elrendezésnél a remanens adat megmarad. `minFirmware` = 0.2.6 retain/PFAIL esetén.
+**Bemeneti szűrés**: DI/PFAIL lábanként `pin.filter` ms (`INPUT_FILTERS` 0…20, alap 6,4 – S7-1200), a láb flags 2..5.
+bitjében indexként; firmware: stabilitás-időzítés µs-ban, induláskor 0-ról a szűrési idő után. Régi firmware figyelmen kívül
+hagyja (nincs minFirmware). PC-s firmware-tesztben: `TPLC_GPIO_PULSE=gpio,periódus_us,magas_us`.
+
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),
 `O` (tekercs: = / S R P N SET_BF RESET_BF JMP JMPN RET), `B` (doboz: `k` = BOX kulcs, `dt`, `dt2`, `inst`, `pins`).

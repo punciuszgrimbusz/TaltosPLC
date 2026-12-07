@@ -262,6 +262,7 @@
         { l: 'CPU indítása (RUN)', f: () => cpuCmd('run') },
         { l: 'CPU leállítása (STOP)', f: () => cpuCmd('stop') },
         { l: 'Memória törlése (MRES)', f: () => cpuCmd('mres') },
+        { l: 'Tápkimaradás szimulálása (szimulátor)', f: () => cpuCmd('power'), dis: S.target !== 'sim' },
         '-',
         { l: 'Firmware telepítése az ESP32-re…', f: firmwareHelp },
       ] },
@@ -617,6 +618,8 @@
       h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, blockLabel(db)),
       h('span', { class: 'hint' }, db.instanceOf ? `Példány-DB – a(z) "${db.instanceOf}" FB állapotát tárolja. A változókat az FB interfészében szerkesztheted.` : 'Globális adatblokk – hivatkozás: "' + db.name + '".Változó vagy %DB' + db.number + '.DBW…'),
       h('div', { class: 'grow' }),
+      h('label', { class: 'chk retain-chk', title: 'Remanens (Retain): a DB tartalma tápkimaradás és újraindítás után is megmarad (a PLC flash-ében). MRES törli.' },
+        h('input', { type: 'checkbox', id: 'db-retain', checked: !!db.retain, onchange: (e) => mutate(() => { if (e.target.checked) db.retain = true; else delete db.retain; }) }), 'Remanens (Retain)'),
       h('button', { class: 'tb' + (S.monitor ? ' active' : ''), html: IC.monitor + '<span>Megfigyelés</span>', onclick: toggleMonitor }),
       db.instanceOf ? h('button', { class: 'tb', html: IC.block + '<span>FB megnyitása</span>', onclick: () => { const fb = findBlockByName(db.instanceOf); if (fb) openTab(blockTab(fb)); } }) : null);
     const rows = [];
@@ -2104,7 +2107,10 @@
     const prof = T.PROFILES[d.profile] || T.PROFILES['esp32c6-supermini'];
     const errs = new Map();
     if (S.compiled) S.compiled.errors.concat(S.compiled.warnings).forEach((e) => { if (e.where === 'device') errs.set(e.index, (errs.get(e.index) ? errs.get(e.index) + ' ' : '') + e.msg); });
-    const kinds = { DI: 'Digitális bemenet (DI)', DO: 'Digitális kimenet (DO)', AI: 'Analóg bemenet (AI)', STATUS: 'Állapotjelző RGB LED' };
+    const kinds = { DI: 'Digitális bemenet (DI)', DO: 'Digitális kimenet (DO)', AI: 'Analóg bemenet (AI)', STATUS: 'Állapotjelző RGB LED', PFAIL: 'Tápkimaradás-érzékelő' };
+    const isIn = (p) => p.kind === 'DI' || p.kind === 'PFAIL';
+    const filterSel = (p, i) => h('select', { class: 'filt', title: 'Bemeneti szűrés (pergésmentesítés): az új jelszint csak ennyi ideig tartó stabil állapot után érvényes. S7-1200 alapérték: 6,4 ms.', onchange: (e) => setPin(i, 'filter', +e.target.value) },
+      T.INPUT_FILTERS.map((v) => h('option', { value: v, selected: T.INPUT_FILTERS[T.filterIndex(p.filter)] === v }, v ? String(v).replace('.', ',') + ' ms' : 'nincs')));
     const gpioOpts = (cur) => {
       const all = new Set(prof.gpios.concat([+cur]));
       return Array.from(all).sort((a, b) => a - b).map((g) => {
@@ -2126,22 +2132,23 @@
     };
     const rows = d.pins.map((p, i) => h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '' },
       h('td', { class: 'num' }, i + 1),
-      h('td', {}, p.kind === 'STATUS' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: p.addr, onchange: (e) => setPin(i, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) })),
+      h('td', {}, p.kind === 'STATUS' || p.kind === 'PFAIL' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: p.addr, onchange: (e) => setPin(i, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) })),
       h('td', {}, h('select', { onchange: (e) => setPin(i, 'kind', e.target.value) }, Object.keys(kinds).map((k) => h('option', { value: k, selected: k === p.kind }, kinds[k])))),
       h('td', {}, h('select', { onchange: (e) => setPin(i, 'gpio', +e.target.value) }, gpioOpts(p.gpio))),
       h('td', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!p.invert, title: 'Negált logika', onchange: (e) => setPin(i, 'invert', e.target.checked) })),
-      h('td', { class: 'chk' }, p.kind === 'DI' ? h('input', { type: 'checkbox', checked: !!p.pullup, title: 'Belső felhúzó ellenállás', onchange: (e) => setPin(i, 'pullup', e.target.checked) }) : null),
+      h('td', { class: 'chk' }, isIn(p) ? h('input', { type: 'checkbox', checked: !!p.pullup, title: 'Belső felhúzó ellenállás', onchange: (e) => setPin(i, 'pullup', e.target.checked) }) : null),
+      h('td', {}, isIn(p) ? filterSel(p, i) : null),
       h('td', {}, h('input', { value: p.comment || '', onchange: (e) => { S.undo.push(JSON.stringify(S.project)); d.pins[i].comment = e.target.value; afterChange({ render: false }); } })),
       h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.pins.splice(i, 1)) }, '✕'))));
     const byGpio = new Map(d.pins.map((p) => [+p.gpio, p]));
     const board = h('div', { class: 'board' }, h('h4', {}, prof.name + ' – kivezetések'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' } }, prof.gpios.map((g) => {
         const p = byGpio.get(g);
-        const col = !p ? 'rgba(127,140,155,.10)' : { DI: 'rgba(40,150,240,.20)', DO: 'rgba(245,160,30,.25)', AI: 'rgba(140,90,230,.22)', STATUS: 'rgba(30,180,90,.22)' }[p.kind];
+        const col = !p ? 'rgba(127,140,155,.10)' : { DI: 'rgba(40,150,240,.20)', DO: 'rgba(245,160,30,.25)', AI: 'rgba(140,90,230,.22)', STATUS: 'rgba(30,180,90,.22)', PFAIL: 'rgba(220,60,60,.22)' }[p.kind];
         return h('div', { style: { background: col, borderRadius: '5px', padding: '4px 8px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', border: '1px solid var(--line2)' } },
-          h('b', {}, 'GPIO' + g), h('span', { style: { color: p ? 'var(--text)' : 'var(--muted)' } }, p ? (p.kind === 'STATUS' ? 'állapot LED' : p.addr) : (prof.strapping.indexOf(g) >= 0 ? 'indító láb' : 'szabad')));
+          h('b', {}, 'GPIO' + g), h('span', { style: { color: p ? 'var(--text)' : 'var(--muted)' } }, p ? (p.kind === 'STATUS' ? 'állapot LED' : p.kind === 'PFAIL' ? 'tápfigyelés' : p.addr) : (prof.strapping.indexOf(g) >= 0 ? 'indító láb' : 'szabad')));
       })),
-      h('p', { class: 'hint' }, 'Kék: bemenet · narancs: kimenet · lila: analóg · zöld: állapotjelző.'),
+      h('p', { class: 'hint' }, 'Kék: bemenet · narancs: kimenet · lila: analóg · zöld: állapotjelző · piros: tápkimaradás-érzékelő.'),
       h('p', { class: 'hint' }, 'A lapon lévő LED vagy gomb logikája lapgyártónként eltérhet; ha fordítva működik, kapcsold be a „Negált” jelölőt.'));
     ed.append(
       h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, 'Eszközkonfiguráció – ' + d.name)),
@@ -2160,7 +2167,7 @@
             h('label', { title: 'Ciklusidő-felügyelet: ha egy ciklus ennél tovább tart, a CPU HIBA állapotba lép és a kimenetek kikapcsolnak (S7-1200 alapérték: 150 ms).' }, 'Max. ciklusidő (ms, felügyelet)'),
             h('input', { type: 'number', min: 1, max: 6000, value: d.maxCycleMs || 150, onchange: (e) => mutate(() => { d.maxCycleMs = Math.max(1, Math.min(6000, Math.round(+e.target.value) || 150)); }) })),
           h('table', { class: 'grid' },
-            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', {}, 'Megjegyzés'), h('th', {}))),
+            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', { title: 'Bemeneti szűrés (pergésmentesítés)' }, 'Szűrés'), h('th', {}, 'Megjegyzés'), h('th', {}))),
             h('tbody', {}, rows)),
           h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DI'), kind: 'DI', gpio: freeGpio(prof), invert: true, pullup: true, comment: '' })) }, '+ Bemenet'),
@@ -2168,8 +2175,25 @@
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('AI'), kind: 'AI', gpio: prof.adc.find((g) => !d.pins.some((p) => +p.gpio === g)) || prof.adc[0], invert: false, pullup: false, comment: '' })) }, '+ Analóg bemenet'),
             h('button', { class: 'btn warn', onclick: async () => { if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(prof.pins); }); } }, 'Alapértelmezett kiosztás')),
           h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
-          sysClockSection(d)),
+          sysClockSection(d),
+          retainSection(d)),
         board));
+  }
+  // ---------- Remanens adatok (TIA: PLC-változók → Retain; DB tulajdonságai → Retain) ----------
+  function retainSection(d) {
+    const rdb = S.project.blocks.filter((b) => b.type === 'DB' && b.retain);
+    const r = S.compiled && S.compiled.retain;
+    const hasPf = d.pins.some((p) => p.kind === 'PFAIL');
+    return h('div', { class: 'syscard', id: 'retain-card' },
+      h('h4', {}, 'Remanens adatok (Retain)'),
+      h('p', { class: 'hint', style: { marginTop: 0 } }, 'A remanens adatok tápkimaradás, újraindítás és (változatlan elrendezésnél) letöltés után is megmaradnak. A PLC a flash-be menti őket: változáskor, legfeljebb a mentési időközönként, továbbá STOP-kor, letöltés előtt és a tápkimaradás-érzékelő jelére azonnal. MRES törli őket.'),
+      h('div', { class: 'devform' },
+        h('label', { title: 'Mint a TIA-ban: „Number of retentive bytes from MB0”' }, 'Remanens M-bájtok MB0-tól'),
+        h('input', { type: 'number', id: 'retain-m', min: 0, max: 1024, value: d.retainM | 0, onchange: (e) => mutate(() => { d.retainM = Math.max(0, Math.min(1024, Math.round(+e.target.value) || 0)); }) }),
+        h('label', { title: 'A flash kímélése: változás esetén legfeljebb ilyen gyakran ír. A tápkimaradás-érzékelő bemenet (lásd lent) ettől függetlenül azonnal ment.' }, 'Mentési időköz (s)'),
+        h('input', { type: 'number', min: 1, max: 3600, value: d.retainSaveS || 10, onchange: (e) => mutate(() => { d.retainSaveS = Math.max(1, Math.min(3600, Math.round(+e.target.value) || 10)); }) })),
+      h('p', { class: 'hint' }, (d.retainM | 0 ? `%MB0…%MB${(d.retainM | 0) - 1}` : 'Nincs remanens M-terület') + ' · Remanens DB-k: ' + (rdb.length ? rdb.map((b) => b.name).join(', ') : 'nincs (a DB szerkesztőjében: „Remanens (Retain)”)') + (r && r.bytes ? ` · összesen ${r.bytes} bájt` : '')),
+      (d.retainM | 0 || rdb.length) && !hasPf ? h('p', { class: 'hint' }, 'Tipp: tápkimaradás-érzékelő bemenettel (Típus: „Tápkimaradás-érzékelő”, a 24 V-ot figyelő osztóról / optocsatolóról) a PLC a tápfeszültség eltűnésekor azonnal ment, és kikapcsolja a kimeneteket.') : null);
   }
   // ---------- Rendszer- és órajel-memória (TIA: CPU tulajdonságai → System and clock memory) ----------
   function usedMBytes(except) {
@@ -2578,7 +2602,8 @@
         h('button', { disabled: !canCpu(), onclick: () => cpuCmd('run') }, 'RUN'),
         h('button', { disabled: !canCpu(), onclick: () => cpuCmd('stop') }, 'STOP'),
         h('button', { disabled: !canCpu(), title: 'Memória törlése (M, időzítők, számlálók)', onclick: () => cpuCmd('mres') }, 'MRES')),
-      h('div', { class: 'btns', style: { marginTop: '6px' } }, h('button', { disabled: !canCpu(), title: 'Minden I/Q kényszerítés megszüntetése', onclick: () => clearForces(null) }, 'Kényszerítések törlése')),
+      h('div', { class: 'btns', style: { marginTop: '6px' } }, h('button', { disabled: !canCpu(), title: 'Minden I/Q kényszerítés megszüntetése', onclick: () => clearForces(null) }, 'Kényszerítések törlése'),
+        S.target === 'sim' ? h('button', { id: 'btn-power', disabled: !canCpu(), title: 'Ki-be kapcsolás szimulálása: csak a remanens (Retain) adatok maradnak meg', onclick: () => cpuCmd('power') }, '⏻ Ki-be') : null),
       h('div', { class: 'kv', id: 'cpu-kv' }));
     body.append(
       h('div', { class: 'sect' }, h('h4', {}, 'Célrendszer'),
@@ -2888,6 +2913,9 @@
       const vm = new T.VM();
       vm.load(c.image);
       if (prevI) vm.mem[0].set(prevI);
+      // a remanens adatok a letöltés után is megmaradnak, ha az elrendezésük nem változott (mint a PLC-n)
+      const kept = S.sim.vm && S.sim.vm.header && vm.retainRestore(S.sim.vm.retainSnapshot());
+      if (kept) log('info', 'Szimulátor: a remanens adatok megmaradtak.');
       S.sim.vm = vm; S.sim.loadedCrc = c.crc; S.sim.fault = ''; S.sim.scans = 0;
       S.sim.state = start ? 'RUN' : 'STOP';
       S.sim.first = start;
@@ -2922,8 +2950,16 @@
       if (cmd === 'run') { if (S.sim.state !== 'RUN') S.sim.first = true; S.sim.state = 'RUN'; S.sim.fault = ''; S.sim.vm.fault = ''; }
       else if (cmd === 'stop') { S.sim.state = 'STOP'; S.sim.vm.mem[1].fill(0); }
       else if (cmd === 'mres') {
-        if (!(await confirmBox('Memória törlése', 'Törlöd a memóriát (M, Q, időzítők, számlálók)? A CPU STOP állapotba kerül.', 'Törlés'))) return;
+        if (!(await confirmBox('Memória törlése', 'Törlöd a memóriát (M, Q, időzítők, számlálók, remanens adatok is)? A CPU STOP állapotba kerül.', 'Törlés'))) return;
         S.sim.state = 'STOP'; S.sim.vm.memReset();
+      }
+      else if (cmd === 'power') {
+        // ki-be kapcsolás: a nem remanens adatok elvesznek; ha RUN-ban volt, újra RUN-ba indul (OB100 + FirstScan)
+        const kept = S.sim.vm.powerCycle();
+        if (S.sim.state === 'RUN') S.sim.first = true;
+        log('info', 'Szimulátor: ki-be kapcsolás' + (kept ? ' – a remanens adatok megmaradtak.' : ' – nincs remanens adat.'));
+        renderAll(true);
+        return;
       }
       log('info', 'Szimulátor: ' + { run: 'RUN', stop: 'STOP', mres: 'memória törölve' }[cmd]);
       renderAll(true);
@@ -2934,7 +2970,7 @@
       if (cmd === 'run') await S.link.run();
       else if (cmd === 'stop') await S.link.stop();
       else if (cmd === 'mres') {
-        if (!(await confirmBox('Memória törlése', 'Törlöd a PLC memóriáját (M, Q, időzítők, számlálók)? A CPU STOP állapotba kerül.', 'Törlés'))) return;
+        if (!(await confirmBox('Memória törlése', 'Törlöd a PLC memóriáját (M, Q, időzítők, számlálók, remanens adatok is)? A CPU STOP állapotba kerül.', 'Törlés'))) return;
         await S.link.stop(); await S.link.memReset();
       }
       S.plc = await S.link.info();

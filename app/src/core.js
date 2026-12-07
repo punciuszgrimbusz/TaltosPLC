@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.5';
+  const VERSION = '0.2.6';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -221,7 +221,17 @@
   // ------------------------------------------------------------------
   // Eszközprofilok (alapértelmezett lábkiosztás)
   // ------------------------------------------------------------------
-  const PIN_KIND = { DI: 1, DO: 2, AI: 3, STATUS: 4 };
+  const PIN_KIND = { DI: 1, DO: 2, AI: 3, STATUS: 4, PFAIL: 5 };
+  // DI bemeneti szűrés (ms), mint az S7-1200 – index a láb flags 2..5. bitjébe; alapérték 6,4 ms
+  const INPUT_FILTERS = [0, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 10, 12.8, 20];
+  const DEFAULT_FILTER = 6.4;
+  function filterIndex(ms) {
+    const v = parseFloat(String(ms === undefined || ms === null || ms === '' ? DEFAULT_FILTER : ms).replace(',', '.'));
+    if (!(v > 0)) return 0;
+    let best = 1;
+    for (let i = 1; i < INPUT_FILTERS.length; i++) if (Math.abs(INPUT_FILTERS[i] - v) < Math.abs(INPUT_FILTERS[best] - v)) best = i;
+    return best;
+  }
   const PROFILES = {
     'esp32c6-supermini': {
       name: 'ESP32-C6 SuperMini', chip: 'ESP32-C6',
@@ -1068,6 +1078,7 @@
     const pinEntries = [];
     const usedGpio = new Map();
     const usedAddr = new Map();
+    let usedPfail = false;
     (dev.pins || []).forEach((p, i) => {
       const kind = PIN_KIND[p.kind];
       const where = { where: 'device', index: i, block: 'Eszközkonfiguráció' };
@@ -1081,7 +1092,11 @@
       if (kind === PIN_KIND.DO && prof.inputOnly && prof.inputOnly.indexOf(g) >= 0) { errors.push(Object.assign({ msg: `${i + 1}. sor: a GPIO${g} csak bemenet lehet.` }, where)); return; }
       if (kind === PIN_KIND.AI && prof.adc.indexOf(g) < 0) { errors.push(Object.assign({ msg: `${i + 1}. sor: a GPIO${g} nem analóg (ADC) láb. Használható: ${prof.adc.join(', ')}.` }, where)); return; }
       let byte = 0, bit = 0;
-      if (kind !== PIN_KIND.STATUS) {
+      if (kind === PIN_KIND.PFAIL) {
+        if (usedPfail) { errors.push(Object.assign({ msg: `${i + 1}. sor: csak egy tápkimaradás-érzékelő láb lehet.` }, where)); return; }
+        usedPfail = true;
+      }
+      if (kind !== PIN_KIND.STATUS && kind !== PIN_KIND.PFAIL) {
         const a = parseAddress(p.addr);
         const wantArea = kind === PIN_KIND.DO ? AREA.Q : AREA.I;
         if (!a || a.area !== wantArea || (kind === PIN_KIND.AI ? a.width !== 2 : a.width !== 0)) {
@@ -1096,7 +1111,8 @@
       }
       if (prof.bootNoise && prof.bootNoise[g] && kind === PIN_KIND.DO) warnings.push(Object.assign({ msg: `${i + 1}. sor: GPIO${g}: ${prof.bootNoise[g]}.` }, where));
       if (prof.strapping.indexOf(g) >= 0 && kind === PIN_KIND.DO && !(prof.safeOut || []).includes(g)) warnings.push(Object.assign({ msg: `${i + 1}. sor: a GPIO${g} rendszerindító (strapping) láb – kimenetként óvatosan.` }, where));
-      const flags = (p.invert ? 1 : 0) | (p.pullup ? 2 : 0);
+      const filt = kind === PIN_KIND.DI || kind === PIN_KIND.PFAIL ? filterIndex(p.filter) : 0;
+      const flags = (p.invert ? 1 : 0) | (p.pullup ? 2 : 0) | (filt << 2);
       pinEntries.push([kind, byte, bit, g, flags]);
     });
 
@@ -1476,7 +1492,7 @@
       dTop = (dTop + 3) & ~3;
       const base = dTop;
       dTop += Math.max(size, 2);
-      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map() };
+      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, layoutSig: vars.map((v) => v.name + ':' + v.type + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
       for (const v of vars) { v.abs = base + v.rel; info.vars.set(v.name.toLowerCase(), v); }
       dbs.set(db.name.toLowerCase(), info);
       dbByNum.set(db.number, info);
@@ -1545,7 +1561,29 @@
     const header = 48;
     const pinBytes = pinEntries.length * 5;
     const tblBytes = table.length * 6;
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length;
+    // --- Remanens adatok (TIA: „Retain”): M-bájtok MB0-tól + a megjelölt DB-k → függelék a kód után ---
+    const retainRanges = [];
+    const retainM = Math.max(0, Math.min(AREA_SIZE[AREA.M], dev.retainM | 0));
+    if (retainM) retainRanges.push({ area: AREA.M, off: 0, len: retainM, what: 'M' });
+    for (const info of dInitList) if (info.retain) retainRanges.push({ area: AREA.D, off: info.base, len: info.size, what: info.name + '#' + info.layoutSig });
+    let retainTotal = 0;
+    for (const r of retainRanges) retainTotal += r.len;
+    if (retainTotal > 4096) errors.push({ msg: `Túl sok remanens adat (${retainTotal} bájt, max. 4096).`, where: 'device', block: 'Eszközkonfiguráció' });
+    if (retainRanges.length > 64) errors.push({ msg: 'Túl sok remanens adatblokk (max. 63).' });
+    const pfPin = (dev.pins || []).some((p) => p.kind === 'PFAIL');
+    let trailer = new Uint8Array(0), retainSig = 0;
+    if (retainRanges.length) {
+      // aláírás: az elrendezés (tartományok + DB-változók) – ha megváltozik, a firmware nem tölti vissza a régi adatot
+      retainSig = crc32(new TextEncoder().encode(retainRanges.map((r) => r.area + ':' + r.off + ':' + r.len + ':' + r.what).join('|')), 0);
+      trailer = new Uint8Array(11 + retainRanges.length * 5);
+      trailer.set([0x52, 0x54, 0x4E, 0x31], 0); // 'RTN1'
+      trailer[4] = retainSig & 0xFF; trailer[5] = (retainSig >>> 8) & 0xFF; trailer[6] = (retainSig >>> 16) & 0xFF; trailer[7] = (retainSig >>> 24) & 0xFF;
+      const sv = Math.max(1, Math.min(3600, dev.retainSaveS | 0 || 10));
+      trailer[8] = sv & 0xFF; trailer[9] = sv >> 8;
+      trailer[10] = retainRanges.length;
+      retainRanges.forEach((r, i) => { const o = 11 + i * 5; trailer[o] = r.area; trailer[o + 1] = r.off & 0xFF; trailer[o + 2] = r.off >> 8; trailer[o + 3] = r.len & 0xFF; trailer[o + 4] = r.len >> 8; });
+    }
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -1570,7 +1608,8 @@
     for (const pe of pinEntries) { img.set(pe, p); p += 5; }
     for (const t of table) { w16(p, t.entry); w16(p + 2, t.frame); w16(p + 4, t.flags); p += 6; }
     img.set(dInit, p); p += dInit.length;
-    img.set(e.b, p);
+    img.set(e.b, p); p += e.b.length;
+    img.set(trailer, p);
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -1578,7 +1617,8 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
       xSize: st.xTop, maxM, dSize: dInit.length, codeSize: e.b.length,
       instances: Array.from(st.instances.values()).concat(fbInstances), symbols: sym, symCtx,
@@ -1608,6 +1648,14 @@
     h.codeAt = h.dInitAt + h.dSize;
     h.blocks = [];
     for (let i = 0; i < h.blockCount; i++) { const o = h.tableAt + i * 6; h.blocks.push({ entry: r16(o), frame: r16(o + 2), flags: r16(o + 4) }); }
+    // remanens függelék ('RTN1')
+    const t = h.codeAt + h.codeLen;
+    h.retain = [];
+    if (img.length > t + 10 && img[t] === 0x52 && img[t + 1] === 0x54 && img[t + 2] === 0x4E && img[t + 3] === 0x31) {
+      h.retainSig = (img[t + 4] | (img[t + 5] << 8) | (img[t + 6] << 16) | (img[t + 7] << 24)) >>> 0;
+      h.retainSaveS = r16(t + 8);
+      for (let i = 0; i < img[t + 10]; i++) { const o = t + 11 + i * 5; h.retain.push({ area: img[o], off: r16(o + 1), len: r16(o + 3) }); }
+    }
     return h;
   }
 
@@ -1746,6 +1794,24 @@
       for (const k of [1, 2, 3, 7]) this.mem[k].fill(0);
       this.initDB();
       this.trace.fill(0);
+    }
+    // remanens tartományok mentése / visszaírása (tápkimaradás szimulálása)
+    retainSnapshot() {
+      const out = [];
+      for (const r of (this.header && this.header.retain) || []) { const m = this.mem[r.area]; if (m) out.push(m.slice(r.off, r.off + r.len)); }
+      return { sig: this.header && this.header.retainSig, parts: out };
+    }
+    retainRestore(snap) {
+      if (!snap || !this.header || snap.sig !== this.header.retainSig) return false;
+      (this.header.retain || []).forEach((r, i) => { const m = this.mem[r.area]; if (m && snap.parts[i]) m.set(snap.parts[i].subarray(0, Math.min(r.len, m.length - r.off)), r.off); });
+      return true;
+    }
+    // újraindítás tápkimaradás után: a nem remanens adatok elvesznek, a remanensek megmaradnak
+    powerCycle() {
+      const snap = this.retainSnapshot();
+      this.memReset();
+      this.mem[0].fill(0);
+      return this.retainRestore(snap);
     }
     // --- címfeloldás: terület + eltolás -> [puffer, tényleges eltolás] ---
     res(area, off) {
@@ -2333,7 +2399,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, PIN_KIND, MAX_TRACE,
+    PROFILES, PIN_KIND, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

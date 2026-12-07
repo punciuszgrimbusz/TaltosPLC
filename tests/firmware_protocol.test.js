@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.2.5');
+  assert.strictEqual(info.firmware, '0.2.6');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -195,6 +195,91 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('  ok  watchdog-újraindítás után HIBA állapotban vár, RUN-nal indítható');
     await L3.close(); await sleep(100);
   })();
+  // 0.2.6: remanens adatok – tápkimaradás (folyamat leállítása) után megmaradnak, a többi törlődik
+  const fsR = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-'));
+  const startR = (env) => startFw(Object.assign({ TPLC_FS: fsR }, env || {}));
+  const mkRetain = (extraVar) => {
+    const pr = T.createProject(); pr.device.pins = []; pr.tags = [];
+    pr.device.retainM = 4; pr.device.retainSaveS = 1;
+    pr.blocks.push({ name: 'Tart', type: 'DB', number: 1, retain: true, vars: [{ name: 'Db', type: 'Int' }].concat(extraVar ? [{ name: 'Uj', type: 'Int' }] : []) });
+    pr.blocks.push({ name: 'Fel', type: 'DB', number: 2, vars: [{ name: 'Db', type: 'Int' }] });
+    // %I0.0 felfutó éle: MW2 (remanens), MW10 (nem remanens), "Tart".Db, "Fel".Db növelése
+    pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'P', op: '%I0.0', mem: '' }, { t: 'P', branches: [
+      { t: 'S', items: [{ t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '%MW2' } }] },
+      { t: 'S', items: [{ t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '%MW10' } }] },
+      { t: 'S', items: [{ t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '"Tart".Db' } }] },
+      { t: 'S', items: [{ t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '"Fel".Db' } }] }] }])];
+    const rr = T.compileProject(pr); assert.ok(rr.ok, JSON.stringify(rr.errors));
+    return rr;
+  };
+  const rR = mkRetain(false);
+  assert.strictEqual(rR.minFirmware, '0.2.6');
+  assert.strictEqual(rR.retain.ranges.length, 2);
+  const w16 = (b, o) => (b[o] << 8) | b[o + 1];
+  const readAll = async (Lx, rr) => {
+    const tb = rr.dbs.get('tart').vars.get('db').abs, fb = rr.dbs.get('fel').vars.get('db').abs;
+    const [m, d] = await Lx.read([{ area: 2, off: 0, len: 12 }, { area: 6, off: 0, len: rr.dSize }]);
+    return { mw2: w16(m, 2), mw10: w16(m, 10), tart: w16(d, tb), fel: w16(d, fb) };
+  };
+  let fr = startR(); let LR = fr.link; await sleep(100);
+  await LR.download(rR.image); await LR.run();
+  for (let i = 0; i < 5; i++) { await LR.writeBit(0, 0, 0, 1); await sleep(15); await LR.writeBit(0, 0, 0, 0); await sleep(15); }
+  let v = await readAll(LR, rR);
+  assert.deepStrictEqual(v, { mw2: 5, mw10: 5, tart: 5, fel: 5 });
+  await sleep(1300);                          // a mentési időköz (1 s) letelik → flash-be ír
+  fr.p.kill('SIGKILL'); await sleep(100);     // „tápkimaradás”: nincs STOP, nincs rendes leállás
+  fr = startR(); LR = fr.link; await sleep(150);
+  v = await readAll(LR, rR);
+  assert.deepStrictEqual(v, { mw2: 5, mw10: 0, tart: 5, fel: 0 }, 'csak a remanens adatok maradtak meg');
+  console.log('  ok  remanens adatok tápkimaradás után megmaradnak (MW2, "Tart"), a többi törlődik');
+  // STOP azonnal ment (időköz nélkül)
+  await LR.writeBit(0, 0, 0, 1); await sleep(15); await LR.writeBit(0, 0, 0, 0); await sleep(15);
+  await LR.stop(); fr.p.kill('SIGKILL'); await sleep(100);
+  fr = startR(); LR = fr.link; await sleep(150);
+  v = await readAll(LR, rR);
+  assert.strictEqual(v.mw2, 6); assert.strictEqual(v.tart, 6);
+  console.log('  ok  STOP-kor azonnali mentés');
+  // azonos elrendezésű újraletöltés: megmarad; megváltozott DB-elrendezés: a DB-t nem tölti vissza (M sem, más aláírás)
+  await LR.download(rR.image);
+  v = await readAll(LR, rR);
+  assert.strictEqual(v.mw2, 6); assert.strictEqual(v.tart, 6);
+  const rR2 = mkRetain(true);
+  assert.notStrictEqual(rR2.retain.sig, rR.retain.sig);
+  await LR.download(rR2.image);
+  v = await readAll(LR, rR2);
+  assert.strictEqual(v.tart, 0, 'megváltozott elrendezés: kezdőérték');
+  console.log('  ok  letöltés: azonos elrendezésnél megmarad, megváltozottnál kezdőértékre áll');
+  // MRES törli a remanens adatokat is
+  await LR.download(rR.image); await LR.run();
+  await LR.writeBit(0, 0, 0, 1); await sleep(15); await LR.writeBit(0, 0, 0, 0); await sleep(15);
+  await LR.stop(); await LR.memReset();
+  fr.p.kill('SIGKILL'); await sleep(100);
+  fr = startR(); LR = fr.link; await sleep(150);
+  v = await readAll(LR, rR);
+  assert.deepStrictEqual(v, { mw2: 0, mw10: 0, tart: 0, fel: 0 });
+  console.log('  ok  MRES a remanens adatokat is törli');
+  await LR.close(); await sleep(100);
+
+  // 0.2.6: bemeneti szűrés – rövid (2 ms-os) zavarimpulzusok 6,4 ms-os szűrővel nem jutnak át, szűrő nélkül igen
+  const pulseTest = async (filter, highUs) => {
+    const pf = T.createProject(); pf.tags = [];
+    pf.device.pins = [{ addr: '%I0.0', kind: 'DI', gpio: 5, invert: false, pullup: false, filter, comment: '' }];
+    pf.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'P', op: '%I0.0', mem: '' }, { t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '%MW30' } }])];
+    const rf = T.compileProject(pf); assert.ok(rf.ok, JSON.stringify(rf.errors));
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_GPIO_PULSE: '5,40000,' + highUs });
+    await sleep(100);
+    await f.link.download(rf.image); await f.link.run();
+    await sleep(500);
+    const [m] = await f.link.read([{ area: 2, off: 30, len: 2 }]);
+    await f.link.close(); await sleep(50);
+    return w16(m, 0);
+  };
+  const nNo = await pulseTest(0, 2000), nF = await pulseTest(6.4, 2000), nLong = await pulseTest(6.4, 20000);
+  assert.ok(nNo >= 8, 'szűrő nélkül a 2 ms-os impulzusok átjutnak (' + nNo + ')');
+  assert.strictEqual(nF, 0, '6,4 ms-os szűrővel a 2 ms-os impulzusok elnyelődnek');
+  assert.ok(nLong >= 8, 'a 20 ms-os valódi jel átjut a szűrőn (' + nLong + ')');
+  console.log(`  ok  bemeneti szűrés: 2 ms-os zavar szűrő nélkül ${nNo}×, 6,4 ms-os szűrővel 0×; 20 ms-os jel: ${nLong}×`);
+
   console.log('\nFirmware-protokoll teszt: minden rendben.');
   process.exit(0);
 })().catch((e) => { console.error('HIBA:', e); process.exit(1); });
