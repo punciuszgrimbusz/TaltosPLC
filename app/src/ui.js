@@ -1590,9 +1590,12 @@
     let res = null;
     mutate(() => { res = T.openBranchAt(block().networks[ni].root, sid, idx); });
     if (!res) { undo(); S.redo.pop(); toast('Ide nem nyitható leágazás (a sor végén nincs mit leágaztatni – oda tegyél párhuzamos ágat).', 'err'); return; }
+    // a leágazás üres helye lesz a kijelölt beszúrási pont („ide” jel): Shift+F2/F3/F7, Ctrl+V vagy utasításra kattintás oda megy
     S.sel = { net: ni, ids: [] };
+    S.selSlot = { net: ni, sid: res.br.id, idx: 0 };
+    refreshEditorLive(true); renderStatus();
     markSelection();
-    toast('Leágazás nyitva: húzz rá elemeket, majd a végén lévő nyilat egy áramút pontjára vagy egy doboz bemenetére (tekerccsel a végén párhuzamos kimenet).', 'ok', 7000);
+    toast('Leágazás nyitva (kék „ide” jel): Shift+F2/F3/F7, Ctrl+V vagy húzz rá elemeket, majd a végén lévő nyilat egy áramút pontjára vagy egy doboz bemenetére (tekerccsel a végén párhuzamos kimenet).', 'ok', 7000);
   }
   function addNetwork() {
     const at = S.sel.net >= 0 ? S.sel.net + 1 : block().networks.length;

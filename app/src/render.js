@@ -178,7 +178,14 @@
     if (!items.length) {
       return { w: 48, h: LH, ry: RY, draw(g, x, y, pw) {
         wire(g, x, y + RY, x + 48, y + RY, pw && pw.in);
-        S('rect', { x: x + 14, y: y + RY - 10, width: 20, height: 20, class: 'empty-slot', 'data-slot': s.id + '|0' }, g);
+        const key = s.id + '|0', picked = ctx.picked === key;
+        if (picked) {
+          const pm = S('g', { class: 'pick-mark' }, g), cx = x + 24, cy = y + RY;
+          S('line', { x1: cx, y1: cy - 24, x2: cx, y2: cy + 24 }, pm);
+          S('path', { d: `M ${cx - 6} ${cy - 34} L ${cx + 6} ${cy - 34} L ${cx} ${cy - 26} Z` }, pm);
+          txt(pm, cx, cy - 38, 'ide', 'pick-t');
+        }
+        S('rect', { x: x + 14, y: y + RY - 10, width: 20, height: 20, class: 'empty-slot' + (picked ? ' picked' : ''), 'data-slot': key }, g);
       } };
     }
     const ry = Math.max(...items.map((i) => i.ry));

@@ -83,6 +83,14 @@ with sync_playwright() as p:
     pg.keyboard.press('Control+v'); pg.wait_for_timeout(300)
     ok(len(ops(pg, 1)) == before + 2, 'a kijelölt 2 elem beillesztve a kijelölt pontra')
 
+    # 5d. új leágazásnál is megjelenik az „ide” jel, és a Shift+F2 oda szúr be
+    pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{N} [data-slot="{root()}|1"]:not(.rail-slot)'), force=True); pg.wait_for_timeout(400)
+    ok(pg.locator(f'{N} .pick-mark').count() == 1, 'új leágazás: „ide” jel az üres helyén')
+    pg.locator(N).screenshot(path=f'{out}/move_05_leagazas_ide.png')
+    pg.mouse.move(5, 5); pg.keyboard.press('Shift+F2'); pg.wait_for_timeout(400)
+    brs = pg.evaluate('''() => { const r = window.TaltosStudio.S.project.blocks[0].networks[1].root; const o = []; r.items.forEach((x) => { if (x.t === 'P') x.branches.forEach((b) => { if (b.open) o.push(b.items.length); }); }); return o; }''')
+    ok(brs == [1], 'Shift+F2 a leágazásba szúrt be (%s)' % brs)
+
     # 6. rendszer- és órajel-memória
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
     pg.locator('.sysmem input[type=checkbox]').nth(0).check(); pg.wait_for_timeout(300)
