@@ -1236,17 +1236,12 @@
       }
       function compileSeries(ni, s, depth) {
         if (depth > 30) { err(ni, null, 'Túl mély elágazás.'); return; }
-        let seenOutput = false;
+        // kimenet utáni érintkező / további tekercs a sorban: az S7-1200 is engedi (a tekercs továbbadja az RLO-t) – nincs figyelmeztetés
         for (let i = 0; i < s.items.length; i++) {
           const el = s.items[i];
-          if (seenOutput && (isLogicLeaf(el) || el.t === 'P')) {
-            const onlyOutputs = el.t === 'P' && el.branches.every((b) => b.items.length && b.items.every(isOutput));
-            if (!onlyOutputs) warn(ni, el, 'Kimenet utáni logikai elem – az RLO a kimeneten átmegy.');
-          }
           const tb = tapBits.get(s.id + '|' + i);
           if (tb) { e.u8(OP.COIL); e.operand(tb); }
           compileEl(ni, el, depth);
-          if (el.t !== 'P' && isOutput(el)) seenOutput = true;
         }
       }
       function compileCall(ni, el) {

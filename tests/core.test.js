@@ -350,4 +350,12 @@ test('kijelölés lefedése (lasszó → másolás/húzás)', () => {
   cv = E.coverItems(root, [B.id, X.id]); assert.deepStrictEqual(cv.items.map((x) => x.id), [par.id]);
   cv = E.coverItems(root, [A.id, C.id]); assert.strictEqual(cv.items.length, 3, 'a köztes elemek is');
 });
+test('tekercs után érintkező és újabb tekercs a sorban: nincs figyelmeztetés, S7-szerűen fut', () => {
+  const p = E.createProject(); p.device.pins = []; p.tags = [];
+  p.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '%I0.2' }, { t: 'O', k: '=', op: '%Q0.2' }, { t: 'C', k: 'NO', op: '%I0.3' }, { t: 'O', k: '=', op: '%Q0.0' }])];
+  const r = E.compileProject(p); assert.ok(r.ok); assert.strictEqual(r.warnings.length, 0, JSON.stringify(r.warnings.map((w) => w.msg)));
+  const vm = new E.VM(); vm.load(r.image);
+  vm.mem[0][0] = 0b0100; vm.scan(0, true); assert.strictEqual(vm.mem[1][0] & 0b101, 0b100, 'I0.2 → Q0.2, Q0.0 = I0.2 ÉS I0.3');
+  vm.mem[0][0] = 0b1100; vm.scan(10); assert.strictEqual(vm.mem[1][0] & 0b101, 0b101);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
