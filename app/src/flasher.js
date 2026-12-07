@@ -119,6 +119,7 @@
       this.waiter = null;
       this.slip = new SlipDecoder((p) => this._onPacket(p));
       this.chip = null;
+      this.dtr = false;
     }
     feed(bytes) { this.slip.push(bytes); }
     _onPacket(p) {
@@ -161,8 +162,10 @@
     }
 
     // --- újraindítás bootloader (letöltési) módba ---
-    async setRTS(v) { await this.t.setSignals({ requestToSend: v }); }
-    async setDTR(v) { await this.t.setSignals({ dataTerminalReady: v }); }
+    // Windows usbser.sys: az RTS változását csak egy DTR-hívás küldi ki a lapnak, ezért RTS után
+    // a DTR-t (változatlan értékkel) újra beállítjuk – ugyanígy csinálja az esptool és az esptool-js.
+    async setRTS(v) { await this.t.setSignals({ requestToSend: v }); await this.setDTR(this.dtr); }
+    async setDTR(v) { this.dtr = v; await this.t.setSignals({ dataTerminalReady: v }); }
     async resetToBootloader(usbJtag) {
       if (usbJtag) {
         // ESP32-C3/C6/S3 beépített USB-Serial-JTAG (esptool USBJTAGSerialReset)
@@ -179,6 +182,7 @@
       await sleep(80);
     }
     async hardReset(usbJtag) {
+      // DTR=0 előbb: így nem megy át DTR=1/RTS=0 (BOOT-láb) állapoton, ami a következő resetnél letöltési módot adna
       await this.setDTR(false);
       await this.setRTS(true); await sleep(usbJtag ? 200 : 100);
       await this.setRTS(false);
@@ -306,5 +310,12 @@
     }
   }
 
-  return { EspFlasher, FlashError, flashWebSerial, slipEncode, SlipDecoder, md5Hex, zlibCompress, checksum, CMD, CHIP_IDS };
+  // Normál újraindítás (nem letöltési mód) egy már megnyitott porton – pl. ha a lap bootloaderben ragadt
+  async function rebootPort(port) {
+    const fl = new EspFlasher({ write: async () => {}, setSignals: (s) => port.setSignals(s) });
+    const info = port.getInfo ? port.getInfo() : {};
+    await fl.hardReset(info.usbVendorId === 0x303A);
+  }
+
+  return { rebootPort, EspFlasher, FlashError, flashWebSerial, slipEncode, SlipDecoder, md5Hex, zlibCompress, checksum, CMD, CHIP_IDS };
 });

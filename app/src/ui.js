@@ -2092,8 +2092,8 @@
     }
     await connectPort(port);
   }
-  async function connectPort(port) {
-    toast('Kapcsolódás az ESP32-höz…');
+  async function connectPort(port, retried) {
+    if (!retried) toast('Kapcsolódás az ESP32-höz…');
     let link;
     try {
       link = await LINK.openWebSerial(port, (ev) => { if (ev === 'lost') onLinkLost(); });
@@ -2109,6 +2109,17 @@
       pollLoop();
       renderAll(true);
     } catch (e) {
+      if (!retried && window.TPLC_FLASH) {
+        // Lehet, hogy a lap bootloader (letöltési) módban ragadt, pl. firmware-telepítés után: újraindítás normál módba
+        log('info', 'A PLC nem válaszol – újraindítom a lapot és újrapróbálom…');
+        toast('Nincs válasz – a lap újraindítása…');
+        const vid = (port.getInfo() || {}).usbVendorId;
+        try { await window.TPLC_FLASH.rebootPort(port); } catch (e2) { /* */ }
+        await link.close();
+        await new Promise((r) => setTimeout(r, 1800));
+        const again = (await findPortAgain(vid)) || port;
+        return connectPort(again, true);
+      }
       await link.close();
       modal('A PLC nem válaszol', h('div', {},
         h('p', {}, 'A port megnyílt, de nem jött válasz a TaltosPLC firmware-től.'),

@@ -149,5 +149,49 @@ async function test(name, fn) {
     rom.inBoot = false; rom.setSignals = () => {};
     await assert.rejects(() => fl.sync(2), /Időtúllépés/);
   });
+  // ESP32-C3/C6/S3 USB-Serial-JTAG vonalmodell. quirk=true: Windows usbser.sys – az RTS csak DTR-hívással jut ki.
+  // Közös {dtr, rts} hívásnál (Chrome sorrend) előbb a DTR megy ki. A port megnyitásakor DTR=RTS=1.
+  class UsbJtagLines {
+    // RTS=0,DTR=0: letöltési jelző törlése · RTS=0,DTR=1: jelző beállítása · RTS=1,DTR=0: chip reset (belépéskor)
+    constructor(quirk) { this.quirk = quirk; this.dtr = true; this.rts = true; this.last = [1, 1]; this.flag = false; this.mode = 'app'; this.boots = 0; this.sent = []; }
+    async setSignals(s) {
+      if ('dataTerminalReady' in s) { this.dtr = s.dataTerminalReady; this.send(); }
+      if ('requestToSend' in s) { this.rts = s.requestToSend; if (!this.quirk) this.send(); }
+    }
+    send() {
+      const d = this.dtr ? 1 : 0, r = this.rts ? 1 : 0;
+      this.sent.push([d, r]);
+      if (!d && !r) this.flag = false;
+      if (d && !r) this.flag = true;
+      if (!d && r && !(this.last[0] === 0 && this.last[1] === 1)) { this.mode = this.flag ? 'download' : 'app'; this.boots++; }
+      this.last = [d, r];
+    }
+  }
+  const LINK = require('../app/src/link.js');
+  for (const quirk of [true, false]) {
+    const tag = quirk ? 'Windows usbser' : 'más rendszer';
+    await test(`USB-JTAG reset: letöltési mód, majd normál indulás (${tag})`, async () => {
+      const L = new UsbJtagLines(quirk);
+      const fl = new F.EspFlasher({ write: async () => {}, setSignals: (s) => L.setSignals(s) });
+      await fl.resetToBootloader(true);
+      assert.strictEqual(L.mode, 'download', 'bootloaderbe lépett');
+      await fl.hardReset(true);
+      assert.strictEqual(L.mode, 'app', 'a telepítés után a firmware indul, nem marad bootloaderben');
+      assert.strictEqual(L.boots, 2, 'pontosan két reset (be a bootloaderbe, ki belőle)');
+    });
+    await test(`rebootPort: bootloaderben ragadt lap újraindítása (${tag})`, async () => {
+      const L = new UsbJtagLines(quirk); L.mode = 'download';
+      await F.rebootPort({ getInfo: () => ({ usbVendorId: 0x303A }), setSignals: (s) => L.setSignals(s) });
+      assert.strictEqual(L.mode, 'app');
+      assert.strictEqual(L.boots, 1);
+    });
+    await test(`online kapcsolódás nem indítja újra és nem tartja resetben a PLC-t (${tag})`, async () => {
+      const L = new UsbJtagLines(quirk);
+      await LINK.releaseLines({ setSignals: (s) => L.setSignals(s) });
+      assert.strictEqual(L.boots, 0, 'nem volt reset (a futó program nem indul újra)');
+      assert.ok(!L.flag, 'letöltési jelző nincs beállva');
+      assert.deepStrictEqual(L.sent[L.sent.length - 1], [0, 0], 'a végén DTR=0, RTS=0 van kint');
+    });
+  }
   console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
 })();

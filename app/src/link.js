@@ -95,10 +95,14 @@
   }
 
   // --- Web Serial szállítóréteg (Chrome / Edge / Electron) ---
+  async function releaseLines(port) { await port.setSignals({ requestToSend: false }); await port.setSignals({ dataTerminalReady: false }); }
   async function openWebSerial(port, onStatus) {
     await port.open({ baudRate: 115200, bufferSize: 8192 });
     // DTR/RTS elengedése, hogy ne maradjon reset/boot módban (ESP32 automatikus reset áramkör)
-    try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (e) { /* nem minden port támogatja */ }
+    // Sorrend: előbb RTS, utána DTR. Így soha nem áll elő DTR=0/RTS=1 (= reset az ESP32 USB-JTAG-on), és
+    // Windows alatt (usbser.sys) a DTR-hívás küldi ki az RTS-t is. Közös hívásnál a Chrome előbb a DTR-t
+    // állítja, ami épp resetben tarthatná a lapot.
+    try { await releaseLines(port); } catch (e) { /* nem minden port támogatja */ }
     const writer = port.writable.getWriter();
     let reader = null;
     let link = null;
@@ -142,5 +146,5 @@
     throw lastErr || new PlcError('Nem válaszol a PLC');
   }
 
-  return { PlcLink, PlcError, openWebSerial, waitForPlc, STATUS_TEXT };
+  return { PlcLink, PlcError, openWebSerial, releaseLines, waitForPlc, STATUS_TEXT };
 });
