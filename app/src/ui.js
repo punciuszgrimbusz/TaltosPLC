@@ -114,6 +114,7 @@
     target: 'sim',
     sim: { vm: null, state: 'STOP', timer: null, loadedCrc: null, cycleUs: 0, scans: 0, fault: '' },
     link: null, plc: null, port: null,
+    selSlot: null,     // kijelölt csomópont { net, sid, idx } – célzott beszúrás / beillesztés
     forces: new Map(), // kényszerített I/Q bitek ('terület|bájt|bit' -> 0/1), a jelzéshez
     monitor: false, snap: null,
     insp: 'info', card: 'instr', toggleMode: false, forceHintShown: false,
@@ -423,7 +424,7 @@
     const addrTags = new Map();
     for (const t of S.project.tags) { const a = T.parseAddress(t.addr); if (a && t.name) addrTags.set(a.text, t.name); }
     void c;
-    return { symbols: symCtxFor(block()), addrTags, sel: new Set(S.sel.ids), errIds: S.errIds, monitor: monCtx(), lang: block().lang, zoom: S.zoom, callDef, forces: activeForces() };
+    return { symbols: symCtxFor(block()), addrTags, sel: new Set(S.sel.ids), errIds: S.errIds, monitor: monCtx(), lang: block().lang, zoom: S.zoom, callDef, forces: activeForces(), picked: S.selSlot ? S.selSlot.sid + '|' + S.selSlot.idx : null };
   }
   function monitorValid() {
     if (!S.compiled) return false;
@@ -853,7 +854,7 @@
     if (!S.active) return;
     if (S.active.startsWith('block:')) {
       if (!force && !S.monitor) return;
-      if ((dragItem || branchDrag) && !force) return;
+      if ((dragItem || branchDrag || elemDrag) && !force) return;
       const ctx = edCtx();
       $$('#editor .network').forEach((box) => {
         const ni = +box.dataset.net;
@@ -951,6 +952,15 @@
     if (e.target.closest('input,textarea,button')) { if (netBox) { const ni = +netBox.dataset.net; if (S.sel.net !== ni) { S.sel = { net: ni, ids: [] }; markSelection(); } } return; }
     if (!netBox) return;
     const ni = +netBox.dataset.net;
+    const slotEl = e.target.closest('[data-slot]');
+    if (slotEl && !elEl) {
+      const [sid, idx] = slotEl.getAttribute('data-slot').split('|');
+      S.selSlot = { net: ni, sid, idx: +idx };
+      S.sel = { net: ni, ids: [] };
+      markSelection();
+      return;
+    }
+    S.selSlot = null;
     if (elEl) {
       const id = elEl.dataset.id;
       if (e.shiftKey && S.sel.net === ni) { if (S.sel.ids.indexOf(id) < 0) S.sel.ids.push(id); }
@@ -968,6 +978,8 @@
     $$('#editor .network').forEach((b) => b.classList.toggle('on', +b.dataset.net === S.sel.net));
     const ids = new Set(S.sel.ids);
     $$('#editor .elem-bg').forEach((r) => r.classList.toggle('sel', ids.has(r.getAttribute('data-id'))));
+    const pk = S.selSlot ? S.selSlot.sid + '|' + S.selSlot.idx : null;
+    $$('#editor [data-slot]:not(.rail-slot)').forEach((r) => r.classList.toggle('picked', !!pk && r.getAttribute('data-slot') === pk && +r.closest('.network').dataset.net === S.selSlot.net));
     renderInsp();
   }
   function selectedElement() {
@@ -1028,6 +1040,18 @@
         const r = block().networks[ni].root; const par = T.findNode(r, pid);
         if (par && par.t === 'P') { par.branches = par.branches.filter((b) => b.id !== bid); T.normalize(r); }
       }) }]);
+      return;
+    }
+    const slotHit = e.target.closest('[data-slot]');
+    if (slotHit && !e.target.closest('[data-id]')) {
+      const [sid, idx] = slotHit.getAttribute('data-slot').split('|');
+      S.selSlot = { net: ni, sid, idx: +idx }; S.sel = { net: ni, ids: [] }; markSelection();
+      ctxMenu(e.clientX, e.clientY, [{ head: 'Kijelölt pont' },
+        { l: 'Beillesztés ide', k: 'Ctrl+V', dis: !S.clipboard || S.clipboard.kind !== 'elems', f: pasteSel },
+        { l: 'Záróérintkező ide', k: 'Shift+F2', f: () => quickInsert('NO') },
+        { l: 'Nyitóérintkező ide', k: 'Shift+F3', f: () => quickInsert('NC') },
+        { l: 'Tekercs ide', k: 'Shift+F7', f: () => quickInsert('COIL') },
+        { l: 'Leágazás nyitása innen', f: () => openBranchAtUI(ni, sid, +idx) }]);
       return;
     }
     const hit = e.target.closest('[data-id]');
@@ -1452,6 +1476,8 @@
   // Elem beszúrása: slot = {seriesId, index} vagy ref elem id, vagy kijelölés alapján
   function insertElement(ni, el, where) {
     where = where || {};
+    // kijelölt csomópont (kattintással): oda kerül az új elem (TIA: a vezeték egy pontjának kijelölése)
+    if (!where.slot && !where.ref && S.selSlot && S.selSlot.net === ni) { where = { slot: { seriesId: S.selSlot.sid, index: S.selSlot.idx } }; S.selSlot = null; }
     prepareNew(el);
     const net = block().networks[ni];
     mutate(() => {
@@ -1609,7 +1635,7 @@
     } else { S.clipboard = { kind: 'net', data: T.cloneTree(net) }; toast('Hálózat a vágólapon.'); }
     renderMenu();
   }
-  function reId(node) { delete node.id; if (node.t === 'S') node.items.forEach(reId); if (node.t === 'P') node.branches.forEach(reId); return T.ensureIds(node); }
+  function reId(node) { return T.reIdTree(node); }
   function pasteSel() {
     if (!S.clipboard || !inCodeEditor()) return;
     if (S.clipboard.kind === 'net') {
@@ -1622,9 +1648,26 @@
       markSelection();
       return;
     }
-    const ni = targetNet();
+    const pick = S.selSlot && block().networks[S.selSlot.net] ? S.selSlot : null;
+    const ni = pick ? pick.net : targetNet();
     const els = T.cloneTree(S.clipboard.data).map((e) => reId(e));
     els.forEach((e) => T.walk({ t: 'S', items: [e] }, (x) => { if (x.t === 'B' && T.BOX[x.k] && T.BOX[x.k].inst) x.inst = ''; }));
+    if (pick) {
+      // célzott beillesztés a kijelölt csomópontra
+      let ok = true;
+      mutate(() => {
+        const root = block().networks[ni].root;
+        const ser = pick.sid === root.id ? root : T.findNode(root, pick.sid);
+        if (!ser || ser.t !== 'S') { ok = false; return; }
+        els.forEach((e) => T.walk({ t: 'S', items: [e] }, (x) => prepareNew(x)));
+        ser.items.splice(Math.min(pick.idx, ser.items.length), 0, ...els);
+      });
+      if (!ok) { undo(); S.redo.pop(); toast('A kijelölt pont már nem létezik.', 'err'); return; }
+      S.selSlot = { net: ni, sid: pick.sid, idx: pick.idx + els.length };
+      S.sel = { net: ni, ids: els.map((e) => e.id) };
+      markSelection();
+      return;
+    }
     let ref = S.sel.net === ni && S.sel.ids.length ? S.sel.ids[S.sel.ids.length - 1] : null;
     mutate(() => {
       const root = block().networks[ni].root;
@@ -1645,10 +1688,11 @@
   let branchDrag = null, suppressClick = false;
   function svgPoint(svg, cx, cy) { const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy; return pt.matrixTransform(svg.getScreenCTM().inverse()); }
   function onEditorMouseDown(e) {
-    if (e.button !== 0 || S.toggleMode || !inCodeEditor() || block().lang === 'FBD') return;
+    if (e.button !== 0 || S.toggleMode || !inCodeEditor() || e.target.closest('input,textarea,button')) return;
     const bh = e.target.closest('[data-bh]');
     const sl = !bh && e.target.closest('[data-slot]');
-    if (!bh && !sl) return;
+    if (!bh && !sl) { const hit = e.target.closest('[data-id]'); if (hit && e.target.closest('.network')) startElemDrag(e, hit); return; }
+    if (block().lang === 'FBD') return;
     const netBox = e.target.closest('.network');
     const svg = e.target.closest('svg');
     if (!netBox || !svg) return;
@@ -1744,6 +1788,77 @@
         else ps.tap = T.makeTap(block().networks[d.ni].root, t.slot[0], +t.slot[1]);
       });
     }
+  }
+
+  // ---------- lerakott elemek húzása (TIA: áthelyezés; Ctrl-lal másolás) ----------
+  let elemDrag = null;
+  function startElemDrag(e, hit) {
+    const netBox = hit.closest('.network');
+    const ni = +netBox.dataset.net, id = hit.getAttribute('data-id');
+    const ids = S.sel.net === ni && S.sel.ids.length > 1 && S.sel.ids.includes(id) ? S.sel.ids.slice() : [id];
+    elemDrag = { ni, ids, x0: e.clientX, y0: e.clientY, moved: false, ghost: null };
+    document.addEventListener('mousemove', onElemMove);
+    document.addEventListener('mouseup', onElemUp);
+  }
+  function elemTarget(e) {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const netBox = el && el.closest('#editor .network');
+    if (!netBox) return null;
+    const ps = el.closest('[data-pinslot]');
+    if (ps) return { ni: +netBox.dataset.net, pin: ps.getAttribute('data-pinslot').split('|'), node: ps };
+    const sl = el.closest('[data-slot]');
+    if (sl) return { ni: +netBox.dataset.net, slot: sl.getAttribute('data-slot').split('|'), node: sl };
+    return null;
+  }
+  function onElemMove(e) {
+    const d = elemDrag; if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+    if (!d.moved) { d.moved = true; closeOpEditor(); document.body.classList.add('dragging'); d.ghost = h('div', { class: 'drag-ghost' }); document.body.append(d.ghost); }
+    d.ghost.textContent = (e.ctrlKey ? 'Másolás' : 'Áthelyezés') + (d.ids.length > 1 ? ` (${d.ids.length} elem)` : '') + ' – engedd el egy ponton';
+    Object.assign(d.ghost.style, { left: (e.clientX + 14) + 'px', top: (e.clientY + 12) + 'px' });
+    $$('.slot.hot').forEach((x) => x.classList.remove('hot'));
+    const t = elemTarget(e); if (t) t.node.classList.add('hot');
+  }
+  function onElemUp(e) {
+    document.removeEventListener('mousemove', onElemMove);
+    document.removeEventListener('mouseup', onElemUp);
+    const d = elemDrag; elemDrag = null;
+    document.body.classList.remove('dragging');
+    $$('.slot.hot').forEach((x) => x.classList.remove('hot'));
+    if (!d || !d.moved) return;
+    if (d.ghost) d.ghost.remove();
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 50);
+    const t = elemTarget(e);
+    if (!t) return;
+    const copy = e.ctrlKey;
+    let res = null, err = '';
+    mutate(() => {
+      const src = block().networks[d.ni].root, dst = block().networks[t.ni].root;
+      if (t.slot) {
+        res = T.moveItems(src, d.ids, dst, t.slot[0], +t.slot[1], copy);
+        if (!res) { err = 'Ide nem húzható (önmagába, vagy nem egymás melletti elemek).'; return; }
+        if (copy) res.forEach((x) => T.walk({ t: 'S', items: [x] }, (q) => { if (q.t === 'B' && T.BOX[q.k] && T.BOX[q.k].inst) q.inst = ''; prepareNew(q); }));
+        return;
+      }
+      // doboz Bool bemenetére: egyetlen érintkező / összehasonlító
+      const el0 = T.findNode(src, d.ids[0]);
+      const box = T.findNode(dst, t.pin[0]);
+      if (d.ids.length !== 1 || !el0 || !T.isLogicLeaf(el0) || !box) { err = 'Doboz bemenetére csak egy érintkező vagy összehasonlító húzható.'; return; }
+      let el = el0;
+      if (copy) { el = T.reIdTree(T.cloneTree(el0)); } else { const pp = T.findParent(src, el0.id); if (pp && pp.series) pp.series.items.splice(pp.index, 1); }
+      box.pinNets = box.pinNets || {};
+      const old = box.pins && box.pins[t.pin[1]];
+      if (old && el.t === 'C' && el.k !== 'NOT' && !el.op) el.op = old;
+      if (box.pins) delete box.pins[t.pin[1]];
+      const ps = box.pinNets[t.pin[1]];
+      if (ps && ps.items) ps.items.push(el); else box.pinNets[t.pin[1]] = T.ensureIds({ t: 'S', items: [el] });
+      T.normalize(src); if (dst !== src) T.normalize(dst);
+      res = [el];
+    });
+    if (err) { undo(); S.redo.pop(); toast(err, 'err'); return; }
+    S.selSlot = null;
+    S.sel = { net: t.ni, ids: res.map((x) => x.id) };
+    markSelection();
   }
 
   // ---------- húzd és ejtsd ----------
@@ -1964,8 +2079,66 @@
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DO'), kind: 'DO', gpio: freeGpio(prof), invert: false, pullup: false, comment: '' })) }, '+ Kimenet'),
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('AI'), kind: 'AI', gpio: prof.adc.find((g) => !d.pins.some((p) => +p.gpio === g)) || prof.adc[0], invert: false, pullup: false, comment: '' })) }, '+ Analóg bemenet'),
             h('button', { class: 'btn warn', onclick: async () => { if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(prof.pins); }); } }, 'Alapértelmezett kiosztás')),
-          h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).')),
+          h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
+          sysClockSection(d)),
         board));
+  }
+  // ---------- Rendszer- és órajel-memória (TIA: CPU tulajdonságai → System and clock memory) ----------
+  function usedMBytes(except) {
+    const used = new Set();
+    const mark = (o) => { if (o && !o.error && o.kind === 'mem' && o.area === T.AREA.M) for (let i = 0; i < Math.max(1, T.TYPE_SIZE[o.type]); i++) used.add(o.offset + i); };
+    for (const t of S.project.tags) { if (except && except.has(t.name)) continue; const a = T.parseAddress(t.addr); if (a && a.area === T.AREA.M) for (let i = 0; i < Math.max(1, a.width); i++) used.add(a.offset + i); }
+    const ctx = symCtxFor(null);
+    for (const b of S.project.blocks) for (const n of b.networks || []) T.walk(n.root, (el) => {
+      for (const t of [el.op, el.mem].concat(Object.values(el.pins || {}))) if (t && /^%/.test(String(t).trim())) mark(T.parseOperand(t, ctx));
+    });
+    return used;
+  }
+  const SYS_TAGS = () => [['System_Byte', 'Byte', null, 'Rendszermemória-bájt']].concat(T.SYS_BITS.map(([n, c], i) => [n, 'Bool', i, c]));
+  const CLK_TAGS = () => [['Clock_Byte', 'Byte', null, 'Órajel-memória-bájt']].concat(T.CLOCK_BITS.map((n, i) => [n, 'Bool', i, `Órajel ${n.slice(6)} (${T.CLOCK_PERIODS[i]} ms periódus, 50%)`]));
+  function setSysTags(defs, byte) {
+    for (const [name, type, bit, comment] of defs) {
+      const addr = bit === null ? '%MB' + byte : `%M${byte}.${bit}`;
+      const t = S.project.tags.find((x) => x.name === name);
+      if (t) { t.addr = addr; t.type = type; } else S.project.tags.push({ name, type, addr, comment });
+    }
+  }
+  function dropSysTags(defs) { const names = new Set(defs.map((x) => x[0])); S.project.tags = S.project.tags.filter((t) => !names.has(t.name)); }
+  async function toggleSysMem(kind, on) {
+    const d = S.project.device;
+    const cfg = kind === 'sys' ? (d.sysMem = d.sysMem || { enabled: false, byte: 1 }) : (d.clockMem = d.clockMem || { enabled: false, byte: 0 });
+    const defs = kind === 'sys' ? SYS_TAGS() : CLK_TAGS();
+    if (!on) { mutate(() => { cfg.enabled = false; dropSysTags(defs); }); return; }
+    const used = usedMBytes(new Set(defs.map((x) => x[0])));
+    const other = kind === 'sys' ? (d.clockMem && d.clockMem.enabled ? d.clockMem.byte : -1) : (d.sysMem && d.sysMem.enabled ? d.sysMem.byte : -1);
+    let byte = cfg.byte;
+    if (used.has(byte) || byte === other) {
+      let free = 0; while (free < 1024 && (used.has(free) || free === other)) free++;
+      const ok = await confirmBox('Foglalt bájt', `Az MB${byte} már használatban van a programban vagy a változótáblában. Legyen helyette az MB${free}?`, 'MB' + free);
+      if (!ok) return;
+      byte = free;
+    }
+    mutate(() => { cfg.enabled = true; cfg.byte = byte; setSysTags(defs, byte); });
+    toast(kind === 'sys' ? `Rendszermemória: MB${byte} – FirstScan, AlwaysTRUE … felvéve a PLC-változók közé.` : `Órajel-memória: MB${byte} – Clock_10Hz … Clock_0.5Hz felvéve a PLC-változók közé.`, 'ok', 6000);
+  }
+  function setSysByte(kind, v) {
+    const d = S.project.device;
+    const cfg = kind === 'sys' ? d.sysMem : d.clockMem;
+    const b = Math.max(0, Math.min(1023, Math.round(+v)));
+    if (!cfg || isNaN(b)) return;
+    mutate(() => { cfg.byte = b; if (cfg.enabled) setSysTags(kind === 'sys' ? SYS_TAGS() : CLK_TAGS(), b); });
+  }
+  function sysClockSection(d) {
+    const sm = d.sysMem || { enabled: false, byte: 1 }, cm = d.clockMem || { enabled: false, byte: 0 };
+    const row = (kind, cfg, title, bits) => h('div', { class: 'sysmem' },
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!cfg.enabled, onchange: (e) => toggleSysMem(kind, e.target.checked) }), h('b', {}, title)),
+      h('span', {}, 'Cím: %MB'), h('input', { type: 'number', min: 0, max: 1023, value: cfg.byte, disabled: !cfg.enabled, style: { width: '70px' }, onchange: (e) => setSysByte(kind, e.target.value) }),
+      cfg.enabled ? h('div', { class: 'sysbits' }, bits.map((n, i) => h('span', {}, h('code', {}, `%M${cfg.byte}.${i}`), ' ', n))) : null);
+    return h('div', { class: 'syscard' },
+      h('h4', {}, 'Rendszer- és órajel-memória'),
+      h('p', { class: 'hint', style: { marginTop: 0 } }, 'Mint a TIA-ban (CPU tulajdonságai → System and clock memory). Engedélyezéskor a bitek névvel bekerülnek a PLC-változók közé.'),
+      row('sys', sm, 'Rendszermemória-bájt', T.SYS_BITS.map((x) => x[0])),
+      row('clk', cm, 'Órajel-memória-bájt', T.CLOCK_BITS));
   }
   function freeGpio(prof) { const used = new Set(S.project.device.pins.map((p) => +p.gpio)); return prof.gpios.find((g) => !used.has(g) && !prof.reserved[g] && prof.strapping.indexOf(g) < 0 && !(prof.bootNoise && prof.bootNoise[g])) || prof.gpios[0]; }
   function nextPinAddr(kind) {
@@ -2599,6 +2772,15 @@
     const c = S.compiled;
     const sim = S.target === 'sim';
     if (!sim && !S.link) { await connectPlc(); if (!S.link) return; }
+    // a program új utasításokat használ, amit a PLC régebbi firmware-je nem ismer → előbb frissíteni kell
+    if (!sim && S.plc && c.minFirmware && T.versionLess(S.plc.firmware, c.minFirmware)) {
+      const v = await modal('Firmware-frissítés szükséges', h('div', {},
+        h('p', { style: { marginTop: 0 } }, `Ez a program a ${c.minFirmware}-s vagy újabb firmware-t igényli (pl. a rendszer- és órajel-memória miatt), a PLC-n ${S.plc.firmware} fut.`),
+        h('p', {}, 'Telepítsd az új firmware-t (a lapon lévő program megmarad), utána töltsd le újra.')),
+        [{ label: 'Mégse', value: false }, { label: 'Firmware telepítése…', value: true, cls: 'pri' }], { enter: true });
+      if (v) firmwareHelp();
+      return;
+    }
     const startCb = h('input', { type: 'checkbox', checked: true, id: 'dl-start' });
     const body = h('div', {},
       h('div', { class: 'kv', style: { marginBottom: '10px' } },

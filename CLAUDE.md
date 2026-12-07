@@ -48,6 +48,13 @@ Ciklus: bemenetek beolvasása → program → kimenetek kiírása a ciklus vég�
 Watchdog/összeomlás utáni újraindításkor (`esp_reset_reason`) a CPU HIBA állapotban vár, nem indul magától RUN-ba.
 PC-s firmware-tesztben: `TPLC_SCAN_EXTRA_US` (ciklusidő-túllépés), `TPLC_RESET=wdt|panic` (újraindítás oka).
 
+### Rendszer- és órajel-memória (0.2.5, TIA: System and clock memory)
+`device.sysMem` / `device.clockMem` = `{ enabled, byte }` (TIA-alap: MB1 / MB0). `OP_SYSB` (0x70, `sysBájt u16, órajelBájt u16`,
+0xFFFF = nincs) az OB1 és az OB100 elején: rendszerbájt bit0 FirstScan, bit1 DiagStatusUpdate (első ciklusban 1),
+bit2 AlwaysTRUE, bit3 AlwaysFALSE; órajelbájt bit0..7 = 10 / 5 / 2,5 / 2 / 1,25 / 1 / 0,625 / 0,5 Hz (`CLOCK_PERIODS`,
+`(now % p) < p/2`). JS és C++ azonos (keresztellenőrzés). Engedélyezéskor a UI felveszi a változókat (FirstScan,
+Clock_1Hz…), foglalt bájtnál szabadot ajánl. `compileProject().minFirmware`: a letöltés régebbi firmware-re nem engedi.
+
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),
 `O` (tekercs: = / S R P N SET_BF RESET_BF JMP JMPN RET), `B` (doboz: `k` = BOX kulcs, `dt`, `dt2`, `inst`, `pins`).
@@ -70,6 +77,9 @@ a UI máshová nem engedi, a fordító hibát jelez, betöltéskor a `repairTaps
 LAD-rajz: a sorkezdő (és a sínről/megcsapolásból induló bemenet-logika eleji) `P` ágai közvetlenül a sínből/a betápláló
 vonalról indulnak (`ctx.atRail`); a bemenet-logika sora a doboz előtti elemek alá kerül (`clearBelow`); a bal sín teljes
 hossza ejtési pont (`.rail-slot`, = sor eleje). Új DB-változó alapból Bool.
+**Elemek húzása** (0.2.5): egérrel (`startElemDrag`) egy csomópontra (`moveItems`, egymás melletti kijelölt elemek is,
+hálózatok között is; Ctrl = másolás `reIdTree`-vel) vagy doboz-bemenetre. **Csomópont kijelölése** kattintással
+(`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a Shift+F2/F3/F7; jobb klikk a ponton: helyi menü.
 
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
@@ -87,7 +97,7 @@ node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
-python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots
+python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.

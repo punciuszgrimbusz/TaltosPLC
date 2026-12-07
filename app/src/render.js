@@ -142,10 +142,11 @@
     return { w: 20, h: LH, ry: RY, draw() {} };
   }
 
-  function seriesSlots(g, s, xs, y, h) {
-    // Beszúrási helyek a soros elemek között (drag & drop)
+  function seriesSlots(g, s, xs, y, h, ctx) {
+    // Beszúrási helyek a soros elemek között (drag & drop, kattintással kijelölhető csomópont)
     xs.forEach((x, i) => {
-      S('rect', { x: x - 9, y: y - 16, width: 18, height: 32, rx: 4, class: 'slot', 'data-slot': s.id + '|' + i }, g);
+      const key = s.id + '|' + i;
+      S('rect', { x: x - 9, y: y - 16, width: 18, height: 32, rx: 4, class: 'slot' + (ctx && ctx.picked === key ? ' picked' : ''), 'data-slot': key }, g);
     });
   }
 
@@ -196,7 +197,7 @@
         wire(g, cx, y + ry, x + w, y + ry, p);
         slotX[slotX.length - 1] = cx + 5;
         if (ctx.jpos) slotX.forEach((sx, i) => ctx.jpos.set(s.id + '|' + i, { x: i === 0 ? x : i === slotX.length - 1 ? cx : sx, y: y + ry }));
-        seriesSlots(g, s, slotX, y + ry, h);
+        seriesSlots(g, s, slotX, y + ry, h, ctx);
       },
     };
   }

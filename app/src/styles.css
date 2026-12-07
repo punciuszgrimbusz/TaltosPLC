@@ -386,3 +386,16 @@ body.branching, body.branching * { cursor: crosshair !important; }
 .net-svg .rail-slot { fill: transparent; stroke: none !important; }
 body.dragging .net-svg .rail-slot, body.branching .net-svg .rail-slot { fill: rgba(47,123,234,.10); }
 body.dragging .net-svg .rail-slot.hot, body.branching .net-svg .rail-slot.hot { fill: rgba(47,123,234,.35); }
+
+/* rendszer- és órajel-memória */
+.syscard { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.syscard h4 { margin: 0 0 4px; color: var(--heading); }
+.sysmem { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.sysmem .chk { display: flex; align-items: center; gap: 6px; min-width: 230px; }
+.sysbits { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding-left: 24px; }
+.sysbits code { font-family: var(--mono); color: var(--text); }
+
+/* kijelölt csomópont (célzott beszúrás / beillesztés) */
+.net-svg .slot.picked { fill: rgba(47,123,234,.35); stroke: var(--sel); stroke-width: 1.5; }
+/* elem húzása */
+.drag-ghost { position: fixed; z-index: 2000; pointer-events: none; padding: 3px 8px; border-radius: 5px; background: var(--sel); color: #fff; font-size: 12px; box-shadow: 0 4px 12px var(--shadow); }

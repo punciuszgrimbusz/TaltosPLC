@@ -33,7 +33,10 @@ enum Op : uint8_t {
   OP_TRACE = 0x30, OP_BOX = 0x40,
   OP_JMP = 0x50, OP_JMPN = 0x51, OP_RET = 0x52,
   OP_CALL = 0x60,
+  OP_SYSB = 0x70,   // rendszer- és órajel-memória (OB1/OB100 elején)
 };
+// Órajel-memória periódusai ms-ban (10, 5, 2.5, 2, 1.25, 1, 0.625, 0.5 Hz) – a core.js CLOCK_PERIODS-szal azonos
+static const uint16_t CLOCK_PERIODS[8] = { 100, 200, 400, 500, 800, 1000, 1600, 2000 };
 
 enum Box : uint8_t {
   B_SR = 1, B_RS = 2, B_R_TRIG = 3, B_F_TRIG = 4, B_P_TRIG = 5, B_N_TRIG = 6,
@@ -178,6 +181,7 @@ static inline double fr(double v) { return (double)(float)v; }
 class VM {
  public:
   uint8_t I[SIZE_I], Q[SIZE_Q], M[SIZE_M], X[SIZE_X], D[SIZE_D], L[SIZE_L];
+  bool firstScan = false;
   uint8_t trace[MAX_TRACE / 8];
   uint8_t forceMask[2][64], forceVal[2][64];
   const uint8_t *code = nullptr;
@@ -223,6 +227,7 @@ class VM {
     if (!code || !hasImg) return false;
     applyForce(0);
     sp = 0; sbase = 0; depth = 0; steps = 0; diBase = 0;
+    firstScan = first;
     if (first && img.startupIdx != 0xFFFF) { if (!runOB(img.startupIdx, now)) return false; }
     if (!runOB(img.mainIdx, now)) return false;
     applyForce(1);
@@ -327,6 +332,17 @@ class VM {
           Operand ops[8];
           for (uint8_t i = 0; i < n; i++) { ops[i] = dec(pc); pc += 5; }
           if (!execBox(id, dt, dt2, inst, ops, n, now)) return false;
+          break;
+        }
+        case OP_SYSB: {
+          uint16_t so = code[pc] | (code[pc + 1] << 8), co = code[pc + 2] | (code[pc + 3] << 8);
+          pc += 4;
+          if (so != 0xFFFF && so < SIZE_M) M[so] = (firstScan ? 0x03 : 0) | 0x04;
+          if (co != 0xFFFF && co < SIZE_M) {
+            uint8_t b = 0;
+            for (uint8_t i = 0; i < 8; i++) if ((now % CLOCK_PERIODS[i]) < (uint32_t)(CLOCK_PERIODS[i] / 2)) b |= (uint8_t)(1 << i);
+            M[co] = b;
+          }
           break;
         }
         case OP_CALL: {

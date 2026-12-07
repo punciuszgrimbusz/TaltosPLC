@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.2.4');
+  assert.strictEqual(info.firmware, '0.2.5');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -118,6 +118,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const hv = r2.dbs.get('szoroz_db').vars.get('hivas').abs;
   assert.ok(((dArea[hv] << 8) | dArea[hv + 1]) > 3, 'az FB statikus számlálója nő');
   console.log('  ok  OB100, globális DB és FB példány-DB a firmware-en');
+
+  // 0.2.5: rendszer- és órajel-memória a valódi firmware-en (MB1 / MB0)
+  const p4 = T.createProject(); p4.device.pins = []; p4.tags = [];
+  p4.device.sysMem = { enabled: true, byte: 1 }; p4.device.clockMem = { enabled: true, byte: 0 };
+  p4.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M1.0' }, { t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '%MW20' } }]),
+    T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'O', k: 'P', op: '%M3.0', mem: '%M3.1' }]),
+    T.newNetwork([{ t: 'C', k: 'NO', op: '%M3.0' }, { t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '%MW22' } }])];
+  const r4 = T.compileProject(p4); assert.ok(r4.ok, JSON.stringify(r4.errors));
+  assert.strictEqual(r4.minFirmware, '0.2.5');
+  await L.write(2, 20, [0, 0, 0, 0]);
+  await L.download(r4.image); await L.run();
+  await sleep(1050);
+  const [mb, mw4] = await L.read([{ area: 2, off: 0, len: 2 }, { area: 2, off: 20, len: 4 }]);
+  assert.strictEqual(mb[1] & 0x0F, 0x04, 'MB1: FirstScan=0, AlwaysTRUE=1, AlwaysFALSE=0 (első ciklus után)');
+  assert.strictEqual((mw4[0] << 8) | mw4[1], 1, 'FirstScan pontosan egy ciklusig volt 1');
+  const n10 = (mw4[2] << 8) | mw4[3];
+  assert.ok(n10 >= 9 && n10 <= 12, '10 Hz-es órajel ~1 s alatt ~10 felfutó él (most: ' + n10 + ')');
+  console.log('  ok  rendszer- és órajel-memória a firmware-en (FirstScan egyszer, 10 Hz: ' + n10 + ' él/s)');
 
   // 0.2.4: szabadon futó ciklus (Min. ciklusidő = 0) – sok ciklus rövid idő alatt
   assert.strictEqual(r2.image[5], 0, 'az új projekt alapból szabadon futó');

@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include "tplc_vm.h"
 
-#define TPLC_FW_VERSION "0.2.4"
+#define TPLC_FW_VERSION "0.2.5"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."

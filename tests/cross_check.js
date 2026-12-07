@@ -153,6 +153,9 @@ let ok = 0, skipped = 0, withCalls = 0;
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
   p.tags = []; p.device.pins = [];
+  // rendszer- és órajel-memória (MB1 / MB0) – a véletlen programok %M0.x / %M1.x biteket is olvasnak
+  if (rnd() < 0.5) p.device.sysMem = { enabled: true, byte: 1 };
+  if (rnd() < 0.5) p.device.clockMem = { enabled: true, byte: 0 };
   const withBlocks = rnd() < 0.7;
   useDB = withBlocks;
   if (withBlocks) p.blocks.push(...genBlocks());

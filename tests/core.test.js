@@ -303,4 +303,41 @@ test('ciklusbeállítás: szabadon futó alap, régi 5 ms átállítása, egyedi
   assert.strictEqual(r.image[5], 10); assert.strictEqual(r.image[46] | (r.image[47] << 8), 300);
   assert.strictEqual(E.readImageHeader(r.image).maxCycleMs, 300);
 });
+test('rendszer- és órajel-memória (TIA): bitek, verzió-összehasonlítás', () => {
+  const p = E.createProject(); p.device.pins = []; p.tags = [];
+  p.device.sysMem = { enabled: true, byte: 1 }; p.device.clockMem = { enabled: true, byte: 0 };
+  p.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.5' }, { t: 'O', k: '=', op: '%Q0.0' }])];
+  const r = E.compileProject(p); assert.ok(r.ok);
+  const vm = new E.VM(); vm.load(r.image);
+  vm.scan(0, true); assert.strictEqual(vm.mem[2][1], 0x07, 'első ciklus: FirstScan + DiagStatusUpdate + AlwaysTRUE');
+  vm.scan(250, false); assert.strictEqual(vm.mem[2][1], 0x04);
+  assert.strictEqual(vm.mem[2][0], 0b11110010, 'órajelbitek 250 ms-nál');
+  assert.strictEqual(vm.mem[1][0] & 1, 1, '1 Hz: 0–499 ms között 1');
+  vm.scan(700, false); assert.strictEqual(vm.mem[1][0] & 1, 0, '1 Hz: 500–999 ms között 0');
+  p.device.clockMem.byte = 1; assert.ok(!E.compileProject(p).ok, 'ugyanaz a bájt: hiba');
+  assert.ok(E.versionLess('0.2.4', '0.2.5') && !E.versionLess('0.2.10', '0.2.9') && !E.versionLess('0.2.5', '0.2.5'));
+  p.device.clockMem.byte = 0; p.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '%I0.0' }, { t: 'O', k: '=', op: '%M0.3' }])];
+  assert.ok(E.compileProject(p).warnings.some((w) => /órajel-memória bájtjába/.test(w.msg)), 'írás a rendszerbájtba: figyelmeztetés');
+});
+test('elemek áthelyezése / másolása (húzás, Ctrl)', () => {
+  const it = (n) => ({ t: 'C', k: 'NO', op: '"' + n + '"' });
+  const names = (ser) => ser.items.map((x) => (x.t === 'P' ? 'P(' + x.branches.map(names).join('|') + ')' : x.op ? x.op.replace(/"/g, '') : x.k)).join(',');
+  const A = it('A'), B = it('B'), C = it('C'), Q = { t: 'O', k: '=', op: '"Q"' };
+  const root = E.ensureIds({ t: 'S', items: [A, B, C, Q] });
+  E.moveItems(root, [A.id], root, root.id, 3); assert.strictEqual(names(root), 'B,C,A,Q', 'előre-hátra ugyanabban a sorban');
+  E.moveItems(root, [C.id, A.id], root, root.id, 0); assert.strictEqual(names(root), 'C,A,B,Q', 'két szomszédos elem együtt');
+  const par = E.branchBetween(root, root.id, 2, 3, () => it('X')).par; // B köré ág, alsó ágban X
+  E.moveItems(root, [A.id], root, par.branches[1].id, 1); assert.strictEqual(names(root), 'C,P(B|X,A),Q', 'át egy másik ágba');
+  E.moveItems(root, [par.branches[1].items[0].id], root, root.id, 0); assert.ok(names(root).startsWith('X,'), 'ágból ki');
+  assert.strictEqual(E.moveItems(root, [par.id], root, par.branches[0].id, 0), null, 'önmagába nem húzható');
+  const cp = E.moveItems(root, [Q.id], root, root.id, root.items.length, true);
+  assert.ok(cp && cp[0].id !== Q.id && root.items.filter((x) => x.op === '"Q"').length === 2, 'Ctrl: másolat új azonosítóval');
+  // másik hálózatba
+  const r2 = E.ensureIds({ t: 'S', items: [it('Z')] });
+  E.moveItems(root, [C.id], r2, r2.id, 0); assert.ok(names(r2).startsWith('C,') && !names(root).includes('C,'));
+  // doboz-bemenet logikája másoláskor új azonosítókat kap
+  const sr = E.ensureIds({ t: 'B', k: 'SR', pins: {}, pinNets: { R1: { t: 'S', items: [it('R')] } } });
+  const c2 = E.reIdTree(E.cloneTree(sr));
+  assert.notStrictEqual(c2.pinNets.R1.items[0].id, sr.pinNets.R1.items[0].id);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

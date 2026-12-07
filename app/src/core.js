@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.4';
+  const VERSION = '0.2.5';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -52,7 +52,12 @@
     BOX: 0x40,
     JMP: 0x50, JMPN: 0x51, RET: 0x52,
     CALL: 0x60,
+    SYSB: 0x70,   // rendszer- és órajel-memória frissítése (OB1/OB100 elején): sysBájt u16, órajelBájt u16 (0xFFFF = nincs)
   };
+  // Órajel-memória bitjei (TIA): 10 Hz, 5 Hz, 2,5 Hz, 2 Hz, 1,25 Hz, 1 Hz, 0,625 Hz, 0,5 Hz – periódus ms-ban, 50% kitöltés
+  const CLOCK_PERIODS = [100, 200, 400, 500, 800, 1000, 1600, 2000];
+  const SYS_BITS = [['FirstScan', 'Első ciklus (OB1 első lefutása után 0)'], ['DiagStatusUpdate', 'Diagnosztikai állapot változott (első ciklusban 1)'], ['AlwaysTRUE', 'Mindig 1'], ['AlwaysFALSE', 'Mindig 0']];
+  const CLOCK_BITS = ['Clock_10Hz', 'Clock_5Hz', 'Clock_2.5Hz', 'Clock_2Hz', 'Clock_1.25Hz', 'Clock_1Hz', 'Clock_0.625Hz', 'Clock_0.5Hz'];
   const ELEM_TYPES = ['Bool', 'Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'];
   const MAX_CALL_DEPTH = 16;
 
@@ -879,6 +884,47 @@
     return false;
   }
 
+  // Új azonosítók egy másolt részfának (sorok, ágak, doboz-bemenetek logikája is)
+  function reIdTree(node) {
+    delete node.id;
+    if (node.t === 'S') node.items.forEach(reIdTree);
+    if (node.t === 'P') node.branches.forEach(reIdTree);
+    if (node.t === 'B' && node.pinNets) Object.values(node.pinNets).forEach((ps) => { reIdTree(ps); if (ps.tap) delete ps.tap; });
+    return ensureIds(node);
+  }
+  // Elemek áthelyezése / másolása egy sor egy pontjára (TIA: elem húzása, Ctrl-lal másolás).
+  // ids: egy sor egymás melletti elemei (srcRoot-ban); cél: dstRoot-ban a seriesId sor index pontja.
+  // Visszaad: a beszúrt elemek tömbje, vagy null (érvénytelen: nem szomszédos, önmagába húzás, nincs cél).
+  function moveItems(srcRoot, ids, dstRoot, seriesId, index, copy) {
+    if (!ids || !ids.length) return null;
+    const p = findParent(srcRoot, ids[0]);
+    if (!p || !p.series) return null;
+    const ser = p.series;
+    const idx = ids.map((id) => ser.items.findIndex((x) => x.id === id)).filter((i) => i >= 0).sort((a, b) => a - b);
+    if (idx.length !== ids.length || idx[idx.length - 1] - idx[0] + 1 !== idx.length) return null;
+    const items = ser.items.slice(idx[0], idx[0] + idx.length);
+    const dst = seriesId === dstRoot.id ? dstRoot : findNode(dstRoot, seriesId);
+    if (!dst || dst.t !== 'S') return null;
+    const at = Math.max(0, Math.min(index, dst.items.length));
+    if (copy) {
+      const clones = items.map((it) => reIdTree(cloneTree(it)));
+      dst.items.splice(at, 0, ...clones);
+      return clones;
+    }
+    // önmagába (a saját ágába / bemenet-logikájába) nem húzható
+    if (items.some((it) => it.id === seriesId || findNode({ t: 'S', items: [it] }, seriesId))) return null;
+    // ugyanarra a helyre: nincs változás
+    if (dst === ser && at >= idx[0] && at <= idx[0] + idx.length) return items;
+    const marker = { t: 'C', k: 'NO', op: '', id: '__mv__' + newId() };
+    dst.items.splice(at, 0, marker);
+    ser.items.splice(ser.items.indexOf(items[0]), items.length);
+    const mp = findParent(dstRoot, marker.id);
+    mp.series.items.splice(mp.index, 1, ...items);
+    normalize(srcRoot);
+    if (dstRoot !== srcRoot) normalize(dstRoot);
+    return items;
+  }
+
   function cloneTree(n) { return JSON.parse(JSON.stringify(n)); }
 
   // ------------------------------------------------------------------
@@ -980,6 +1026,13 @@
 
     // --- Eszközkonfiguráció ---
     const dev = project.device || {};
+    // rendszer- és órajel-memória (MB-cím, mint a TIA CPU-tulajdonságaiban)
+    const smc = dev.sysMem || {}, cmc = dev.clockMem || {};
+    const sysCfg = (smc.enabled || cmc.enabled) ? { sys: smc.enabled ? (smc.byte | 0) : 0xFFFF, clk: cmc.enabled ? (cmc.byte | 0) : 0xFFFF } : null;
+    if (sysCfg) {
+      for (const [b, nm] of [[sysCfg.sys, 'Rendszermemória'], [sysCfg.clk, 'Órajel-memória']]) if (b !== 0xFFFF && !(b >= 0 && b < AREA_SIZE[AREA.M])) errors.push({ where: 'device', msg: `${nm}: érvénytelen bájtcím (MB${b}).` });
+      if (sysCfg.sys !== 0xFFFF && sysCfg.sys === sysCfg.clk) errors.push({ where: 'device', msg: 'A rendszer- és az órajel-memória nem lehet ugyanabban a bájtban.' });
+    }
     const prof = PROFILES[dev.profile] || PROFILES['esp32c6-supermini'];
     const pinEntries = [];
     const usedGpio = new Map();
@@ -1042,6 +1095,7 @@
 
     // --- közös fordítási állapot ---
     let maxM = 0;
+    if (sysCfg) for (const b of [sysCfg.sys, sysCfg.clk]) if (b !== 0xFFFF) maxM = Math.max(maxM, b + 1);
     const noteUse = (o) => {
       if (o && o.kind === 'mem' && o.area === AREA.M) maxM = Math.max(maxM, o.offset + Math.max(1, TYPE_SIZE[o.type]));
     };
@@ -1091,6 +1145,8 @@
         const o = parseOperand(text, ctx);
         if (o.error) { err(ni, el, (pinName ? pinName + ': ' : '') + o.error, pinName); return null; }
         if (opts.writable && o.kind === 'const') { err(ni, el, `${pinName || 'Operandus'}: állandóba nem lehet írni.`, pinName); return null; }
+        if (opts.writable && sysCfg && o.area === AREA.M && (o.offset === sysCfg.sys || o.offset === sysCfg.clk || (TYPE_SIZE[o.type] > 1 && [sysCfg.sys, sysCfg.clk].some((b) => b !== 0xFFFF && b >= o.offset && b < o.offset + TYPE_SIZE[o.type]))))
+          warn(ni, el, `${pinName || 'Operandus'}: a rendszer-/órajel-memória bájtjába írsz (${o.addr}) – a CPU minden ciklusban felülírja.`);
         if (opts.writable && o.area === AREA.I) warn(ni, el, `${pinName || 'Operandus'}: bemeneti területre (${o.addr}) írás – a következő ciklusban felülíródik.`);
         if (opts.writable && o.local && o.section === 'Input' && !isFB) warn(ni, el, `${pinName || 'Operandus'}: Input paraméterbe írás (#${text.replace(/^#/, '')}).`);
         if (want) {
@@ -1334,6 +1390,8 @@
       }
 
       const entry = e.pos;
+      // rendszer- és órajel-memória (TIA: CPU tulajdonságai → System and clock memory)
+      if (blk.type === 'OB' && (blk.number === 1 || blk.number === 100) && sysCfg) { e.u8(OP.SYSB); e.u16(sysCfg.sys); e.u16(sysCfg.clk); }
       nets.forEach((net, ni) => {
         e.u8(OP.CLR);
         if (net.label && labels.has(net.label.trim().toUpperCase())) labels.set(net.label.trim().toUpperCase(), e.pos - 1);
@@ -1489,6 +1547,8 @@
     const ifaces = {};
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize }; }
     return {
+      // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
+      minFirmware: sysCfg ? '0.2.5' : '0.2.0',
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
       xSize: st.xTop, maxM, dSize: dInit.length, codeSize: e.b.length,
       instances: Array.from(st.instances.values()).concat(fbInstances), symbols: sym, symCtx,
@@ -1496,6 +1556,12 @@
     };
   }
 
+  // verziók összehasonlítása: '0.2.10' > '0.2.9'
+  function versionLess(a, b) {
+    const pa = String(a || '0').split('.').map((x) => parseInt(x, 10) || 0), pb = String(b || '0').split('.').map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
+    return false;
+  }
   function readImageHeader(img) {
     if (img.length < 48 || img[0] !== 0x54 || img[1] !== 0x50 || img[2] !== 0x4C || img[3] !== 0x43 || img[4] !== 2) return null;
     const r16 = (o) => img[o] | (img[o + 1] << 8);
@@ -1752,6 +1818,7 @@
       now = now >>> 0;
       this.applyForce(0);
       this.sp = 0; this.sbase = 0; this.depth = 0; this.steps = 0; this.diBase = 0;
+      this.firstScan = !!first;
       try {
         const h = this.header;
         if (first && h.startupIdx !== 0xFFFF) this.runOB(h.startupIdx, now);
@@ -1847,6 +1914,17 @@
             const ops = [];
             for (let i = 0; i < n; i++) { ops.push(this.decOp(pc)); pc += 5; }
             this.execBox(id, dt, dt2, inst, ops, now);
+            break;
+          }
+          case OP.SYSB: {
+            const so = c[pc] | (c[pc + 1] << 8), co = c[pc + 2] | (c[pc + 3] << 8); pc += 4;
+            const m = this.mem[2];
+            if (so !== 0xFFFF && so < m.length) m[so] = (this.firstScan ? 0x03 : 0) | 0x04;
+            if (co !== 0xFFFF && co < m.length) {
+              let b = 0;
+              for (let i = 0; i < 8; i++) if ((now % CLOCK_PERIODS[i]) < CLOCK_PERIODS[i] / 2) b |= 1 << i;
+              m[co] = b;
+            }
             break;
           }
           case OP.CALL: {
@@ -2223,10 +2301,11 @@
   }
 
   return {
+    CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, PIN_KIND, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
-    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, cloneTree,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
