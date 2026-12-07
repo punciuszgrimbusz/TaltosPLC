@@ -382,3 +382,7 @@ body.branching, body.branching * { cursor: crosshair !important; }
 .net-svg .oe-arrow.on { fill: var(--flow); }
 .net-svg .bh.oe { opacity: .35; fill: transparent; stroke-dasharray: 2 2; }
 .network:hover .net-svg .bh.oe { opacity: .9; }
+
+.net-svg .rail-slot { fill: transparent; stroke: none !important; }
+body.dragging .net-svg .rail-slot, body.branching .net-svg .rail-slot { fill: rgba(47,123,234,.10); }
+body.dragging .net-svg .rail-slot.hot, body.branching .net-svg .rail-slot.hot { fill: rgba(47,123,234,.35); }

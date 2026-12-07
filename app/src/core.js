@@ -765,6 +765,39 @@
     ser.items.splice(index, rest.length, par);
     return { par, br };
   }
+  // Útvonal a gyökértől egy elemig: [[sor id, index], …] – csak a fő áramút (sorok és párhuzamos ágak) mentén
+  function pathTo(series, id, acc) {
+    acc = acc || [];
+    for (let i = 0; i < series.items.length; i++) {
+      const it = series.items[i];
+      const here = acc.concat([[series.id, i]]);
+      if (it.id === id) return here;
+      if (it.t === 'P') for (const br of it.branches) { const r = pathTo(br, id, here); if (r) return r; }
+    }
+    return null;
+  }
+  // Forráspont létrehozása: sor + index, és a pont előtti elem azonosítója (követéshez)
+  function makeTap(root, sid, i) {
+    if (sid === root.id && i === 0) return null;
+    const ser = sid === root.id ? root : findNode(root, sid);
+    const after = ser && ser.t === 'S' && i > 0 && ser.items[i - 1] ? ser.items[i - 1].id : null;
+    return { s: sid, i, after };
+  }
+  // Érvényes-e a doboz bemenet-logikájának forráspontja: a sín, vagy a doboz előtti pont a doboz áramútjában
+  function validTapPoint(root, boxId, tap) {
+    if (!tap || (tap.s === root.id && tap.i === 0)) return true;
+    const path = pathTo(root, boxId);
+    return !!path && path.some(([sid, ix]) => sid === tap.s && tap.i <= ix);
+  }
+  // Betöltéskor: érvénytelen bemenet-forráspont (pl. 0.2.3-ban a saját logikájába húzva) → vissza a bal sínre.
+  // Szándékosan NEM a fordítás része: szerkesztés közben a fordító jelezze a hibát, ne javítsa csendben.
+  function repairTaps(p) {
+    let n = 0;
+    for (const b of p.blocks || []) for (const nw of b.networks || []) if (nw.root) walk(nw.root, (el) => {
+      for (const [, ps] of pinSeriesList(el)) if (ps.tap && !validTapPoint(nw.root, el.id, ps.tap)) { delete ps.tap; n++; }
+    });
+    return n;
+  }
   // A bal sín (a fő sor eleje) vagy a fő sor egy pontja – azonos-e két forrás
   function sameSource(root, a, b) {
     const rail = (t) => !t || (t.s === root.id && t.i === 0);
@@ -787,7 +820,7 @@
     let A, unwrapped = false;
     if (par.branches.length === 1) { parent.items.splice(k, 1, ...top.items); unwrapped = true; A = { s: parent.id, i: k }; }
     else A = { s: top.id, i: 0 };
-    const tapOf = (pt) => (pt.s === root.id && pt.i === 0 ? null : { s: pt.s, i: pt.i });
+    const tapOf = (pt) => makeTap(root, pt.s, pt.i);
     if (target.pinOf) {
       const box = findNode(root, target.pinOf);
       if (!box || box.t !== 'B') return false;
@@ -1498,6 +1531,37 @@
     }
     p.watch = p.watch || [];
     p.tags = p.tags || [];
+    // 0.2.3 előtti hiba javítása: a "DB".Változó operandus végére egy fölös " került, és ilyen nevű
+    // PLC-változó jött létre (pl. Data_block_1".Számláló). Ha a DB-ben van ilyen változó, helyreállítjuk.
+    const dbVars = new Map();
+    for (const b of p.blocks) if (b.type === 'DB' && Array.isArray(b.vars)) for (const v of b.vars) if (v && v.name) dbVars.set((b.name + '".' + v.name).toLowerCase(), '"' + b.name + '".' + v.name);
+    if (dbVars.size) {
+      let fixed = 0;
+      const fix = (t) => {
+        const m = /^"([^"]+"\.[^"]+)"$/.exec(String(t || '').trim());
+        const ok = m && dbVars.get(m[1].toLowerCase());
+        if (ok) { fixed++; return ok; }
+        return t;
+      };
+      for (const b of p.blocks) for (const n of b.networks || []) if (n.root) walk(n.root, (el) => {
+        if (el.op) el.op = fix(el.op);
+        if (el.mem) el.mem = fix(el.mem);
+        if (el.pins) for (const k of Object.keys(el.pins)) el.pins[k] = fix(el.pins[k]);
+      });
+      for (const w of p.watch) for (const r of w.rows || []) r.op = fix(r.op);
+      const before = p.tags.length;
+      p.tags = p.tags.filter((t) => !(t.name && dbVars.has(String(t.name).toLowerCase())));
+      if (fixed || before !== p.tags.length) Object.defineProperty(p, 'dbRefsFixed', { value: fixed + (before - p.tags.length), enumerable: false, configurable: true });
+    }
+    // bemenet-forráspontok követése: a pont az „after” elem mögött van (beszúrás/törlés után is ugyanott marad)
+    for (const b of p.blocks) for (const nw of b.networks || []) if (nw.root) walk(nw.root, (el) => {
+      for (const [, ps] of pinSeriesList(el)) if (ps.tap && ps.tap.after !== undefined) {
+        const ser = ps.tap.s === nw.root.id ? nw.root : findNode(nw.root, ps.tap.s);
+        if (!ser || ser.t !== 'S') continue;
+        if (ps.tap.after === null) ps.tap.i = 0;
+        else { const ix = ser.items.findIndex((x) => x.id === ps.tap.after); if (ix >= 0) ps.tap.i = ix + 1; }
+      }
+    });
     // Régi, módosítatlan alapkiosztás cseréje az aktuálisra (pl. C6 SuperMini: 0.2.1-ig GPIO21-23 is kellett)
     const prof = p.device && PROFILES[p.device.profile];
     if (prof && prof.legacyPins && Array.isArray(p.device.pins)) {
@@ -2151,7 +2215,7 @@
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, PIN_KIND, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
-    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, cloneTree,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,

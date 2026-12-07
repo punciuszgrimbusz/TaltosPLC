@@ -643,7 +643,7 @@
         h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕')))));
       rows.push(h('tr', { class: 'new' }, h('td', { class: 'num' }, '+'), h('td', { colspan: 7 }, h('input', { placeholder: '<Új változó – írd be a nevét>', onchange: (e) => {
         const nm = e.target.value.trim(); if (!nm) return;
-        mutate(() => list.push({ name: nm, type: 'Int', start: '', comment: '' }));
+        mutate(() => list.push({ name: nm, type: 'Bool', start: '', comment: '' }));
       } }))));
     }
     const hdr = db.instanceOf
@@ -1237,6 +1237,8 @@
   function normalizeOperand(s, key) {
     s = String(s || '').trim();
     if (!s || key === 'n' || key === 'inst') return s;
+    // "DB".Változó (vagy "DB"."Változó") – érintetlenül hagyjuk
+    if (/^"[^"]+"\.\S/.test(s)) return s;
     if (s.startsWith('"')) return s.endsWith('"') && s.length > 1 ? s : s + '"';
     // puszta név: lokális (#), PLC-változó ("…") vagy egy DB változója ("DB".Változó) – mint a TIA-ban
     const lc = s.toLowerCase();
@@ -1710,12 +1712,16 @@
     }
     if (d.kind === 'tap') {
       if (!t) return;
+      if (t.slot && !t.rail && !T.validTapPoint(block().networks[d.ni].root, d.a[1], { s: t.slot[0], i: +t.slot[1] })) {
+        toast('A bemenet forrása csak a bal sín, vagy a doboz előtti pont lehet a doboz áramútjában (a saját logikájába vagy a doboz utánra nem köthető).', 'err', 6000);
+        return;
+      }
       mutate(() => {
         const box = T.findNode(block().networks[d.ni].root, d.a[1]);
         const ps = box && box.pinNets && box.pinNets[d.a[2]];
         if (!ps || (t.slot && t.slot[0] === ps.id)) return;
         if (t.rail || (t.slot[0] === block().networks[d.ni].root.id && +t.slot[1] === 0)) delete ps.tap;
-        else ps.tap = { s: t.slot[0], i: +t.slot[1] };
+        else ps.tap = T.makeTap(block().networks[d.ni].root, t.slot[0], +t.slot[1]);
       });
     }
   }
@@ -2656,10 +2662,23 @@
   function loadProject(p, fileName, handle) {
     if (!p || p.format !== 'taltosplc-project') throw new Error('Ez nem TaltosPLC projektfájl.');
     T.normalizeProject(p);
+    const tapsFixed = T.repairTaps(p);
     p.watch = p.watch || [];
     S.project = p; S.fileName = fileName || ''; S.fileHandle = handle || null; S.dirty = false;
     S.undo = []; S.redo = []; S.sel = { net: -1, ids: [] };
     S.tabs = [mainTab()]; S.active = mainTab();
+    if (tapsFixed) {
+      S.dirty = !!fileName;
+      const msg = `${tapsFixed} doboz-bemenet érvénytelen forráspontját (pl. a saját logikájába kötve) visszaállítottam a bal sínre.`;
+      log('info', msg);
+      setTimeout(() => toast(msg, 'ok', 9000), 500);
+    }
+    if (p.dbRefsFixed) {
+      S.dirty = !!fileName;
+      const msg = 'Javítottam a globális DB-változókra mutató hibás hivatkozásokat (egy korábbi hiba miatt PLC-változóként jöttek létre) – most már a DB változóit használják.';
+      log('info', msg);
+      setTimeout(() => toast(msg, 'ok', 9000), 400);
+    }
     if (p.pinsMigrated) {
       S.dirty = !!fileName;
       const msg = 'A projekt a régi lábkiosztást használta – átállítottam az újra (kimenetek: GPIO15, 1–7; bemenetek: GPIO9, 18, 19, 20, 14, 17, 0). Részletek: Eszközkonfiguráció.';

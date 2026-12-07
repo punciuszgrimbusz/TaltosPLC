@@ -280,4 +280,14 @@ test('ág végének áthelyezése: kiterjesztés és rövidítés, eleje is', ()
   assert.strictEqual(names(root), 'PCD'); assert.strictEqual(names(par.branches[0]), 'AB');
   assert.ok(!E.moveBranchEnd(root, par.id, 'R', par.branches[0].id, 0), 'a felső ág nem ürülhet ki');
 });
+test('bemenet-logika forráspontja: csak a sín vagy a doboz előtti pont', () => {
+  const a = { t: 'C', k: 'NO', op: '"A"' }, stop = { t: 'C', k: 'NO', op: '"S"' };
+  const ps = { t: 'S', items: [{ t: 'P', branches: [{ t: 'S', items: [stop] }, { t: 'S', items: [{ t: 'C', k: 'NO', op: '"M"' }] }] }] };
+  const box = { t: 'B', k: 'SR', pins: { OP: '"Q"' }, pinNets: { R1: ps } };
+  const root = E.ensureIds({ t: 'S', items: [a, box] });
+  assert.ok(E.validTapPoint(root, box.id, null), 'sín');
+  assert.ok(E.validTapPoint(root, box.id, { s: root.id, i: 1 }), 'A és a doboz között');
+  assert.ok(!E.validTapPoint(root, box.id, { s: root.id, i: 2 }), 'a doboz után nem');
+  assert.ok(!E.validTapPoint(root, box.id, { s: ps.items[0].branches[0].id, i: 1 }), 'a saját logikájába nem');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

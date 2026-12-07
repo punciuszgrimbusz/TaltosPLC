@@ -28,7 +28,7 @@ with sync_playwright() as p:
     # --- 1. ág húzása két pont között (2. hálózat: Motor érintkező köré) ---
     N = '.network[data-net="1"]'
     root = pg.locator(f'{N} [data-slot]').last.get_attribute('data-slot').split('|')[0]
-    mdrag(pg, pg.locator(f'{N} [data-slot="{root}|0"]'), pg.locator(f'{N} [data-slot="{root}|1"]'))
+    mdrag(pg, pg.locator(f'{N} [data-slot="{root}|0"]:not(.rail-slot)'), pg.locator(f'{N} [data-slot="{root}|1"]:not(.rail-slot)'))
     ok(pg.locator('.op-editor').count() == 1, 'ág húzása: új érintkező, szerkesztő nyitva')
     ok(pg.locator('.op-suggest .sg-item').count() > 0, 'operandus-választó lista megjelent')
     pg.keyboard.type('sta'); pg.wait_for_timeout(150)
@@ -37,7 +37,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
     ok(pg.locator(f'{N} .par-hit').count() == 1, 'párhuzamos ág létrejött')
     pg.hover(N)
-    mdrag(pg, pg.locator(f'{N} [data-bh$="|R"]').first, pg.locator(f'{N} [data-slot="{root}|2"]'))
+    mdrag(pg, pg.locator(f'{N} [data-bh$="|R"]').first, pg.locator(f'{N} [data-slot="{root}|2"]:not(.rail-slot)'))
     ok('Fordítás rendben' in info(pg), 'ág vége a TON utánra húzva, fordul')
     pg.mouse.move(5, 5); pg.locator(N).screenshot(path=f'{out}/tia_01_ag.png')
 
@@ -58,7 +58,7 @@ with sync_playwright() as p:
     pg.mouse.move(5, 5); pg.locator(N).screenshot(path=f'{out}/tia_02_bemenet_sin.png')
     root = pg.locator(f'{N} [data-slot]').last.get_attribute('data-slot').split('|')[0]
     pg.hover(N)
-    mdrag(pg, pg.locator(f'{N} [data-bh^="tap|"]').first, pg.locator(f'{N} [data-slot="{root}|1"]'))
+    mdrag(pg, pg.locator(f'{N} [data-bh^="tap|"]').first, pg.locator(f'{N} [data-slot="{root}|1"]:not(.rail-slot)'))
     ok('Fordítás rendben' in info(pg), 'bemenet forrása áthúzva a két érintkező közé, fordul')
     ok(pg.locator(f'{N} circle.dot').count() >= 1, 'csomópont-pötty a megcsapolásnál')
 
@@ -89,7 +89,7 @@ with sync_playwright() as p:
     pg.locator('.fav').first.drag_to(pg.locator(f'{M} [data-slot]').first, force=True); pg.wait_for_timeout(400)
     pg.keyboard.type('Start'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
     mroot = pg.locator(f'{M} [data-slot]').last.get_attribute('data-slot').split('|')[0]
-    pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{M} [data-slot="{mroot}|0"]'), force=True); pg.wait_for_timeout(400)
+    pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{M} [data-slot="{mroot}|0"]:not(.rail-slot)'), force=True); pg.wait_for_timeout(400)
     ok(pg.locator(f'{M} [data-bh^="open|"]').count() == 1, 'leágazás nyitva a sínről (kedvencekből húzva)')
     pg.locator('.fav').first.drag_to(pg.locator(f'{M} .empty-slot').first, force=True); pg.wait_for_timeout(400)
     pg.keyboard.type('Stop'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
@@ -104,7 +104,7 @@ with sync_playwright() as p:
     O = '.network[data-net="0"]'
     pg.locator(O).scroll_into_view_if_needed(); pg.wait_for_timeout(200)
     oroot = pg.locator(f'{O} [data-slot]').last.get_attribute('data-slot').split('|')[0]
-    x0, y0 = center(pg.locator(f'{O} [data-slot="{oroot}|1"]'))
+    x0, y0 = center(pg.locator(f'{O} [data-slot="{oroot}|1"]:not(.rail-slot)'))
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + 4, y0 + 10, steps=3); pg.mouse.move(x0 + 10, y0 + 80, steps=6); pg.mouse.up(); pg.wait_for_timeout(350)
     ok(pg.locator(f'{O} [data-bh^="open|"]').count() == 1, 'pontból lefelé húzva leágazás nyílt')
     pg.locator('.fav').first.drag_to(pg.locator(f'{O} .empty-slot').first, force=True); pg.wait_for_timeout(400)
@@ -128,6 +128,20 @@ with sync_playwright() as p:
     pg.locator(N).screenshot(path=f'{out}/tia_04_fbd.png')
     ok('nem ábrázolható' not in pg.inner_text(N), 'FBD nézet: a bemenet-logika kapukkal rajzolódik')
     pg.click('button:text-is("LAD")'); pg.wait_for_timeout(200)
+
+    # --- 5. globális DB változója kontaktuson (a listából választva ne legyen belőle PLC-változó) ---
+    pg.click('#tree .ti:has-text("Új blokk hozzáadása")'); pg.wait_for_timeout(200)
+    pg.click('.blk-card[data-t="DB"]'); pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
+    nv = pg.locator('#editor tr.new input'); nv.fill('Számláló'); nv.press('Enter'); pg.wait_for_timeout(250)
+    ok(pg.locator('#editor tbody tr:nth-child(1) select').first.input_value() == 'Bool', 'új DB-változó alapból Bool')
+    pg.click('#tree .ti:has-text("Main")'); pg.wait_for_timeout(300)
+    ntags = len(pg.evaluate('window.TaltosStudio.S.project.tags'))
+    pg.locator('.network[data-net="1"]').scroll_into_view_if_needed()
+    pg.locator('.fav').first.drag_to(pg.locator('.network[data-net="1"] [data-slot]:not(.rail-slot)').first, force=True); pg.wait_for_timeout(400)
+    pg.keyboard.type('Száml'); pg.wait_for_timeout(200); pg.keyboard.press('Enter'); pg.wait_for_timeout(400)
+    ok(pg.locator('.modal').count() == 0, 'DB-változó a listából: nincs „Változó definiálása” ablak')
+    ok(len(pg.evaluate('window.TaltosStudio.S.project.tags')) == ntags, 'nem jött létre PLC-változó')
+    ok(pg.locator('.network[data-net="1"] .opnd:has-text("Data_block_1")').count() >= 1, 'a kontaktus a "Data_block_1".Számláló változót kapta')
     b.close()
 
 ok(not errors, 'nincs JS-hiba' + ('' if not errors else ': ' + '; '.join(errors[:3])))

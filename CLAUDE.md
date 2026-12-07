@@ -55,6 +55,12 @@ A fa-műveletek (`findNode/findParent/walk/normalize/removeNode/ensureIds`) bej�
 kimenetei hatnak); kimenet nélkül fordítási hiba. `openBranchAt` nyitja (kedvencek „Leágazás”, eszköztár, vagy egy pontból
 lefelé húzás), `closeOpenBranch` köti be: a kezdőpont utáni pontra (→ zárt ág), doboz Bool bemenetére (→ `pinNets` a
 kezdőpontról), vagy azonos forrású bemenet-logikába (→ VAGY). Két egymást követő `P` közé a rajz 20 px vezetéket tesz.
+Forráspont (`tap`) = `{ s, i, after }` (`makeTap`): az `after` elem-id alapján a `normalizeProject` újraszámolja `i`-t, így
+beszúrás/törlés után is a helyén marad. Érvényes: a sín vagy a doboz előtti pont a doboz áramútjában (`validTapPoint`);
+a UI máshová nem engedi, a fordító hibát jelez, betöltéskor a `repairTaps` a sínre állítja (fordításkor szándékosan nem).
+LAD-rajz: a sorkezdő (és a sínről/megcsapolásból induló bemenet-logika eleji) `P` ágai közvetlenül a sínből/a betápláló
+vonalról indulnak (`ctx.atRail`); a bemenet-logika sora a doboz előtti elemek alá kerül (`clearBelow`); a bal sín teljes
+hossza ejtési pont (`.rail-slot`, = sor eleje). Új DB-változó alapból Bool.
 
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,

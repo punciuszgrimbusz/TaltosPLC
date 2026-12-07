@@ -198,8 +198,13 @@ test('bemenet-logika forrása a fő sor egy pontja (két érintkező között)',
   io.set('"A"', 1); io.set('"B"', 1); io.scan(0, true); assert.strictEqual(io.get('"Q"'), 1);
   io.set('"B"', 0); io.set('"R"', 1); io.set('"A"', 0); io.scan(10); assert.strictEqual(io.get('"Q"'), 1, 'A=0 → a megcsapolt pont 0 → nincs reset');
   io.set('"A"', 1); io.scan(20); assert.strictEqual(io.get('"Q"'), 0, 'A=1 és R=1 → reset (B-től függetlenül)');
+  // a forráspont követi az elemet: elé beszúrt érintkező után is az A mögött marad
+  root.items[2].pinNets.R1.tap = T.makeTap(root, root.id, 1);
+  T.insertAt(root, 0, NO('"Uj"'));
+  T.normalizeProject(p);
+  assert.strictEqual(root.items[3].pinNets.R1.tap.i, 2, 'a pont az A mögött maradt');
   // érvénytelen pont: a doboz utáni pont
-  root.items[2].pinNets.R1.tap = { s: root.id, i: 3 };
+  root.items[3].pinNets.R1.tap = { s: root.id, i: 4 };
   const r = T.compileProject(p);
   assert.ok(!r.ok && r.errors.some((e) => /forráspontja/.test(e.msg)));
 });
@@ -244,6 +249,15 @@ test('nyitott leágazás: zárás a sor egy pontjára, doboz-bemenetre (VAGY), p
   const ob4 = T.openBranchAt(r3, r3.id, 1);
   T.insertAt(ob4.br, 0, NO('"C"'));
   assert.ok(!T.closeOpenBranch(r3, ob4.par.id, ob4.br.id, { pinOf: ctu.id, pin: 'R' }));
+});
+test('hibás "DB".Változó" hivatkozás és ál-PLC-változó javítása betöltéskor', () => {
+  const p = proj([OB1([[NO('"Data_block_1".Számláló"'), CO('=', '"Q"')]]), { name: 'Data_block_1', type: 'DB', number: 1, vars: [V('Számláló', 'Bool')] }], [['Q', 'Bool', '%Q0.0']]);
+  p.tags.push({ name: 'Data_block_1".Számláló', type: 'Bool', addr: '%M0.3' });
+  T.normalizeProject(p);
+  assert.strictEqual(p.blocks[0].networks[0].root.items[0].op, '"Data_block_1".Számláló');
+  assert.ok(!p.tags.some((t) => t.name.includes('".')), 'az ál-változó törölve');
+  assert.ok(p.dbRefsFixed >= 2);
+  const r = T.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors.map((e) => e.msg)));
 });
 test('kimenet a bemenet előtti logikában: fordítási hiba', () => {
   const sr = BX('SR', { OP: '"Q"' }, { pinNets: { R1: PS(NO('"S"'), CO('=', '"Q"')) } });

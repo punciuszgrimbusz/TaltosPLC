@@ -76,6 +76,7 @@ with sync_playwright() as p:
     pg.click('#tree .ti:has-text("Új blokk hozzáadása")'); pg.wait_for_timeout(200)
     pg.click('.blk-card[data-t="DB"]'); pg.fill('.modal .row input >> nth=0', 'Beallitasok'); pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     newv = pg.locator('#editor tr.new input'); newv.fill('Alapjel'); newv.press('Enter'); pg.wait_for_timeout(200)
+    pg.locator('#editor tbody tr:nth-child(1) select').first.select_option('Int'); pg.wait_for_timeout(200)  # új DB-változó alapból Bool (mint a TIA-ban)
     st = pg.locator('#editor tbody tr:nth-child(1) td:nth-child(5) input'); st.fill('25'); st.press('Enter'); pg.wait_for_timeout(200)
     db = S('return S.project.blocks.find(b => b.name === "Beallitasok")')
     ok(db['vars'][0]['name'] == 'Alapjel' and db['vars'][0]['start'] == '25', 'DB változó: %s' % db['vars'])

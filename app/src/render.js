@@ -151,6 +151,21 @@
 
   function layoutSeriesLad(s, ctx) {
     const items = s.items.map((it) => layoutLad(it, ctx));
+    // a doboz-bemenet logikája a forrásától a dobozig vízszintesen fut: a sorát a doboz előtti elemek
+    // (pl. párhuzamos ágak) alá kell tenni, különben egymásra csúsznak (TIA így rendezi)
+    s.items.forEach((it, i) => {
+      if (it.t !== 'B' || !it.pinNets || i === 0) return;
+      let start = i;
+      for (const [, ps] of T.pinSeriesList(it)) {
+        if (!ps.items.length) continue;
+        if (!ps.tap || (ps.tap.s === ctx.rootId && ps.tap.i === 0)) start = 0;
+        else if (ps.tap.s === s.id) start = Math.min(start, ps.tap.i);
+        else start = 0;
+      }
+      let below = 0;
+      for (let k = start; k < i; k++) below = Math.max(below, items[k].h - items[k].ry);
+      if (below > 26) items[i] = layoutBoxLad(it, ctx, { clearBelow: below });
+    });
     if (!items.length) {
       return { w: 48, h: LH, ry: RY, draw(g, x, y, pw) {
         wire(g, x, y + RY, x + 48, y + RY, pw && pw.in);
@@ -200,7 +215,8 @@
         const ys = [];
         const outs = [];
         // a sor legelején álló ág közvetlenül a bal sínből indul (nincs külön függőleges összekötő)
-        const atRail = !!(ctx.atRail && ctx.atRail.has(par.id));
+        const ar = ctx.atRail && ctx.atRail.get(par.id);
+        const atRail = !!(ar && ar.rail), atTap = !!(ar && ar.tap);
         const sx = atRail ? ctx.railX : x;
         par.branches.forEach((b, i) => {
           const L = brs[i];
@@ -232,7 +248,8 @@
         });
         const closedYs = ys.filter((_, i) => !par.branches[i].open);
         // függőleges összekötők
-        if (!atRail) wire(g, x + 1, ys[0], x + 1, ys[ys.length - 1], pin);
+        // megcsapolásból induló ágnál az összekötő pontosan a betápláló függőleges vonalon fut
+        if (!atRail) wire(g, atTap ? x : x + 1, ys[0], atTap ? x : x + 1, ys[ys.length - 1], pin);
         const anyOut = outs.some(Boolean);
         if (closedYs.length > 1) wire(g, x + w - 1, closedYs[0], x + w - 1, closedYs[closedYs.length - 1], anyOut);
         // ág-kijelölő (párhuzamos ág kijelölése)
@@ -389,7 +406,7 @@
     S('rect', { x, y: py - 10, width: 16, height: 20, rx: 4, class: 'slot pin-slot', 'data-pinslot': el.id + '|' + p.n }, g);
   }
 
-  function layoutBoxLad(el, ctx) {
+  function layoutBoxLad(el, ctx, opt) {
     const G = boxGeometry(el, ctx);
     const { b, left, right, rows, BW } = G;
     const pinL = {};
@@ -401,6 +418,17 @@
     const y0 = top;
     const ry = y0 + 24 + 14;
     const LO = pinRowOffsets(left, (p) => (pinL[p.n] ? { above: pinL[p.n].ry + 14, below: pinL[p.n].h - pinL[p.n].ry - 4 } : null));
+    // az első logikás sor kerüljön a doboz előtti elemek alá (opt.clearBelow: azok mélysége a fő sor alatt)
+    if (opt && opt.clearBelow) {
+      let shift = 0;
+      left.forEach((p, i) => {
+        LO.offs[i] += shift;
+        if (pinL[p.n] && !shift) {
+          const need = opt.clearBelow + pinL[p.n].ry - 8;
+          if (LO.offs[i] < need) { shift = need - LO.offs[i]; LO.offs[i] = need; }
+        }
+      });
+    }
     const lastOff = Math.max(LO.offs[LO.offs.length - 1], (right.length - 1) * 26);
     const boxH = 56 + lastOff;
     const bottom = b.bottom ? 40 : 10;
@@ -487,6 +515,7 @@
 
   function renderLad(net, ctx) {
     const root = net.root;
+    ctx.rootId = root.id;
     if (ctx.monitor && ctx.monitor.valid) { ctx.power = new Map(); computePower(root, 1, ctx, ctx.power); } else ctx.power = null;
     const L = layoutSeriesLad(root, ctx);
     const W = Math.max(L.w + 40, 400), H = L.h + 20;
@@ -495,11 +524,20 @@
     const powered = !!(ctx.monitor && ctx.monitor.valid);
     S('line', { x1: 10, y1: 4, x2: 10, y2: H - 4, class: 'rail' + (powered ? ' on' : '') }, g);
     wire(g, 10, 10 + L.ry, 18, 10 + L.ry, powered);
+    // a bal sín teljes hossza ejtési/húzási pont (= a sor eleje): leágazás a sínről bárhonnan indítható
+    S('rect', { x: 3, y: 4, width: 14, height: H - 8, class: 'slot rail-slot', 'data-slot': root.id + '|0' }, g);
     ctx.jpos = new Map(); ctx.tapWires = [];
     // a sor elején álló (akár egymásba ágyazott) párhuzamos ágak a bal sínhez kötődnek
-    ctx.railX = 10; ctx.rootX = 18; ctx.rootId = root.id; ctx.atRail = new Set();
-    const markRail = (ser) => { const f = ser.items[0]; if (f && f.t === 'P') { ctx.atRail.add(f.id); f.branches.forEach(markRail); } };
-    markRail(root);
+    ctx.railX = 10; ctx.rootX = 18; ctx.rootId = root.id; ctx.atRail = new Map();
+    const markRail = (ser, how) => { const f = ser.items[0]; if (f && f.t === 'P') { ctx.atRail.set(f.id, how); f.branches.forEach((b) => markRail(b, how)); } };
+    markRail(root, { rail: true });
+    // a doboz-bemenetek logikája is: ha párhuzamos ággal kezdődik, az ágak a sínből / a megcsapolásból indulnak
+    T.walk(root, (el) => {
+      for (const [, ps] of T.pinSeriesList(el)) {
+        const fromRail = !ps.tap || (ps.tap.s === root.id && ps.tap.i === 0);
+        markRail(ps, fromRail ? { rail: true } : { tap: true });
+      }
+    });
     L.draw(g, 18, 10, { in: powered ? 1 : 0, out: powered ? 1 : 0 });
     // doboz-bemenetek logikájának bekötése: a bal sínről, vagy a fő sor egy pontjáról (megcsapolás)
     for (const tw of ctx.tapWires) {
