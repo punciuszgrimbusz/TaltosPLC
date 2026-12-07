@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.1';
+  const VERSION = '0.2.2';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -223,21 +223,32 @@
       gpios: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
       reserved: { 12: 'USB D-', 13: 'USB D+', 24: 'Flash', 25: 'Flash', 26: 'Flash', 27: 'Flash', 28: 'Flash', 29: 'Flash', 30: 'Flash' },
       adc: [0, 1, 2, 3, 4, 5, 6],
-      strapping: [4, 5, 8, 9, 15],
+      // Csak a 8 és a 9 számít: GPIO9 alacsonyan = letöltési mód, GPIO8 a letöltési módhoz kell.
+      // A 4/5 (JTAG-forrás) és a 15 (ROM-napló) csak eFuse-zal beállítva hatásos – a gyári lapon szabadon használható.
+      strapping: [8, 9],
       safeOut: [15],
+      bootNoise: { 16: 'UART0 TX – indításkor rendszerüzeneteket küld, a kimenet ilyenkor rövid impulzusokat ad' },
+      notes: { 16: 'UART TX', 17: 'UART RX' },
       pins: [
         { addr: '%I0.0', kind: 'DI', gpio: 9, invert: true, pullup: true, comment: 'BOOT gomb a lapon' },
         { addr: '%I0.1', kind: 'DI', gpio: 18, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.2', kind: 'DI', gpio: 19, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.3', kind: 'DI', gpio: 20, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
-        { addr: '%I0.4', kind: 'DI', gpio: 21, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.4', kind: 'DI', gpio: 14, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.5', kind: 'DI', gpio: 17, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%Q0.0', kind: 'DO', gpio: 15, invert: false, pullup: false, comment: 'Kék LED a lapon' },
-        { addr: '%Q0.1', kind: 'DO', gpio: 22, invert: false, pullup: false, comment: '' },
-        { addr: '%Q0.2', kind: 'DO', gpio: 23, invert: false, pullup: false, comment: '' },
-        { addr: '%Q0.3', kind: 'DO', gpio: 14, invert: false, pullup: false, comment: '' },
-        { addr: '%IW2', kind: 'AI', gpio: 1, invert: false, pullup: false, comment: 'Analóg 0..3,3 V -> 0..27648' },
+        { addr: '%Q0.1', kind: 'DO', gpio: 1, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.2', kind: 'DO', gpio: 2, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.3', kind: 'DO', gpio: 3, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.4', kind: 'DO', gpio: 4, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.5', kind: 'DO', gpio: 5, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.6', kind: 'DO', gpio: 6, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.7', kind: 'DO', gpio: 7, invert: false, pullup: false, comment: '' },
         { addr: '', kind: 'STATUS', gpio: 8, invert: false, pullup: false, comment: 'RGB LED: RUN zöld, STOP sárga, hiba piros' },
       ],
+      // A 0.2.1-ig érvényes alapkiosztás (GPIO21-23 a lap hátoldalán) – ha egy projekt még ezt használja
+      // változtatás nélkül, betöltéskor az új alapkiosztásra cseréljük.
+      legacyPins: ['DI9', 'DI18', 'DI19', 'DI20', 'DI21', 'DO15', 'DO22', 'DO23', 'DO14', 'AI1', 'STATUS8'],
     },
     'esp32-devkit': {
       name: 'ESP32 DevKit (WROOM)', chip: 'ESP32',
@@ -716,11 +727,10 @@
         { name: 'Start', type: 'Bool', addr: '%I0.0', comment: 'BOOT gomb' },
         { name: 'Stop', type: 'Bool', addr: '%I0.1', comment: 'Stop nyomógomb (GPIO -> GND)' },
         { name: 'Motor', type: 'Bool', addr: '%Q0.0', comment: 'Motor (kék LED)' },
-        { name: 'Lampa', type: 'Bool', addr: '%Q0.1', comment: '' },
-        { name: 'Analog_1', type: 'Int', addr: '%IW2', comment: 'Analóg bemenet' },
+        { name: 'Lampa', type: 'Bool', addr: '%Q0.1', comment: 'Lámpa (GPIO1)' },
       ],
       blocks: [{ name: 'Main', type: 'OB', number: 1, lang: 'LAD', comment: 'Főciklus', networks: [net1, net2] }],
-      watch: [{ name: 'Megfigyelőtábla_1', rows: [{ op: '"Start"', fmt: 'Bool', modify: '' }, { op: '"Stop"', fmt: 'Bool', modify: '' }, { op: '"Motor"', fmt: 'Bool', modify: '' }, { op: '"Analog_1"', fmt: 'DEC', modify: '' }] }],
+      watch: [{ name: 'Megfigyelőtábla_1', rows: [{ op: '"Start"', fmt: 'Bool', modify: '' }, { op: '"Stop"', fmt: 'Bool', modify: '' }, { op: '"Motor"', fmt: 'Bool', modify: '' }, { op: '"Lampa"', fmt: 'Bool', modify: '' }] }],
     });
   }
 
@@ -816,6 +826,7 @@
         usedAddr.set(key, i);
         byte = a.offset; bit = a.bit;
       }
+      if (prof.bootNoise && prof.bootNoise[g] && kind === PIN_KIND.DO) warnings.push(Object.assign({ msg: `${i + 1}. sor: GPIO${g}: ${prof.bootNoise[g]}.` }, where));
       if (prof.strapping.indexOf(g) >= 0 && kind === PIN_KIND.DO && !(prof.safeOut || []).includes(g)) warnings.push(Object.assign({ msg: `${i + 1}. sor: a GPIO${g} rendszerindító (strapping) láb – kimenetként óvatosan.` }, where));
       const flags = (p.invert ? 1 : 0) | (p.pullup ? 2 : 0);
       pinEntries.push([kind, byte, bit, g, flags]);
@@ -1274,6 +1285,15 @@
     }
     p.watch = p.watch || [];
     p.tags = p.tags || [];
+    // Régi, módosítatlan alapkiosztás cseréje az aktuálisra (pl. C6 SuperMini: 0.2.1-ig GPIO21-23 is kellett)
+    const prof = p.device && PROFILES[p.device.profile];
+    if (prof && prof.legacyPins && Array.isArray(p.device.pins)) {
+      const sig = (pins) => pins.map((x) => x.kind + x.gpio).sort().join(',');
+      if (sig(p.device.pins) === prof.legacyPins.slice().sort().join(',')) {
+        p.device.pins = cloneTree(prof.pins);
+        Object.defineProperty(p, 'pinsMigrated', { value: true, enumerable: false, configurable: true });
+      }
+    }
     return p;
   }
 

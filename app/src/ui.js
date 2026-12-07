@@ -1588,6 +1588,8 @@
         if (prof.reserved[g]) tags.push('foglalt: ' + prof.reserved[g]);
         if (prof.adc.indexOf(g) >= 0) tags.push('ADC');
         if (prof.strapping.indexOf(g) >= 0) tags.push('indító láb');
+        if (prof.notes && prof.notes[g]) tags.push(prof.notes[g]);
+        if (prof.bootNoise && prof.bootNoise[g]) tags.push('indításkor jelet ad');
         if (prof.inputOnly && prof.inputOnly.indexOf(g) >= 0) tags.push('csak bemenet');
         return h('option', { value: g, selected: +cur === g }, 'GPIO' + g + (tags.length ? '  (' + tags.join(', ') + ')' : ''));
       });
@@ -1641,7 +1643,7 @@
           h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).')),
         board));
   }
-  function freeGpio(prof) { const used = new Set(S.project.device.pins.map((p) => +p.gpio)); return prof.gpios.find((g) => !used.has(g) && !prof.reserved[g] && prof.strapping.indexOf(g) < 0) || prof.gpios[0]; }
+  function freeGpio(prof) { const used = new Set(S.project.device.pins.map((p) => +p.gpio)); return prof.gpios.find((g) => !used.has(g) && !prof.reserved[g] && prof.strapping.indexOf(g) < 0 && !(prof.bootNoise && prof.bootNoise[g])) || prof.gpios[0]; }
   function nextPinAddr(kind) {
     const used = new Set(S.project.device.pins.map((p) => p.addr));
     if (kind === 'AI') { for (let o = 2; o < 64; o += 2) if (!used.has('%IW' + o)) return '%IW' + o; return '%IW2'; }
@@ -2325,6 +2327,12 @@
     S.project = p; S.fileName = fileName || ''; S.fileHandle = handle || null; S.dirty = false;
     S.undo = []; S.redo = []; S.sel = { net: -1, ids: [] };
     S.tabs = [mainTab()]; S.active = mainTab();
+    if (p.pinsMigrated) {
+      S.dirty = !!fileName;
+      const msg = 'A projekt a régi lábkiosztást használta – átállítottam az újra (kimenetek: GPIO15, 1–7; bemenetek: GPIO9, 18, 19, 20, 14, 17). Részletek: Eszközkonfiguráció.';
+      log('info', msg);
+      setTimeout(() => toast(msg, 'ok', 9000), 300);
+    }
     recompile();
     renderAll();
     autosave();

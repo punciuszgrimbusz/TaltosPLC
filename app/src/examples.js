@@ -27,10 +27,10 @@
       make: () => T.createProject(),
     },
     {
-      id: 'blink', name: 'Villogó LED gombbal', desc: 'Külső LED (GPIO22) villog, amíg a külső gomb (GPIO18) be van kapcsolva; a BOOT gomb a lapi kék LED-et kapcsolja.',
+      id: 'blink', name: 'Villogó LED gombbal', desc: 'Külső LED (GPIO1) villog, amíg a külső gomb (GPIO18) be van kapcsolva; a BOOT gomb a lapi kék LED-et kapcsolja.',
       make: () => base('Villogo', [
         ['Gomb', 'Bool', '%I0.1', 'Külső gomb: GPIO18 -> GND'],
-        ['LED', 'Bool', '%Q0.1', 'Külső LED: GPIO22 -> 330 ohm -> LED -> GND'],
+        ['LED', 'Bool', '%Q0.1', 'Külső LED: GPIO1 -> 330 ohm -> LED -> GND'],
         ['BOOT_gomb', 'Bool', '%I0.0', 'BOOT gomb a lapon'],
         ['Kek_LED', 'Bool', '%Q0.0', 'Kék LED a lapon'],
         ['Utem', 'Bool', '%M0.0', 'Ütemjel: ciklusonként egy pillanatra 1'],
