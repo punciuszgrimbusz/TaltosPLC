@@ -10,7 +10,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 - Az utasítások nevei és viselkedése a **TIA Portal V20 / S7-1200/1500** konvencióit követi
   (TON, CTU, MOVE, NORM_X…, %I/%Q/%M címzés, big-endian szavak, 0..27648 analóg tartomány).
 - Tesztlap: **ESP32-C6 SuperMini** (BOOT = GPIO9 = %I0.0, kék LED = GPIO15 = %Q0.0, RGB = GPIO8 állapotjelző).
-  Alapkiosztás (0.2.2-től, a felhasználó csak a GPIO1–20-at éri el): DI %I0.0–0.5 = GPIO 9, 18, 19, 20, 14, 17;
+  Alapkiosztás (0.2.2-től, a felhasználó a GPIO0–20-at éri el): DI %I0.0–0.6 = GPIO 9, 18, 19, 20, 14, 17, 0;
   DO %Q0.0–0.7 = GPIO 15, 1–7; analóg bemenet egyelőre nincs. GPIO16 (UART TX) szabad, de indításkor jelet ad.
   A régi, módosítatlan kiosztású projekteket a `normalizeProject` átállítja (`legacyPins`).
 - Célplatform: **Windows**. A fejlesztés és a tesztelés elsősorban a **webes változaton** (GitHub Pages) folyik;

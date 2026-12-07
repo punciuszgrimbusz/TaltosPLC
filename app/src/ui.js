@@ -2329,7 +2329,7 @@
     S.tabs = [mainTab()]; S.active = mainTab();
     if (p.pinsMigrated) {
       S.dirty = !!fileName;
-      const msg = 'A projekt a régi lábkiosztást használta – átállítottam az újra (kimenetek: GPIO15, 1–7; bemenetek: GPIO9, 18, 19, 20, 14, 17). Részletek: Eszközkonfiguráció.';
+      const msg = 'A projekt a régi lábkiosztást használta – átállítottam az újra (kimenetek: GPIO15, 1–7; bemenetek: GPIO9, 18, 19, 20, 14, 17, 0). Részletek: Eszközkonfiguráció.';
       log('info', msg);
       setTimeout(() => toast(msg, 'ok', 9000), 300);
     }

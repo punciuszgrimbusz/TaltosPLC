@@ -236,6 +236,7 @@
         { addr: '%I0.3', kind: 'DI', gpio: 20, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.4', kind: 'DI', gpio: 14, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.5', kind: 'DI', gpio: 17, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.6', kind: 'DI', gpio: 0, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%Q0.0', kind: 'DO', gpio: 15, invert: false, pullup: false, comment: 'Kék LED a lapon' },
         { addr: '%Q0.1', kind: 'DO', gpio: 1, invert: false, pullup: false, comment: '' },
         { addr: '%Q0.2', kind: 'DO', gpio: 2, invert: false, pullup: false, comment: '' },
@@ -248,7 +249,10 @@
       ],
       // A 0.2.1-ig érvényes alapkiosztás (GPIO21-23 a lap hátoldalán) – ha egy projekt még ezt használja
       // változtatás nélkül, betöltéskor az új alapkiosztásra cseréljük.
-      legacyPins: ['DI9', 'DI18', 'DI19', 'DI20', 'DI21', 'DO15', 'DO22', 'DO23', 'DO14', 'AI1', 'STATUS8'],
+      legacyPins: [
+        ['DI9', 'DI18', 'DI19', 'DI20', 'DI21', 'DO15', 'DO22', 'DO23', 'DO14', 'AI1', 'STATUS8'], // 0.2.1-ig
+        ['DI9', 'DI18', 'DI19', 'DI20', 'DI14', 'DI17', 'DO15', 'DO1', 'DO2', 'DO3', 'DO4', 'DO5', 'DO6', 'DO7', 'STATUS8'], // 0.2.2 első változat (GPIO0 nélkül)
+      ],
     },
     'esp32-devkit': {
       name: 'ESP32 DevKit (WROOM)', chip: 'ESP32',
@@ -1289,7 +1293,8 @@
     const prof = p.device && PROFILES[p.device.profile];
     if (prof && prof.legacyPins && Array.isArray(p.device.pins)) {
       const sig = (pins) => pins.map((x) => x.kind + x.gpio).sort().join(',');
-      if (sig(p.device.pins) === prof.legacyPins.slice().sort().join(',')) {
+      const cur = sig(p.device.pins);
+      if (prof.legacyPins.some((l) => l.slice().sort().join(',') === cur)) {
         p.device.pins = cloneTree(prof.pins);
         Object.defineProperty(p, 'pinsMigrated', { value: true, enumerable: false, configurable: true });
       }
