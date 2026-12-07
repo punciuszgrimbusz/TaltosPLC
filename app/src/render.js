@@ -168,6 +168,7 @@
         let p = pwIn ? pwIn.in : 0;
         s.items.forEach((it, i) => {
           const L = items[i];
+          if (ctx.jpos) ctx.jpos.set(s.id + '|' + i, { x: cx, y: y + ry });
           const pw = ctx.power ? ctx.power.get(it.id) : null;
           L.draw(g, cx, y + ry - L.ry, pw || { in: p, out: p });
           cx += L.w;
@@ -385,7 +386,7 @@
     const top = b.top || b.inst ? 34 : 12;
     const y0 = top;
     const ry = y0 + 24 + 14;
-    const LO = pinRowOffsets(left, (p) => (pinL[p.n] ? { above: pinL[p.n].ry - 4, below: pinL[p.n].h - pinL[p.n].ry - 4 } : null));
+    const LO = pinRowOffsets(left, (p) => (pinL[p.n] ? { above: pinL[p.n].ry + 14, below: pinL[p.n].h - pinL[p.n].ry - 4 } : null));
     const lastOff = Math.max(LO.offs[LO.offs.length - 1], (right.length - 1) * 26);
     const boxH = 56 + lastOff;
     const bottom = b.bottom ? 40 : 10;
@@ -420,14 +421,20 @@
             // bemenet elé kötött logika: a bal sínről indul (rövid sín-darab jelzi)
             const L = pinL[p.n];
             const ps = el.pinNets[p.n];
-            const lx = bx - 12 - L.w;
             const jp = ctx.power ? (ps.tap ? ctx.power.get('J|' + ps.tap.s + '|' + ps.tap.i) : 1) : 0;
             const srcOn = jp === undefined ? 0 : jp;
+            // a logika a forráspontnál kezdődik (sínről: első oszlop, a fölötte lévő elem alatt;
+            // megcsapolásnál a csomópont alatt), onnan vezeték megy a lábig. Ha nem fér el, a láb mellé kerül.
+            const fromRail = !ps.tap || (ps.tap.s === ctx.rootId && ps.tap.i === 0);
+            const j = !fromRail && ctx.jpos ? ctx.jpos.get(ps.tap.s + '|' + ps.tap.i) : null;
+            const x0 = fromRail ? ctx.rootX : j ? j.x : null;
+            const lx = x0 !== null && x0 !== undefined && x0 + L.w <= bx - 12 ? x0 : bx - 12 - L.w;
             // a forrás (bal sín vagy a fő sor egy pontja) bekötését a hálózat végén rajzoljuk
             if (ctx.tapWires) ctx.tapWires.push({ el, pin: p.n, tap: ps.tap || null, x: lx, y: py, on: srcOn });
             L.draw(g, lx, py - L.ry, { in: srcOn, out: srcOn });
             const last = ps.items[ps.items.length - 1];
             const lp = ctx.power && last ? ctx.power.get(last.id) : null;
+            wire(gg, lx + L.w, py, bx - 12, py, lp && lp.out);
             S('line', { x1: bx - 12, y1: py, x2: bx, y2: py, class: 'pin' + (lp && lp.out ? ' on' : '') }, gg);
             txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
           } else {
@@ -476,7 +483,7 @@
     wire(g, 10, 10 + L.ry, 18, 10 + L.ry, powered);
     ctx.jpos = new Map(); ctx.tapWires = [];
     // a sor elején álló (akár egymásba ágyazott) párhuzamos ágak a bal sínhez kötődnek
-    ctx.railX = 10; ctx.atRail = new Set();
+    ctx.railX = 10; ctx.rootX = 18; ctx.rootId = root.id; ctx.atRail = new Set();
     const markRail = (ser) => { const f = ser.items[0]; if (f && f.t === 'P') { ctx.atRail.add(f.id); f.branches.forEach(markRail); } };
     markRail(root);
     L.draw(g, 18, 10, { in: powered ? 1 : 0, out: powered ? 1 : 0 });
