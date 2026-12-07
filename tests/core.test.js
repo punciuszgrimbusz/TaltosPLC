@@ -340,4 +340,14 @@ test('elemek áthelyezése / másolása (húzás, Ctrl)', () => {
   const c2 = E.reIdTree(E.cloneTree(sr));
   assert.notStrictEqual(c2.pinNets.R1.items[0].id, sr.pinNets.R1.items[0].id);
 });
+test('kijelölés lefedése (lasszó → másolás/húzás)', () => {
+  const it = (n) => ({ t: 'C', k: 'NO', op: '"' + n + '"' });
+  const A = it('A'), B = it('B'), X = it('X'), C = it('C'), Q = { t: 'O', k: '=', op: '"Q"' };
+  const par = { t: 'P', branches: [{ t: 'S', items: [B] }, { t: 'S', items: [X] }] };
+  const root = E.ensureIds({ t: 'S', items: [A, par, C, Q] });
+  let cv = E.coverItems(root, [B.id, C.id]); assert.deepStrictEqual(cv.items.map((x) => x.id), [par.id, C.id], 'ágon belüli + mögötte: a teljes ág és C');
+  cv = E.coverItems(root, [B.id]); assert.strictEqual(cv.series, par.branches[0]);
+  cv = E.coverItems(root, [B.id, X.id]); assert.deepStrictEqual(cv.items.map((x) => x.id), [par.id]);
+  cv = E.coverItems(root, [A.id, C.id]); assert.strictEqual(cv.items.length, 3, 'a köztes elemek is');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

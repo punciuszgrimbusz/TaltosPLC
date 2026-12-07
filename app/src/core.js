@@ -892,6 +892,29 @@
     if (node.t === 'B' && node.pinNets) Object.values(node.pinNets).forEach((ps) => { reIdTree(ps); if (ps.tap) delete ps.tap; });
     return ensureIds(node);
   }
+  // Kijelölésből (akár több ágon át) a legmélyebb közös sor összefüggő elemtartománya – másoláshoz, húzáshoz
+  function coverItems(root, ids) {
+    const want = new Set(ids);
+    const has = (n) => { let f = want.has(n.id); if (!f) walkAll(n, (x) => { if (want.has(x.id)) f = true; }); return f; };
+    let ser = root;
+    for (;;) {
+      const idx = ser.items.map((x, i) => (has(x) ? i : -1)).filter((i) => i >= 0);
+      if (!idx.length) return null;
+      const lo = idx[0], hi = idx[idx.length - 1];
+      const one = ser.items[lo];
+      if (lo === hi && one.t === 'P' && !want.has(one.id)) {
+        const brs = one.branches.filter(has);
+        if (brs.length === 1) { ser = brs[0]; continue; }
+      }
+      return { series: ser, items: ser.items.slice(lo, hi + 1) };
+    }
+  }
+  function walkAll(n, fn) {
+    fn(n);
+    if (n.t === 'S') n.items.forEach((x) => walkAll(x, fn));
+    else if (n.t === 'P') n.branches.forEach((x) => walkAll(x, fn));
+    else for (const [, ps] of pinSeriesList(n)) walkAll(ps, fn);
+  }
   // Elemek áthelyezése / másolása egy sor egy pontjára (TIA: elem húzása, Ctrl-lal másolás).
   // ids: egy sor egymás melletti elemei (srcRoot-ban); cél: dstRoot-ban a seriesId sor index pontja.
   // Visszaad: a beszúrt elemek tömbje, vagy null (érvénytelen: nem szomszédos, önmagába húzás, nincs cél).
@@ -2305,7 +2328,7 @@
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, PIN_KIND, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
-    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, cloneTree,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,

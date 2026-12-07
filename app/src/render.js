@@ -146,7 +146,15 @@
     // Beszúrási helyek a soros elemek között (drag & drop, kattintással kijelölhető csomópont)
     xs.forEach((x, i) => {
       const key = s.id + '|' + i;
-      S('rect', { x: x - 9, y: y - 16, width: 18, height: 32, rx: 4, class: 'slot' + (ctx && ctx.picked === key ? ' picked' : ''), 'data-slot': key }, g);
+      const picked = ctx && ctx.picked === key;
+      if (picked) {
+        // jól látható beszúrási jel: függőleges kurzor + nyíl + felirat
+        const pm = S('g', { class: 'pick-mark' }, g);
+        S('line', { x1: x, y1: y - 24, x2: x, y2: y + 24 }, pm);
+        S('path', { d: `M ${x - 6} ${y - 34} L ${x + 6} ${y - 34} L ${x} ${y - 26} Z` }, pm);
+        txt(pm, x, y - 38, 'ide', 'pick-t');
+      }
+      S('rect', { x: x - 9, y: y - 16, width: 18, height: 32, rx: 4, class: 'slot' + (picked ? ' picked' : ''), 'data-slot': key }, g);
     });
   }
 

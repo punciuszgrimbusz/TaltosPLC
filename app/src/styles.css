@@ -399,3 +399,10 @@ body.dragging .net-svg .rail-slot.hot, body.branching .net-svg .rail-slot.hot { 
 .net-svg .slot.picked { fill: rgba(47,123,234,.35); stroke: var(--sel); stroke-width: 1.5; }
 /* elem húzása */
 .drag-ghost { position: fixed; z-index: 2000; pointer-events: none; padding: 3px 8px; border-radius: 5px; background: var(--sel); color: #fff; font-size: 12px; box-shadow: 0 4px 12px var(--shadow); }
+
+.net-svg .pick-mark line { stroke: var(--sel); stroke-width: 3; }
+.net-svg .pick-mark path { fill: var(--sel); }
+.net-svg .pick-t { font-size: 10px; font-weight: 700; fill: var(--sel); }
+@keyframes pickblink { 50% { opacity: .35; } }
+.net-svg .pick-mark { animation: pickblink 1s steps(2) infinite; pointer-events: none; }
+.lasso { position: fixed; z-index: 1500; border: 1.5px dashed var(--sel); background: rgba(47,123,234,.08); pointer-events: none; }

@@ -62,6 +62,27 @@ with sync_playwright() as p:
     ok(len(ops(pg, 1)) == 5 and ops(pg, 1)[4] == '=', 'tekercs a kijelölt pontra (párhuzamos kimenet helyett a sor végére): %s' % ops(pg, 1))
     pg.locator(N).screenshot(path=f'{out}/move_02.png')
 
+    # 5b. beszúrási jel: kijelölt pontnál kék „ide” jel + állapotsor
+    pg.locator(f'{N} [data-slot="{root()}|1"]:not(.rail-slot)').click(); pg.wait_for_timeout(250)
+    ok(pg.locator(f'{N} .pick-mark').count() == 1, 'kijelölt pont: látható „ide” jel')
+    ok('Beszúrás' in pg.inner_text('#status'), 'állapotsor jelzi a beszúrási pontot')
+    pg.mouse.move(5, 5); pg.locator(N).screenshot(path=f'{out}/move_04_ide.png')
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    ok(pg.locator(f'{N} .pick-mark').count() == 0, 'Esc: beszúrási pont megszüntetve')
+    # 5c. lasszó: üres helyről húzott téglalap az első két elem köré
+    bb = pg.locator(f'{N} .net-body').bounding_box()
+    e1 = pg.locator(f'{N} .elem-bg').nth(0).bounding_box(); e2 = pg.locator(f'{N} .elem-bg').nth(1).bounding_box()
+    x0, y0 = e1['x'] + 6, e1['y'] + e1['height'] + 14
+    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + 10, y0 - 10, steps=3)
+    pg.mouse.move(e2['x'] + e2['width'] + 4, e1['y'] - 8, steps=8); pg.mouse.up(); pg.wait_for_timeout(300)
+    nsel = pg.evaluate('window.TaltosStudio.S.sel.ids.length')
+    ok(nsel == 2, 'lasszó: 2 elem kijelölve (%d)' % nsel)
+    pg.keyboard.press('Control+c'); pg.wait_for_timeout(100)
+    pg.locator(f'{N} [data-slot]:not(.rail-slot)').last.click(); pg.wait_for_timeout(150)
+    before = len(ops(pg, 1))
+    pg.keyboard.press('Control+v'); pg.wait_for_timeout(300)
+    ok(len(ops(pg, 1)) == before + 2, 'a kijelölt 2 elem beillesztve a kijelölt pontra')
+
     # 6. rendszer- és órajel-memória
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
     pg.locator('.sysmem input[type=checkbox]').nth(0).check(); pg.wait_for_timeout(300)

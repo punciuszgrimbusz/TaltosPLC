@@ -79,7 +79,9 @@ vonalról indulnak (`ctx.atRail`); a bemenet-logika sora a doboz előtti elemek 
 hossza ejtési pont (`.rail-slot`, = sor eleje). Új DB-változó alapból Bool.
 **Elemek húzása** (0.2.5): egérrel (`startElemDrag`) egy csomópontra (`moveItems`, egymás melletti kijelölt elemek is,
 hálózatok között is; Ctrl = másolás `reIdTree`-vel) vagy doboz-bemenetre. **Csomópont kijelölése** kattintással
-(`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a Shift+F2/F3/F7; jobb klikk a ponton: helyi menü.
+(`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a Shift+F2/F3/F7; jobb klikk a ponton: helyi menü. A kijelölt pontot
+villogó „ide” jel (`.pick-mark`) és az állapotsor mutatja, Esc megszünteti. **Lasszó**: üres helyről húzott téglalap
+(`startLasso`, Shift/Ctrl: hozzáadás); másolás/húzás a `coverItems`-szel a legmélyebb közös sor összefüggő tartományát veszi.
 
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
