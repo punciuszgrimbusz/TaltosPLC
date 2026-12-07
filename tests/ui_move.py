@@ -129,6 +129,12 @@ with sync_playwright() as p:
     pg.fill('#retain-m', '8'); pg.locator('#retain-m').press('Enter'); pg.wait_for_timeout(300)
     ok(pg.evaluate('window.TaltosStudio.S.project.device.retainM') == 8, 'remanens M-bájtok: 8')
     pg.locator('#retain-card').screenshot(path=f'{out}/move_07_retain.png')
+    # 8. ADS1115 0–10 V analóg bemenet
+    pg.click('#add-aix'); pg.wait_for_timeout(300)
+    ok(pg.locator('select.aix-sel').count() == 1 and pg.locator('#i2c-sda').count() == 1, 'ADS1115-csatorna felvéve, I2C lábak láthatók')
+    ok(pg.locator('#i2c-sda').input_value() == '22' and pg.locator('#i2c-scl').input_value() == '23', 'I2C alap: SDA GPIO22, SCL GPIO23')
+    res = pg.evaluate('(() => { const c = window.TPLC.compileProject(JSON.parse(JSON.stringify(window.TaltosStudio.S.project))); return [c.errors.filter((e) => e.where === "device").length, c.minFirmware]; })()')
+    ok(res[0] == 0 and res[1] == '0.2.7', 'eszközkonfiguráció hibátlan, minFirmware 0.2.7 ' + str(res))
     pg.locator('.devwrap').screenshot(path=f'{out}/move_08_device.png')
     b.close()
 

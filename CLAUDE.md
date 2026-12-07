@@ -10,9 +10,10 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 - Az utasítások nevei és viselkedése a **TIA Portal V20 / S7-1200/1500** konvencióit követi
   (TON, CTU, MOVE, NORM_X…, %I/%Q/%M címzés, big-endian szavak, 0..27648 analóg tartomány).
 - Tesztlap: **ESP32-C6 SuperMini** (BOOT = GPIO9 = %I0.0, kék LED = GPIO15 = %Q0.0, RGB = GPIO8 állapotjelző).
-  Alapkiosztás (0.2.2-től, a felhasználó a GPIO0–20-at éri el): DI %I0.0–0.6 = GPIO 9, 18, 19, 20, 14, 17, 0;
-  DO %Q0.0–0.7 = GPIO 15, 1–7; analóg bemenet egyelőre nincs. GPIO16 (UART TX) szabad, de indításkor jelet ad.
-  A régi, módosítatlan kiosztású projekteket a `normalizeProject` átállítja (`legacyPins`).
+  Alapkiosztás (0.2.7-től; elérhető: GPIO0–9, 14–20 oldalt + 21, 22, 23 a lap közepén; 12/13 = USB, tilos):
+  10 DI %I0.0–%I1.1 = GPIO 9, 18, 19, 20, 14, 17, 0, 6, 7, 21; 6 DO %Q0.0–0.5 = GPIO 15, 1–5; RGB = 8;
+  I2C (ADS1115) SDA 22 / SCL 23; GPIO16 (UART TX, indításkor jelet ad) tartalék. A régi, módosítatlan kiosztású
+  projekteket a `normalizeProject` átállítja (`legacyPins`), de csak ha a program nem használ megszűnő címet.
 - Célplatform: **Windows**. A fejlesztés és a tesztelés elsősorban a **webes változaton** (GitHub Pages) folyik;
   az Electron exe csak keret ugyanerre.
 
@@ -67,6 +68,13 @@ szünetel). Visszatöltés a `loadImage`-ben (indulás, letöltés). MRES törli
 **Bemeneti szűrés**: DI/PFAIL lábanként `pin.filter` ms (`INPUT_FILTERS` 0…20, alap 6,4 – S7-1200), a láb flags 2..5.
 bitjében indexként; firmware: stabilitás-időzítés µs-ban, induláskor 0-ról a szűrési idő után. Régi firmware figyelmen kívül
 hagyja (nincs minFirmware). PC-s firmware-tesztben: `TPLC_GPIO_PULSE=gpio,periódus_us,magas_us`.
+
+### Külső analóg bemenet: ADS1115 (0.2.7)
+Láb-típus `AIX` (kód 6, nem a lábtáblában): `{ addr: '%IWn', ads: 0x48..0x4B, ch: 0..3, gain: %, offsetMv }`, mód 1 = 0–10 V
+(47k/10k osztó, PGA ±2,048 V). I2C lábak: `device.i2c` vagy profil-alap (`i2cPinsOf`). Programkép-függelék a 'RTN1' után:
+`'AIX1' sda scl db, db×(I-bájt u16, cím, csatorna, mód, erősítés u16 [1/10000], nullpont i16 mV)`. Firmware: `Wire`,
+háttérben (`aixPoll` minden loop-körben, single-shot 250 SPS, kb. 6 ms/csatorna), S7-skála 0..27648, túlvezérlés 32511-ig,
+hiba/nem válaszol = 32767; STOP-ban is frissül. PC-s teszt: `TPLC_ADS_V="v0,v1,v2,v3"` (0x48 válaszol, más cím NACK).
 
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),

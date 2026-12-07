@@ -2107,7 +2107,14 @@
     const prof = T.PROFILES[d.profile] || T.PROFILES['esp32c6-supermini'];
     const errs = new Map();
     if (S.compiled) S.compiled.errors.concat(S.compiled.warnings).forEach((e) => { if (e.where === 'device') errs.set(e.index, (errs.get(e.index) ? errs.get(e.index) + ' ' : '') + e.msg); });
-    const kinds = { DI: 'Digitális bemenet (DI)', DO: 'Digitális kimenet (DO)', AI: 'Analóg bemenet (AI)', STATUS: 'Állapotjelző RGB LED', PFAIL: 'Tápkimaradás-érzékelő' };
+    const kinds = { DI: 'Digitális bemenet (DI)', DO: 'Digitális kimenet (DO)', AI: 'Analóg bemenet (AI)', STATUS: 'Állapotjelző RGB LED', PFAIL: 'Tápkimaradás-érzékelő', AIX: 'Analóg be – ADS1115, 0–10 V' };
+    const hasAix = d.pins.some((p) => p.kind === 'AIX');
+    const i2c = T.i2cPinsOf(d);
+    const aixOpts = (p) => { const out = []; for (let ad = 0x48; ad <= 0x4B; ad++) for (let ch = 0; ch < 4; ch++) out.push(h('option', { value: ad * 4 + ch, selected: (p.ads === undefined ? 0x48 : +p.ads) === ad && (p.ch | 0) === ch }, `ADS1115 0x${ad.toString(16)} – A${ch}`)); return out; };
+    const setAix = (i, v) => { S.undo.push(JSON.stringify(S.project)); S.redo = []; d.pins[i].ads = v >> 2; d.pins[i].ch = v & 3; afterChange({ render: false }); renderEditor(); };
+    const calCell = (p, i) => h('span', { class: 'cal', title: 'Kalibráció: mért = nyers × erősítés + nullpont. Két pont (0 V és 10 V) alapján állítsd be: ha 10 V-on 27648 helyett kevesebbet mutat, növeld az erősítést.' },
+      h('input', { class: 'cal-g', value: String(p.gain === undefined ? 100 : p.gain).replace('.', ','), onchange: (e) => setPin(i, 'gain', parseFloat(e.target.value.replace(',', '.')) || 100) }), '% ',
+      h('input', { class: 'cal-o', value: String(p.offsetMv | 0), onchange: (e) => setPin(i, 'offsetMv', Math.round(+e.target.value.replace(',', '.')) || 0) }), 'mV');
     const isIn = (p) => p.kind === 'DI' || p.kind === 'PFAIL';
     const filterSel = (p, i) => h('select', { class: 'filt', title: 'Bemeneti szűrés (pergésmentesítés): az új jelszint csak ennyi ideig tartó stabil állapot után érvényes. S7-1200 alapérték: 6,4 ms.', onchange: (e) => setPin(i, 'filter', +e.target.value) },
       T.INPUT_FILTERS.map((v) => h('option', { value: v, selected: T.INPUT_FILTERS[T.filterIndex(p.filter)] === v }, v ? String(v).replace('.', ',') + ' ms' : 'nincs')));
@@ -2134,21 +2141,22 @@
       h('td', { class: 'num' }, i + 1),
       h('td', {}, p.kind === 'STATUS' || p.kind === 'PFAIL' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: p.addr, onchange: (e) => setPin(i, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) })),
       h('td', {}, h('select', { onchange: (e) => setPin(i, 'kind', e.target.value) }, Object.keys(kinds).map((k) => h('option', { value: k, selected: k === p.kind }, kinds[k])))),
-      h('td', {}, h('select', { onchange: (e) => setPin(i, 'gpio', +e.target.value) }, gpioOpts(p.gpio))),
-      h('td', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!p.invert, title: 'Negált logika', onchange: (e) => setPin(i, 'invert', e.target.checked) })),
+      h('td', {}, p.kind === 'AIX' ? h('select', { class: 'aix-sel', onchange: (e) => setAix(i, +e.target.value) }, aixOpts(p)) : h('select', { onchange: (e) => setPin(i, 'gpio', +e.target.value) }, gpioOpts(p.gpio))),
+      h('td', { class: 'chk' }, p.kind === 'AIX' ? null : h('input', { type: 'checkbox', checked: !!p.invert, title: 'Negált logika', onchange: (e) => setPin(i, 'invert', e.target.checked) })),
       h('td', { class: 'chk' }, isIn(p) ? h('input', { type: 'checkbox', checked: !!p.pullup, title: 'Belső felhúzó ellenállás', onchange: (e) => setPin(i, 'pullup', e.target.checked) }) : null),
-      h('td', {}, isIn(p) ? filterSel(p, i) : null),
+      h('td', {}, isIn(p) ? filterSel(p, i) : p.kind === 'AIX' ? calCell(p, i) : null),
       h('td', {}, h('input', { value: p.comment || '', onchange: (e) => { S.undo.push(JSON.stringify(S.project)); d.pins[i].comment = e.target.value; afterChange({ render: false }); } })),
       h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.pins.splice(i, 1)) }, '✕'))));
-    const byGpio = new Map(d.pins.map((p) => [+p.gpio, p]));
+    const byGpio = new Map(d.pins.filter((p) => p.kind !== 'AIX').map((p) => [+p.gpio, p]));
+    if (hasAix) { byGpio.set(+i2c.sda, { kind: 'I2C', addr: 'I2C SDA' }); byGpio.set(+i2c.scl, { kind: 'I2C', addr: 'I2C SCL' }); }
     const board = h('div', { class: 'board' }, h('h4', {}, prof.name + ' – kivezetések'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' } }, prof.gpios.map((g) => {
         const p = byGpio.get(g);
-        const col = !p ? 'rgba(127,140,155,.10)' : { DI: 'rgba(40,150,240,.20)', DO: 'rgba(245,160,30,.25)', AI: 'rgba(140,90,230,.22)', STATUS: 'rgba(30,180,90,.22)', PFAIL: 'rgba(220,60,60,.22)' }[p.kind];
+        const col = !p ? 'rgba(127,140,155,.10)' : { DI: 'rgba(40,150,240,.20)', DO: 'rgba(245,160,30,.25)', AI: 'rgba(140,90,230,.22)', STATUS: 'rgba(30,180,90,.22)', PFAIL: 'rgba(220,60,60,.22)', I2C: 'rgba(140,90,230,.22)' }[p.kind];
         return h('div', { style: { background: col, borderRadius: '5px', padding: '4px 8px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', border: '1px solid var(--line2)' } },
           h('b', {}, 'GPIO' + g), h('span', { style: { color: p ? 'var(--text)' : 'var(--muted)' } }, p ? (p.kind === 'STATUS' ? 'állapot LED' : p.kind === 'PFAIL' ? 'tápfigyelés' : p.addr) : (prof.strapping.indexOf(g) >= 0 ? 'indító láb' : 'szabad')));
       })),
-      h('p', { class: 'hint' }, 'Kék: bemenet · narancs: kimenet · lila: analóg · zöld: állapotjelző · piros: tápkimaradás-érzékelő.'),
+      h('p', { class: 'hint' }, 'Kék: bemenet · narancs: kimenet · lila: analóg / I2C · zöld: állapotjelző · piros: tápkimaradás-érzékelő. A 21, 22, 23 a lap közepén lévő forrasztópont; a 12/13 az USB, nem használható.'),
       h('p', { class: 'hint' }, 'A lapon lévő LED vagy gomb logikája lapgyártónként eltérhet; ha fordítva működik, kapcsold be a „Negált” jelölőt.'));
     ed.append(
       h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, 'Eszközkonfiguráció – ' + d.name)),
@@ -2165,16 +2173,26 @@
             h('label', { title: '0 = szabadon futó ciklus: amint egy ciklus kész, indul a következő (S7-1200 alapértelmezés). 1–100 ms: rögzített minimális ciklusidő.' }, 'Min. ciklusidő (ms, 0 = szabadon futó)'),
             h('input', { type: 'number', min: 0, max: 100, value: d.minCycleMs | 0, onchange: (e) => mutate(() => { d.minCycleMs = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0)); }) }),
             h('label', { title: 'Ciklusidő-felügyelet: ha egy ciklus ennél tovább tart, a CPU HIBA állapotba lép és a kimenetek kikapcsolnak (S7-1200 alapérték: 150 ms).' }, 'Max. ciklusidő (ms, felügyelet)'),
-            h('input', { type: 'number', min: 1, max: 6000, value: d.maxCycleMs || 150, onchange: (e) => mutate(() => { d.maxCycleMs = Math.max(1, Math.min(6000, Math.round(+e.target.value) || 150)); }) })),
+            h('input', { type: 'number', min: 1, max: 6000, value: d.maxCycleMs || 150, onchange: (e) => mutate(() => { d.maxCycleMs = Math.max(1, Math.min(6000, Math.round(+e.target.value) || 150)); }) }),
+            hasAix ? h('label', { title: 'Az ADS1115 analóg modul I2C-lábai' }, 'I2C SDA / SCL') : null,
+            hasAix ? h('span', { class: 'i2c-pins' },
+              h('select', { id: 'i2c-sda', onchange: (e) => mutate(() => { d.i2c = { sda: +e.target.value, scl: +i2c.scl }; }) }, prof.gpios.map((g) => h('option', { value: g, selected: g === +i2c.sda }, 'GPIO' + g))),
+              h('select', { id: 'i2c-scl', onchange: (e) => mutate(() => { d.i2c = { sda: +i2c.sda, scl: +e.target.value }; }) }, prof.gpios.map((g) => h('option', { value: g, selected: g === +i2c.scl }, 'GPIO' + g)))) : null),
           h('table', { class: 'grid' },
-            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', { title: 'Bemeneti szűrés (pergésmentesítés)' }, 'Szűrés'), h('th', {}, 'Megjegyzés'), h('th', {}))),
+            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', { title: 'Bemeneti szűrés (pergésmentesítés), ill. analóg kalibráció' }, 'Szűrés / kalibr.'), h('th', {}, 'Megjegyzés'), h('th', {}))),
             h('tbody', {}, rows)),
           h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DI'), kind: 'DI', gpio: freeGpio(prof), invert: true, pullup: true, comment: '' })) }, '+ Bemenet'),
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DO'), kind: 'DO', gpio: freeGpio(prof), invert: false, pullup: false, comment: '' })) }, '+ Kimenet'),
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('AI'), kind: 'AI', gpio: prof.adc.find((g) => !d.pins.some((p) => +p.gpio === g)) || prof.adc[0], invert: false, pullup: false, comment: '' })) }, '+ Analóg bemenet'),
+            h('button', { class: 'btn', id: 'add-aix', title: 'ADS1115 modul csatornája az I2C-n, 47k/10k osztóval 0–10 V', onclick: () => mutate(() => {
+              const used = new Set(d.pins.filter((p) => p.kind === 'AIX').map((p) => (p.ads === undefined ? 0x48 : +p.ads) * 4 + (p.ch | 0)));
+              let v = 0x48 * 4; while (used.has(v) && v < 0x4B * 4 + 3) v++;
+              d.pins.push({ addr: nextPinAddr('AI'), kind: 'AIX', ads: v >> 2, ch: v & 3, gain: 100, offsetMv: 0, comment: '0–10 V' });
+            }) }, '+ Analóg 0–10 V (ADS1115)'),
             h('button', { class: 'btn warn', onclick: async () => { if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(prof.pins); }); } }, 'Alapértelmezett kiosztás')),
           h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
+          hasAix ? h('p', { class: 'hint' }, 'ADS1115 (0–10 V): a jel 47k–10k osztón át megy a modul A0…A3 bemenetére (a modul 3,3 V-ról jár, ADDR → GND = 0x48). 0 V = 0, 10 V = 27648, túlvezérlés 32511-ig; ha a modul nem válaszol vagy túlcsordul: 32767. Kb. 6 ms csatornánként, a ciklustól függetlenül.') : null,
           sysClockSection(d),
           retainSection(d)),
         board));
@@ -2634,7 +2652,7 @@
           sim ? h('button', { class: 'pb', title: 'Nyomógomb (tartsd lenyomva)', onpointerdown: (e) => { e.target.setPointerCapture(e.pointerId); simSet(a, 1); }, onpointerup: () => simSet(a, 0), onpointercancel: () => simSet(a, 0) }, 'nyom') : null));
       } else if (p.kind === 'DO') {
         wrap.append(h('div', { class: 'io-row' }, h('span', { class: 'led', 'data-io': a.text }), h('span', { class: 'a' }, a.text), h('span', { class: 'n', title: nm }, nm)));
-      } else if (p.kind === 'AI') {
+      } else if (p.kind === 'AI' || p.kind === 'AIX') {
         wrap.append(h('div', { class: 'io-row' }, h('span', { class: 'a' }, a.text),
           h('input', { type: 'range', min: 0, max: 27648, step: 1, 'data-ai': a.text, disabled: !sim, oninput: (e) => simAnalog(a, +e.target.value) }),
           h('span', { class: 'v', 'data-aiv': a.text }, '0')));
@@ -3031,7 +3049,7 @@
     }
     if (p.pinsMigrated) {
       S.dirty = !!fileName;
-      const msg = 'A projekt a régi lábkiosztást használta – átállítottam az újra (kimenetek: GPIO15, 1–7; bemenetek: GPIO9, 18, 19, 20, 14, 17, 0). Részletek: Eszközkonfiguráció.';
+      const msg = 'A projekt a régi lábkiosztást használta – átállítottam az újra: 10 bemenet (%I0.0–%I1.1 = GPIO9, 18, 19, 20, 14, 17, 0, 6, 7, 21), 6 kimenet (%Q0.0–%Q0.5 = GPIO15, 1–5). Részletek: Eszközkonfiguráció.';
       log('info', msg);
       setTimeout(() => toast(msg, 'ok', 9000), 300);
     }

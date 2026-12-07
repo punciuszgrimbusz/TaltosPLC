@@ -421,4 +421,30 @@ test('tápkimaradás-érzékelő láb: cím nélkül, legfeljebb egy', () => {
   p.device.pins.push({ kind: 'PFAIL', gpio: 5 });
   r = E.compileProject(p); assert.ok(!r.ok);
 });
+
+test('C6 alapkiosztás: 10 DI + 6 DO; régi 7+8-as projekt átállítása csak ha nem használja a megszűnő címeket', () => {
+  const p = E.createProject();
+  const di = p.device.pins.filter((x) => x.kind === 'DI'), dout = p.device.pins.filter((x) => x.kind === 'DO');
+  assert.strictEqual(di.length, 10); assert.strictEqual(dout.length, 6);
+  assert.deepStrictEqual(di.map((x) => x.gpio), [9, 18, 19, 20, 14, 17, 0, 6, 7, 21]);
+  assert.deepStrictEqual(dout.map((x) => x.gpio), [15, 1, 2, 3, 4, 5]);
+  assert.strictEqual(di[9].addr, '%I1.1');
+  const r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+});
+test('ADS1115 külső analóg bemenet: AIX1 függelék, I2C lábütközés, minFirmware', () => {
+  const p = E.createProject(); p.tags = []; p.blocks[0].networks = [];
+  p.device.pins.push({ addr: '%IW10', kind: 'AIX', ads: 0x48, ch: 2, gain: 101.5, offsetMv: -20 });
+  let r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+  assert.strictEqual(r.minFirmware, '0.2.7');
+  const h = E.readImageHeader(r.image);
+  assert.deepStrictEqual(h.i2c, { sda: 22, scl: 23 });
+  assert.deepStrictEqual(h.aix, [{ ibyte: 10, ads: 0x48, ch: 2, mode: 1, gain: 10150, off: -20 }]);
+  // remanens + AIX együtt
+  p.device.retainM = 2; r = E.compileProject(p); assert.ok(r.ok);
+  const h2 = E.readImageHeader(r.image); assert.strictEqual(h2.retain.length, 1); assert.strictEqual(h2.aix.length, 1);
+  // I2C láb ütközik egy DI-vel
+  p.device.i2c = { sda: 21, scl: 23 }; r = E.compileProject(p); assert.ok(!r.ok && /SDA/.test(r.errors[0].msg));
+  // ugyanaz a csatorna kétszer
+  p.device.i2c = undefined; p.device.pins.push({ addr: '%IW12', kind: 'AIX', ads: 0x48, ch: 2 }); r = E.compileProject(p); assert.ok(!r.ok);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

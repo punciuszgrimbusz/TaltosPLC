@@ -68,6 +68,8 @@ struct ImageInfo {
   uint16_t maxCycleMs;             // ciklusidő-felügyelet (0 = alapérték, 150 ms)
   // remanens adatok (függelék): aláírás (elrendezés), mentési időköz (s), tartományok
   uint32_t retainSig; uint16_t retainSaveS; uint8_t retainCount; const uint8_t *retainTab;
+  // külső analóg bemenetek (ADS1115, I2C) – 'AIX1' függelék: sda scl db, db×9 bájt
+  uint8_t aixSda, aixScl, aixCount; const uint8_t *aixTab;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -116,17 +118,28 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.maxCycleMs = img[46] | (img[47] << 8);
   uint32_t need = 48u + h.pinCount * 5u + h.blockCount * 6u + h.dSize + h.codeLen;
   h.retainSig = 0; h.retainSaveS = 0; h.retainCount = 0; h.retainTab = nullptr;
-  if (len > need) {
-    // függelék: 'R''T''N''1' sig(u32) mentésiIdő(u16, s) db(u8) db×(terület u8, eltolás u16, hossz u16)
-    const uint8_t *t = img + need;
-    uint32_t rest = len - need;
-    if (rest < 11 || t[0] != 'R' || t[1] != 'T' || t[2] != 'N' || t[3] != '1') return 3;
+  h.aixSda = h.aixScl = 0xFF; h.aixCount = 0; h.aixTab = nullptr;
+  if (len < need) return 3;
+  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg)
+  uint32_t pos = need;
+  if (len - pos >= 11 && img[pos] == 'R' && img[pos + 1] == 'T' && img[pos + 2] == 'N' && img[pos + 3] == '1') {
+    // 'RTN1' sig(u32) mentésiIdő(u16, s) db(u8) db×(terület u8, eltolás u16, hossz u16)
+    const uint8_t *t = img + pos;
     h.retainSig = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16) | ((uint32_t)t[7] << 24);
     h.retainSaveS = t[8] | (t[9] << 8);
     h.retainCount = t[10];
-    if (h.retainCount > MAX_RETAIN_RANGES || rest != 11u + h.retainCount * 5u) return 3;
+    if (h.retainCount > MAX_RETAIN_RANGES || len - pos < 11u + h.retainCount * 5u) return 3;
     h.retainTab = t + 11;
-  } else if (need != len) return 3;
+    pos += 11u + h.retainCount * 5u;
+  }
+  if (len - pos >= 7 && img[pos] == 'A' && img[pos + 1] == 'I' && img[pos + 2] == 'X' && img[pos + 3] == '1') {
+    const uint8_t *t = img + pos;
+    h.aixSda = t[4]; h.aixScl = t[5]; h.aixCount = t[6];
+    if (h.aixCount > 16 || len - pos < 7u + h.aixCount * 9u) return 3;
+    h.aixTab = t + 7;
+    pos += 7u + h.aixCount * 9u;
+  }
+  if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
   if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE || h.dSize > SIZE_D || h.lSize > SIZE_L) return 5;
   if (h.blockCount == 0 || h.blockCount > MAX_BLOCKS || h.mainIdx >= h.blockCount) return 6;

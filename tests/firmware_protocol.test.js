@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.2.6');
+  assert.strictEqual(info.firmware, '0.2.7');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -279,6 +279,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual(nF, 0, '6,4 ms-os szűrővel a 2 ms-os impulzusok elnyelődnek');
   assert.ok(nLong >= 8, 'a 20 ms-os valódi jel átjut a szűrőn (' + nLong + ')');
   console.log(`  ok  bemeneti szűrés: 2 ms-os zavar szűrő nélkül ${nNo}×, 6,4 ms-os szűrővel 0×; 20 ms-os jel: ${nLong}×`);
+
+  // 0.2.7: ADS1115 külső analóg bemenet (I2C), 0–10 V → 0..27648; nem válaszoló modul → 32767
+  await (async () => {
+    const pa = T.createProject(); pa.tags = []; pa.blocks[0].networks = [];
+    pa.device.pins = [
+      { addr: '%IW10', kind: 'AIX', ads: 0x48, ch: 0 }, { addr: '%IW12', kind: 'AIX', ads: 0x48, ch: 1 },
+      { addr: '%IW14', kind: 'AIX', ads: 0x48, ch: 2 }, { addr: '%IW16', kind: 'AIX', ads: 0x48, ch: 3, gain: 102, offsetMv: 50 },
+      { addr: '%IW18', kind: 'AIX', ads: 0x49, ch: 0 }];
+    pa.device.retainM = 0;
+    const ra = T.compileProject(pa); assert.ok(ra.ok, JSON.stringify(ra.errors));
+    assert.strictEqual(ra.minFirmware, '0.2.7');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_ADS_V: '10,5,0,5' });
+    await sleep(100);
+    await f.link.download(ra.image); await f.link.run();
+    await sleep(150);                         // 5 csatorna × kb. 6 ms
+    const [iw] = await f.link.read([{ area: 0, off: 10, len: 10 }]);
+    const s16 = (o) => ((iw[o] << 8) | iw[o + 1]) << 16 >> 16;
+    const v = [s16(0), s16(2), s16(4), s16(6), s16(8)];
+    assert.ok(Math.abs(v[0] - 27648) <= 3, '10 V → 27648 (' + v[0] + ')');
+    assert.ok(Math.abs(v[1] - 13824) <= 3, '5 V → 13824 (' + v[1] + ')');
+    assert.strictEqual(v[2], 0, '0 V → 0');
+    const exp = Math.round((5 * 1.02 + 0.05) / 10 * 27648);
+    assert.ok(Math.abs(v[3] - exp) <= 3, 'kalibráció: 5 V × 102 % + 50 mV → ' + exp + ' (' + v[3] + ')');
+    assert.strictEqual(v[4], 32767, 'nem válaszoló modul (0x49) → 32767');
+    // STOP-ban is frissül (megfigyeléshez)
+    await f.link.stop(); await sleep(60);
+    const [iw2] = await f.link.read([{ area: 0, off: 10, len: 2 }]);
+    assert.ok(Math.abs(((iw2[0] << 8) | iw2[1]) - 27648) <= 3);
+    console.log('  ok  ADS1115 0–10 V: ' + v.join(', ') + ' (10 V, 5 V, 0 V, kalibrált 5 V, hiányzó modul)');
+    await f.link.close(); await sleep(50);
+  })();
 
   console.log('\nFirmware-protokoll teszt: minden rendben.');
   process.exit(0);

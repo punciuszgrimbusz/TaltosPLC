@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.6';
+  const VERSION = '0.2.7';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -221,7 +221,11 @@
   // ------------------------------------------------------------------
   // Eszközprofilok (alapértelmezett lábkiosztás)
   // ------------------------------------------------------------------
-  const PIN_KIND = { DI: 1, DO: 2, AI: 3, STATUS: 4, PFAIL: 5 };
+  const PIN_KIND = { DI: 1, DO: 2, AI: 3, STATUS: 4, PFAIL: 5, AIX: 6 };
+  // Külső analóg bemenet: ADS1115 (I2C) – csatorna 0..3, cím 0x48..0x4B; mód 1 = 0–10 V (47k/10k osztó, PGA ±2,048 V)
+  const AIX_MODES = { 1: '0–10 V' };
+  const AIX_DEFAULT_I2C = { 'esp32c6-supermini': { sda: 22, scl: 23 }, 'esp32-devkit': { sda: 21, scl: 22 }, 'esp32s3-devkit': { sda: 8, scl: 9 }, 'esp32c3-supermini': { sda: 8, scl: 9 } };
+  function i2cPinsOf(dev) { return dev.i2c && dev.i2c.sda !== undefined ? dev.i2c : AIX_DEFAULT_I2C[dev.profile] || { sda: 22, scl: 23 }; }
   // DI bemeneti szűrés (ms), mint az S7-1200 – index a láb flags 2..5. bitjébe; alapérték 6,4 ms
   const INPUT_FILTERS = [0, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 10, 12.8, 20];
   const DEFAULT_FILTER = 6.4;
@@ -243,7 +247,7 @@
       strapping: [8, 9],
       safeOut: [15],
       bootNoise: { 16: 'UART0 TX – indításkor rendszerüzeneteket küld, a kimenet ilyenkor rövid impulzusokat ad' },
-      notes: { 16: 'UART TX', 17: 'UART RX' },
+      notes: { 16: 'UART TX – tartalék', 17: 'UART RX', 21: 'középső pont', 22: 'középső pont – I2C SDA', 23: 'középső pont – I2C SCL' },
       pins: [
         { addr: '%I0.0', kind: 'DI', gpio: 9, invert: true, pullup: true, comment: 'BOOT gomb a lapon' },
         { addr: '%I0.1', kind: 'DI', gpio: 18, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
@@ -252,14 +256,15 @@
         { addr: '%I0.4', kind: 'DI', gpio: 14, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.5', kind: 'DI', gpio: 17, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.6', kind: 'DI', gpio: 0, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.7', kind: 'DI', gpio: 6, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I1.0', kind: 'DI', gpio: 7, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I1.1', kind: 'DI', gpio: 21, invert: true, pullup: true, comment: 'GND-re kötve = 1 (forrasztópont a lap közepén)' },
         { addr: '%Q0.0', kind: 'DO', gpio: 15, invert: false, pullup: false, comment: 'Kék LED a lapon' },
         { addr: '%Q0.1', kind: 'DO', gpio: 1, invert: false, pullup: false, comment: '' },
         { addr: '%Q0.2', kind: 'DO', gpio: 2, invert: false, pullup: false, comment: '' },
         { addr: '%Q0.3', kind: 'DO', gpio: 3, invert: false, pullup: false, comment: '' },
         { addr: '%Q0.4', kind: 'DO', gpio: 4, invert: false, pullup: false, comment: '' },
         { addr: '%Q0.5', kind: 'DO', gpio: 5, invert: false, pullup: false, comment: '' },
-        { addr: '%Q0.6', kind: 'DO', gpio: 6, invert: false, pullup: false, comment: '' },
-        { addr: '%Q0.7', kind: 'DO', gpio: 7, invert: false, pullup: false, comment: '' },
         { addr: '', kind: 'STATUS', gpio: 8, invert: false, pullup: false, comment: 'RGB LED: RUN zöld, STOP sárga, hiba piros' },
       ],
       // A 0.2.1-ig érvényes alapkiosztás (GPIO21-23 a lap hátoldalán) – ha egy projekt még ezt használja
@@ -267,7 +272,10 @@
       legacyPins: [
         ['DI9', 'DI18', 'DI19', 'DI20', 'DI21', 'DO15', 'DO22', 'DO23', 'DO14', 'AI1', 'STATUS8'], // 0.2.1-ig
         ['DI9', 'DI18', 'DI19', 'DI20', 'DI14', 'DI17', 'DO15', 'DO1', 'DO2', 'DO3', 'DO4', 'DO5', 'DO6', 'DO7', 'STATUS8'], // 0.2.2 első változat (GPIO0 nélkül)
+        ['DI9', 'DI18', 'DI19', 'DI20', 'DI14', 'DI17', 'DI0', 'DO15', 'DO1', 'DO2', 'DO3', 'DO4', 'DO5', 'DO6', 'DO7', 'STATUS8'], // 0.2.2–0.2.6: 7 DI + 8 DO
       ],
+      // I2C (külső analóg modul, ADS1115): a lap közepén lévő forrasztópontokon
+      i2cNote: 'I2C: SDA = GPIO22, SCL = GPIO23 (forrasztópontok a lap közepén)',
     },
     'esp32-devkit': {
       name: 'ESP32 DevKit (WROOM)', chip: 'ESP32',
@@ -1079,10 +1087,28 @@
     const usedGpio = new Map();
     const usedAddr = new Map();
     let usedPfail = false;
+    const aixList = [];
     (dev.pins || []).forEach((p, i) => {
       const kind = PIN_KIND[p.kind];
       const where = { where: 'device', index: i, block: 'Eszközkonfiguráció' };
       if (!kind) { errors.push(Object.assign({ msg: `${i + 1}. sor: ismeretlen típus.` }, where)); return; }
+      if (kind === PIN_KIND.AIX) {
+        // ADS1115-csatorna: nem GPIO, hanem I2C-cím + csatorna
+        const a = parseAddress(p.addr);
+        if (!a || a.area !== AREA.I || a.width !== 2 || a.offset + 1 >= AREA_SIZE[AREA.I]) { errors.push(Object.assign({ msg: `${i + 1}. sor: érvénytelen cím (${p.addr || 'üres'}), pl. %IW10 (az I terület ${AREA_SIZE[AREA.I]} bájtos).` }, where)); return; }
+        if (usedAddr.has(a.text)) { errors.push(Object.assign({ msg: `${i + 1}. sor: a(z) ${a.text} cím kétszer szerepel.` }, where)); return; }
+        const ch = p.ch | 0, ad = p.ads === undefined ? 0x48 : p.ads | 0;
+        if (ch < 0 || ch > 3 || ad < 0x48 || ad > 0x4B) { errors.push(Object.assign({ msg: `${i + 1}. sor: érvénytelen ADS1115-csatorna.` }, where)); return; }
+        const key = ad + ':' + ch;
+        if (aixList.some((x) => x.key === key)) { errors.push(Object.assign({ msg: `${i + 1}. sor: az ADS1115 0x${ad.toString(16)} A${ch} csatornája kétszer szerepel.` }, where)); return; }
+        if (aixList.length >= 16) { errors.push(Object.assign({ msg: `${i + 1}. sor: legfeljebb 16 külső analóg csatorna lehet.` }, where)); return; }
+        usedAddr.set(a.text, i);
+        const gain = parseFloat(String(p.gain === undefined || p.gain === '' ? 100 : p.gain).replace(',', '.'));
+        const off = parseFloat(String(p.offsetMv === undefined || p.offsetMv === '' ? 0 : p.offsetMv).replace(',', '.'));
+        if (!(gain >= 50 && gain <= 150) || !(off >= -2000 && off <= 2000)) { errors.push(Object.assign({ msg: `${i + 1}. sor: a kalibráció tartományon kívül (erősítés 50–150 %, nullpont ±2000 mV).` }, where)); return; }
+        aixList.push({ key, ibyte: a.offset, ads: ad, ch, mode: AIX_MODES[p.mode] ? p.mode | 0 : 1, gain: Math.round(gain * 100), off: Math.round(off) });
+        return;
+      }
       const g = parseInt(p.gpio, 10);
       if (!(g >= 0 && g <= 48)) { errors.push(Object.assign({ msg: `${i + 1}. sor: érvénytelen GPIO.` }, where)); return; }
       if (prof.reserved[g]) { errors.push(Object.assign({ msg: `${i + 1}. sor: a GPIO${g} foglalt (${prof.reserved[g]}), nem használható.` }, where)); return; }
@@ -1115,6 +1141,18 @@
       const flags = (p.invert ? 1 : 0) | (p.pullup ? 2 : 0) | (filt << 2);
       pinEntries.push([kind, byte, bit, g, flags]);
     });
+
+    // I2C lábak (csak ha van külső analóg csatorna)
+    let i2c = null;
+    if (aixList.length) {
+      i2c = i2cPinsOf(dev);
+      const where = { where: 'device', index: -1, block: 'Eszközkonfiguráció' };
+      for (const [nm, g] of [['SDA', +i2c.sda], ['SCL', +i2c.scl]]) {
+        if (!(g >= 0 && g <= 48) || prof.reserved[g]) errors.push(Object.assign({ msg: `I2C ${nm}: a GPIO${g} nem használható.` }, where));
+        else if (usedGpio.has(g)) errors.push(Object.assign({ msg: `I2C ${nm}: a GPIO${g} már a(z) ${usedGpio.get(g) + 1}. sorban is szerepel.` }, where));
+      }
+      if (+i2c.sda === +i2c.scl) errors.push(Object.assign({ msg: 'Az I2C SDA és SCL lába nem lehet ugyanaz.' }, where));
+    }
 
     // --- Blokkok ---
     normalizeProject(project);
@@ -1583,7 +1621,17 @@
       trailer[10] = retainRanges.length;
       retainRanges.forEach((r, i) => { const o = 11 + i * 5; trailer[o] = r.area; trailer[o + 1] = r.off & 0xFF; trailer[o + 2] = r.off >> 8; trailer[o + 3] = r.len & 0xFF; trailer[o + 4] = r.len >> 8; });
     }
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length;
+    // külső analóg bemenetek: 'AIX1' sda scl db  db×(I-bájt u16, cím u8, csatorna u8, mód u8, erősítés u16 [1/10000], nullpont i16 [mV])
+    let aixTrailer = new Uint8Array(0);
+    if (aixList.length) {
+      aixTrailer = new Uint8Array(7 + aixList.length * 9);
+      aixTrailer.set([0x41, 0x49, 0x58, 0x31, +i2c.sda, +i2c.scl, aixList.length], 0);
+      aixList.forEach((x, i) => {
+        const o = 7 + i * 9, off = x.off & 0xFFFF;
+        aixTrailer.set([x.ibyte & 0xFF, x.ibyte >> 8, x.ads, x.ch, x.mode, x.gain & 0xFF, x.gain >> 8, off & 0xFF, off >> 8], o);
+      });
+    }
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -1609,7 +1657,8 @@
     for (const t of table) { w16(p, t.entry); w16(p + 2, t.frame); w16(p + 4, t.flags); p += 6; }
     img.set(dInit, p); p += dInit.length;
     img.set(e.b, p); p += e.b.length;
-    img.set(trailer, p);
+    img.set(trailer, p); p += trailer.length;
+    img.set(aixTrailer, p);
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -1617,7 +1666,8 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      aix: aixList, i2c,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
       xSize: st.xTop, maxM, dSize: dInit.length, codeSize: e.b.length,
@@ -1649,12 +1699,18 @@
     h.blocks = [];
     for (let i = 0; i < h.blockCount; i++) { const o = h.tableAt + i * 6; h.blocks.push({ entry: r16(o), frame: r16(o + 2), flags: r16(o + 4) }); }
     // remanens függelék ('RTN1')
-    const t = h.codeAt + h.codeLen;
-    h.retain = [];
-    if (img.length > t + 10 && img[t] === 0x52 && img[t + 1] === 0x54 && img[t + 2] === 0x4E && img[t + 3] === 0x31) {
+    let t = h.codeAt + h.codeLen;
+    h.retain = []; h.aix = [];
+    const tag = (a) => img.length > t + 3 && String.fromCharCode(img[t], img[t + 1], img[t + 2], img[t + 3]) === a;
+    if (img.length > t + 10 && tag('RTN1')) {
       h.retainSig = (img[t + 4] | (img[t + 5] << 8) | (img[t + 6] << 16) | (img[t + 7] << 24)) >>> 0;
       h.retainSaveS = r16(t + 8);
       for (let i = 0; i < img[t + 10]; i++) { const o = t + 11 + i * 5; h.retain.push({ area: img[o], off: r16(o + 1), len: r16(o + 3) }); }
+      t += 11 + img[t + 10] * 5;
+    }
+    if (img.length >= t + 7 && tag('AIX1')) {
+      h.i2c = { sda: img[t + 4], scl: img[t + 5] };
+      for (let i = 0; i < img[t + 6]; i++) { const o = t + 7 + i * 9; h.aix.push({ ibyte: r16(o), ads: img[o + 2], ch: img[o + 3], mode: img[o + 4], gain: r16(o + 5), off: (r16(o + 7) << 16) >> 16 }); }
     }
     return h;
   }
@@ -1723,8 +1779,15 @@
       const sig = (pins) => pins.map((x) => x.kind + x.gpio).sort().join(',');
       const cur = sig(p.device.pins);
       if (prof.legacyPins.some((l) => l.slice().sort().join(',') === cur)) {
-        p.device.pins = cloneTree(prof.pins);
-        Object.defineProperty(p, 'pinsMigrated', { value: true, enumerable: false, configurable: true });
+        // csak akkor állítjuk át, ha a program nem használ olyan címet, ami az új kiosztásban már nincs
+        const newAddr = new Set(prof.pins.map((x) => x.addr));
+        const gone = p.device.pins.map((x) => x.addr).filter((a) => a && !newAddr.has(a));
+        const text = JSON.stringify(p.blocks) + JSON.stringify(p.tags || []);
+        const usedGone = gone.filter((a) => new RegExp(a.replace(/[%.]/g, (c) => '\\' + c) + '(?![0-9])').test(text));
+        if (!usedGone.length) {
+          p.device.pins = cloneTree(prof.pins);
+          Object.defineProperty(p, 'pinsMigrated', { value: true, enumerable: false, configurable: true });
+        }
       }
     }
     return p;
@@ -2399,7 +2462,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, PIN_KIND, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, PIN_KIND, AIX_MODES, i2cPinsOf, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

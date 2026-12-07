@@ -15,12 +15,14 @@
  */
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <Wire.h>
+#include <math.h>
 #include "esp_task_wdt.h"
 #include "esp_system.h"
 #include <stdio.h>
 #include "tplc_vm.h"
 
-#define TPLC_FW_VERSION "0.2.6"
+#define TPLC_FW_VERSION "0.2.7"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -65,6 +67,14 @@ static bool retainDirtyKnown = false;
 static uint8_t diStable[64], diCand[64];
 static uint32_t diSince[64];
 static bool pfActive = false;
+// --- külső analóg bemenetek: ADS1115 az I2C-n, háttérben, csatornánként egymás után ---
+struct AixCh { uint16_t ibyte; uint8_t addr, ch, mode; float gain; int16_t offMv; int16_t value; };
+static AixCh aix[16];
+static uint8_t aixCount = 0, aixCur = 0;
+static bool aixBusy = false, wireOn = false;
+static uint8_t wireSda = 0xFF, wireScl = 0xFF;
+static uint32_t aixStartUs = 0;
+static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítás + tartalék
 
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
@@ -138,6 +148,10 @@ static void readInputs() {
       int32_t v = (int32_t)((raw * 27648UL) / 4095UL);
       if (p.byte + 1 < SIZE_I) { vm.I[p.byte] = (v >> 8) & 0xFF; vm.I[p.byte + 1] = v & 0xFF; }
     }
+  }
+  for (uint8_t i = 0; i < aixCount; i++) {
+    const AixCh &c = aix[i];
+    if (c.ibyte + 1 < SIZE_I) { vm.I[c.ibyte] = (uint8_t)((uint16_t)c.value >> 8); vm.I[c.ibyte + 1] = (uint8_t)(c.value & 0xFF); }
   }
 }
 
@@ -242,6 +256,66 @@ static void retainRestore() {
 }
 static void retainClear() { LittleFS.remove(RETAIN_FILE); retainDirtyKnown = false; }
 
+// ADS1115: egyszeri átalakítás indítása (OS=1, MUX = AINx–GND, PGA ±2,048 V, single-shot, 250 SPS, komparátor ki)
+static bool adsStart(const AixCh &c) {
+  uint16_t cfg = 0x8000 | ((uint16_t)(4 + c.ch) << 12) | (2 << 9) | 0x0100 | (5 << 5) | 0x0003;
+  Wire.beginTransmission(c.addr);
+  Wire.write((uint8_t)0x01); Wire.write((uint8_t)(cfg >> 8)); Wire.write((uint8_t)(cfg & 0xFF));
+  return Wire.endTransmission() == 0;
+}
+static bool adsRead(const AixCh &c, int16_t &raw) {
+  Wire.beginTransmission(c.addr);
+  Wire.write((uint8_t)0x00);
+  if (Wire.endTransmission() != 0) return false;
+  if (Wire.requestFrom((int)c.addr, 2) != 2) return false;
+  uint8_t hi = Wire.read(), lo = Wire.read();
+  raw = (int16_t)((hi << 8) | lo);
+  return true;
+}
+// nyers érték → S7-skála (0–10 V = 0..27648, túlvezérlés 32511-ig, felette 32767 = hiba/túlcsordulás)
+static int16_t aixScale(const AixCh &c, int16_t raw) {
+  float vAdc = raw * (2.048f / 32768.0f);
+  float vIn = vAdc * (57.0f / 10.0f);               // 47k / 10k osztó
+  vIn = vIn * c.gain + c.offMv / 1000.0f;
+  float sc = vIn / 10.0f * 27648.0f;
+  if (sc > 32511.5f) return 32767;
+  if (sc < -4864.5f) return -32768;
+  return (int16_t)lroundf(sc);
+}
+static void aixSetup() {
+  aixCount = 0; aixCur = 0; aixBusy = false;
+  if (!info.aixCount) return;
+  for (uint8_t i = 0; i < info.aixCount && i < 16; i++) {
+    const uint8_t *e = info.aixTab + i * 9;
+    AixCh &c = aix[aixCount++];
+    c.ibyte = e[0] | (e[1] << 8); c.addr = e[2]; c.ch = e[3] & 3; c.mode = e[4];
+    c.gain = (e[5] | (e[6] << 8)) / 10000.0f; c.offMv = (int16_t)(e[7] | (e[8] << 8));
+    c.value = 32767;                                // első mérésig: „nincs érvényes érték”
+  }
+  if (!wireOn || wireSda != info.aixSda || wireScl != info.aixScl) {
+    if (wireOn) Wire.end();
+    wireOn = Wire.begin(info.aixSda, info.aixScl, 400000);
+    wireSda = info.aixSda; wireScl = info.aixScl;
+    Wire.setTimeOut(5);
+  }
+}
+// háttérben hívódik minden loop-körben: indítás → várakozás → kiolvasás → következő csatorna
+static void aixPoll() {
+  if (!aixCount || !wireOn) return;
+  AixCh &c = aix[aixCur];
+  uint32_t now = micros();
+  if (!aixBusy) {
+    if (adsStart(c)) { aixBusy = true; aixStartUs = now; return; }
+    c.value = 32767;                               // nem válaszol (nincs bekötve / hibás cím)
+  } else {
+    if ((uint32_t)(now - aixStartUs) < AIX_CONV_US) return;
+    int16_t raw;
+    c.value = adsRead(c, raw) ? aixScale(c, raw) : 32767;
+    aixBusy = false;
+  }
+  aixCur = (aixCur + 1) % aixCount;
+}
+
 static bool loadImage(const uint8_t *img, uint32_t len) {
   ImageInfo h;
   if (parseImage(img, len, h) != 0) return false;
@@ -253,6 +327,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   minCycleMs = info.minCycleMs;
   maxCycleMs = info.maxCycleMs ? info.maxCycleMs : 150;
   configurePins();
+  aixSetup();
   hasProg = true;
   return true;
 }
@@ -482,6 +557,7 @@ void setup() {
 
 void loop() {
   pollSerial();
+  if (hasProg) aixPoll();
   uint32_t now = millis();
   // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust
   static uint32_t lastWdt = 0;
