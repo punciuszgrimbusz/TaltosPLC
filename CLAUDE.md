@@ -75,7 +75,9 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 ## Ütemterv (a felhasználóval egyeztetve, 2026-12-06)
 1. **Most:** szimulátoros tesztelés, a felhasználó hibajelentései alapján javítás.
 2. **ESP-teszt** (ESP32-C6 SuperMini): I/O, USB-kapcsolat, flash, ciklusidő mérése.
-3. ✓ **Egygombos firmware-telepítés** a Studio-ból (saját feltöltő, `flasher.js`, 0.2.1) – valódi lapon még tesztelendő.
+   2026-12-07: firmware-telepítés, online kapcsolat, letöltés, BOOT gomb → TON → kék LED rendben.
+   Tanulság: Windows usbser.sys alatt az RTS csak DTR-hívással jut ki (lásd `flasher.js` setRTS, `link.js` releaseLines).
+3. ✓ **Egygombos firmware-telepítés** a Studio-ból (saját feltöltő, `flasher.js`, 0.2.1) – valódi C6 SuperMinin, Windows + Chrome alatt működik (2026-12-07).
 4. **Szoftveres biztosítékok:** bemeneti pergésszűrés, watchdog, remanens adatok, biztonságos indulás/leállás; WiFi.
 5. **TIA-funkciók átemelése** a tananyag szerinti sorrendben + megfelelőségi tesztprojekt (TIA vs TaltosPLC).
    Közben indul a hardvertervezés.
