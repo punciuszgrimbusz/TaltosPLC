@@ -19,12 +19,14 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `app/src/core.js` | adatmodell, utasításkatalógus, operandus-értelmező, **fordító** (hálózat-fa → bájtkód), **szimulátor VM**, CRC, protokoll-keretezés. UMD: böngészőben `window.TPLC`, Node-ban `require`. |
 | `app/src/render.js` | LAD és FBD SVG-rajzolás ugyanabból a fából (`window.TPLC_RENDER`) |
 | `app/src/link.js` | PLC-kommunikáció (Web Serial), `PlcLink` kérés/válasz |
+| `app/src/flasher.js` | beépített firmware-feltöltő: ESP ROM-bootloader protokoll (SLIP, SYNC, FLASH_DEFL_*, MD5), `window.TPLC_FLASH` |
 | `app/src/ui.js` | teljes felület (keretrendszer nélkül, `h()` DOM-építő) |
 | `app/src/examples.js` | példaprojektek |
 | `firmware/TaltosPLC_Runtime/tplc_vm.h` | a VM C++-ban – **bitre azonos** a `core.js` VM-mel |
 | `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino` | ESP32 runtime: lábak, soros protokoll, LittleFS |
 | `desktop/` | Electron keret (`select-serial-port` kezelés) |
 | `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
+| `tools/fw_manifest.js` | CI: `merged.bin` → végéről levágott kép + `firmware/manifest.json` a Pages-re és az exe-be (a levágás miatt a LittleFS-en tárolt PLC-program megmarad) |
 
 ### Blokkok (0.2)
 `project.blocks`: OB1 (Main), OB100 (Startup), FC, FB (`iface`: Input/Output/InOut/Static/Temp, FC-nél `Return`),
@@ -53,19 +55,19 @@ Minden levélelem után `TRACE` → a megfigyelés ebből rajzolja a zöld áram
 
 ## Tesztek (minden változtatás után)
 ```
-node tests/core.test.js && node tests/blocks.test.js
+node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
-python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots
+python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.
 A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 
 ## Kiadás és terjesztés
-- Push a `main` ágra → **GitHub Pages** (webes változat, a felhasználó ezen tesztel) + Actions-építés
-  (tesztek, firmware 4 lapra, Windows exe artifact).
+- Push a `main` ágra → Actions-építés (tesztek, firmware 4 lapra, Windows exe artifact), majd **GitHub Pages**
+  (webes változat + `firmware/` csomag; a felhasználó ezen tesztel). Egyetlen workflow: `build.yml`.
 - `v*` címke → GitHub Release az exe-kkel és a firmware-rel.
 - Verziószám: `core.js` `VERSION`, `desktop/package.json`, firmware `TPLC_FW_VERSION`.
 - Hibajelentések: GitHub Issues (`hiba` / `ötlet` sablon); a Studio Súgó → Hibajelentés… diagnosztikát másol.
@@ -73,7 +75,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 ## Ütemterv (a felhasználóval egyeztetve, 2026-12-06)
 1. **Most:** szimulátoros tesztelés, a felhasználó hibajelentései alapján javítás.
 2. **ESP-teszt** (ESP32-C6 SuperMini): I/O, USB-kapcsolat, flash, ciklusidő mérése.
-3. **Egygombos firmware-telepítés** a Studio-ból (esptool-js).
+3. ✓ **Egygombos firmware-telepítés** a Studio-ból (saját feltöltő, `flasher.js`, 0.2.1) – valódi lapon még tesztelendő.
 4. **Szoftveres biztosítékok:** bemeneti pergésszűrés, watchdog, remanens adatok, biztonságos indulás/leállás; WiFi.
 5. **TIA-funkciók átemelése** a tananyag szerinti sorrendben + megfelelőségi tesztprojekt (TIA vs TaltosPLC).
    Közben indul a hardvertervezés.

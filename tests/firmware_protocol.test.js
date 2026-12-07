@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.2.0');
+  assert.strictEqual(info.firmware, '0.2.1');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló

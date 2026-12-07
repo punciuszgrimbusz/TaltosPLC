@@ -47,8 +47,9 @@ Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztik�
    - `TaltosPLC-Studio-…-telepito.exe` – telepíthető asztali alkalmazás
    - `TaltosPLC-Studio-…-hordozhato.exe` – telepítés nélkül futtatható
    - `TaltosPLC-webes-inditoval.zip` – Edge/Chrome-ban futó változat
-2. A firmware feltöltése az ESP32-re (egyszer): Arduino IDE 2, „esp32 by Espressif Systems” 3.x,
-   `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`, **Tools → USB CDC On Boot: Enabled**, Upload.
+2. A firmware feltöltése az ESP32-re (egyszer): Studio → **PLC → Firmware telepítése…** → *Telepítés*.
+   Arduino IDE nem kell; a Studio a lap gyári bootloaderén keresztül írja fel és ellenőrzi (MD5).
+   (Haladó út továbbra is: Arduino IDE 2, `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`, **USB CDC On Boot: Enabled**.)
 3. Studio: *Célrendszer → ESP32 (USB) → Online kapcsolat → Letöltés*.
 
 ## Felépítés
@@ -76,12 +77,13 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 node tests/cross_check.js 400                 # 400 véletlen program: JS és C++ VM egyezik-e
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim
 node tests/firmware_protocol.test.js          # a firmware PC-n futtatva, valódi protokollal
+node tests/flasher.test.js                    # firmware-feltöltő ál-ROM-bootloaderrel
 node tools/build.js                           # dist/TaltosPLC.html
 ```
 
 ## Ütemterv
 
-- **0.2** – ✓ FC, FB + példány-DB, globális DB, OB100 · hátravan: firmware telepítése egy gombbal a Studio-ból
+- **0.2** – ✓ FC, FB + példány-DB, globális DB, OB100, ✓ firmware telepítése egy gombbal a Studio-ból (0.2.1)
 - **0.3** – remanens változók, watchdog, WiFi (letöltés és megfigyelés kábel nélkül), NTP óra és időprogramok
 - **0.4** – HMI szerkesztő és kezelőpanel (ESP32 kijelző és web), Modbus RTU/TCP, MQTT / Home Assistant
 - **később** – saját PLC hardver (24 V I/O modulok, DIN-sín), PID, további utasítások

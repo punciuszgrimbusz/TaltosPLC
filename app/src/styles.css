@@ -340,3 +340,8 @@ body.dark .net-svg .box-r.call { stroke: #6ea8e0; }
 .net-svg .box-r.missing { stroke: var(--err); stroke-dasharray: 5 3; }
 .net-svg .op-local .op-name { fill: #8a4fc4; }
 body.dark .net-svg .op-local .op-name { fill: #c9a2f2; }
+
+/* firmware-telepítő */
+.fw-log { height: 150px; overflow: auto; margin: 8px 0 0; padding: 6px 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; }
+.fw-adv { margin-top: 10px; font-size: 12.5px; }
+.fw-adv summary { cursor: pointer; color: var(--muted); }

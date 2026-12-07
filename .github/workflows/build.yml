@@ -22,6 +22,7 @@ jobs:
         run: |
           node tests/core.test.js
           node tests/blocks.test.js
+          node tests/flasher.test.js
       - name: JS <-> C++ virtuális gép keresztellenőrzés
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host
@@ -45,6 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-esp32-v1
       - name: ESP32 alaplapcsomag telepítése
         run: |
           arduino-cli config init --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
@@ -62,9 +67,54 @@ jobs:
           name: firmware-${{ matrix.board.name }}
           path: build/${{ matrix.board.name }}/*.bin
 
+  web:
+    name: Webes változat + firmware-csomag
+    needs: [tesztek, firmware]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Feltöltő teszt
+        run: node tests/flasher.test.js
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'firmware-*', path: firmware-bin, merge-multiple: true }
+      - name: Egyfájlos változat és firmware-csomag (Studio beépített feltöltőjéhez)
+        run: |
+          node tools/build.js
+          mkdir -p site
+          cp dist/TaltosPLC.html site/index.html
+          cp assets/icon-256.png site/icon.png
+          echo "${GITHUB_SHA::7}" > site/version.txt
+          node tools/fw_manifest.js firmware-bin site/firmware
+      - uses: actions/upload-artifact@v4
+        with: { name: web-site, path: site }
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with: { path: site }
+
+  pages:
+    name: GitHub Pages közzététel
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
   windows:
     name: Windows alkalmazás
-    needs: [tesztek, firmware]
+    needs: [tesztek, firmware, web]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,11 +124,14 @@ jobs:
         run: node tools/build.js
       - uses: actions/download-artifact@v4
         with: { pattern: 'firmware-*', path: desktop/firmware, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: web-site, path: web-site }
       - name: Fájlok előkészítése
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force desktop/app | Out-Null
           Copy-Item dist/TaltosPLC.html desktop/app/index.html
+          Copy-Item -Recurse web-site/firmware desktop/app/firmware
           Copy-Item -Recurse firmware/TaltosPLC_Runtime desktop/firmware/TaltosPLC_Runtime
       - name: Electron csomagolás
         working-directory: desktop
@@ -95,7 +148,7 @@ jobs:
           Copy-Item dist/TaltosPLC.html "$z/TaltosPLC_Studio.html"
           Copy-Item assets/icon.ico "$z/tools/icon.ico"
           Copy-Item -Recurse firmware/TaltosPLC_Runtime "$z/firmware/TaltosPLC_Runtime"
-          Copy-Item desktop/firmware/*.bin "$z/firmware/"
+          Copy-Item web-site/firmware/* "$z/firmware/"
           Compress-Archive -Path "$z/*" -DestinationPath "desktop/dist/TaltosPLC-webes-inditoval.zip"
       - uses: actions/upload-artifact@v4
         with:

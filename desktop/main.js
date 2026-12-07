@@ -43,6 +43,12 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
 }
 
+// Az alkalmazásba csomagolt firmware (app/firmware) a beépített feltöltőhöz
+ipcMain.handle('read-firmware', (e, name) => {
+  const fs = require('fs');
+  const f = path.join(__dirname, 'app', 'firmware', path.basename(String(name)));
+  return fs.readFileSync(f);
+});
 ipcMain.on('port-chosen', (e, id) => { if (pendingPort) { const cb = pendingPort; pendingPort = null; cb(id || ''); } });
 ipcMain.handle('app-info', () => ({ version: app.getVersion(), firmwareDir: path.join(process.resourcesPath || __dirname, 'firmware') }));
 

@@ -2112,9 +2112,9 @@
       await link.close();
       modal('A PLC nem válaszol', h('div', {},
         h('p', {}, 'A port megnyílt, de nem jött válasz a TaltosPLC firmware-től.'),
-        h('ul', {}, h('li', {}, 'Fel van töltve a TaltosPLC Runtime firmware az ESP32-re? (PLC → Firmware telepítése…)'),
-          h('li', {}, 'ESP32-C3/C6/S3 esetén: az Arduino IDE-ben a „USB CDC On Boot” beállítás „Enabled” volt?'),
-          h('li', {}, 'Nyomd meg a RESET gombot a lapon, és próbáld újra.'))), [{ label: 'OK', value: 1, cls: 'pri' }]);
+        h('ul', {}, h('li', {}, 'Fel van töltve a TaltosPLC Runtime firmware az ESP32-re? Ha nem: PLC → Firmware telepítése… (egy gombnyomás).'),
+          h('li', {}, 'Nyomd meg a RESET gombot a lapon, és próbáld újra.'))), [{ label: 'Firmware telepítése…', value: 'fw' }, { label: 'OK', value: 1, cls: 'pri' }])
+        .then((v) => { if (v === 'fw') { S.port = port; firmwareHelp(); } });
     }
   }
   function onLinkLost() {
@@ -2360,18 +2360,142 @@
   // ==================================================================
   // Súgó ablakok
   // ==================================================================
+  // ==================================================================
+  // Firmware telepítése (beépített feltöltő, Arduino IDE nélkül)
+  // ==================================================================
+  const FW_ONLINE = 'https://punciuszgrimbusz.github.io/TaltosPLC/firmware/';
+  async function fwFetch(base, name, bin) {
+    if (base === 'desktop') {
+      const buf = await window.taltosDesktop.readFirmware(name);
+      return bin ? new Uint8Array(buf) : JSON.parse(new TextDecoder().decode(buf));
+    }
+    const r = await fetch(base + name, { cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return bin ? new Uint8Array(await r.arrayBuffer()) : r.json();
+  }
+  async function fwManifest() {
+    const bases = [];
+    if (window.taltosDesktop && window.taltosDesktop.readFirmware) bases.push('desktop');
+    if (/^https?:$/.test(location.protocol)) bases.push(new URL('firmware/', location.href).href);
+    bases.push(FW_ONLINE);
+    for (const b of bases) {
+      try { const m = await fwFetch(b, 'manifest.json'); if (m && m.boards) return { base: b, m }; } catch (e) { /* következő forrás */ }
+    }
+    return null;
+  }
+  function fwTrim(img) { // a 4 MB-ra kitöltött összefésült kép végéről az üres rész le (a PLC-program megmarad)
+    let end = img.length;
+    while (end > 0 && img[end - 1] === 0xFF) end--;
+    return img.subarray(0, Math.min(img.length, Math.ceil(end / 4096) * 4096));
+  }
+  async function findPortAgain(vid) {
+    try { const ports = await navigator.serial.getPorts(); return ports.find((p) => (p.getInfo().usbVendorId || 0) === vid) || ports[0] || null; } catch (e) { return null; }
+  }
   function firmwareHelp() {
-    modal('Firmware telepítése az ESP32-re', h('div', {},
-      h('p', {}, 'A TaltosPLC Runtime firmware-t egyszer kell feltölteni. Utána a programokat a Studio tölti le, újrafordítás nélkül.'),
-      h('ol', {},
-        h('li', {}, 'Telepítsd az ', h('b', {}, 'Arduino IDE 2'), '-t, majd a Boards Manager-ben az „', h('b', {}, 'esp32 by Espressif Systems'), '” csomagot (3.x verzió).'),
-        h('li', {}, 'Nyisd meg: ', h('code', {}, 'firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino')),
-        h('li', {}, 'Tools → Board: ', h('b', {}, 'ESP32C6 Dev Module'), ' (vagy a saját lapod).'),
-        h('li', {}, 'Tools → ', h('b', {}, 'USB CDC On Boot: Enabled'), ' (C3/C6/S3 lapoknál kötelező).'),
-        h('li', {}, 'Tools → Partition Scheme: az alapértelmezett (SPIFFS-t tartalmazó) maradhat.'),
-        h('li', {}, 'Válaszd ki a portot, majd Upload. Ha nem indul a feltöltés: tartsd nyomva a BOOT gombot, nyomd meg a RESET-et, engedd el a BOOT-ot.')),
-      h('p', {}, 'Siker esetén a lap RGB LED-je lassan kéken villog (nincs még program). A Studio-ban: Célrendszer → ESP32 (USB) → Online kapcsolat.'),
-      h('p', { class: 'hint' }, 'Egy későbbi verzióban ez a lépés egyetlen gombnyomás lesz, közvetlenül a Studio-ból.')), [{ label: 'Rendben', value: 1, cls: 'pri' }], { width: '600px' });
+    const FL = window.TPLC_FLASH;
+    const prof = T.PROFILES[S.project.device.profile] || {};
+    let man = null, busy = false, closeFn = null, lastPort = null, done = false;
+    const sel = h('select', { style: { minWidth: '260px' } }, h('option', { value: '' }, 'Firmware-lista betöltése…'));
+    const custom = h('input', { type: 'file', accept: '.bin', style: { display: 'none' } });
+    const manual = h('input', { type: 'checkbox' });
+    const verLine = h('div', { class: 'hint' }, '');
+    const bar = h('div');
+    const phase = h('div', { class: 'hint', style: { minHeight: '18px' } }, '');
+    const logBox = h('pre', { class: 'fw-log' });
+    const addLog = (m) => { logBox.textContent += m + '\n'; logBox.scrollTop = logBox.scrollHeight; };
+    const goBtn = h('button', { class: 'btn pri' }, 'Telepítés');
+    const connBtn = h('button', { class: 'btn', style: { display: 'none' } }, 'Kapcsolódás most');
+    const closeBtn = h('button', { class: 'btn' }, 'Bezárás');
+    let customImg = null, customName = '';
+    const setBusy = (b) => { busy = b; goBtn.disabled = b; closeBtn.disabled = b; sel.disabled = b; manual.disabled = b; };
+    const progress = (f, ph) => { bar.style.width = Math.round(f * 100) + '%'; if (ph) phase.textContent = ph + (f > 0 && f < 1 ? ' ' + Math.round(f * 100) + '%' : ''); };
+
+    const fill = () => {
+      sel.innerHTML = '';
+      const wanted = Object.keys((man && man.m.boards) || {}).find((k) => (man.m.boards[k].profiles || []).includes(S.project.device.profile));
+      for (const [k, b] of Object.entries((man && man.m.boards) || {})) sel.append(h('option', { value: k, selected: k === wanted }, `${b.chip}  –  TaltosPLC Runtime ${man.m.version}`));
+      sel.append(h('option', { value: '@file' }, 'Saját firmware-fájl (.bin)…'));
+      if (!man) { sel.value = '@file'; verLine.textContent = 'A firmware-lista nem érhető el (nincs internet?). Válassz egy TaltosPLC-<lap>.merged.bin fájlt.'; }
+      else verLine.textContent = `Elérhető firmware: ${man.m.version}` + (man.m.rev ? ` (${man.m.rev})` : '') + (S.plc ? ` · a csatlakoztatott PLC-n: ${S.plc.firmware}` : '') + (man.base === 'desktop' ? ' · az alkalmazásba csomagolva' : '');
+    };
+    sel.addEventListener('change', () => { if (sel.value === '@file') custom.click(); });
+    custom.addEventListener('change', async () => {
+      const f = custom.files[0]; if (!f) return;
+      customImg = fwTrim(new Uint8Array(await f.arrayBuffer())); customName = f.name;
+      addLog(`Kiválasztott fájl: ${f.name} (${customImg.length} bájt a kitöltés levágása után).`);
+    });
+
+    const run = async () => {
+      if (!FL) { toast('A feltöltő modul hiányzik.', 'err'); return; }
+      if (!('serial' in navigator)) { addLog('Ez a böngésző nem támogatja az USB (Web Serial) kapcsolatot. Használd a Chrome-ot, az Edge-et vagy az asztali alkalmazást.'); return; }
+      let img, expectChip = null, label;
+      try {
+        if (sel.value === '@file' || !sel.value) {
+          if (!customImg) { custom.click(); return; }
+          img = customImg; label = customName;
+          if (img[0] !== 0xE9 && !(img.length > 0x1000 && img[0x1000] === 0xE9)) { addLog('Ez nem ESP32 firmware-kép (merged.bin kell, ami a 0x0 címtől indul).'); return; }
+        } else {
+          const b = man.m.boards[sel.value];
+          expectChip = b.chip; label = b.file;
+          addLog(`Firmware letöltése: ${b.file}…`);
+          img = await fwFetch(man.base, b.file, true);
+          if (b.md5 && FL.md5Hex(img) !== b.md5) throw new Error('A letöltött firmware sérült (MD5 eltérés). Próbáld újra.');
+        }
+      } catch (e) { addLog('Hiba: ' + e.message); return; }
+
+      setBusy(true); done = false; connBtn.style.display = 'none'; goBtn.className = 'btn pri';
+      try {
+        if (S.link) { addLog('Az online kapcsolatot bontom (a port kell a feltöltéshez).'); await disconnectPlc(); }
+        let port = S.port && (await navigator.serial.getPorts()).includes(S.port) ? S.port : null;
+        if (!port) {
+          try { port = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
+          catch (e) { if (e.name === 'NotFoundError') { try { port = await navigator.serial.requestPort(); } catch (e2) { addLog('Nem választottál portot.'); return; } } else throw e; }
+        }
+        const vid = port.getInfo().usbVendorId;
+        addLog(`Port: USB ${vid ? vid.toString(16).padStart(4, '0') : '?'} · ${label} (${img.length} bájt)`);
+        const r = await FL.flashWebSerial(port, img, { expectChip, manualBoot: manual.checked, offset: 0, log: addLog, onProgress: progress });
+        progress(1, 'Kész!');
+        addLog(`Siker: ${r.chip}, ${img.length} bájt felírva és ellenőrizve. A korábban letöltött PLC-program megmaradt.`);
+        log('ok', `Firmware telepítve: ${label} → ${r.chip}`);
+        done = true; lastPort = vid;
+        S.port = port;
+        connBtn.style.display = ''; connBtn.className = 'btn pri'; goBtn.className = 'btn';
+        toast('Firmware telepítve.', 'ok');
+      } catch (e) {
+        progress(0, 'Sikertelen');
+        addLog('HIBA: ' + e.message);
+        if (/Failed to open|already open|InvalidState/i.test(e.message)) addLog('A port foglalt – zárd be az Arduino soros monitort vagy a másik Studio-ablakot.');
+        log('err', 'Firmware-telepítés: ' + e.message);
+      } finally { setBusy(false); }
+    };
+    goBtn.onclick = run;
+    closeBtn.onclick = () => { if (!busy && closeFn) closeFn(null); };
+    connBtn.onclick = async () => {
+      if (closeFn) closeFn(null);
+      setTarget('plc');
+      toast('Várakozás az újraindult PLC-re…');
+      await new Promise((r) => setTimeout(r, 1500));
+      const p = (await findPortAgain(lastPort)) || S.port;
+      if (p) await connectPort(p); else connectPlc();
+    };
+
+    const body = h('div', {},
+      h('p', { style: { marginTop: 0 } }, 'A TaltosPLC Runtime firmware-t a Studio közvetlenül USB-n tölti fel – Arduino IDE nem kell. A korábban letöltött PLC-program a lapon marad.'),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, h('b', {}, 'Lap:'), sel, custom),
+      verLine,
+      h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center', margin: '8px 0 2px' } }, manual, 'Kézi letöltési mód (ha az automatikus nem sikerül)'),
+      h('div', { class: 'hint', style: { marginTop: 0 } }, 'Kézi mód: tartsd nyomva a BOOT gombot, nyomd meg és engedd el a RESET-et, majd engedd el a BOOT-ot – utána Telepítés.'),
+      h('div', { class: 'progress' }, bar), phase,
+      logBox,
+      h('details', { class: 'fw-adv' }, h('summary', {}, 'Haladó: telepítés Arduino IDE-vel'),
+        h('ol', {},
+          h('li', {}, 'Arduino IDE 2 + Boards Manager: „esp32 by Espressif Systems” 3.x.'),
+          h('li', {}, 'Nyisd meg: ', h('code', {}, 'firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino')),
+          h('li', {}, 'Tools → Board: a lapod (pl. ESP32C6 Dev Module); C3/C6/S3-nál ', h('b', {}, 'USB CDC On Boot: Enabled'), '.'),
+          h('li', {}, 'Upload.'))),
+      h('div', { class: 'mf', style: { padding: '10px 0 0', borderTop: 'none' } }, closeBtn, connBtn, goBtn));
+    modal('Firmware telepítése' + (prof.name ? ' – ' + prof.name : ''), body, [], { width: '640px', noEsc: true, onOpen: (m, c) => { closeFn = c; } });
+    fwManifest().then((m) => { man = m; fill(); });
   }
   function shortcutsHelp() {
     const k = [['Shift+F2', 'Záróérintkező / ÉS bemenet'], ['Shift+F3', 'Nyitóérintkező / negált bemenet'], ['Shift+F7', 'Tekercs / hozzárendelés'], ['Shift+F8', 'Párhuzamos ág (VAGY) a kijelölés köré'],

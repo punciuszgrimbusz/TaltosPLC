@@ -5,4 +5,5 @@ contextBridge.exposeInMainWorld('taltosDesktop', {
   onChoosePort: (cb) => ipcRenderer.on('choose-port', (e, ports) => cb(ports)),
   choosePort: (id) => ipcRenderer.send('port-chosen', id),
   info: () => ipcRenderer.invoke('app-info'),
+  readFirmware: (name) => ipcRenderer.invoke('read-firmware', name),
 });
