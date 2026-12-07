@@ -195,11 +195,14 @@
         let cy = y;
         const ys = [];
         const outs = [];
+        // a sor legelején álló ág közvetlenül a bal sínből indul (nincs külön függőleges összekötő)
+        const atRail = !!(ctx.atRail && ctx.atRail.has(par.id));
+        const sx = atRail ? ctx.railX : x;
         par.branches.forEach((b, i) => {
           const L = brs[i];
           const by = cy + L.ry;
           ys.push(by);
-          wire(g, x, by, x + PAD, by, pin);
+          wire(g, i === 0 ? x : sx, by, x + PAD, by, pin);
           L.draw(g, x + PAD, cy, { in: pin, out: pin });
           // a rövidebb ág kiegészítése
           let bout = pin;
@@ -214,13 +217,13 @@
           cy += L.h + 6;
         });
         // függőleges összekötők
-        wire(g, x + 1, ys[0], x + 1, ys[ys.length - 1], pin);
+        if (!atRail) wire(g, x + 1, ys[0], x + 1, ys[ys.length - 1], pin);
         const anyOut = outs.some(Boolean);
         wire(g, x + w - 1, ys[0], x + w - 1, ys[ys.length - 1], anyOut);
         // ág-kijelölő (párhuzamos ág kijelölése)
         S('rect', { x: x - 3, y: ys[0] - 4, width: 8, height: ys[ys.length - 1] - ys[0] + 8, class: 'par-hit', 'data-id': par.id }, g);
         // ág eleje/vége fogantyú: áthúzással az ág kiterjeszthető vagy rövidíthető (mint a TIA-ban)
-        S('circle', { cx: x + 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|L' }, g);
+        S('circle', { cx: atRail ? x + 4 : x + 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|L' }, g);
         S('circle', { cx: x + w - 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|R' }, g);
       },
     };
@@ -472,6 +475,10 @@
     S('line', { x1: 10, y1: 4, x2: 10, y2: H - 4, class: 'rail' + (powered ? ' on' : '') }, g);
     wire(g, 10, 10 + L.ry, 18, 10 + L.ry, powered);
     ctx.jpos = new Map(); ctx.tapWires = [];
+    // a sor elején álló (akár egymásba ágyazott) párhuzamos ágak a bal sínhez kötődnek
+    ctx.railX = 10; ctx.atRail = new Set();
+    const markRail = (ser) => { const f = ser.items[0]; if (f && f.t === 'P') { ctx.atRail.add(f.id); f.branches.forEach(markRail); } };
+    markRail(root);
     L.draw(g, 18, 10, { in: powered ? 1 : 0, out: powered ? 1 : 0 });
     // doboz-bemenetek logikájának bekötése: a bal sínről, vagy a fő sor egy pontjáról (megcsapolás)
     for (const tw of ctx.tapWires) {
@@ -487,7 +494,7 @@
       // fogantyú: áthúzható a bal sínre vagy a fő sor egy pontjára
       S('circle', { cx: tw.x - 7, cy: tw.y, r: 5, class: 'bh', 'data-bh': 'tap|' + tw.el.id + '|' + tw.pin }, g);
     }
-    ctx.jpos = null; ctx.tapWires = null;
+    ctx.jpos = null; ctx.tapWires = null; ctx.atRail = null;
     return svg;
   }
 
