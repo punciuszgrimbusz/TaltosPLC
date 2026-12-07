@@ -447,6 +447,7 @@
         if (dl) {
           const dtg = S('g', { class: b.dtypes ? 'dt' : '', 'data-op': b.dtypes ? el.id + '|dt' : undefined }, gg);
           txt(dtg, bx + BW / 2, by + 28, dl, 'box-dt');
+          if (b.dtypes) S('title', {}, dtg).textContent = 'Adattípus: ' + b.dtypes.join(' / ') + ' – kattints a váltáshoz';
         }
         if (b.inst) {
           const ig = S('g', { class: 'opnd ' + (el.inst ? 'op-inst' : 'op-missing'), 'data-op': el.id + '|inst' }, gg);

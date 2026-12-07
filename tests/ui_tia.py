@@ -142,6 +142,16 @@ with sync_playwright() as p:
     ok(pg.locator('.modal').count() == 0, 'DB-változó a listából: nincs „Változó definiálása” ablak')
     ok(len(pg.evaluate('window.TaltosStudio.S.project.tags')) == ntags, 'nem jött létre PLC-változó')
     ok(pg.locator('.network[data-net="1"] .opnd:has-text("Data_block_1")').count() >= 1, 'a kontaktus a "Data_block_1".Számláló változót kapta')
+
+    # --- 6. CTU DInt-tel: DInt változó a CV-re → a doboz magától DInt lesz ---
+    pg.evaluate('''(() => { const S = window.TaltosStudio.S; S.project.tags.push({ name: 'Darab32', type: 'DInt', addr: '%MD40', comment: '' }); window.TaltosStudio.renderAll(); })()''')
+    C = f'.network[data-net="{n2}"]'
+    pg.locator(C).scroll_into_view_if_needed()
+    pg.locator(f'{C} [data-op$="|pin:CV"]').first.click(); pg.wait_for_timeout(150)
+    pg.keyboard.type('Darab32'); pg.keyboard.press('Escape'); pg.keyboard.press('Enter'); pg.wait_for_timeout(400)
+    dts = pg.evaluate('''(() => { const S = window.TaltosStudio.S, T = window.TaltosStudio.T; const o = []; T.walk(S.project.blocks[0].networks[%d].root, (x) => { if (x.k === 'CTU') o.push(x.dt); }); return o; })()''' % n2)
+    ok(dts == ['DInt'], 'CTU magától DInt-re váltott a DInt változó miatt (%s)' % dts)
+    ok('típuseltérés' not in info(pg), 'nincs típuseltérés-hiba')
     b.close()
 
 ok(not errors, 'nincs JS-hiba' + ('' if not errors else ': ' + '; '.join(errors[:3])))

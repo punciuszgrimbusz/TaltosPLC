@@ -1234,6 +1234,24 @@
     return { close, refresh };
   }
 
+  // A doboz adattípusa igazodik a bekötött változóhoz (pl. DInt változó a CTU CV-jén → a CTU DInt lesz),
+  // ha a doboz ezt a típust is ismeri. Visszaad: üzenet vagy null.
+  function adaptBoxType(el, key, v) {
+    if (!el || el.t !== 'B' || !key.startsWith('pin:') || !v) return null;
+    const b = T.BOX[el.k];
+    if (!b) return null;
+    const pin = b.in.concat(b.out).find((p) => p.n === key.slice(4));
+    if (!pin || (pin.t !== 'dt' && pin.t !== 'dt2')) return null;
+    // friss változótáblával (egy épp most felvett változó is számítson)
+    const o = T.parseOperand(v, Object.assign({}, symCtxFor(block()), { map: T.buildSymbols(S.project.tags).map }));
+    if (o.error || o.kind !== 'mem' || o.absolute) return null;
+    const tn = T.TYPE_NAME[o.type];
+    const list = pin.t === 'dt' ? b.dtypes : b.dt2types;
+    const cur = pin.t === 'dt' ? (el.dt || b.dt) : (el.dt2 || b.dt2);
+    if (!list || list.indexOf(tn) < 0 || tn === cur) return null;
+    if (pin.t === 'dt') el.dt = tn; else el.dt2 = tn;
+    return `A(z) ${b.title} adattípusa ${cur} → ${tn} lett (a bekötött ${v} szerint). Visszaállítás: kattints a doboz alatti típusfeliratra.`;
+  }
   function normalizeOperand(s, key) {
     s = String(s || '').trim();
     if (!s || key === 'n' || key === 'inst') return s;
@@ -1281,7 +1299,9 @@
       // egy korábbi szerkesztő késleltetett lezárása ne zárja be az azóta megnyitott újat
       if (opEd && opEd.input === input) closeOpEditor(); else input.remove();
       if (v !== old) {
-        mutate(() => { fieldSet(el, field, v); }, { keepEditor: true });
+        let adapted = null;
+        mutate(() => { fieldSet(el, field, v); adapted = adaptBoxType(el, field, v); }, { keepEditor: true });
+        if (adapted) { toast(adapted, 'ok', 5000); renderEditor(); }
         maybeDefineTag(ni, id, field, v);
       }
       if (move) {
@@ -2155,7 +2175,7 @@
     const rows = [];
     const ni = S.sel.net;
     const field = (label, key, ph) => {
-      const inp = h('input', { value: fieldGet(el, key), placeholder: ph || '', onchange: (e) => { const v = normalizeOperand(e.target.value, key); mutate(() => fieldSet(el, key, v), { keepEditor: true }); maybeDefineTag(ni, el.id, key, v); } });
+      const inp = h('input', { value: fieldGet(el, key), placeholder: ph || '', onchange: (e) => { const v = normalizeOperand(e.target.value, key); let adapted = null; mutate(() => { fieldSet(el, key, v); adapted = adaptBoxType(el, key, v); }, { keepEditor: true }); if (adapted) { toast(adapted, 'ok', 5000); renderEditor(); } maybeDefineTag(ni, el.id, key, v); } });
       rows.push(h('label', {}, label), key === 'n' || key === 'inst' ? inp : withSuggest(inp, expectedType(el, key)));
     };
     if (el.t === 'C') {
