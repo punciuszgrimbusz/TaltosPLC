@@ -26,7 +26,14 @@ inline uint16_t analogRead(uint8_t) { return 2048; }
 inline void analogReadResolution(uint8_t) {}
 inline uint64_t nowUs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000ull + t.tv_nsec / 1000; }
 inline uint32_t millis() { return (uint32_t)(nowUs() / 1000); }
-inline uint32_t micros() { return (uint32_t)nowUs(); }
+// TPLC_SCAN_EXTRA_US: minden micros() hívás ennyit „késik” – így tesztelhető a ciklusidő-felügyelet
+#include <stdlib.h>
+inline uint32_t micros() {
+  static uint64_t extra = 0; static long step = -1;
+  if (step < 0) { const char *e = getenv("TPLC_SCAN_EXTRA_US"); step = e ? atol(e) : 0; }
+  extra += (uint64_t)step;
+  return (uint32_t)(nowUs() + extra);
+}
 inline void delay(uint32_t ms) { usleep(ms * 1000); }
 inline void rgbLedWrite(uint8_t, uint8_t, uint8_t, uint8_t) {}
 struct SerialC {

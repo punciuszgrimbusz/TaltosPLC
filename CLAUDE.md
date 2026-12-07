@@ -37,7 +37,16 @@ DB (globális: `vars` kezdőértékkel; példány: `instanceOf`). Memóriaterül
 **D** (összes DB, S7 "standard" elrendezés), **L** (Temp-verem, blokkonként keret), **DI** (az aktuális FB példány-DB-je).
 Operandusok: `#Lokális`, `"DB".Változó`, `%DB1.DBW2`. Hívás: `{t:'B', k:'CALL', block, inst, pins}` → `OP_CALL`
 (paraméterek másolása be/ki, a hívott blokk saját L-kerettel; FB-ben az időzítők/élbitek a példány-DB-ben, 0x8000 jelzővel).
-Programkép v2: 48 bájtos fejléc + blokktábla + DB kezdőértékek + kód.
+Programkép v2: 48 bájtos fejléc + blokktábla + DB kezdőértékek + kód. Fejléc[5] = min. ciklusidő (0 = szabadon futó),
+fejléc[46..47] = max. ciklusidő ms (ciklusidő-felügyelet, 0 = 150).
+
+### Ciklus és watchdog (0.2.4, S7-1200-szerű)
+Szabadon futó ciklus (`minCycleMs = 0`, alapértelmezés; a régi 5 ms-os alapot a `normalizeProject` átállítja, `cycleCfg: 2`).
+Ciklus: bemenetek beolvasása → program → kimenetek kiírása a ciklus végén (folyamattükör). Ciklusidő-felügyelet:
+`maxCycleMs` (alap 150 ms) túllépésekor HIBA, kimenetek ki. A feladat-watchdog (3 s) a loop taszkot figyeli, nem az
+üresjárati taszkot (`esp_task_wdt_reconfigure`, idle_core_mask = 0) – ezért a ciklusnak nem kell várakoznia.
+Watchdog/összeomlás utáni újraindításkor (`esp_reset_reason`) a CPU HIBA állapotban vár, nem indul magától RUN-ba.
+PC-s firmware-tesztben: `TPLC_SCAN_EXTRA_US` (ciklusidő-túllépés), `TPLC_RESET=wdt|panic` (újraindítás oka).
 
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),

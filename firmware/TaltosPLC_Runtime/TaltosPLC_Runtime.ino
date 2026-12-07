@@ -15,9 +15,12 @@
  */
 #include <Arduino.h>
 #include <LittleFS.h>
+#include "esp_task_wdt.h"
+#include "esp_system.h"
+#include <stdio.h>
 #include "tplc_vm.h"
 
-#define TPLC_FW_VERSION "0.2.3"
+#define TPLC_FW_VERSION "0.2.4"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -40,7 +43,11 @@ static bool dlActive = false;
 static ImageInfo info;
 static bool hasProg = false;
 static PlcState state = ST_STOP;
-static uint8_t minCycleMs = 5;
+static uint8_t minCycleMs = 0;            // 0 = szabadon futó ciklus (S7-1200 alapértelmezés)
+static uint16_t maxCycleMs = 150;         // ciklusidő-felügyelet (S7-1200 alapérték: 150 ms)
+// Rendszer-watchdog: a PLC-ciklust (a loop taszkot) figyeli, nem az üresjárati taszkot – így a ciklus
+// szabadon futhat. Ha a firmware maga akadna el, ennyi idő után hardveres újraindítás jön.
+static const uint32_t SYS_WDT_MS = 3000;
 static PinMap pins[64];
 static uint8_t pinCount = 0;
 static int statusGpio = -1;
@@ -155,7 +162,8 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   progLen = len;
   parseImage(progBuf, progLen, info);
   vm.setImage(info);
-  minCycleMs = info.minCycleMs ? info.minCycleMs : 5;
+  minCycleMs = info.minCycleMs;
+  maxCycleMs = info.maxCycleMs ? info.maxCycleMs : 150;
   configurePins();
   hasProg = true;
   return true;
@@ -352,9 +360,19 @@ static void pollSerial() {
 }
 
 // --------------------------------------------------------------------------
+static void setupWatchdog() {
+  esp_task_wdt_config_t cfg = { SYS_WDT_MS, 0 /* üresjárati taszk NEM */, true };
+  if (esp_task_wdt_reconfigure(&cfg) == ESP_ERR_INVALID_STATE) esp_task_wdt_init(&cfg);
+  esp_task_wdt_add(NULL);   // a loop taszk (PLC-ciklus) jelentkezik minden körben
+}
+
 void setup() {
   Serial.setRxBufferSize(2048);
   Serial.begin(115200);
+  // Ha a lap watchdog vagy összeomlás miatt indult újra, NEM indulunk magától RUN-ba:
+  // a kimenetek kikapcsolva maradnak, a CPU HIBA állapotban vár (mint egy ipari PLC diagnosztikai esemény után).
+  esp_reset_reason_t rr = esp_reset_reason();
+  bool crashReset = rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC;
   if (!LittleFS.begin(true)) {
     strncpy(vm.fault, "LittleFS hiba - ellenorizd a Partition Scheme-et", sizeof vm.fault - 1);
   }
@@ -362,25 +380,40 @@ void setup() {
     File f = LittleFS.open(RUN_FILE, "r");
     bool autorun = f && f.read() == 1;
     if (f) f.close();
-    if (autorun) goRun(); else goStop();
+    if (crashReset) {
+      goStop();
+      state = ST_FAULT;
+      strncpy(vm.fault, rr == ESP_RST_PANIC ? "Ujraindulas osszeomlas utan - RUN-nal indithato"
+                                             : "Ujraindulas watchdog miatt - RUN-nal indithato", sizeof vm.fault - 1);
+    } else if (autorun) goRun(); else goStop();
   }
+  setupWatchdog();
 }
 
 void loop() {
   pollSerial();
   uint32_t now = millis();
+  // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust
+  static uint32_t lastWdt = 0;
+  if (now - lastWdt >= 100) { lastWdt = now; esp_task_wdt_reset(); }
   bool worked = false;
   if (state == ST_RUN) {
-    if ((uint32_t)(now - lastCycleMs) >= minCycleMs) {
+    // minCycleMs == 0: szabadon futó ciklus – amint az előző kész, jön a következő (mint az S7-1200-on)
+    if (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs) {
       worked = true;
       lastCycleMs = now;
       uint32_t t0 = micros();
       readInputs();
       bool ok = vm.scan(now, firstScan);
       firstScan = false;
+      cycleLastUs = micros() - t0;
+      // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak
+      if (ok && maxCycleMs && cycleLastUs > (uint32_t)maxCycleMs * 1000u) {
+        ok = false;
+        snprintf(vm.fault, sizeof vm.fault, "Ciklusido-tullepes: %lu ms > %u ms", (unsigned long)(cycleLastUs / 1000), (unsigned)maxCycleMs);
+      }
       if (ok) writeOutputs(false);
       else { state = ST_FAULT; writeOutputs(true); }
-      cycleLastUs = micros() - t0;
       if (cycleLastUs > cycleMaxUs) cycleMaxUs = cycleLastUs;
       scanCount++;
     }

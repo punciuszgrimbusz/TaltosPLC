@@ -290,4 +290,17 @@ test('bemenet-logika forráspontja: csak a sín vagy a doboz előtti pont', () =
   assert.ok(!E.validTapPoint(root, box.id, { s: root.id, i: 2 }), 'a doboz után nem');
   assert.ok(!E.validTapPoint(root, box.id, { s: ps.items[0].branches[0].id, i: 1 }), 'a saját logikájába nem');
 });
+test('ciklusbeállítás: szabadon futó alap, régi 5 ms átállítása, egyedi érték megmarad, programkép-fejléc', () => {
+  const n = E.createProject();
+  assert.strictEqual(n.device.minCycleMs, 0); assert.strictEqual(n.device.maxCycleMs, 150);
+  const old = JSON.parse(JSON.stringify(n)); delete old.device.cycleCfg; delete old.device.maxCycleMs; old.device.minCycleMs = 5;
+  E.normalizeProject(old);
+  assert.strictEqual(old.device.minCycleMs, 0); assert.ok(old.cycleMigrated); assert.strictEqual(old.device.maxCycleMs, 150);
+  const own = JSON.parse(JSON.stringify(n)); delete own.device.cycleCfg; own.device.minCycleMs = 10;
+  E.normalizeProject(own); assert.strictEqual(own.device.minCycleMs, 10);
+  own.device.maxCycleMs = 300;
+  const r = E.compileProject(own);
+  assert.strictEqual(r.image[5], 10); assert.strictEqual(r.image[46] | (r.image[47] << 8), 300);
+  assert.strictEqual(E.readImageHeader(r.image).maxCycleMs, 300);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

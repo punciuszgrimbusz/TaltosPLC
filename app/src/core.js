@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.3';
+  const VERSION = '0.2.4';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -906,7 +906,7 @@
     net2.comment = 'A motor bekapcsolása után 3 másodperccel világít a lámpa.';
     return normalizeProject({
       format: 'taltosplc-project', version: 1, name: 'Projekt1', created: new Date().toISOString(),
-      device: { profile: pk, name: 'PLC_1', minCycleMs: 5, pins: cloneTree(prof.pins) },
+      device: { profile: pk, name: 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: cloneTree(prof.pins) },
       tags: [
         { name: 'Start', type: 'Bool', addr: '%I0.0', comment: 'BOOT gomb' },
         { name: 'Stop', type: 'Bool', addr: '%I0.1', comment: 'Stop nyomógomb (GPIO -> GND)' },
@@ -1462,7 +1462,9 @@
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
     img[4] = 2;
-    img[5] = Math.max(1, Math.min(100, dev.minCycleMs | 0 || 5));
+    // ciklus: 0 = szabadon futó (S7-1200 alapértelmezés), különben minimális ciklusidő ms-ban;
+    // a 46. bájttól a ciklusidő-felügyelet (max. ciklusidő, ms)
+    img[5] = Math.max(0, Math.min(100, dev.minCycleMs | 0));
     const w16 = (o, v) => { img[o] = v & 0xFF; img[o + 1] = (v >> 8) & 0xFF; };
     w16(6, pinEntries.length);
     w16(8, e.b.length);
@@ -1475,7 +1477,7 @@
     w16(40, lMax);
     w16(42, main ? codeBlocks.indexOf(main) : 0);
     w16(44, startup ? codeBlocks.indexOf(startup) : 0xFFFF);
-    w16(46, 0);
+    w16(46, Math.max(1, Math.min(6000, dev.maxCycleMs | 0 || 150)));
     let p = header;
     for (const pe of pinEntries) { img.set(pe, p); p += 5; }
     for (const t of table) { w16(p, t.entry); w16(p + 2, t.frame); w16(p + 4, t.flags); p += 6; }
@@ -1499,7 +1501,7 @@
     const r16 = (o) => img[o] | (img[o + 1] << 8);
     const nameEnd = img.indexOf(0, 16);
     const h = {
-      version: img[4], minCycleMs: img[5], pinCount: r16(6), codeLen: r16(8), traceCount: r16(10), xSize: r16(12), mSize: r16(14),
+      version: img[4], minCycleMs: img[5], maxCycleMs: r16(46) || 150, pinCount: r16(6), codeLen: r16(8), traceCount: r16(10), xSize: r16(12), mSize: r16(14),
       name: new TextDecoder().decode(img.slice(16, nameEnd >= 16 && nameEnd < 32 ? nameEnd : 31)),
       crc: (img[32] | (img[33] << 8) | (img[34] << 16) | (img[35] << 24)) >>> 0,
       blockCount: r16(36), dSize: r16(38), lSize: r16(40), mainIdx: r16(42), startupIdx: r16(44),
@@ -1531,6 +1533,15 @@
     }
     p.watch = p.watch || [];
     p.tags = p.tags || [];
+    // ciklusbeállítás: 0.2.4-től szabadon futó ciklus az alap (mint az S7-1200); a régi 5 ms-os alapértéket átállítjuk
+    if (p.device && !p.device.cycleCfg) {
+      if (p.device.minCycleMs === undefined || p.device.minCycleMs === 5) {
+        if (p.device.minCycleMs === 5) Object.defineProperty(p, 'cycleMigrated', { value: true, enumerable: false, configurable: true });
+        p.device.minCycleMs = 0;
+      }
+      if (!p.device.maxCycleMs) p.device.maxCycleMs = 150;
+      p.device.cycleCfg = 2;
+    }
     // 0.2.3 előtti hiba javítása: a "DB".Változó operandus végére egy fölös " került, és ilyen nevű
     // PLC-változó jött létre (pl. Data_block_1".Számláló). Ha a DB-ben van ilyen változó, helyreállítjuk.
     const dbVars = new Map();

@@ -10,8 +10,8 @@ const T = require('../app/src/core.js');
 const { PlcLink } = require('../app/src/link.js');
 
 const fsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-'));
-function startFw() {
-  const p = spawn(path.join(__dirname, 'fw_sim', 'fw_sim'), [], { env: Object.assign({}, process.env, { TPLC_FS: fsDir }) });
+function startFw(extraEnv) {
+  const p = spawn(path.join(__dirname, 'fw_sim', 'fw_sim'), [], { env: Object.assign({}, process.env, { TPLC_FS: fsDir }, extraEnv || {}) });
   const link = new PlcLink({ write: (b) => new Promise((res) => p.stdin.write(Buffer.from(b), res)), close: async () => { p.stdin.end(); p.kill(); } });
   p.stdout.on('data', (d) => link.feed(d));
   return { p, link };
@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.2.3');
+  assert.strictEqual(info.firmware, '0.2.4');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -119,10 +119,64 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.ok(((dArea[hv] << 8) | dArea[hv + 1]) > 3, 'az FB statikus számlálója nő');
   console.log('  ok  OB100, globális DB és FB példány-DB a firmware-en');
 
+  // 0.2.4: szabadon futó ciklus (Min. ciklusidő = 0) – sok ciklus rövid idő alatt
+  assert.strictEqual(r2.image[5], 0, 'az új projekt alapból szabadon futó');
+  assert.strictEqual(r2.image[46] | (r2.image[47] << 8), 150, 'max. ciklusidő 150 ms');
+  info = await L.info();
+  const s0 = info.scans, u0 = info.uptimeMs;
+  await sleep(300);
+  info = await L.info();
+  const rate = (info.scans - s0) / ((info.uptimeMs - u0) / 1000);
+  assert.ok(rate > 1000, 'szabadon futva több mint 1000 ciklus/s (most: ' + Math.round(rate) + ')');
+  console.log('  ok  szabadon futó ciklus: ~' + Math.round(rate) + ' ciklus/s a PC-s firmware-en');
+  // rögzített ciklusidő (10 ms) továbbra is működik
+  const p3 = JSON.parse(JSON.stringify(p2)); p3.device.minCycleMs = 10;
+  const r3 = T.compileProject(p3); assert.ok(r3.ok);
+  await L.download(r3.image); await L.run();
+  info = await L.info(); const s1 = info.scans, u1 = info.uptimeMs;
+  await sleep(400);
+  info = await L.info();
+  const rate10 = (info.scans - s1) / ((info.uptimeMs - u1) / 1000);
+  assert.ok(rate10 > 60 && rate10 < 120, '10 ms-os ciklus ≈ 100 ciklus/s (most: ' + Math.round(rate10) + ')');
+  console.log('  ok  rögzített 10 ms-os ciklus: ~' + Math.round(rate10) + ' ciklus/s');
+
   await L.stop();
   info = await L.info();
   assert.strictEqual(info.state, 'STOP');
   await L.close();
+  await sleep(100);
+
+  // Ciklusidő-felügyelet: minden ciklus "200 ms-ig tart" → HIBA, kimenetek ki
+  await (async () => {
+    const fw2 = startFw({ TPLC_SCAN_EXTRA_US: '200000' });
+    const L2 = fw2.link;
+    await sleep(100);
+    await L2.download(r.image);
+    await L2.write(0, 0, [0x01]);
+    await L2.run();
+    await sleep(150);
+    const i2 = await L2.info();
+    assert.strictEqual(i2.state, 'HIBA');
+    assert.ok(/Ciklusido-tullepes/.test(i2.fault), i2.fault);
+    const [q2] = await L2.read([{ area: 1, off: 0, len: 1 }]);
+    console.log('  ok  ciklusidő-túllépés → HIBA: "' + i2.fault + '"');
+    await L2.close(); await sleep(100);
+  })();
+
+  // Watchdog-újraindítás után nem indul magától RUN-ba (a kimenetek kikapcsolva maradnak)
+  await (async () => {
+    const fw3 = startFw({ TPLC_RESET: 'wdt' });
+    const L3 = fw3.link;
+    await sleep(100);
+    let i3 = await L3.info();
+    assert.strictEqual(i3.state, 'HIBA');
+    assert.ok(/watchdog/.test(i3.fault), i3.fault);
+    await L3.run();
+    i3 = await L3.info();
+    assert.strictEqual(i3.state, 'RUN', 'RUN paranccsal újraindítható');
+    console.log('  ok  watchdog-újraindítás után HIBA állapotban vár, RUN-nal indítható');
+    await L3.close(); await sleep(100);
+  })();
   console.log('\nFirmware-protokoll teszt: minden rendben.');
   process.exit(0);
 })().catch((e) => { console.error('HIBA:', e); process.exit(1); });

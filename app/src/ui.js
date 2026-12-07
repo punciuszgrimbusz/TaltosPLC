@@ -1952,7 +1952,10 @@
               if (!ok) { renderEditor(); return; }
               mutate(() => { d.profile = k; d.pins = T.cloneTree(T.PROFILES[k].pins); });
             } }, Object.entries(T.PROFILES).map(([k, v]) => h('option', { value: k, selected: k === d.profile }, v.name))),
-            h('label', {}, 'Min. ciklusidő (ms)'), h('input', { type: 'number', min: 1, max: 100, value: d.minCycleMs, onchange: (e) => mutate(() => { d.minCycleMs = Math.max(1, Math.min(100, +e.target.value || 5)); }) })),
+            h('label', { title: '0 = szabadon futó ciklus: amint egy ciklus kész, indul a következő (S7-1200 alapértelmezés). 1–100 ms: rögzített minimális ciklusidő.' }, 'Min. ciklusidő (ms, 0 = szabadon futó)'),
+            h('input', { type: 'number', min: 0, max: 100, value: d.minCycleMs | 0, onchange: (e) => mutate(() => { d.minCycleMs = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0)); }) }),
+            h('label', { title: 'Ciklusidő-felügyelet: ha egy ciklus ennél tovább tart, a CPU HIBA állapotba lép és a kimenetek kikapcsolnak (S7-1200 alapérték: 150 ms).' }, 'Max. ciklusidő (ms, felügyelet)'),
+            h('input', { type: 'number', min: 1, max: 6000, value: d.maxCycleMs || 150, onchange: (e) => mutate(() => { d.maxCycleMs = Math.max(1, Math.min(6000, Math.round(+e.target.value) || 150)); }) })),
           h('table', { class: 'grid' },
             h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', {}, 'Megjegyzés'), h('th', {}))),
             h('tbody', {}, rows)),
@@ -2230,7 +2233,9 @@
       const p = S.plc;
       rows.push(['Célrendszer', 'ESP32 (USB)'], ['Lapka', p.chip], ['Firmware', p.firmware], ['CPU állapot', p.state], ['Program', p.hasProgram ? p.programName + ' (CRC ' + p.crc.toString(16).toUpperCase().padStart(8, '0') + ')' : '—'],
         ['Online ≡ offline', S.compiled && p.crc === S.compiled.crc ? 'igen' : 'NEM – töltsd le a programot'],
-        ['Ciklusidő (utolsó / max.)', fmtUs(p.cycleUs) + ' / ' + fmtUs(p.cycleMaxUs)], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s']);
+        ['Ciklusidő (utolsó / max.)', fmtUs(p.cycleUs) + ' / ' + fmtUs(p.cycleMaxUs)],
+        ['Ciklusbeállítás', (S.project.device.minCycleMs | 0) ? `min. ${S.project.device.minCycleMs} ms` : 'szabadon futó'], ['Ciklus / másodperc', S.plcRate !== undefined && p.state === 'RUN' ? S.plcRate.toLocaleString('hu-HU') : '—'],
+        ['Ciklusidő-felügyelet', (S.project.device.maxCycleMs || 150) + ' ms'], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s']);
       if (p.fault) rows.push(['Hiba', p.fault]);
     } else rows.push(['Célrendszer', 'ESP32 (USB) – nincs kapcsolat']);
     return h('div', { class: 'kv', style: { maxWidth: '640px' } }, rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))]));
@@ -2409,17 +2414,26 @@
   // ==================================================================
   function simEnsureTimer() {
     if (S.sim.timer) clearInterval(S.sim.timer);
-    const ms = Math.max(5, S.project.device.minCycleMs || 5);
-    S.sim.timer = setInterval(simTick, ms);
+    const ms = S.project.device.minCycleMs | 0;
+    // szabadon futó ciklus: 4 ms-onként egy kb. 2 ms-os szeletben annyi ciklus, amennyi belefér
+    // (a böngésző nem engedi a folyamatos futást); rögzített ciklusidőnél tickenként egy ciklus
+    S.sim.free = ms === 0;
+    S.sim.timer = setInterval(simTick, S.sim.free ? 4 : Math.max(1, ms));
   }
   function simTick() {
     const vm = S.sim.vm;
     if (!vm || S.sim.state !== 'RUN') return;
-    const t0 = performance.now();
-    const ok = vm.scan(Math.floor(performance.now()) >>> 0, !!S.sim.first);
-    S.sim.first = false;
-    S.sim.cycleUs = Math.round((performance.now() - t0) * 1000);
-    S.sim.scans++;
+    const maxUs = (S.project.device.maxCycleMs || 150) * 1000;
+    const slice = performance.now() + (S.sim.free ? 2 : 0);
+    let ok = true;
+    do {
+      const t0 = performance.now();
+      ok = vm.scan(Math.floor(performance.now()) >>> 0, !!S.sim.first);
+      S.sim.first = false;
+      S.sim.cycleUs = Math.round((performance.now() - t0) * 1000);
+      S.sim.scans++;
+      if (ok && S.sim.cycleUs > maxUs) { ok = false; vm.fault = `Ciklusidő-túllépés: ${Math.round(S.sim.cycleUs / 1000)} ms > ${maxUs / 1000} ms`; }
+    } while (ok && S.sim.free && performance.now() < slice);
     if (!ok) {
       S.sim.state = 'HIBA'; S.sim.fault = vm.fault;
       vm.mem[1].fill(0);
@@ -2519,7 +2533,10 @@
         try {
           if (now - lastInfo > 1000) {
             const oldState = S.plc && S.plc.state;
+            const prevInfo = S.plc;
             S.plc = await link.info();
+            // ciklus/másodperc a két legutóbbi INFO különbségéből
+            if (prevInfo && S.plc.uptimeMs > prevInfo.uptimeMs && S.plc.scans >= prevInfo.scans) S.plcRate = Math.round((S.plc.scans - prevInfo.scans) * 1000 / (S.plc.uptimeMs - prevInfo.uptimeMs));
             lastInfo = now;
             if (oldState !== S.plc.state) { renderToolbar(); if (S.plc.state === 'HIBA') log('err', 'PLC hiba: ' + S.plc.fault); }
             renderStatus();
@@ -2692,6 +2709,12 @@
       const msg = `${tapsFixed} doboz-bemenet érvénytelen forráspontját (pl. a saját logikájába kötve) visszaállítottam a bal sínre.`;
       log('info', msg);
       setTimeout(() => toast(msg, 'ok', 9000), 500);
+    }
+    if (p.cycleMigrated) {
+      S.dirty = !!fileName;
+      const msg = 'A ciklus mostantól szabadon fut (Min. ciklusidő: 0), mint az S7-1200-on – a régi 5 ms-os alapértéket átállítottam. Eszközkonfigurációban módosítható.';
+      log('info', msg);
+      setTimeout(() => toast(msg, 'ok', 9000), 600);
     }
     if (p.dbRefsFixed) {
       S.dirty = !!fileName;
