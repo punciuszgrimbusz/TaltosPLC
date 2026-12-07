@@ -376,3 +376,9 @@ body.branching, body.branching * { cursor: crosshair !important; }
 /* kényszerítés jele */
 .net-svg .force-mark rect { fill: #d83b3b; }
 .net-svg .force-mark text { fill: #fff; font-size: 10px; font-weight: 700; }
+
+/* nyitott leágazás vége */
+.net-svg .oe-arrow { fill: var(--ink); }
+.net-svg .oe-arrow.on { fill: var(--flow); }
+.net-svg .bh.oe { opacity: .35; fill: transparent; stroke-dasharray: 2 2; }
+.network:hover .net-svg .bh.oe { opacity: .9; }

@@ -680,8 +680,8 @@
       }
       if (it.t === 'P') {
         it.branches.forEach(normalize);
-        it.branches = it.branches.filter((b) => b.items.length > 0);
-        if (it.branches.length === 0) continue;
+        it.branches = it.branches.filter((b) => b.items.length > 0 || b.open);
+        if (it.branches.length === 0 || (it.branches.length === 1 && it.branches[0].open)) { if (it.branches.length) out.push(...it.branches[0].items); continue; }
         if (it.branches.length === 1) { out.push(...it.branches[0].items); continue; }
       }
       out.push(it);
@@ -744,11 +744,73 @@
     if (hi <= lo) return null;
     const moved = ser.items.slice(lo, hi);
     const endsWithOutput = hi === ser.items.length && moved.some((x) => x.t !== 'P' && isOutput(x));
-    const el = ensureIds(mkEl(endsWithOutput));
-    if (moved.length === 1 && moved[0].t === 'P') { moved[0].branches.push(ensureIds({ t: 'S', items: [el] })); return { par: moved[0], el }; }
-    const par = ensureIds({ t: 'P', branches: [ensureIds({ t: 'S', items: moved }), ensureIds({ t: 'S', items: [el] })] });
+    const made = mkEl(endsWithOutput);
+    const newItems = Array.isArray(made) ? made : [made];
+    newItems.forEach(ensureIds);
+    const br = ensureIds({ t: 'S', items: newItems });
+    if (moved.length === 1 && moved[0].t === 'P') { moved[0].branches.push(br); return { par: moved[0], el: newItems[0], br }; }
+    const par = ensureIds({ t: 'P', branches: [ensureIds({ t: 'S', items: moved }), br] });
     ser.items.splice(lo, hi - lo, par);
-    return { par, el };
+    return { par, el: newItems[0], br };
+  }
+  // Nyitott leágazás (TIA „ág nyitása”): a sor egy pontjából induló ág, amelynek a vége szabad.
+  // Rá bármit lehet tenni; a végén tekercs/doboz = párhuzamos kimenet, különben a vége behúzandó.
+  function openBranchAt(root, seriesId, index) {
+    const ser = seriesId === root.id ? root : findNode(root, seriesId);
+    if (!ser || ser.t !== 'S' || index < 0 || index >= ser.items.length) return null;
+    const rest = ser.items.slice(index);
+    const br = ensureIds({ t: 'S', open: true, items: [] });
+    if (rest.length === 1 && rest[0].t === 'P') { rest[0].branches.push(br); return { par: rest[0], br }; }
+    const par = ensureIds({ t: 'P', branches: [ensureIds({ t: 'S', items: rest }), br] });
+    ser.items.splice(index, rest.length, par);
+    return { par, br };
+  }
+  // A bal sín (a fő sor eleje) vagy a fő sor egy pontja – azonos-e két forrás
+  function sameSource(root, a, b) {
+    const rail = (t) => !t || (t.s === root.id && t.i === 0);
+    if (rail(a) || rail(b)) return rail(a) && rail(b);
+    return a.s === b.s && a.i === b.i;
+  }
+  // Nyitott leágazás végének behúzása: target = { s: sor id, i: pont } vagy { pinOf: elem id, pin }.
+  // Elfogadott célok: a kezdőpont utáni pont ugyanabban a sorban (→ zárt ág), egy doboz Bool bemenete
+  // (→ bemenet-logika a kezdőpontról), vagy egy azonos forrású bemenet-logika pontja (→ VAGY).
+  function closeOpenBranch(root, parId, brId, target) {
+    const pp = findParent(root, parId);
+    if (!pp || !pp.series) return false;
+    const parent = pp.series, k = pp.index, par = parent.items[k];
+    if (!par || par.t !== 'P') return false;
+    const br = par.branches.find((b) => b.id === brId);
+    if (!br || !br.open || !br.items.length) return false;
+    const items = br.items;
+    par.branches = par.branches.filter((b) => b !== br);
+    const top = par.branches[0];
+    let A, unwrapped = false;
+    if (par.branches.length === 1) { parent.items.splice(k, 1, ...top.items); unwrapped = true; A = { s: parent.id, i: k }; }
+    else A = { s: top.id, i: 0 };
+    const tapOf = (pt) => (pt.s === root.id && pt.i === 0 ? null : { s: pt.s, i: pt.i });
+    if (target.pinOf) {
+      const box = findNode(root, target.pinOf);
+      if (!box || box.t !== 'B') return false;
+      box.pinNets = box.pinNets || {};
+      const ex = box.pinNets[target.pin];
+      if (ex && ex.items.length) {
+        if (!sameSource(root, ex.tap, tapOf(A))) return false;
+        ex.items = [ensureIds({ t: 'P', branches: [ensureIds({ t: 'S', items: ex.items }), ensureIds({ t: 'S', items })] })];
+        return true;
+      }
+      const ps = ensureIds({ t: 'S', items });
+      const tp = tapOf(A); if (tp) ps.tap = tp;
+      box.pinNets[target.pin] = ps;
+      if (box.pins) delete box.pins[target.pin];
+      return true;
+    }
+    let T = { s: target.s, i: target.i };
+    if (unwrapped && T.s === top.id) T = { s: parent.id, i: k + T.i };
+    if (T.s === A.s && T.i > A.i) return !!branchBetween(root, A.s, A.i, T.i, () => items);
+    // bemenet-logika egy pontja, azonos forrással
+    const tp = findParent(root, T.s);
+    if (tp && tp.pinOf && T.i > 0 && sameSource(root, tp.pinSeries.tap, tapOf(A))) return !!branchBetween(root, T.s, 0, T.i, () => items);
+    return false;
   }
   // Meglévő ág elejének (side 'L') vagy végének ('R') áthelyezése egy másik pontra:
   // a szülő sor egy pontjára → az ág kiterjed; a felső ág egy belső pontjára → az ág rövidül.
@@ -1117,12 +1179,27 @@
       function compileEl(ni, el, depth) {
         if (el.t === 'P') {
           if (el.branches.length < 2) { err(ni, el, 'Hibás párhuzamos ág.'); }
-          el.branches.forEach((br, i) => {
+          // nyitott leágazás: az eredménye nem csatlakozik vissza (DUP … DROP), csak a saját kimenetei hatnak
+          let closedN = 0;
+          el.branches.forEach((br) => {
+            if (br.open) {
+              if (!br.items.length) err(ni, el, 'Üres leágazás – tegyél rá elemet, vagy töröld (jobb klikk a végén).');
+              else {
+                let out = false; walk(br, (x) => { if (isOutput(x)) out = true; });
+                if (!out) err(ni, br.items[br.items.length - 1], 'A leágazás vége nincs bekötve – húzd a végét egy áramútba vagy doboz-bemenetre, vagy zárd tekerccsel.');
+              }
+              e.u8(OP.DUP);
+              compileSeries(ni, br, depth + 1);
+              e.u8(OP.DROP);
+              return;
+            }
             if (!br.items.length) err(ni, el, 'Üres párhuzamos ág.');
             e.u8(OP.DUP);
             compileSeries(ni, br, depth + 1);
-            e.u8(i === 0 ? OP.SWAP : OP.ORU);
+            e.u8(closedN === 0 ? OP.SWAP : OP.ORU);
+            closedN++;
           });
+          if (!closedN) { err(ni, el, 'Hibás párhuzamos ág.'); e.u8(OP.DUP); }
           e.u8(OP.DROP);
           return;
         }
@@ -2074,7 +2151,7 @@
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, PIN_KIND, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
-    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, moveBranchEnd, cloneTree,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,

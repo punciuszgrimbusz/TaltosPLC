@@ -108,7 +108,7 @@
       out.set('J|' + series.id + '|' + idx, p);
       if (it.t === 'P') {
         let any = 0;
-        it.branches.forEach((br) => { const r = computePower(br, p, ctx, out); any = any || r; });
+        it.branches.forEach((br) => { const r = computePower(br, p, ctx, out); if (!br.open) any = any || r; });
         out.set(it.id, { in: p, out: any });
         p = any;
       } else {
@@ -159,7 +159,9 @@
     }
     const ry = Math.max(...items.map((i) => i.ry));
     const h = Math.max(...items.map((i) => ry - i.ry + i.h));
-    const w = items.reduce((a, i) => a + i.w, 0) + 10;
+    // két egymást követő párhuzamos blokk közé rövid vezeték (különben az összekötőik egybeolvadnak)
+    const gap = s.items.map((it, i) => (it.t === 'P' && i > 0 && s.items[i - 1].t === 'P' ? 20 : 0));
+    const w = items.reduce((a, i) => a + i.w, 0) + gap.reduce((a, b) => a + b, 0) + 10;
     return {
       w, h, ry,
       draw(g, x, y, pwIn) {
@@ -168,6 +170,7 @@
         let p = pwIn ? pwIn.in : 0;
         s.items.forEach((it, i) => {
           const L = items[i];
+          if (gap[i]) { wire(g, cx, y + ry, cx + gap[i], y + ry, p); slotX[slotX.length - 1] = cx + gap[i] / 2; cx += gap[i]; }
           if (ctx.jpos) ctx.jpos.set(s.id + '|' + i, { x: cx, y: y + ry });
           const pw = ctx.power ? ctx.power.get(it.id) : null;
           L.draw(g, cx, y + ry - L.ry, pw || { in: p, out: p });
@@ -212,20 +215,31 @@
             const lp = last && ctx.power.get(last.id);
             if (lp) bout = lp.out;
           }
+          if (b.open) {
+            // nyitott leágazás: a vége szabad – nyíl és fogantyú, amely áthúzható egy áramútba / doboz-bemenetre
+            const ex = x + PAD + L.w;
+            const oc = S('g', { class: 'open-end' }, g);
+            S('path', { d: `M ${ex - 2} ${by - 6} L ${ex + 8} ${by} L ${ex - 2} ${by + 6} Z`, class: 'oe-arrow' + (bout ? ' on' : '') }, oc);
+            S('circle', { cx: ex + 3, cy: by, r: 8, class: 'bh oe', 'data-bh': 'open|' + par.id + '|' + b.id }, oc);
+            S('title', {}, oc).textContent = 'Nyitott leágazás – húzd a végét egy áramút pontjára vagy egy doboz bemenetére (jobb klikk: törlés)';
+            cy += L.h + 6;
+            return;
+          }
           outs.push(bout);
           wire(g, x + PAD + L.w, by, x + w - PAD, by, bout);
           wire(g, x + w - PAD, by, x + w, by, bout);
           cy += L.h + 6;
         });
+        const closedYs = ys.filter((_, i) => !par.branches[i].open);
         // függőleges összekötők
         if (!atRail) wire(g, x + 1, ys[0], x + 1, ys[ys.length - 1], pin);
         const anyOut = outs.some(Boolean);
-        wire(g, x + w - 1, ys[0], x + w - 1, ys[ys.length - 1], anyOut);
+        if (closedYs.length > 1) wire(g, x + w - 1, closedYs[0], x + w - 1, closedYs[closedYs.length - 1], anyOut);
         // ág-kijelölő (párhuzamos ág kijelölése)
         S('rect', { x: x - 3, y: ys[0] - 4, width: 8, height: ys[ys.length - 1] - ys[0] + 8, class: 'par-hit', 'data-id': par.id }, g);
         // ág eleje/vége fogantyú: áthúzással az ág kiterjeszthető vagy rövidíthető (mint a TIA-ban)
         S('circle', { cx: atRail ? x + 4 : x + 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|L' }, g);
-        S('circle', { cx: x + w - 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|R' }, g);
+        if (closedYs.length > 1) S('circle', { cx: x + w - 1, cy: closedYs[closedYs.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|R' }, g);
       },
     };
   }
@@ -514,7 +528,7 @@
     let terms = [];
     let cur = src;
     for (let i = 0; i < items.length; i++) {
-      const el = items[i];
+      let el = items[i];
       if (el.t === 'C' && el.k === 'NOT') {
         cur = combine(cur, terms); terms = [];
         if (!cur) cur = { kind: 'const1' };
@@ -524,7 +538,12 @@
       if (el.t === 'C') { terms.push({ kind: 'term', el }); continue; }
       if (T.isInlineBox(el)) { terms.push({ kind: 'box', el, flow: null }); continue; }
       if (el.t === 'P') {
-        const hasOut = el.branches.some((b) => b.items.some((x) => { let o = false; T.walk(x, (q) => { if (T.isOutput(q)) o = true; }); return o; }));
+        const brOut = (b) => b.items.some((x) => { let o = false; T.walk(x, (q) => { if (T.isOutput(q)) o = true; }); return o; });
+        // nyitott, kimenet nélküli leágazás FBD-ben nem ábrázolható értelmesen (még be sincs kötve) – kihagyjuk
+        const use = el.branches.filter((b) => !b.open || brOut(b));
+        if (use.length === 1) { items = items.slice(0, i).concat(use[0].items, items.slice(i + 1)); i--; continue; }
+        if (use.length !== el.branches.length) el = Object.assign({}, el, { branches: use });
+        const hasOut = el.branches.some(brOut);
         if (!hasOut) {
           terms.push({ kind: 'gate', op: '>=1', inputs: el.branches.map((b) => buildFbd(b.items, null)), el });
           continue;

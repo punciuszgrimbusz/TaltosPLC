@@ -103,6 +103,8 @@ function randNetwork(calls) {
   allowCalls = calls !== false;
   const items = randLogic(0);
   items.push(randOutput());
+  // nyitott leágazás egy köztes pontból, saját kimenettel (az eredménye nem VAGY-ol vissza)
+  if (rnd() < 0.25 && items.length > 1) { const k = ri(0, items.length - 2); const rest = items.splice(k); items.push({ t: 'P', branches: [{ t: 'S', items: rest }, { t: 'S', open: true, items: randLogic(1).concat([randOutput()]) }] }); }
   if (rnd() < 0.3) items.push({ t: 'P', branches: [{ t: 'S', items: [randOutput()] }, { t: 'S', items: [{ t: 'C', k: 'NO', op: bitIn() }, randOutput()] }] });
   else if (rnd() < 0.3) items.push(randOutput());
   return items;

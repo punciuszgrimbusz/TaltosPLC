@@ -77,6 +77,48 @@ with sync_playwright() as p:
     ok(pg.locator(f'{N} .force-mark').count() == 0, 'kényszerítés megszüntetve')
     pg.keyboard.press('Control+m'); pg.wait_for_timeout(200)
 
+    # --- 3b. nyitott leágazás (TIA „ág nyitása”) ---
+    # a) a sínről: CTU, rajta CU érintkező; leágazás a sínről (kedvencekből), rá érintkező, a vége a CTU R bemenetére
+    pg.click('.drop-new'); pg.wait_for_timeout(200)
+    n2 = pg.locator('.network').count() - 1
+    M = f'.network[data-net="{n2}"]'
+    pg.locator('#cards .ci:has-text("Felfelé számláló")').first.drag_to(pg.locator(f'{M} .empty-slot').first); pg.wait_for_timeout(300)
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
+    pg.locator(f'{M} [data-op$="|pin:PV"]').first.click(); pg.wait_for_timeout(150)
+    pg.keyboard.type('10'); pg.keyboard.press('Enter'); pg.wait_for_timeout(250)
+    pg.locator('.fav').first.drag_to(pg.locator(f'{M} [data-slot]').first, force=True); pg.wait_for_timeout(400)
+    pg.keyboard.type('Start'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+    mroot = pg.locator(f'{M} [data-slot]').last.get_attribute('data-slot').split('|')[0]
+    pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{M} [data-slot="{mroot}|0"]'), force=True); pg.wait_for_timeout(400)
+    ok(pg.locator(f'{M} [data-bh^="open|"]').count() == 1, 'leágazás nyitva a sínről (kedvencekből húzva)')
+    pg.locator('.fav').first.drag_to(pg.locator(f'{M} .empty-slot').first, force=True); pg.wait_for_timeout(400)
+    pg.keyboard.type('Stop'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+    ok('nincs bekötve' in info(pg), 'bekötetlen leágazás: érthető hibaüzenet')
+    pg.mouse.move(5, 5); pg.locator(M).screenshot(path=f'{out}/tia_05_leagazas_nyitott.png')
+    pg.hover(M)
+    mdrag(pg, pg.locator(f'{M} [data-bh^="open|"]').first, pg.locator(f'{M} [data-pinslot$="|R"]').first)
+    ok('Fordítás rendben' in info(pg), 'leágazás vége a CTU R bemenetére húzva, fordul')
+    ok(pg.locator(f'{M} [data-bh^="tap|"]').count() == 1, 'az R bemenet logikája lett (sínről)')
+    pg.mouse.move(5, 5); pg.locator(M).screenshot(path=f'{out}/tia_06_leagazas_R.png')
+    # b) pontból lefelé húzva (1. hálózat, a Start/Motor blokk után), vége a Stop utánra
+    O = '.network[data-net="0"]'
+    pg.locator(O).scroll_into_view_if_needed(); pg.wait_for_timeout(200)
+    oroot = pg.locator(f'{O} [data-slot]').last.get_attribute('data-slot').split('|')[0]
+    x0, y0 = center(pg.locator(f'{O} [data-slot="{oroot}|1"]'))
+    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + 4, y0 + 10, steps=3); pg.mouse.move(x0 + 10, y0 + 80, steps=6); pg.mouse.up(); pg.wait_for_timeout(350)
+    ok(pg.locator(f'{O} [data-bh^="open|"]').count() == 1, 'pontból lefelé húzva leágazás nyílt')
+    pg.locator('.fav').first.drag_to(pg.locator(f'{O} .empty-slot').first, force=True); pg.wait_for_timeout(400)
+    pg.keyboard.type('Lampa'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+    stop = pg.locator(f'{O} .elem.contact:has-text("Stop")').first.bounding_box()
+    tgt = None
+    for sl in pg.locator(f'{O} [data-slot]').all():
+        bb = sl.bounding_box()
+        if abs(bb['x'] + bb['width'] / 2 - (stop['x'] + stop['width'])) < 14 and abs(bb['y'] - stop['y']) < 60: tgt = sl
+    pg.hover(O)
+    mdrag(pg, pg.locator(f'{O} [data-bh^="open|"]').first, tgt)
+    ok('Fordítás rendben' in info(pg) and pg.locator(f'{O} [data-bh^="open|"]').count() == 0, 'leágazás vége a Stop utánra húzva → zárt ág')
+    pg.mouse.move(5, 5); pg.locator(O).screenshot(path=f'{out}/tia_07_leagazas_zart.png')
+
     # --- 4. 2s → T#2s és tizedesvessző ---
     pt = pg.locator('.network[data-net="1"] [data-op$="|pin:PT"]').first
     pt.click(); pg.wait_for_timeout(200)

@@ -203,6 +203,48 @@ test('bemenet-logika forrása a fő sor egy pontja (két érintkező között)',
   const r = T.compileProject(p);
   assert.ok(!r.ok && r.errors.some((e) => /forráspontja/.test(e.msg)));
 });
+test('nyitott leágazás: zárás a sor egy pontjára, doboz-bemenetre (VAGY), párhuzamos kimenet', () => {
+  // 1) A–B–Q sor, leágazás az A után; rá C; vége a B utánra → A ÉS (B VAGY C) → Q
+  const a = NO('"A"'), bb = NO('"B"'), q = CO('=', '"Q"');
+  const p = proj([OB1([[a, bb, q]])], [['A', 'Bool', '%I0.0'], ['B', 'Bool', '%I0.1'], ['C', 'Bool', '%I0.2'], ['R', 'Bool', '%I0.3'], ['Q', 'Bool', '%Q0.0'], ['Q2', 'Bool', '%Q0.1'], ['N', 'Int', '%MW10']]);
+  T.normalizeProject(p);
+  const root = p.blocks[0].networks[0].root;
+  const ob = T.openBranchAt(root, root.id, 1);
+  assert.ok(ob && ob.br.open);
+  let r = T.compileProject(p); assert.ok(!r.ok && r.errors.some((e) => /Üres leágazás/.test(e.msg)), 'üres leágazás hiba');
+  T.insertAt(ob.br, 0, NO('"C"'));
+  r = T.compileProject(p); assert.ok(!r.ok && r.errors.some((e) => /nincs bekötve/.test(e.msg)), 'bekötetlen vég hiba');
+  assert.ok(T.closeOpenBranch(root, ob.par.id, ob.br.id, { s: ob.par.branches[0].id, i: 1 }));
+  T.normalizeProject(p);
+  let io = run(p);
+  io.set('"A"', 1); io.set('"C"', 1); io.scan(0, true); assert.strictEqual(io.get('"Q"'), 1, 'A és C');
+  io.set('"A"', 0); io.scan(10); assert.strictEqual(io.get('"Q"'), 0);
+  // 2) leágazás a sínről, rajta egy tekercs → párhuzamos kimenet (a fő ág eredményét nem befolyásolja)
+  const ob2 = T.openBranchAt(root, root.id, 0);
+  T.insertAt(ob2.br, 0, NO('"R"')); T.insertAt(ob2.br, 1, CO('=', '"Q2"'));
+  io = run(p);
+  io.set('"R"', 1); io.set('"A"', 0); io.scan(0, true); assert.strictEqual(io.get('"Q2"'), 1); assert.strictEqual(io.get('"Q"'), 0, 'a nyitott ág nem VAGY-ol vissza');
+  // 3) CTU: R bemenetén már van logika a sínről; új leágazás a sínről, a vége az R-re → VAGY
+  const ctu = BX('CTU', { PV: '5', CV: '"N"' }, { pinNets: { R: PS(NO('"B"')) } });
+  const p3 = proj([OB1([[NO('"A"'), ctu, CO('=', '"Q"')]])], [['A', 'Bool', '%I0.0'], ['B', 'Bool', '%I0.1'], ['C', 'Bool', '%I0.2'], ['Q', 'Bool', '%Q0.0'], ['N', 'Int', '%MW10']]);
+  T.normalizeProject(p3);
+  const r3 = p3.blocks[0].networks[0].root;
+  const ob3 = T.openBranchAt(r3, r3.id, 0);
+  T.insertAt(ob3.br, 0, NO('"C"'));
+  assert.ok(T.closeOpenBranch(r3, ob3.par.id, ob3.br.id, { pinOf: ctu.id, pin: 'R' }));
+  T.normalizeProject(p3);
+  assert.strictEqual(r3.items.length, 3, 'a leágazás feloldódott');
+  io = run(p3);
+  io.set('"A"', 1); io.scan(0, true); io.set('"A"', 0); io.scan(10); io.set('"A"', 1); io.scan(20);
+  assert.strictEqual(io.get('"N"'), 2);
+  io.set('"C"', 1); io.scan(30); assert.strictEqual(io.get('"N"'), 0, 'C (az új ág) is nulláz');
+  io.set('"C"', 0); io.set('"A"', 0); io.scan(40); io.set('"A"', 1); io.scan(50); assert.strictEqual(io.get('"N"'), 1);
+  io.set('"B"', 1); io.scan(60); assert.strictEqual(io.get('"N"'), 0, 'a régi B is nulláz');
+  // eltérő forrású logikába nem köthető
+  const ob4 = T.openBranchAt(r3, r3.id, 1);
+  T.insertAt(ob4.br, 0, NO('"C"'));
+  assert.ok(!T.closeOpenBranch(r3, ob4.par.id, ob4.br.id, { pinOf: ctu.id, pin: 'R' }));
+});
 test('kimenet a bemenet előtti logikában: fordítási hiba', () => {
   const sr = BX('SR', { OP: '"Q"' }, { pinNets: { R1: PS(NO('"S"'), CO('=', '"Q"')) } });
   const p = proj([OB1([[NO('"S"'), sr]])], [['S', 'Bool', '%I0.0'], ['Q', 'Bool', '%Q0.0']]);

@@ -50,7 +50,11 @@ Bool Input…; `logicPins`). Fordítás új opkód nélkül: `PUSH1 [CT_NO megcs
 bitet olvassa. `tap = { s: sor id, i: pont }`: a forrás a fő sor egy pontja (ott `COIL` rejtett bitbe), különben a bal sín.
 A fa-műveletek (`findNode/findParent/walk/normalize/removeNode/ensureIds`) bejárják a `pinNets`-et.
 **Ágak egérrel** (LAD): `branchBetween` (két pont közé új ág), `moveBranchEnd` (ág eleje/vége áthelyezése); a rajzon
-`data-slot` = csomópont, `data-bh` = fogantyú (`par|id|L/R`, `tap|elemId|láb`), `data-pinslot` = doboz-láb ejtési hely.
+`data-slot` = csomópont, `data-bh` = fogantyú (`par|id|L/R`, `tap|elemId|láb`, `open|parId|ágId`), `data-pinslot` = doboz-láb ejtési hely.
+**Nyitott leágazás** (TIA „ág nyitása”): `P` ága `open: true` → fordításkor `DUP … DROP` (nem VAGY-ol vissza, csak a saját
+kimenetei hatnak); kimenet nélkül fordítási hiba. `openBranchAt` nyitja (kedvencek „Leágazás”, eszköztár, vagy egy pontból
+lefelé húzás), `closeOpenBranch` köti be: a kezdőpont utáni pontra (→ zárt ág), doboz Bool bemenetére (→ `pinNets` a
+kezdőpontról), vagy azonos forrású bemenet-logikába (→ VAGY). Két egymást követő `P` közé a rajz 20 px vezetéket tesz.
 
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
