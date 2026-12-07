@@ -27,6 +27,25 @@
       make: () => T.createProject(),
     },
     {
+      id: 'blink', name: 'Villogó LED gombbal', desc: 'Külső LED (GPIO22) villog, amíg a külső gomb (GPIO18) be van kapcsolva; a BOOT gomb a lapi kék LED-et kapcsolja.',
+      make: () => base('Villogo', [
+        ['Gomb', 'Bool', '%I0.1', 'Külső gomb: GPIO18 -> GND'],
+        ['LED', 'Bool', '%Q0.1', 'Külső LED: GPIO22 -> 330 ohm -> LED -> GND'],
+        ['BOOT_gomb', 'Bool', '%I0.0', 'BOOT gomb a lapon'],
+        ['Kek_LED', 'Bool', '%Q0.0', 'Kék LED a lapon'],
+        ['Utem', 'Bool', '%M0.0', 'Ütemjel: ciklusonként egy pillanatra 1'],
+        ['Ido', 'Time', '%MD10', 'Eltelt idő a villogási perióduson belül'],
+      ], [
+        net('Ütemadó (1 s)', 'A TON önmagát indítja újra: lejáratkor egy ciklusra Utem = 1, ami nullázza az időzítőt.', [
+          NC('"Utem"'), BX('TON', { PT: 'T#1s', ET: '"Ido"' }, { inst: 'Villogo_DB' }), CO('=', '"Utem"'),
+        ]),
+        net('Villogás', 'Ha a gomb be van nyomva: a periódus első felében (0–0,5 s) világít a LED.', [
+          NO('"Gomb"'), BX('CMP_LT', { IN1: '"Ido"', IN2: 'T#500ms' }, { dt: 'Time' }), CO('=', '"LED"'),
+        ]),
+        net('Lapi LED', 'A BOOT gomb nyomva tartása alatt világít a kék LED.', [NO('"BOOT_gomb"'), CO('=', '"Kek_LED"')]),
+      ], ['"Gomb"', '"LED"', '"Ido"']),
+    },
+    {
       id: 'traffic', name: 'Közlekedési lámpa', desc: '12 másodperces ciklus egyetlen TON időzítővel és összehasonlítókkal.',
       make: () => base('Lampa', [
         ['Piros', 'Bool', '%Q0.0', 'Piros lámpa (kék LED a lapon)'],
