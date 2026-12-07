@@ -82,6 +82,10 @@ hálózatok között is; Ctrl = másolás `reIdTree`-vel) vagy doboz-bemenetre. 
 (`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a Shift+F2/F3/F7; jobb klikk a ponton: helyi menü. A kijelölt pontot
 villogó „ide” jel (`.pick-mark`) és az állapotsor mutatja, Esc megszünteti. **Lasszó**: üres helyről húzott téglalap
 (`startLasso`, Shift/Ctrl: hozzáadás); másolás/húzás a `coverItems`-szel a legmélyebb közös sor összefüggő tartományát veszi.
+Új leágazásnál az üres hely lesz a kijelölt pont. **Ág törlése** (`removeBranch`): jobb klikk az ág vonalán / pontján,
+Del üres ág kijelölt pontján; a kiürülő nyitott leágazás magától megszűnik. **Élbit** (P/N érintkező, P/N tekercs,
+M_BIT) – TIA-tól eltérően nem kötelező: üresen rejtett bit, a rajzon halvány „auto” (`memText`); FC-ben figyelmeztetés.
+Kimenet utáni érintkező / sorba kötött tekercsek: nincs figyelmeztetés (S7-1200 is engedi).
 
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,

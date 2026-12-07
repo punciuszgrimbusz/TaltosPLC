@@ -1052,8 +1052,19 @@
         { l: 'Záróérintkező ide', k: 'Shift+F2', f: () => quickInsert('NO') },
         { l: 'Nyitóérintkező ide', k: 'Shift+F3', f: () => quickInsert('NC') },
         { l: 'Tekercs ide', k: 'Shift+F7', f: () => quickInsert('COIL') },
-        { l: 'Leágazás nyitása innen', f: () => openBranchAtUI(ni, sid, +idx) }]);
+        { l: 'Leágazás nyitása innen', f: () => openBranchAtUI(ni, sid, +idx) }].concat(branchDelItems(ni, sid)));
       return;
+    }
+    // jobb klikk a párhuzamos ág függőleges vonalán: ágak törlése
+    const parHit = e.target.closest('.par-hit');
+    if (parHit) {
+      const par = T.findNode(net.root, parHit.getAttribute('data-id'));
+      if (par && par.t === 'P') {
+        ctxMenu(e.clientX, e.clientY, [{ head: `Párhuzamos ág (${par.branches.length} ág)` }].concat(par.branches.map((b, i) => ({
+          l: `${i === 0 ? 'Felső' : (i + 1) + '.'} ${b.open ? 'leágazás' : 'ág'} törlése` + (b.items.length ? ` (${b.items.length} elemmel)` : ' (üres)'),
+          f: () => mutate(() => { T.removeBranch(block().networks[ni].root, b.id); }) }))));
+        return;
+      }
     }
     const hit = e.target.closest('[data-id]');
     const el = hit ? T.findNode(net.root, hit.getAttribute('data-id')) : null;
@@ -1330,7 +1341,7 @@
         maybeDefineTag(ni, id, field, v);
       }
       if (move) {
-        const keys = $$(`#editor .network[data-net="${ni}"] [data-op]`).map((x) => x.dataset.op).filter((k) => !k.endsWith('|dt'));
+        const keys = $$(`#editor .network[data-net="${ni}"] [data-op]:not(.op-auto)`).map((x) => x.dataset.op).filter((k) => !k.endsWith('|dt'));
         const i = keys.indexOf(key);
         const nk = keys[i + (move > 0 ? 1 : -1)];
         if (nk) { const nEl = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nk)}"]`); if (nEl) startOpEdit(ni, nk, nEl); }
@@ -1573,6 +1584,15 @@
     markSelection();
     setTimeout(() => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(el.id + '|op')}"]`); if (a) startOpEdit(ni, el.id + '|op', a); }, 30);
   }
+  // helyi menü: a pontot tartalmazó ág törlése (ha a pont egy párhuzamos ágban / leágazásban van)
+  function branchDelItems(ni, sid) {
+    const root = block().networks[ni].root;
+    const br = T.findNode(root, sid);
+    const pp = br && br.t === 'S' && T.findParent(root, br.id);
+    if (!pp || !pp.branchOf) return [];
+    return ['-', { l: (br.open ? 'Leágazás' : 'Ág') + ' törlése' + (br.items.length ? ` (${br.items.length} elemmel)` : ''), k: br.items.length ? '' : 'Del',
+      f: () => { mutate(() => { T.removeBranch(block().networks[ni].root, br.id); }); S.selSlot = null; markSelection(); renderStatus(); } }];
+  }
   // Leágazás nyitása (TIA „Ág nyitása”): a kijelölt elem elé, kijelölés nélkül a sor elejére (bal sín)
   function openBranchCmd() {
     if (!inCodeEditor()) openTab(mainTab());
@@ -1618,10 +1638,22 @@
     if (!net) return;
     if (S.sel.ids.length) {
       const ids = S.sel.ids.slice();
-      mutate(() => { ids.forEach((id) => T.removeNode(net.root, id)); });
+      mutate(() => {
+        // a törlés miatt kiürülő nyitott leágazások is megszűnnek
+        const openBefore = [];
+        (function scan(ser) { for (const it of ser.items) if (it.t === 'P') it.branches.forEach((b) => { if (b.open && b.items.length) openBefore.push(b.id); scan(b); }); })(net.root);
+        ids.forEach((id) => T.removeNode(net.root, id));
+        for (const bid of openBefore) { const b = T.findNode(net.root, bid); if (b && b.open && !b.items.length) T.removeBranch(net.root, bid); }
+      });
       S.sel.ids = [];
       markSelection();
       return;
+    }
+    // kijelölt pont egy üres ágban → az ág törlése
+    if (S.selSlot && S.selSlot.net === ni) {
+      const br = T.findNode(net.root, S.selSlot.sid);
+      const pp = br && T.findParent(net.root, br.id);
+      if (br && pp && pp.branchOf && !br.items.length) { mutate(() => { T.removeBranch(net.root, br.id); }); S.selSlot = null; markSelection(); renderStatus(); return; }
     }
     if (net.root.items.length && !(await confirmBox('Hálózat törlése', `Biztosan törlöd a(z) ${ni + 1}. hálózatot a tartalmával együtt?`, 'Törlés'))) return;
     mutate(() => { block().networks.splice(ni, 1); });

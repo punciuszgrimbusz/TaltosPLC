@@ -92,6 +92,17 @@
     return d;
   }
 
+  // Élbit (P/N érintkező, P/N tekercs, P_TRIG/N_TRIG M_BIT): nem kötelező – üresen a fordító rejtett bitet foglal.
+  // Üresen halvány „auto” felirat látszik (kattintva megadható saját változó), nem piros hiányjel.
+  function memText(g, x, y, text, ctx, key) {
+    if (String(text || '').trim()) return opText(g, x, y, text, ctx, key);
+    const grp = S('g', { class: 'opnd op-auto', 'data-op': key }, g);
+    S('rect', { x: x - 22, y: y - 13, width: 44, height: 18, class: 'op-hit' }, grp);
+    txt(grp, x, y, 'auto', 'op-auto-t');
+    S('title', {}, grp).textContent = 'Élbit: automatikus (rejtett, nem kell segédváltozó). Kattints, ha saját változót adnál meg.';
+    return null;
+  }
+
   // ------------------------------------------------------------------
   // Áramút-számítás monitorozáshoz (a trace bitekből)
   // ------------------------------------------------------------------
@@ -312,7 +323,7 @@
         if (el.k === 'NC') S('line', { x1: a + 4, y1: cy + 12, x2: b - 4, y2: cy - 12, class: 'sym' + (on ? ' on' : '') }, gg);
         if (el.k === 'P' || el.k === 'N') txt(gg, (a + b) / 2, cy + 5, el.k, 'sym-t');
         opText(gg, x + CW / 2, y + RY - 20, el.op, ctx, el.id + '|op');
-        if (hasMem) opText(gg, x + CW / 2, y + RY + 40, el.mem || '', Object.assign({}, ctx, { placeholder: true }), el.id + '|mem');
+        if (hasMem) memText(gg, x + CW / 2, y + RY + 40, el.mem || '', ctx, el.id + '|mem');
       },
     };
   }
@@ -350,7 +361,7 @@
           return;
         }
         opText(gg, x + w / 2, y + RY - 20, el.op, ctx, el.id + '|op');
-        if (def.mem) opText(gg, x + w / 2, y + RY + 40, el.mem || '', ctx, el.id + '|mem');
+        if (def.mem) memText(gg, x + w / 2, y + RY + 40, el.mem || '', ctx, el.id + '|mem');
         if (def.count) {
           const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|n' }, gg);
           S('rect', { x: x + 10, y: y + RY + 24, width: w - 20, height: 20, class: 'op-hit' }, grp);
@@ -514,7 +525,7 @@
             opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start' });
           }
         });
-        if (b.bottom) opText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
+        if (b.bottom) memText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
         // Időzítő / számláló belső értéke online módban
         if (ctx.monitor && ctx.monitor.valid && b.inst && !b.isCall && ctx.monitor.instOffset) {
           const ref = ctx.monitor.instOffset[el.inst ? el.inst.toLowerCase() : ''];
@@ -674,7 +685,7 @@
         S('rect', { x: bx, y: y + 30, width: 34, height: 32, rx: 2, class: 'box-r' }, gg);
         txt(gg, bx + 17, y + 51, el.k, 'box-title');
         opText(gg, bx + 17, y + 24, el.op, ctx, el.id + '|op');
-        opText(gg, bx + 17, y + 84, el.mem || '', ctx, el.id + '|mem');
+        memText(gg, bx + 17, y + 84, el.mem || '', ctx, el.id + '|mem');
         S('line', { x1: bx + 34, y1: y + 46, x2: x + w, y2: y + 46, class: 'w' }, gg);
       } };
     }
@@ -754,7 +765,7 @@
         S('rect', { x: x + bx - 6, y: py - 40, width: bw + 12, height: 22, class: 'op-hit' }, grp);
         txt(grp, x + bx + bw / 2, py - 24, el.op || '<???>', 'op-name');
       } else opText(gg, x + bx + bw / 2, py - 20, el.op, ctx, el.id + '|op');
-      if (def.mem) opText(gg, x + bx + bw / 2, py + 44, el.mem || '', ctx, el.id + '|mem');
+      if (def.mem) memText(gg, x + bx + bw / 2, py + 44, el.mem || '', ctx, el.id + '|mem');
       if (def.count) {
         const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|n' }, gg);
         S('rect', { x: x + bx, y: py + 20, width: bw, height: 20, class: 'op-hit' }, grp);
@@ -853,7 +864,7 @@
           opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start' });
         }
       });
-      if (b.bottom) opText(gg, X + BW / 2, Y + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
+      if (b.bottom) memText(gg, X + BW / 2, Y + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
     } };
   }
 

@@ -406,3 +406,6 @@ body.dragging .net-svg .rail-slot.hot, body.branching .net-svg .rail-slot.hot { 
 @keyframes pickblink { 50% { opacity: .35; } }
 .net-svg .pick-mark { animation: pickblink 1s steps(2) infinite; pointer-events: none; }
 .lasso { position: fixed; z-index: 1500; border: 1.5px dashed var(--sel); background: rgba(47,123,234,.08); pointer-events: none; }
+
+.net-svg .op-auto-t { font-size: 10px; fill: var(--muted); font-style: italic; opacity: .7; }
+.net-svg .op-auto:hover .op-auto-t { opacity: 1; fill: var(--sel); }

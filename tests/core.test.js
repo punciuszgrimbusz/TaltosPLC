@@ -358,4 +358,18 @@ test('tekercs után érintkező és újabb tekercs a sorban: nincs figyelmeztet�
   vm.mem[0][0] = 0b0100; vm.scan(0, true); assert.strictEqual(vm.mem[1][0] & 0b101, 0b100, 'I0.2 → Q0.2, Q0.0 = I0.2 ÉS I0.3');
   vm.mem[0][0] = 0b1100; vm.scan(10); assert.strictEqual(vm.mem[1][0] & 0b101, 0b101);
 });
+test('ág törlése; élbit nélküli P érintkező működik (rejtett élbit)', () => {
+  const it = (n) => ({ t: 'C', k: 'NO', op: '"' + n + '"' });
+  const A = it('A'), B = it('B');
+  const par = { t: 'P', branches: [{ t: 'S', items: [A] }, { t: 'S', items: [B] }, { t: 'S', open: true, items: [] }] };
+  const root = E.ensureIds({ t: 'S', items: [par, { t: 'O', k: '=', op: '"Q"' }] });
+  assert.ok(E.removeBranch(root, par.branches[2].id)); assert.strictEqual(par.branches.length, 2);
+  assert.ok(E.removeBranch(root, par.branches[1].id)); assert.strictEqual(root.items[0], A, 'egy ág maradt: feloldódik');
+  const p = E.createProject(); p.device.pins = []; p.tags = [];
+  p.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'P', op: '%I0.0' }, { t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '%MW10' } }])];
+  const r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+  const vm = new E.VM(); vm.load(r.image);
+  for (let i = 0; i < 6; i++) { vm.mem[0][0] = i % 2 ? 1 : 0; vm.scan(i * 10, i === 0); }
+  assert.strictEqual((vm.mem[2][10] << 8) | vm.mem[2][11], 3, '3 felfutó él – segédváltozó nélkül');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

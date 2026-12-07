@@ -91,6 +91,27 @@ with sync_playwright() as p:
     brs = pg.evaluate('''() => { const r = window.TaltosStudio.S.project.blocks[0].networks[1].root; const o = []; r.items.forEach((x) => { if (x.t === 'P') x.branches.forEach((b) => { if (b.open) o.push(b.items.length); }); }); return o; }''')
     ok(brs == [1], 'Shift+F2 a leágazásba szúrt be (%s)' % brs)
 
+    # 5e. leágazás törlése: üres leágazás kijelölt pontja + Del; zárt ág jobb klikkel a függőleges vonalon
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+    pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{N} [data-slot="{root()}|1"]:not(.rail-slot)'), force=True); pg.wait_for_timeout(400)
+    n_open = lambda: pg.evaluate('''() => { let n = 0; const sc = (s) => s.items.forEach((x) => { if (x.t === 'P') x.branches.forEach((b) => { if (b.open) n++; sc(b); }); }); sc(window.TaltosStudio.S.project.blocks[0].networks[1].root); return n; }''')
+    before = n_open()
+    pg.mouse.move(5, 5); pg.keyboard.press('Delete'); pg.wait_for_timeout(300)
+    ok(n_open() == before - 1, 'üres leágazás törölve Del-lel (%d → %d)' % (before, n_open()))
+    nb = lambda: pg.evaluate('''() => window.TaltosStudio.S.project.blocks[0].networks[0].root.items.filter((x) => x.t === 'P').length''')
+    pb = nb()
+    pg.locator('.network[data-net="0"] .par-hit').first.click(button='right'); pg.wait_for_timeout(200)
+    ok(pg.locator('.ctxmenu button:has-text("2. ág törlése")').count() == 1, 'jobb klikk az ág vonalán: „2. ág törlése”')
+    pg.click('.ctxmenu button:has-text("2. ág törlése")'); pg.wait_for_timeout(300)
+    ok(nb() == pb - 1, 'zárt ág törölve, a felső ág megmaradt')
+    # 5f. P érintkező: élbit nem kell (halvány „auto”), fordul
+    pg.click('.drop-new'); pg.wait_for_timeout(200)
+    nn = pg.locator('.network').count() - 1
+    pg.locator('#cards .ci:has-text("Operandus felfutó éle")').first.drag_to(pg.locator(f'.network[data-net="{nn}"] .empty-slot').first); pg.wait_for_timeout(300)
+    pg.keyboard.type('Start'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+    ok(pg.locator(f'.network[data-net="{nn}"] .op-auto').count() == 1 and pg.locator(f'.network[data-net="{nn}"] .op-missing').count() == 0, 'P érintkező: élbit „auto”, nincs piros hiányjel')
+    pg.locator(f'.network[data-net="{nn}"]').screenshot(path=f'{out}/move_06_pelbit.png')
+
     # 6. rendszer- és órajel-memória
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
     pg.locator('.sysmem input[type=checkbox]').nth(0).check(); pg.wait_for_timeout(300)

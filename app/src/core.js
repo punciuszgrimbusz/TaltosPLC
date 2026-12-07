@@ -892,6 +892,14 @@
     if (node.t === 'B' && node.pinNets) Object.values(node.pinNets).forEach((ps) => { reIdTree(ps); if (ps.tap) delete ps.tap; });
     return ensureIds(node);
   }
+  // Egy párhuzamos ág törlése (elemeivel együtt); ha egy ág marad, a párhuzamos szerkezet feloldódik
+  function removeBranch(root, brId) {
+    const p = findParent(root, brId);
+    if (!p || !p.branchOf) return false;
+    p.branchOf.branches = p.branchOf.branches.filter((b) => b !== p.branch);
+    normalize(root);
+    return true;
+  }
   // Kijelölésből (akár több ágon át) a legmélyebb közös sor összefüggő elemtartománya – másoláshoz, húzáshoz
   function coverItems(root, ids) {
     const want = new Set(ids);
@@ -1193,7 +1201,11 @@
         e.u8(OP.TRACE); e.u16(st.traceCount++);
       }
       function edgeMem(ni, el, text) {
-        if (!text || !String(text).trim()) return allocHiddenBit();
+        if (!text || !String(text).trim()) {
+          // FC-ben nincs példánymemória: az automatikus élbit a hívások között közös
+          if (blk.type === 'FC') warn(ni, el, 'FC-ben az automatikus élbit minden hívásnál közös – ha az FC-t több helyről hívod, adj meg saját élbitet (vagy használj FB-t).');
+          return allocHiddenBit();
+        }
         return operandFor(ni, el, text, T.BOOL, 'Élbit', { writable: true });
       }
       // Bemenet elé kötött logika: a bal oldali sínről (RLO = 1) indul, az eredmény egy rejtett bitbe kerül,
@@ -2323,7 +2335,7 @@
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, PIN_KIND, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
-    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, cloneTree,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
