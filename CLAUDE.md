@@ -156,4 +156,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    Első hordozólap – eddigi döntések: tápfeszültség valószínűleg **24 V DC**, lehetőleg **12 V-ról is** működjön;
    **2 analóg bemenet** (háromvezetékes érzékelőkhöz) már az első változaton; kimenetek **MOSFET-es, pozitív oldalt
    kapcsoló (high-side, PNP-jellegű)**. Nyitott: leválasztás, az analóg jel típusa (0–10 V / 4–20 mA / PT100).
+   Nagyobb CPU-változat (jövő, 2026-12-07): **ESP32-S3** DevKitC-1 (Hestore: ESP32-S3-DEV-N16R8; R8-nál GPIO35–37 foglalt)
+   sok I/O-hoz, gyors számlálóhoz (PCNT, 4 db) és impulzuskimenethez (RMT, FastAccelStepper) – gyors optó (6N137/H11L1)
+   és külön gyors push-pull kimenetek kellenek. Addig a C6 SuperMini marad a tesztlap.
 8. **HMI-tervező** (mint a TIA WinCC) és **ipari kommunikáció** (Modbus RTU/TCP, MQTT / Home Assistant).
