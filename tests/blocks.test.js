@@ -147,4 +147,78 @@ test('régi (0.1) projekt betöltése és fordítása', () => {
   assert.ok(r.ok, JSON.stringify(r.errors));
   assert.ok(old.blocks[0].id && old.blocks[0].iface.Temp);
 });
+
+console.log('Logika a doboz bemenetei előtt (pinNets)');
+const PS = (...items) => ({ t: 'S', items });
+test('SR: R1 elé soros + párhuzamos logika (a sínről indul)', () => {
+  const sr = BX('SR', { OP: '"Q"' }, { pinNets: { R1: PS({ t: 'P', branches: [PS(NO('"R_a"')), PS(NO('"R_b"'))] }, NC('"Tilt"')) } });
+  const p = proj([OB1([[NO('"S"'), sr]])], [['S', 'Bool', '%I0.0'], ['R_a', 'Bool', '%I0.1'], ['R_b', 'Bool', '%I0.2'], ['Tilt', 'Bool', '%I0.3'], ['Q', 'Bool', '%Q0.0']]);
+  T.normalizeProject(p);
+  const io = run(p);
+  io.set('"S"', 1); io.scan(0, true); assert.strictEqual(io.get('"Q"'), 1, 'S beállít');
+  io.set('"S"', 0); io.scan(10); assert.strictEqual(io.get('"Q"'), 1, 'tárol');
+  io.set('"R_b"', 1); io.set('"Tilt"', 1); io.scan(20); assert.strictEqual(io.get('"Q"'), 1, 'Tilt (NC) letiltja a resetet');
+  io.set('"Tilt"', 0); io.scan(30); assert.strictEqual(io.get('"Q"'), 0, 'R_b VAGY R_a, ÉS NEM Tilt → reset');
+  io.set('"R_b"', 0); io.set('"S"', 1); io.scan(40); assert.strictEqual(io.get('"Q"'), 1);
+  io.set('"R_a"', 1); io.scan(50); assert.strictEqual(io.get('"Q"'), 0, 'reset domináns');
+  // a fő áramút (S) nem befolyásolja a bemenet logikáját: S=0 mellett is resetel
+  io.set('"S"', 0); io.scan(60); assert.strictEqual(io.get('"Q"'), 0);
+});
+test('CTU: R elé logika; a pinNets elsőbbséget élvez a szöveges operandussal szemben', () => {
+  const ctu = BX('CTU', { PV: '3', CV: '"N"', R: '"Nemhasznalt"' }, { pinNets: { R: PS(NO('"Nullaz"')) } });
+  const p = proj([OB1([[NO('"Imp"'), ctu, CO('=', '"Kesz"')]])], [['Imp', 'Bool', '%I0.0'], ['Nullaz', 'Bool', '%I0.1'], ['Kesz', 'Bool', '%Q0.0'], ['N', 'Int', '%MW10']]);
+  T.normalizeProject(p);
+  const io = run(p);
+  for (let i = 0; i < 3; i++) { io.set('"Imp"', 1); io.scan(i * 20, i === 0); io.set('"Imp"', 0); io.scan(i * 20 + 10); }
+  assert.strictEqual(io.get('"N"'), 3); assert.strictEqual(io.get('"Kesz"'), 1);
+  io.set('"Nullaz"', 1); io.scan(100); assert.strictEqual(io.get('"N"'), 0); assert.strictEqual(io.get('"Kesz"'), 0);
+});
+test('FB-hívás Bool bemenete elé logika, FB-n belül SR R1 logikával (példánymemória)', () => {
+  const fbSr = BX('SR', { OP: '#Q' }, { pinNets: { R1: PS(NO('#Stop')) } });
+  const fb = { name: 'Tarto', type: 'FB', number: 1, iface: { Input: [V('Start', 'Bool'), V('Stop', 'Bool')], Output: [V('Q', 'Bool')], InOut: [], Static: [], Temp: [] }, nets: [[NO('#Start'), fbSr]] };
+  const call = CALL('Tarto', { Q: '"Ki"' }, 'Tarto_DB');
+  call.pinNets = { Start: PS(NO('"Be1"'), NO('"Be2"')), Stop: PS({ t: 'P', branches: [PS(NO('"Ki1"')), PS(NO('"Ki2"'))] }) };
+  const p = proj([OB1([[call]]), fb, { name: 'Tarto_DB', type: 'DB', number: 1, instanceOf: 'Tarto' }],
+    [['Be1', 'Bool', '%I0.0'], ['Be2', 'Bool', '%I0.1'], ['Ki1', 'Bool', '%I0.2'], ['Ki2', 'Bool', '%I0.3'], ['Ki', 'Bool', '%Q0.0']]);
+  T.normalizeProject(p);
+  const io = run(p);
+  io.set('"Be1"', 1); io.scan(0, true); assert.strictEqual(io.get('"Ki"'), 0, 'csak Be1 – az ÉS nem teljesül');
+  io.set('"Be2"', 1); io.scan(10); assert.strictEqual(io.get('"Ki"'), 1);
+  io.set('"Be1"', 0); io.set('"Be2"', 0); io.scan(20); assert.strictEqual(io.get('"Ki"'), 1, 'tárol');
+  io.set('"Ki2"', 1); io.scan(30); assert.strictEqual(io.get('"Ki"'), 0);
+});
+test('bemenet-logika forrása a fő sor egy pontja (két érintkező között)', () => {
+  const a = NO('"A"'), b = NO('"B"');
+  const sr = BX('SR', { OP: '"Q"' }, { pinNets: { R1: PS(NO('"R"')) } });
+  const p = proj([OB1([[a, b, sr]])], [['A', 'Bool', '%I0.0'], ['B', 'Bool', '%I0.1'], ['R', 'Bool', '%I0.2'], ['Q', 'Bool', '%Q0.0']]);
+  T.normalizeProject(p);
+  const root = p.blocks[0].networks[0].root;
+  root.items[2].pinNets.R1.tap = { s: root.id, i: 1 }; // A és B között
+  const io = run(p);
+  io.set('"A"', 1); io.set('"B"', 1); io.scan(0, true); assert.strictEqual(io.get('"Q"'), 1);
+  io.set('"B"', 0); io.set('"R"', 1); io.set('"A"', 0); io.scan(10); assert.strictEqual(io.get('"Q"'), 1, 'A=0 → a megcsapolt pont 0 → nincs reset');
+  io.set('"A"', 1); io.scan(20); assert.strictEqual(io.get('"Q"'), 0, 'A=1 és R=1 → reset (B-től függetlenül)');
+  // érvénytelen pont: a doboz utáni pont
+  root.items[2].pinNets.R1.tap = { s: root.id, i: 3 };
+  const r = T.compileProject(p);
+  assert.ok(!r.ok && r.errors.some((e) => /forráspontja/.test(e.msg)));
+});
+test('kimenet a bemenet előtti logikában: fordítási hiba', () => {
+  const sr = BX('SR', { OP: '"Q"' }, { pinNets: { R1: PS(NO('"S"'), CO('=', '"Q"')) } });
+  const p = proj([OB1([[NO('"S"'), sr]])], [['S', 'Bool', '%I0.0'], ['Q', 'Bool', '%Q0.0']]);
+  T.normalizeProject(p);
+  const r = T.compileProject(p);
+  assert.ok(!r.ok && r.errors.some((e) => /csak érintkező/.test(e.msg)));
+});
+test('fa-műveletek: findNode/findParent/removeNode/normalize a bemenet logikájában', () => {
+  const c = NO('"A"');
+  const sr = BX('SR', { OP: '"Q"' }, { pinNets: { R1: PS(c) } });
+  const root = T.ensureIds({ t: 'S', items: [NO('"S"'), sr] });
+  assert.strictEqual(T.findNode(root, c.id), c);
+  const par = T.findParent(root, c.id);
+  assert.strictEqual(par.series, sr.pinNets.R1);
+  const ids = []; T.walk(root, (x) => ids.push(x.id)); assert.ok(ids.includes(c.id));
+  T.removeNode(root, c.id);
+  assert.strictEqual(sr.pinNets, undefined, 'üres logika törlődik → a láb újra operandust vár');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

@@ -45,6 +45,12 @@ Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `
 Minden elemnek egyedi `id`-je van. LAD és FBD ugyanezt a fát jeleníti meg.
 Fordítás: minden elem RLO-be → RLO-ki függvény; párhuzamos ág: `DUP … SWAP/ORU … DROP`.
 Minden levélelem után `TRACE` → a megfigyelés ebből rajzolja a zöld áramutat.
+**Doboz-bemenet elé logika** (0.2.3): `B.pinNets[láb] = { t:'S', items, tap? }` a Bool bemenetekre (SR R1, CTU R, FB/FC
+Bool Input…; `logicPins`). Fordítás új opkód nélkül: `PUSH1 [CT_NO megcsapolás] … COIL rejtett DROP`, a doboz a rejtett
+bitet olvassa. `tap = { s: sor id, i: pont }`: a forrás a fő sor egy pontja (ott `COIL` rejtett bitbe), különben a bal sín.
+A fa-műveletek (`findNode/findParent/walk/normalize/removeNode/ensureIds`) bejárják a `pinNets`-et.
+**Ágak egérrel** (LAD): `branchBetween` (két pont közé új ág), `moveBranchEnd` (ág eleje/vége áthelyezése); a rajzon
+`data-slot` = csomópont, `data-bh` = fogantyú (`par|id|L/R`, `tap|elemId|láb`), `data-pinslot` = doboz-láb ejtési hely.
 
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
@@ -62,7 +68,7 @@ node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
-python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots
+python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.

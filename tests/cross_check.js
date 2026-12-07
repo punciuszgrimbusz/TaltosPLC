@@ -22,7 +22,7 @@ const bitIn = () => withSc(() => pick(['%I0.' + ri(0, 7), '%M0.' + ri(0, 7), '%M
 const bitOut = () => withSc(() => pick(['%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 7), '%M2.' + ri(0, 7), (useDB ? pick(DBB0) : '%M3.' + ri(0, 7))]), SC.bitsOut);
 const intOp = () => withSc(() => pick(['%MW' + (20 + 2 * ri(0, 8)), String(ri(-40000, 40000) % 32768), String(ri(-5, 5)), (useDB ? pick(DBI0) : '%MW' + (20 + 2 * ri(0, 8)))]), SC.ints);
 const intOut = () => withSc(() => pick(['%MW' + (20 + 2 * ri(0, 8)), (useDB ? pick(DBI0) : '%MW' + (20 + 2 * ri(0, 8)))]), SC.intsOut);
-const dintOp = () => pick(['%MD' + (40 + 4 * ri(0, 4)), String(ri(-100000, 100000)), String(ri(-3, 3) * 1000000000)]);
+const dintOp = () => pick(['%MD' + (40 + 4 * ri(0, 4)), String(ri(-100000, 100000)), String(ri(-2, 2) * 1000000000)]);
 const dintOut = () => '%MD' + (40 + 4 * ri(0, 4));
 const realOp = () => pick(['%MD' + (64 + 4 * ri(0, 4)), (ri(-1000, 1000) / 8).toFixed(3), '0.0']);
 const realOut = () => '%MD' + (64 + 4 * ri(0, 4));
@@ -84,11 +84,19 @@ function randLogic(depth) {
   return items;
 }
 let allowCalls = false;
+// Bool bemenetek elé véletlen logika (pinNets) – a bemenet a bal sínről indul
+function withPinLogic(el) {
+  if (el.t !== 'B' || rnd() < 0.6) return el;
+  for (const pn of ['R', 'R1', 'S1', 'LD', 'CD', 'X', 'En']) {
+    if (pn in el.pins && rnd() < 0.7) { el.pinNets = el.pinNets || {}; el.pinNets[pn] = { t: 'S', items: randLogic(1) }; if (rnd() < 0.5) delete el.pins[pn]; }
+  }
+  return el;
+}
 function randOutput() {
   const r = rnd();
-  if (allowCalls && r < 0.12) return callFC();
-  if (allowCalls && r < 0.24) return callFB();
-  if (r < 0.45) return fixDw(randBox());
+  if (allowCalls && r < 0.12) return withPinLogic(callFC());
+  if (allowCalls && r < 0.24) return withPinLogic(callFB());
+  if (r < 0.45) return withPinLogic(fixDw(randBox()));
   return { t: 'O', k: pick(['=', '/', 'S', 'R', 'P', 'N', '=', '=']), op: bitOut(), mem: pick(['', '%M5.' + ri(0, 7)]) };
 }
 function randNetwork(calls) {
@@ -148,8 +156,10 @@ for (let k = 0; k < N; k++) {
   if (withBlocks) p.blocks.push(...genBlocks());
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
   p.blocks[0].networks = Array.from({ length: ri(2, 8) }, () => E.newNetwork(randNetwork(withBlocks)));
+  // bemenet-logika forrása néha a fő sor egy korábbi pontja (megcsapolás)
+  for (const net of p.blocks[0].networks) net.root.items.forEach((it, k) => { for (const [, ps] of E.pinSeriesList(it)) if (rnd() < 0.5) ps.tap = { s: net.root.id, i: ri(0, k) }; });
   const r = E.compileProject(p);
-  if (!r.ok) { skipped++; if (skipped < 6) console.log('kihagyva:', r.errors[0].msg); continue; }
+  if (!r.ok) { skipped++; if (skipped < 6 || process.env.SHOWALL) console.log('kihagyva:', r.errors[0].msg); continue; }
   if (withBlocks) withCalls++;
   const vm = new E.VM(); vm.load(r.image);
   const lines = [];

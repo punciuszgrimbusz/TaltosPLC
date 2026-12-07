@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.2';
+  const VERSION = '0.2.3';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -317,14 +317,14 @@
     if (!m) return null;
     let rest = m[2].replace(/_/g, '');
     let total = 0;
-    const re = /(\d+(?:\.\d+)?)(ms|d|h|m|s)/iy;
+    const re = /(\d+(?:[.,]\d+)?)(ms|d|h|m|s)/iy;
     let pos = 0;
     let any = false;
     while (pos < rest.length) {
       re.lastIndex = pos;
       const r = re.exec(rest);
       if (!r) return null;
-      const v = parseFloat(r[1]);
+      const v = parseFloat(r[1].replace(',', '.'));
       const u = r[2].toLowerCase();
       total += v * { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 }[u];
       pos = re.lastIndex;
@@ -336,6 +336,9 @@
     if (total > 2147483647 || total < -2147483648) return null;
     return total;
   }
+
+  // "2s", "500ms", "1m30s", "1,5s", "-2s" – T# nélküli időtartam
+  function isBareDuration(s) { return /^-?(\d+(?:[.,]\d+)?(ms|d|h|m|s))+$/i.test(String(s).replace(/_/g, '')); }
 
   function formatTime(ms) {
     ms = Math.trunc(ms);
@@ -457,8 +460,15 @@
       if (v < -2147483648 || v > 2147483647) return { error: `Túl nagy egész szám: ${s}` };
       return { kind: 'const', type: (v < -32768 || v > 32767) ? T.DINT : T.INT, value: v };
     }
-    if (/^[+-]?(\d+\.\d*|\.\d+|\d+)(E[+-]?\d+)?$/i.test(s)) {
-      return { kind: 'const', type: T.REAL, value: Math.fround(parseFloat(s)) };
+    // tizedesvessző is elfogadott (2,5 = 2.5)
+    if (/^[+-]?(\d+[.,]\d*|[.,]\d+|\d+)(E[+-]?\d+)?$/i.test(s)) {
+      return { kind: 'const', type: T.REAL, value: Math.fround(parseFloat(s.replace(',', '.'))) };
+    }
+    // időtartam T# nélkül: 2s, 500ms, 1m30s, 1,5s
+    if (isBareDuration(s)) {
+      const v = parseTime('T#' + s);
+      if (v === null) return { error: `Érvénytelen időállandó: ${s}` };
+      return { kind: 'const', type: T.TIME, value: v };
     }
     const a = parseAddress(s);
     if (a && a.db !== undefined) {
@@ -602,7 +612,17 @@
     if (!node.id) node.id = newId();
     if (node.t === 'S') node.items.forEach(ensureIds);
     if (node.t === 'P') node.branches.forEach(ensureIds);
+    if (node.t === 'B' && node.pinNets) Object.values(node.pinNets).forEach(ensureIds);
     return node;
+  }
+  // Doboz Bool bemenete elé kötött logika (pl. SR R1-e, CTU R-je): el.pinNets[láb] = { t:'S', items }
+  function pinSeriesList(el) { return el && el.t === 'B' && el.pinNets ? Object.keys(el.pinNets).map((k) => [k, el.pinNets[k]]).filter(([, s]) => s && s.t === 'S') : []; }
+  // A beépített dobozok és blokkhívások mely bemenetei kaphatnak logikát (Bool, nem az áramút-bemenet)
+  function logicPins(el, callDef) {
+    if (!el || el.t !== 'B') return [];
+    const b = el.k === 'CALL' ? (callDef ? callDef(el) : null) : BOX[el.k];
+    if (!b || b.cmp) return [];
+    return b.in.filter((p) => p.t === 'Bool').map((p) => p.n);
   }
   function isOutput(el) { return el.t === 'O' || (el.t === 'B' && !isInlineBox(el)); }
   // Összehasonlítók és tartományvizsgálók "érintkezőként" viselkednek
@@ -614,6 +634,11 @@
     for (let i = 0; i < series.items.length; i++) {
       const it = series.items[i];
       if (it.id === id) return { series, index: i, parallel: parentPar || null };
+      for (const [pn, ps] of pinSeriesList(it)) {
+        if (ps.id === id) return { series: null, pinOf: it, pin: pn, pinSeries: ps, parentSeries: series, parIndex: i };
+        const r = findParent(ps, id, null);
+        if (r) return r;
+      }
       if (it.t === 'P') {
         for (const br of it.branches) {
           if (br.id === id) return { series: null, branchOf: it, branch: br, parentSeries: series, parIndex: i };
@@ -627,6 +652,11 @@
   function findNode(series, id) {
     for (const it of series.items) {
       if (it.id === id) return it;
+      for (const [, ps] of pinSeriesList(it)) {
+        if (ps.id === id) return ps;
+        const r = findNode(ps, id);
+        if (r) return r;
+      }
       if (it.t === 'P') for (const br of it.branches) {
         if (br.id === id) return br;
         const r = findNode(br, id);
@@ -638,12 +668,16 @@
   function walk(node, fn) {
     if (node.t === 'S') node.items.forEach((x) => walk(x, fn));
     else if (node.t === 'P') node.branches.forEach((x) => walk(x, fn));
-    else fn(node);
+    else { fn(node); for (const [, ps] of pinSeriesList(node)) walk(ps, fn); }
   }
   // Rendrakás: üres ágak törlése, egyágú párhuzamos kiterítése
   function normalize(series) {
     const out = [];
     for (const it of series.items) {
+      if (it.t === 'B' && it.pinNets) {
+        for (const [pn, ps] of pinSeriesList(it)) { normalize(ps); if (!ps.items.length) delete it.pinNets[pn]; }
+        if (!Object.keys(it.pinNets).length) delete it.pinNets;
+      }
       if (it.t === 'P') {
         it.branches.forEach(normalize);
         it.branches = it.branches.filter((b) => b.items.length > 0);
@@ -673,6 +707,7 @@
     const p = findParent(root, id);
     if (!p) return false;
     if (p.series) p.series.items.splice(p.index, 1);
+    else if (p.pinOf) delete p.pinOf.pinNets[p.pin];
     else p.branchOf.branches = p.branchOf.branches.filter((b) => b !== p.branch);
     normalize(root);
     return true;
@@ -697,6 +732,56 @@
     ensureIds(newEl);
     ser.items.splice(lo, hi - lo + 1, par);
     return newEl;
+  }
+
+  // Párhuzamos ág húzása egy sor két pontja között (TIA: ág nyitása / zárása).
+  // A két pont közötti elemek kerülnek a felső ágba, alul új ág nyílik (érintkezővel, vagy ha a
+  // szakasz kimenettel végződik, tekerccsel = párhuzamos kimenet). Visszaad: { par, el } vagy null.
+  function branchBetween(root, seriesId, i, j, mkEl) {
+    const ser = seriesId === root.id ? root : findNode(root, seriesId);
+    if (!ser || ser.t !== 'S') return null;
+    const lo = Math.max(0, Math.min(i, j)), hi = Math.min(ser.items.length, Math.max(i, j));
+    if (hi <= lo) return null;
+    const moved = ser.items.slice(lo, hi);
+    const endsWithOutput = hi === ser.items.length && moved.some((x) => x.t !== 'P' && isOutput(x));
+    const el = ensureIds(mkEl(endsWithOutput));
+    if (moved.length === 1 && moved[0].t === 'P') { moved[0].branches.push(ensureIds({ t: 'S', items: [el] })); return { par: moved[0], el }; }
+    const par = ensureIds({ t: 'P', branches: [ensureIds({ t: 'S', items: moved }), ensureIds({ t: 'S', items: [el] })] });
+    ser.items.splice(lo, hi - lo, par);
+    return { par, el };
+  }
+  // Meglévő ág elejének (side 'L') vagy végének ('R') áthelyezése egy másik pontra:
+  // a szülő sor egy pontjára → az ág kiterjed; a felső ág egy belső pontjára → az ág rövidül.
+  function moveBranchEnd(root, parId, side, seriesId, index) {
+    const pp = findParent(root, parId);
+    if (!pp || !pp.series) return false;
+    const parent = pp.series, k = pp.index, par = parent.items[k];
+    if (!par || par.t !== 'P') return false;
+    const top = par.branches[0];
+    if (side === 'R') {
+      if (seriesId === parent.id && index > k + 1) {
+        const mv = parent.items.splice(k + 1, index - k - 1);
+        top.items.push(...mv);
+        return true;
+      }
+      if (seriesId === top.id && index > 0 && index < top.items.length) {
+        const mv = top.items.splice(index);
+        parent.items.splice(k + 1, 0, ...mv);
+        return true;
+      }
+    } else {
+      if (seriesId === parent.id && index < k) {
+        const mv = parent.items.splice(index, k - index);
+        top.items.unshift(...mv);
+        return true;
+      }
+      if (seriesId === top.id && index > 0 && index < top.items.length) {
+        const mv = top.items.splice(0, index);
+        parent.items.splice(k, 0, ...mv);
+        return true;
+      }
+    }
+    return false;
   }
 
   function cloneTree(n) { return JSON.parse(JSON.stringify(n)); }
@@ -937,6 +1022,44 @@
         if (!text || !String(text).trim()) return allocHiddenBit();
         return operandFor(ni, el, text, T.BOOL, 'Élbit', { writable: true });
       }
+      // Bemenet elé kötött logika: a bal oldali sínről (RLO = 1) indul, az eredmény egy rejtett bitbe kerül,
+      // a doboz ezt a bitet olvassa. Új opkód nem kell: PUSH1 … COIL rejtett … DROP.
+      // A bemenet-logika forrása a fő sor egy pontja is lehet (ps.tap = { s: sor id, i: pont }):
+      // ott az áramút-értéket rejtett bitbe mentjük, a bemenet-logika ezzel indul.
+      let tapBits = new Map();
+      function prepareTaps(ni, root) {
+        tapBits = new Map();
+        const visit = (series, path) => {
+          series.items.forEach((it, idx) => {
+            const p2 = path.concat([[series.id, idx]]);
+            for (const [pn, ps] of pinSeriesList(it)) {
+              if (!ps.tap || !ps.items.length) continue;
+              if (ps.tap.s === root.id && ps.tap.i === 0) continue; // a sor eleje = bal sín
+              const ok = p2.some(([sid, ix]) => sid === ps.tap.s && ps.tap.i <= ix);
+              if (!ok) { err(ni, it, `${pn}: a bemenet forráspontja nem a doboz előtt van (húzd a doboz előtti pontra vagy a bal sínre).`, pn); continue; }
+              const key = ps.tap.s + '|' + ps.tap.i;
+              if (!tapBits.has(key)) tapBits.set(key, allocHiddenBit());
+            }
+            if (it.t === 'P') it.branches.forEach((br) => visit(br, p2));
+          });
+        };
+        visit(root, []);
+      }
+      function pinLogic(ni, el, pinName, depth) {
+        const ps = el.pinNets && el.pinNets[pinName];
+        if (!ps || ps.t !== 'S' || !ps.items.length) return null;
+        let bad = false;
+        walk(ps, (x) => { if (isOutput(x)) bad = true; });
+        if (bad) err(ni, el, `${pinName}: a bemenet előtti logikában csak érintkező, összehasonlító és ág lehet.`, pinName);
+        const hb = allocHiddenBit();
+        e.u8(OP.PUSH1);
+        const src = ps.tap && tapBits.get(ps.tap.s + '|' + ps.tap.i);
+        if (src) { e.u8(OP.CT_NO); e.operand(src); }
+        compileSeries(ni, ps, (depth || 0) + 1);
+        e.u8(OP.COIL); e.operand(hb);
+        e.u8(OP.DROP);
+        return Object.assign({}, hb);
+      }
       function compileSeries(ni, s, depth) {
         if (depth > 30) { err(ni, null, 'Túl mély elágazás.'); return; }
         let seenOutput = false;
@@ -946,6 +1069,8 @@
             const onlyOutputs = el.t === 'P' && el.branches.every((b) => b.items.length && b.items.every(isOutput));
             if (!onlyOutputs) warn(ni, el, 'Kimenet utáni logikai elem – az RLO a kimeneten átmegy.');
           }
+          const tb = tapBits.get(s.id + '|' + i);
+          if (tb) { e.u8(OP.COIL); e.operand(tb); }
           compileEl(ni, el, depth);
           if (el.t !== 'P' && isOutput(el)) seenOutput = true;
         }
@@ -973,6 +1098,10 @@
         const pins = el.pins || {};
         const binds = [];
         for (const p of cl.params) {
+          if (p.dir === 1 && p.type === T.BOOL) {
+            const pl = pinLogic(ni, el, p.name, 1);
+            if (pl) { binds.push({ dir: p.dir, p: { kind: 'mem', area: p.area, offset: p.offset, bit: p.bit, type: p.type }, a: pl }); continue; }
+          }
           const txt = pins[p.name];
           if (txt === undefined || String(txt).trim() === '') {
             if ((callee.type === 'FC' && p.dir !== 2) || p.dir === 3) err(ni, el, `${callee.name}: a(z) ${p.name} paraméter nincs bekötve.`, p.name);
@@ -1073,6 +1202,8 @@
           const ops = [];
           for (const pin of boxOperandPins(b)) {
             const want = pin.t === 'dt' ? dt : pin.t === 'dt2' ? dt2 : TYPE_BY_NAME[pin.t];
+            const pl = pinLogic(ni, el, pin.n, depth);
+            if (pl) { ops.push(pl); continue; }
             const txt = pins[pin.n];
             const isOut = b.out.indexOf(pin) >= 0 || pin === b.top;
             if (txt === undefined || String(txt).trim() === '') {
@@ -1101,6 +1232,7 @@
         let hasOut = false;
         walk(root, (el) => { if (isOutput(el)) hasOut = true; });
         if (!hasOut) err(ni, null, 'A hálózat nincs lezárva (hiányzik a tekercs vagy doboz).');
+        prepareTaps(ni, root);
         e.u8(OP.PUSH1);
         compileSeries(ni, root, 0);
       });
@@ -1879,7 +2011,7 @@
     }
     if (fmt === 'BIN') return '2#' + ((v >>> 0).toString(2).padStart(TYPE_SIZE[type] * 8, '0').replace(/(\d{4})(?=\d)/g, '$1_'));
     if (type === T.TIME || fmt === 'Time') return formatTime(v);
-    if (type === T.REAL) return Number.isInteger(v) ? v.toFixed(1) : String(+v.toPrecision(7));
+    if (type === T.REAL) return (Number.isInteger(v) ? v.toFixed(1) : String(+v.toPrecision(7))).replace('.', ',');
     return String(v);
   }
   // Érték-szöveg -> nyers érték az operandus típusára (módosításhoz)
@@ -1941,8 +2073,8 @@
   return {
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, PIN_KIND, MAX_TRACE,
-    parseTime, formatTime, parseAddress, parseOperand, buildSymbols, boxOperandPins,
-    newId, ensureIds, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, cloneTree,
+    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, moveBranchEnd, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,

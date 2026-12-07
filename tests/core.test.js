@@ -254,4 +254,30 @@ test('keretezés oda-vissza', () => {
   assert.deepStrictEqual(got, [[0x20, [1, 2, 3]]]);
 });
 
+
+test('ág húzása két pont között (több elem köré, párhuzamos kimenet a végén)', () => {
+  const a = { t: 'C', k: 'NO', op: '"A"' }, b2 = { t: 'C', k: 'NO', op: '"B"' }, c = { t: 'C', k: 'NC', op: '"C"' }, q = { t: 'O', k: '=', op: '"Q"' };
+  const root = E.ensureIds({ t: 'S', items: [a, b2, c, q] });
+  const mk = (out) => (out ? { t: 'O', k: '=', op: '' } : { t: 'C', k: 'NO', op: '' });
+  const r = E.branchBetween(root, root.id, 0, 2, mk);
+  assert.ok(r && root.items[0].t === 'P' && root.items[0].branches[0].items.length === 2 && r.el.t === 'C');
+  assert.strictEqual(root.items.length, 3);
+  const r2 = E.branchBetween(root, root.id, 2, 3, mk); // a tekercs köré, a sor végéig → párhuzamos kimenet
+  assert.strictEqual(r2.el.t, 'O');
+  assert.strictEqual(E.branchBetween(root, root.id, 1, 1, mk), null);
+});
+test('ág végének áthelyezése: kiterjesztés és rövidítés, eleje is', () => {
+  const it = (n) => ({ t: 'C', k: 'NO', op: '"' + n + '"' });
+  const root = E.ensureIds({ t: 'S', items: [it('A'), it('B'), it('C'), it('D')] });
+  const { par } = E.branchBetween(root, root.id, 1, 2, () => ({ t: 'C', k: 'NO', op: '"X"' })); // B körül
+  const names = (s) => s.items.map((x) => (x.t === 'P' ? 'P' : x.op.replace(/"/g, ''))).join('');
+  assert.strictEqual(names(root), 'APCD');
+  assert.ok(E.moveBranchEnd(root, par.id, 'R', root.id, 4)); // vég a D után
+  assert.strictEqual(names(root), 'AP'); assert.strictEqual(names(par.branches[0]), 'BCD');
+  assert.ok(E.moveBranchEnd(root, par.id, 'R', par.branches[0].id, 1)); // vissza a B utánra
+  assert.strictEqual(names(root), 'APCD'); assert.strictEqual(names(par.branches[0]), 'B');
+  assert.ok(E.moveBranchEnd(root, par.id, 'L', root.id, 0)); // eleje az A elé
+  assert.strictEqual(names(root), 'PCD'); assert.strictEqual(names(par.branches[0]), 'AB');
+  assert.ok(!E.moveBranchEnd(root, par.id, 'R', par.branches[0].id, 0), 'a felső ág nem ürülhet ki');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

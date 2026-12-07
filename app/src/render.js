@@ -69,6 +69,15 @@
       const px = a === 'middle' ? x + tw / 2 + 5 : a === 'start' ? x + tw + 5 : x - tw - 20;
       pill(grp, px, y - 10, d.raw);
     }
+    // kényszerített I/Q bit: piros „F” jel (mint a TIA-ban)
+    if (ctx.forces && d.o && d.o.kind === 'mem' && d.o.area <= 1 && d.o.type === T.T.BOOL && ctx.forces.has(d.o.area + '|' + d.o.offset + '|' + d.o.bit)) {
+      const tw = textW(d.l2);
+      const fx = a === 'middle' ? x - tw / 2 - 19 : a === 'start' ? x - 19 : x - tw - 38;
+      const fg = S('g', { class: 'force-mark' }, grp);
+      S('rect', { x: fx, y: y - 11, width: 14, height: 13, rx: 2 }, fg);
+      txt(fg, fx + 7, y - 1, 'F', '');
+      S('title', {}, fg).textContent = 'Kényszerítve: ' + ctx.forces.get(d.o.area + '|' + d.o.offset + '|' + d.o.bit);
+    }
     if (opts.showValue !== false) {
       const mv = monValue(d.o, ctx);
       if (mv !== null && d.o && d.o.type !== T.T.BOOL) {
@@ -94,19 +103,26 @@
   }
   function computePower(series, pin, ctx, out) {
     let p = pin;
-    for (const it of series.items) {
+    for (let idx = 0; idx < series.items.length; idx++) {
+      const it = series.items[idx];
+      out.set('J|' + series.id + '|' + idx, p);
       if (it.t === 'P') {
         let any = 0;
         it.branches.forEach((br) => { const r = computePower(br, p, ctx, out); any = any || r; });
         out.set(it.id, { in: p, out: any });
         p = any;
       } else {
+        for (const [, ps] of T.pinSeriesList(it)) {
+          const jp = ps.tap ? out.get('J|' + ps.tap.s + '|' + ps.tap.i) : 1;
+          computePower(ps, jp === undefined ? 1 : jp, ctx, out);
+        }
         const tb = traceBit(ctx, it.id);
         const o = tb === null ? 0 : tb;
         out.set(it.id, { in: p, out: o });
         p = o;
       }
     }
+    out.set('J|' + series.id + '|' + series.items.length, p);
     return p;
   }
 
@@ -160,6 +176,7 @@
         });
         wire(g, cx, y + ry, x + w, y + ry, p);
         slotX[slotX.length - 1] = cx + 5;
+        if (ctx.jpos) slotX.forEach((sx, i) => ctx.jpos.set(s.id + '|' + i, { x: i === 0 ? x : i === slotX.length - 1 ? cx : sx, y: y + ry }));
         seriesSlots(g, s, slotX, y + ry, h);
       },
     };
@@ -202,6 +219,9 @@
         wire(g, x + w - 1, ys[0], x + w - 1, ys[ys.length - 1], anyOut);
         // ág-kijelölő (párhuzamos ág kijelölése)
         S('rect', { x: x - 3, y: ys[0] - 4, width: 8, height: ys[ys.length - 1] - ys[0] + 8, class: 'par-hit', 'data-id': par.id }, g);
+        // ág eleje/vége fogantyú: áthúzással az ág kiterjeszthető vagy rövidíthető (mint a TIA-ban)
+        S('circle', { cx: x + 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|L' }, g);
+        S('circle', { cx: x + w - 1, cy: ys[ys.length - 1], r: 5, class: 'bh', 'data-bh': 'par|' + par.id + '|R' }, g);
       },
     };
   }
@@ -333,18 +353,40 @@
     return { b, left, right, rows, BW };
   }
 
+  // Bool bemenet, amely elé logika köthető (nem az áramút-bemenet)
+  function isLogicPin(p) { return p && !p.flow && p.pin && p.pin.t === 'Bool'; }
+  // Lábak függőleges helye: a logikát hordozó sorok magasabbak
+  function pinRowOffsets(rows, extentOf) {
+    const offs = [0];
+    let prevBelow = 13;
+    for (let i = 1; i < rows.length; i++) {
+      const ex = extentOf(rows[i]);
+      offs.push(offs[i - 1] + Math.max(26, prevBelow + (ex ? ex.above : 13)));
+      prevBelow = ex ? ex.below : 13;
+    }
+    return { offs, lastBelow: prevBelow };
+  }
+  // Doboz-láb ejtési helye (ide húzott érintkezővel a láb elé logika kerül)
+  function pinDropSlot(g, el, p, x, py) {
+    S('rect', { x, y: py - 10, width: 16, height: 20, rx: 4, class: 'slot pin-slot', 'data-pinslot': el.id + '|' + p.n }, g);
+  }
+
   function layoutBoxLad(el, ctx) {
     const G = boxGeometry(el, ctx);
     const { b, left, right, rows, BW } = G;
+    const pinL = {};
+    for (const p of left) if (isLogicPin(p) && el.pinNets && el.pinNets[p.n] && el.pinNets[p.n].items.length) pinL[p.n] = layoutSeriesLad(el.pinNets[p.n], ctx);
     const lw = (n) => { const t = (el.pins || {})[n]; if (!t) return 40; const d = opDisplay(t, ctx); return Math.max(textW(d.l2), textW(d.l1, 5.8)) + 22; };
-    const OPL = Math.max(108, ...left.filter((p) => !p.flow).map((p) => lw(p.n) + 22));
+    const OPL = Math.max(108, ...left.filter((p) => !p.flow).map((p) => (pinL[p.n] ? pinL[p.n].w + 36 : lw(p.n) + 22)));
     const OPR = right.length > 1 ? Math.max(108, ...right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)) : 28;
     const top = b.top || b.inst ? 34 : 12;
     const y0 = top;
     const ry = y0 + 24 + 14;
-    const boxH = 24 + rows * 26 + 6;
+    const LO = pinRowOffsets(left, (p) => (pinL[p.n] ? { above: pinL[p.n].ry - 4, below: pinL[p.n].h - pinL[p.n].ry - 4 } : null));
+    const lastOff = Math.max(LO.offs[LO.offs.length - 1], (right.length - 1) * 26);
+    const boxH = 56 + lastOff;
     const bottom = b.bottom ? 40 : 10;
-    const h = y0 + boxH + bottom + 6;
+    const h = Math.max(y0 + boxH + bottom + 6, ry + LO.offs[LO.offs.length - 1] + LO.lastBelow + 8);
     const w = OPL + BW + OPR;
     return {
       w, h, ry,
@@ -367,14 +409,29 @@
         }
         if (b.top) opText(gg, bx + BW / 2, y + 26, (el.pins || {})[b.top.n], ctx, el.id + '|pin:' + b.top.n);
         left.forEach((p, i) => {
-          const py = y + ry + i * 26;
+          const py = y + ry + LO.offs[i];
           if (p.flow) {
             wire(gg, x, py, bx, py, pw && pw.in);
             if (p.n) txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
+          } else if (pinL[p.n]) {
+            // bemenet elé kötött logika: a bal sínről indul (rövid sín-darab jelzi)
+            const L = pinL[p.n];
+            const ps = el.pinNets[p.n];
+            const lx = bx - 12 - L.w;
+            const jp = ctx.power ? (ps.tap ? ctx.power.get('J|' + ps.tap.s + '|' + ps.tap.i) : 1) : 0;
+            const srcOn = jp === undefined ? 0 : jp;
+            // a forrás (bal sín vagy a fő sor egy pontja) bekötését a hálózat végén rajzoljuk
+            if (ctx.tapWires) ctx.tapWires.push({ el, pin: p.n, tap: ps.tap || null, x: lx, y: py, on: srcOn });
+            L.draw(g, lx, py - L.ry, { in: srcOn, out: srcOn });
+            const last = ps.items[ps.items.length - 1];
+            const lp = ctx.power && last ? ctx.power.get(last.id) : null;
+            S('line', { x1: bx - 12, y1: py, x2: bx, y2: py, class: 'pin' + (lp && lp.out ? ' on' : '') }, gg);
+            txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
           } else {
             S('line', { x1: bx - 12, y1: py, x2: bx, y2: py, class: 'pin' }, gg);
             txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
             opText(gg, bx - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: bx - 16, valueAnchor: 'end' });
+            if (isLogicPin(p)) pinDropSlot(gg, el, p, bx - 14, py);
           }
         });
         right.forEach((p, i) => {
@@ -414,7 +471,23 @@
     const powered = !!(ctx.monitor && ctx.monitor.valid);
     S('line', { x1: 10, y1: 4, x2: 10, y2: H - 4, class: 'rail' + (powered ? ' on' : '') }, g);
     wire(g, 10, 10 + L.ry, 18, 10 + L.ry, powered);
+    ctx.jpos = new Map(); ctx.tapWires = [];
     L.draw(g, 18, 10, { in: powered ? 1 : 0, out: powered ? 1 : 0 });
+    // doboz-bemenetek logikájának bekötése: a bal sínről, vagy a fő sor egy pontjáról (megcsapolás)
+    for (const tw of ctx.tapWires) {
+      const j = tw.tap && !(tw.tap.s === root.id && tw.tap.i === 0) ? ctx.jpos.get(tw.tap.s + '|' + tw.tap.i) : null;
+      if (j) {
+        wire(g, j.x, j.y, j.x, tw.y, tw.on);
+        wire(g, j.x, tw.y, tw.x, tw.y, tw.on);
+        S('circle', { cx: j.x, cy: j.y, r: 3, class: 'dot' }, g);
+      } else {
+        wire(g, 10, tw.y, tw.x, tw.y, tw.on);
+        S('circle', { cx: 10, cy: tw.y, r: 3, class: 'dot' }, g);
+      }
+      // fogantyú: áthúzható a bal sínre vagy a fő sor egy pontjára
+      S('circle', { cx: tw.x - 7, cy: tw.y, r: 5, class: 'bh', 'data-bh': 'tap|' + tw.el.id + '|' + tw.pin }, g);
+    }
+    ctx.jpos = null; ctx.tapWires = null;
     return svg;
   }
 
@@ -489,6 +562,7 @@
     switch (n.kind) {
       case 'const1': return { w: 30, h: 28, oy: 14, draw(g, x, y) { txt(g, x + 10, y + 18, '1', 'op-const'); } };
       case 'tap': return { w: 24, h: 28, oy: 14, draw(g, x, y) { n.tapPos = { x, y: y + 14 }; } };
+      case 'jtap': return { w: 44, h: 28, oy: 14, draw(g, x, y) { const t = txt(g, x + 40, y + 18, 'RLO ↱', 'op-const', 'end'); S('title', {}, t).textContent = 'A LAD-ban kijelölt pont jele'; } };
       case 'term': return layoutFbdTerm(n, ctx);
       case 'gate': return layoutFbdGate(n, ctx);
       case 'coil': return layoutFbdCoil(n, ctx);
@@ -615,14 +689,24 @@
     // összehasonlító FBD-ben: IN1, IN2 bemenetként, kimenet jobbra
     const lrows = inlineCmp ? [{ n: 'IN1', pin: b.in[0] }, { n: 'IN2', pin: b.in[1] }] : left;
     const nrows = inlineCmp ? 2 : rows;
-    const boxH = 24 + nrows * 26 + 6;
+    // bemenet elé kötött logika FBD-ben: kapufa a láb előtt
+    const pinF = {};
+    if (!inlineCmp) for (const p of lrows) if (isLogicPin(p) && el.pinNets && el.pinNets[p.n] && el.pinNets[p.n].items.length) {
+      const ps0 = el.pinNets[p.n];
+      const tree = buildFbd(ps0.items, ps0.tap && ps0.tap.i > 0 ? { kind: 'jtap' } : null);
+      if (tree) pinF[p.n] = { tree, L: layoutFbd(tree, ctx) };
+    }
+    const FO = pinRowOffsets(lrows, (p) => (pinF[p.n] ? { above: pinF[p.n].L.oy, below: pinF[p.n].L.h - pinF[p.n].L.oy } : null));
+    const flog = Math.max(0, ...Object.values(pinF).map((f) => f.L.w + 30));
+    const lastOffF = Math.max(FO.offs[FO.offs.length - 1], (nrows - 1) * 26, inlineCmp ? 0 : (right.length - 1) * 26);
+    const boxH = 56 + lastOffF;
     const firstRowY = ry;
     const shift = L ? Math.max(0, firstRowY - L.oy) : 0;
     const lshift = L ? Math.max(0, L.oy - firstRowY) : 0;
     const lx = L ? L.w + 18 : 0;
-    const bx = lx + OPL;
+    const bx = lx + Math.max(OPL, flog);
     const bottom = b.bottom ? 40 : 8;
-    const h = Math.max(L ? L.h + shift : 0, lshift + top + boxH + bottom) + 4;
+    const h = Math.max(L ? L.h + shift : 0, lshift + top + boxH + bottom, lshift + ry + FO.offs[FO.offs.length - 1] + FO.lastBelow + 6) + 4;
     const w = bx + BW + OPR;
     const oy = lshift + ry;
     return { w, h, oy, draw(g, x, y) {
@@ -643,7 +727,17 @@
       }
       if (b.top) opText(gg, X + BW / 2, y + lshift + 26, (el.pins || {})[b.top.n], ctx, el.id + '|pin:' + b.top.n);
       lrows.forEach((p, i) => {
-        const py = y + lshift + ry + i * 26;
+        const py = y + lshift + ry + FO.offs[i];
+        if (pinF[p.n]) {
+          const F = pinF[p.n];
+          const fx = X - 18 - F.L.w;
+          F.L.draw(g, fx, py - F.L.oy);
+          const sig = fbdSignal(F.tree, ctx);
+          wire(g, fx + F.L.w, py, X, py, sig);
+          if (F.L.neg) S('circle', { cx: X - 4, cy: py, r: 4, class: 'neg' }, g);
+          txt(gg, X + 6, py + 4, p.n, 'pin-n', 'start');
+          return;
+        }
         if (p.flow) {
           if (L) {
             const fy = y + shift + L.oy;
@@ -656,6 +750,7 @@
           S('line', { x1: X - 12, y1: py, x2: X, y2: py, class: 'pin' }, gg);
           txt(gg, X + 6, py + 4, p.n, 'pin-n', 'start');
           opText(gg, X - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: X - 16, valueAnchor: 'end' });
+          if (!inlineCmp && isLogicPin(p)) pinDropSlot(gg, el, p, X - 14, py);
         }
       });
       const rrows = inlineCmp ? [{ flow: true, n: '' }] : right;
