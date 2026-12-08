@@ -10,10 +10,14 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 - Az utasítások nevei és viselkedése a **TIA Portal V20 / S7-1200/1500** konvencióit követi
   (TON, CTU, MOVE, NORM_X…, %I/%Q/%M címzés, big-endian szavak, 0..27648 analóg tartomány).
 - Tesztlap: **ESP32-C6 SuperMini** (BOOT = GPIO9 = %I0.0, kék LED = GPIO15 = %Q0.0, RGB = GPIO8 állapotjelző).
-  Alapkiosztás (0.2.7-től; elérhető: GPIO0–9, 14–20 oldalt + 21, 22, 23 a lap közepén; 12/13 = USB, tilos):
-  10 DI %I0.0–%I1.1 = GPIO 9, 18, 19, 20, 14, 17, 0, 6, 7, 21; 6 DO %Q0.0–0.5 = GPIO 15, 1–5; RGB = 8;
-  I2C (ADS1115) SDA 22 / SCL 23; GPIO16 (UART TX, indításkor jelet ad) tartalék. A régi, módosítatlan kiosztású
-  projekteket a `normalizeProject` átállítja (`legacyPins`), de csak ha a program nem használ megszűnő címet.
+  Alapkiosztás (Studio 0.4.1-től; elérhető: GPIO0–9, 14–20 oldalt + 21, 22, 23 a lap közepén; 12/13 = USB, tilos):
+  **9 DI** %I0.0–%I1.0 = GPIO 18, 19, 20, 14, 17, 0, 6, 7, 21 (a BOOT gomb, GPIO9 indító láb, nincs a kiosztásban – a
+  hordozólapra nem vezethető ki); 6 DO %Q0.0–0.5 = GPIO 15, 1–5; RGB = 8; I2C (ADS1115) SDA 22 / SCL 23; GPIO16 (UART TX,
+  indításkor jelet ad) a tápkimaradás-érzékelőé. A 0.2.7-es kiosztás (10 DI, %I0.0 = GPIO9 BOOT) = `legacyTarget`:
+  a 0.2.7-es projektek változatlanok maradnak; a még régebbi, módosítatlan kiosztásokat a `normalizeProject` erre
+  (nem az újraszámozottra!) állítja át, hogy a címek jelentése ne változzon. „Alapértelmezett kiosztás” gombnál a
+  `pinRemap`/`applyPinRemap` a program, változótábla, megfigyelőtáblák és HMI bit-címeit a lábakhoz igazítja; a megszűnő
+  cím kiürül (a fordító jelzi), nem mutathat csendben másik lábra.
 - Célplatform: **Windows**. A fejlesztés és a tesztelés elsősorban a **webes változaton** (GitHub Pages) folyik;
   az Electron exe csak keret ugyanerre.
 

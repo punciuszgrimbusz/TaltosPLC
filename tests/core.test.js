@@ -422,14 +422,38 @@ test('tápkimaradás-érzékelő láb: cím nélkül, legfeljebb egy', () => {
   r = E.compileProject(p); assert.ok(!r.ok);
 });
 
-test('C6 alapkiosztás: 10 DI + 6 DO; régi 7+8-as projekt átállítása csak ha nem használja a megszűnő címeket', () => {
+test('C6 alapkiosztás: 9 DI + 6 DO (BOOT nélkül); régi kiosztások jelentéstartó átállítása, címek átírása', () => {
   const p = E.createProject();
+  const prof = E.PROFILES['esp32c6-supermini'];
   const di = p.device.pins.filter((x) => x.kind === 'DI'), dout = p.device.pins.filter((x) => x.kind === 'DO');
-  assert.strictEqual(di.length, 10); assert.strictEqual(dout.length, 6);
-  assert.deepStrictEqual(di.map((x) => x.gpio), [9, 18, 19, 20, 14, 17, 0, 6, 7, 21]);
+  assert.strictEqual(di.length, 9); assert.strictEqual(dout.length, 6);
+  assert.deepStrictEqual(di.map((x) => x.gpio), [18, 19, 20, 14, 17, 0, 6, 7, 21]);
+  assert.deepStrictEqual(di.map((x) => x.addr), ['%I0.0', '%I0.1', '%I0.2', '%I0.3', '%I0.4', '%I0.5', '%I0.6', '%I0.7', '%I1.0']);
   assert.deepStrictEqual(dout.map((x) => x.gpio), [15, 1, 2, 3, 4, 5]);
-  assert.strictEqual(di[9].addr, '%I1.1');
+  assert.ok(!p.device.pins.some((x) => +x.gpio === 9), 'GPIO9 (BOOT) nincs a kiosztásban');
   const r = E.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+  // 0.2.7-es (10 DI) projekt: változatlan marad, a címek jelentése nem változik
+  const v027 = E.createProject(); v027.device.pins = E.cloneTree(prof.legacyTarget);
+  E.normalizeProject(v027);
+  assert.strictEqual(v027.device.pins.filter((x) => x.kind === 'DI').length, 10); assert.ok(!v027.pinsMigrated);
+  // 0.2.2–0.2.6-os (7 DI + 8 DO) projekt, ami nem használja a megszűnő Q0.6/Q0.7-et → a 0.2.7-es kiosztásra (nem az újraszámozottra!)
+  const old = E.createProject();
+  old.device.pins = [9, 18, 19, 20, 14, 17, 0].map((g, i) => ({ addr: '%I0.' + i, kind: 'DI', gpio: g, invert: true, pullup: true })).concat(
+    [15, 1, 2, 3, 4, 5, 6, 7].map((g, i) => ({ addr: '%Q0.' + i, kind: 'DO', gpio: g })), [{ addr: '', kind: 'STATUS', gpio: 8 }]);
+  E.normalizeProject(old);
+  assert.ok(old.pinsMigrated);
+  assert.strictEqual(old.device.pins.find((x) => x.addr === '%I0.1').gpio, 18, 'a régi %I0.1 továbbra is GPIO18');
+  // „Alapértelmezett kiosztás” a 0.2.7-es projekten: címek a lábakat követik, a megszűnő BOOT-cím kiürül
+  v027.blocks[0].networks.push(E.newNetwork([{ t: 'C', k: 'NO', op: '%I0.2' }, { t: 'C', k: 'NO', op: 'I0.0' }, { t: 'O', k: '=', op: '%Q0.3' }]));
+  v027.watch[0].rows.push({ op: '%I1.1', fmt: 'Bool' });
+  const m = E.pinRemap(v027, prof.pins);
+  assert.strictEqual(m.changes, 9); assert.deepStrictEqual(m.gone, ['%I0.0']); assert.deepStrictEqual(m.used.gone, ['%I0.0']);
+  E.applyPinRemap(v027, m.map); v027.device.pins = E.cloneTree(prof.pins);
+  const tag = (n) => v027.tags.find((t) => t.name === n).addr;
+  assert.strictEqual(tag('Start'), '', 'a BOOT-ra kötött Start címe kiürül'); assert.strictEqual(tag('Stop'), '%I0.0', 'Stop (GPIO18) → %I0.0');
+  assert.deepStrictEqual(v027.blocks[0].networks[2].root.items.map((x) => x.op), ['%I0.1', '', '%Q0.3']);
+  assert.strictEqual(v027.watch[0].rows[v027.watch[0].rows.length - 1].op, '%I1.0');
+  assert.ok(!E.compileProject(v027).ok, 'a kiürült címeket a fordító jelzi');
 });
 test('ADS1115 külső analóg bemenet: AIX1 függelék, I2C lábütközés, minFirmware', () => {
   const p = E.createProject(); p.tags = []; p.blocks[0].networks = [];

@@ -27,11 +27,11 @@
       make: () => T.createProject(),
     },
     {
-      id: 'blink', name: 'Villogó LED gombbal', desc: 'Külső LED (GPIO1) villog, amíg a külső gomb (GPIO18) be van kapcsolva; a BOOT gomb a lapi kék LED-et kapcsolja.',
+      id: 'blink', name: 'Villogó LED gombbal', desc: 'Külső LED (GPIO1) villog, amíg az 1. kapcsoló (GPIO18) be van kapcsolva; a 2. gomb (GPIO19) a lapi kék LED-et kapcsolja.',
       make: () => base('Villogo', [
-        ['Gomb', 'Bool', '%I0.1', 'Külső gomb: GPIO18 -> GND'],
+        ['Gomb', 'Bool', '%I0.0', 'Kapcsoló: GPIO18 -> GND'],
         ['LED', 'Bool', '%Q0.1', 'Külső LED: GPIO1 -> 330 ohm -> LED -> GND'],
-        ['BOOT_gomb', 'Bool', '%I0.0', 'BOOT gomb a lapon'],
+        ['Gomb2', 'Bool', '%I0.1', 'Nyomógomb: GPIO19 -> GND'],
         ['Kek_LED', 'Bool', '%Q0.0', 'Kék LED a lapon'],
         ['Utem', 'Bool', '%M0.0', 'Ütemjel: ciklusonként egy pillanatra 1'],
         ['Ido', 'Time', '%MD10', 'Eltelt idő a villogási perióduson belül'],
@@ -42,7 +42,7 @@
         net('Villogás', 'Ha a gomb be van nyomva: a periódus első felében (0–0,5 s) világít a LED.', [
           NO('"Gomb"'), BX('CMP_LT', { IN1: '"Ido"', IN2: 'T#500ms' }, { dt: 'Time' }), CO('=', '"LED"'),
         ]),
-        net('Lapi LED', 'A BOOT gomb nyomva tartása alatt világít a kék LED.', [NO('"BOOT_gomb"'), CO('=', '"Kek_LED"')]),
+        net('Lapi LED', 'A 2. gomb nyomva tartása alatt világít a kék LED.', [NO('"Gomb2"'), CO('=', '"Kek_LED"')]),
       ], ['"Gomb"', '"LED"', '"Ido"']),
     },
     {
@@ -53,7 +53,7 @@
         ['Zold', 'Bool', '%Q0.2', 'Zöld lámpa'],
         ['Ciklus_vege', 'Bool', '%M0.0', 'Ciklus újraindítása'],
         ['Ido', 'Time', '%MD10', 'Eltelt idő a ciklusban'],
-        ['Uzemszunet', 'Bool', '%I0.0', 'BOOT gomb: villogó sárga'],
+        ['Uzemszunet', 'Bool', '%I0.0', 'Üzemszünet kapcsoló (GPIO18 -> GND): villogó sárga'],
       ], [
         net('Ciklusidőzítő', 'A TON önmagát indítja újra: a lejáratkor egy ciklusra Ciklus_vege = 1.', [
           NC('"Ciklus_vege"'), BX('TON', { PT: 'T#12s', ET: '"Ido"' }, { inst: 'Ciklus_DB' }), CO('=', '"Ciklus_vege"'),
@@ -72,8 +72,8 @@
     {
       id: 'counter', name: 'Darabszámlálás', desc: 'CTU számláló: 5 darab után jelzés, nullázó gombbal.',
       make: () => base('Szamlalas', [
-        ['Erzekelo', 'Bool', '%I0.0', 'Darab-érzékelő (BOOT gomb)'],
-        ['Nullazas', 'Bool', '%I0.1', 'Nullázó gomb (GPIO -> GND)'],
+        ['Erzekelo', 'Bool', '%I0.0', 'Darab-érzékelő (GPIO18 -> GND)'],
+        ['Nullazas', 'Bool', '%I0.1', 'Nullázó gomb (GPIO19 -> GND)'],
         ['Tele', 'Bool', '%Q0.0', 'Doboz megtelt (kék LED)'],
         ['Darab', 'Int', '%MW20', 'Aktuális darabszám'],
         ['Cel', 'Int', '%MW22', 'Darab / doboz'],
@@ -103,7 +103,7 @@
       id: 'fb-motor', name: 'Motorvezérlés FB-vel (2 motor)', desc: 'Saját funkcióblokk két példánnyal: öntartás, késleltetett „üzemkész” jelzés és indításszámláló.',
       make: () => {
         const p = base('MotorFB', [
-          ['Start1', 'Bool', '%I0.0', 'BOOT gomb'], ['Stop1', 'Bool', '%I0.1', ''], ['Start2', 'Bool', '%I0.2', ''], ['Stop2', 'Bool', '%I0.3', ''],
+          ['Start1', 'Bool', '%I0.0', ''], ['Stop1', 'Bool', '%I0.1', ''], ['Start2', 'Bool', '%I0.2', ''], ['Stop2', 'Bool', '%I0.3', ''],
           ['Motor1', 'Bool', '%Q0.0', 'kék LED'], ['Motor2', 'Bool', '%Q0.1', ''], ['Kesz1', 'Bool', '%Q0.2', ''], ['Kesz2', 'Bool', '%Q0.3', ''],
         ], [], ['"Motor1_DB".Inditasok', '"Motor2_DB".Inditasok', '"Beallitas".Felfutas']);
         p.blocks.push({

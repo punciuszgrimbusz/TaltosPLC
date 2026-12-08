@@ -125,6 +125,18 @@ with sync_playwright() as p:
       window.TaltosStudio.loadProject(JSON.parse(JSON.stringify(p)), 'regi.taltos'); }'''); pg.wait_for_timeout(300)
     ok(S('return S.sol.version') == 2 and S('return S.sol.devices.length') == 1 and S('return S.project.hmi') is None, 'régi fájl: 1 PLC, az üres alap-HMI nem lesz eszköz')
     ok(S('return S.dirty'), 'régi fájl: mentendőként jelölve (új formátum)')
+    # 0.2.7-es (10 DI, BOOT = %I0.0) projekt: változatlanul töltődik be; „Alapértelmezett kiosztás” → címek átírása
+    pg.evaluate('''() => { const T = window.TPLC; const p = T.createProject(); p.device.pins = T.cloneTree(T.PROFILES['esp32c6-supermini'].legacyTarget);
+      window.TaltosStudio.loadProject(JSON.parse(JSON.stringify(p)), 'v027.taltos'); }'''); pg.wait_for_timeout(300)
+    ok(S('return S.project.device.pins.filter(x => x.kind === "DI").length') == 10, '0.2.7-es projekt: 10 DI marad')
+    pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
+    pg.click('button:has-text("Alapértelmezett kiosztás")'); pg.wait_for_timeout(300)
+    ok('%I0.1 → %I0.0' in pg.locator('.modal').inner_text() and 'Megszűnik: %I0.0 (GPIO9)' in pg.locator('.modal').inner_text(), 'a párbeszéd mutatja a címeltolást és a megszűnő BOOT-bemenetet')
+    pg.screenshot(path=f'{out}/dev_04_pin_reset.png')
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
+    ok(S('return S.project.device.pins.filter(x => x.kind === "DI").length') == 9, 'új kiosztás: 9 DI')
+    ok(S('return S.project.tags.map(t => t.name + "=" + t.addr).join(",")') == 'Start=,Stop=%I0.0,Motor=%Q0.0,Lampa=%Q0.1', 'Stop (GPIO18) → %I0.0, a BOOT-os Start címe kiürült')
+    ok(S('return S.compiled.ok') is False, 'a fordító jelzi a kiürült címet')
     b.close()
 ok(not errors, 'JS-hibák: %s' % (errors or 'nincs'))
 print('\n' + ('MINDEN RENDBEN' if not fails else '%d HIBA' % len(fails)))

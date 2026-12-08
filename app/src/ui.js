@@ -2311,7 +2311,7 @@
               let v = 0x48 * 4; while (used.has(v) && v < 0x4B * 4 + 3) v++;
               d.pins.push({ addr: nextPinAddr('AI'), kind: 'AIX', ads: v >> 2, ch: v & 3, gain: 100, offsetMv: 0, comment: '0–10 V' });
             }) }, '+ Analóg 0–10 V (ADS1115)'),
-            h('button', { class: 'btn warn', onclick: async () => { if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(prof.pins); }); } }, 'Alapértelmezett kiosztás')),
+            h('button', { class: 'btn warn', onclick: () => resetPins(prof) }, 'Alapértelmezett kiosztás')),
           h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
           hasAix ? h('p', { class: 'hint' }, 'ADS1115 (0–10 V): a jel 47k–10k osztón át megy a modul A0…A3 bemenetére (a modul 3,3 V-ról jár, ADDR → GND = 0x48). 0 V = 0, 10 V = 27648, túlvezérlés 32511-ig; ha a modul nem válaszol vagy túlcsordul: 32767. Kb. 6 ms csatornánként, a ciklustól függetlenül.') : null,
           sysClockSection(d),
@@ -2319,6 +2319,25 @@
         board));
   }
   // ---------- Remanens adatok (TIA: PLC-változók → Retain; DB tulajdonságai → Retain) ----------
+  // Alapértelmezett lábkiosztás: ha a címek eltolódnak (pl. a 0.2.8-as 9 DI-s kiosztás), a program címei követhetik a lábakat
+  async function resetPins(prof) {
+    const p = S.project, d = p.device;
+    const r = T.pinRemap(p, prof.pins);
+    if (!r.changes && !r.gone.length) {
+      if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(prof.pins); });
+      return;
+    }
+    const pinOf = (a) => (d.pins.find((x) => x.addr === a) || {}).gpio;
+    const body = h('div', {},
+      h('p', { style: { marginTop: 0 } }, 'Az alapértelmezett kiosztásban néhány láb másik címet kap. Ha kéred, a program, a változótábla, a megfigyelőtáblák és a HMI címeit is átírom, hogy ugyanazt a lábat jelentsék:'),
+      r.changes ? h('div', { class: 'kv' }, Object.entries(r.map).filter(([, b]) => b).flatMap(([a, b]) => [h('span', {}, `${a} → ${b}`), h('span', {}, 'GPIO' + pinOf(a))])) : null,
+      r.gone.length ? h('p', {}, `Megszűnik: ${r.gone.map((a) => a + ' (GPIO' + pinOf(a) + ')').join(', ')}` + (r.used.gone.length ? ` – a program használja: ${r.used.gone.join(', ')}. Átíráskor ezek címe törlődik (nem mutathatnak csendben más lábra) – a fordító jelzi, hol kell új bemenetet választani.` : ' – a program nem használja.')) : null,
+      r.used.bytes ? h('p', { class: 'cat-warn' }, 'A program bájt/szó szélességű I/Q címet is használ (pl. %IB0) – ezt nem írom át, ellenőrizd kézzel.') : null);
+    const v = await modal('Alapértelmezett kiosztás', body, [{ label: 'Mégse', value: 0 }, { label: 'Csak a kiosztás', value: 1 }, { label: 'Kiosztás + címek átírása', value: 2, cls: 'pri' }], { width: '560px' });
+    if (!v) return;
+    mutate(() => { if (v === 2) T.applyPinRemap(p, r.map); d.pins = T.cloneTree(prof.pins); });
+    if (v === 2) log('ok', `Lábkiosztás visszaállítva, ${r.changes} cím átírva.`);
+  }
   function retainSection(d) {
     const rdb = S.project.blocks.filter((b) => b.type === 'DB' && b.retain);
     const r = S.compiled && S.compiled.retain;

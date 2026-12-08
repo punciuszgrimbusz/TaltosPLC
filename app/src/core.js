@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.4.1';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -249,6 +249,29 @@
       bootNoise: { 16: 'UART0 TX – indításkor rendszerüzeneteket küld, a kimenet ilyenkor rövid impulzusokat ad' },
       notes: { 16: 'UART TX – tartalék', 17: 'UART RX', 21: 'középső pont', 22: 'középső pont – I2C SDA', 23: 'középső pont – I2C SCL' },
       pins: [
+        // 0.2.8-tól 9 DI: a BOOT gomb (GPIO9, indító láb) nincs kivezetve a hordozólapra, ezért nincs a kiosztásban
+        { addr: '%I0.0', kind: 'DI', gpio: 18, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.1', kind: 'DI', gpio: 19, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.2', kind: 'DI', gpio: 20, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.3', kind: 'DI', gpio: 14, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.4', kind: 'DI', gpio: 17, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.5', kind: 'DI', gpio: 0, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.6', kind: 'DI', gpio: 6, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I0.7', kind: 'DI', gpio: 7, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
+        { addr: '%I1.0', kind: 'DI', gpio: 21, invert: true, pullup: true, comment: 'GND-re kötve = 1 (forrasztópont a lap közepén)' },
+        { addr: '%Q0.0', kind: 'DO', gpio: 15, invert: false, pullup: false, comment: 'Kék LED a lapon' },
+        { addr: '%Q0.1', kind: 'DO', gpio: 1, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.2', kind: 'DO', gpio: 2, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.3', kind: 'DO', gpio: 3, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.4', kind: 'DO', gpio: 4, invert: false, pullup: false, comment: '' },
+        { addr: '%Q0.5', kind: 'DO', gpio: 5, invert: false, pullup: false, comment: '' },
+        { addr: '', kind: 'STATUS', gpio: 8, invert: false, pullup: false, comment: 'RGB LED: RUN zöld, STOP sárga, hiba piros' },
+      ],
+      // A 0.2.1-ig érvényes alapkiosztás (GPIO21-23 a lap hátoldalán) – ha egy projekt még ezt használja
+      // változtatás nélkül, betöltéskor a `legacyTarget` kiosztásra cseréljük. A cél a 0.2.7-es (10 DI) kiosztás,
+      // mert abban a régi címek ugyanazt a lábat jelentik (%I0.0 = GPIO9, %I0.1 = GPIO18 …); a 0.2.8-as újraszámozott
+      // kiosztásra átállítani a régi programok jelentését csendben megváltoztatná. A 0.2.7-es projekteket nem bántjuk.
+      legacyTarget: [
         { addr: '%I0.0', kind: 'DI', gpio: 9, invert: true, pullup: true, comment: 'BOOT gomb a lapon' },
         { addr: '%I0.1', kind: 'DI', gpio: 18, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
         { addr: '%I0.2', kind: 'DI', gpio: 19, invert: true, pullup: true, comment: 'GND-re kötve = 1' },
@@ -267,8 +290,6 @@
         { addr: '%Q0.5', kind: 'DO', gpio: 5, invert: false, pullup: false, comment: '' },
         { addr: '', kind: 'STATUS', gpio: 8, invert: false, pullup: false, comment: 'RGB LED: RUN zöld, STOP sárga, hiba piros' },
       ],
-      // A 0.2.1-ig érvényes alapkiosztás (GPIO21-23 a lap hátoldalán) – ha egy projekt még ezt használja
-      // változtatás nélkül, betöltéskor az új alapkiosztásra cseréljük.
       legacyPins: [
         ['DI9', 'DI18', 'DI19', 'DI20', 'DI21', 'DO15', 'DO22', 'DO23', 'DO14', 'AI1', 'STATUS8'], // 0.2.1-ig
         ['DI9', 'DI18', 'DI19', 'DI20', 'DI14', 'DI17', 'DO15', 'DO1', 'DO2', 'DO3', 'DO4', 'DO5', 'DO6', 'DO7', 'STATUS8'], // 0.2.2 első változat (GPIO0 nélkül)
@@ -991,7 +1012,7 @@
       { t: 'O', k: '=', op: '"Motor"' },
     ]);
     net1.title = 'Öntartás (start-stop kapcsolás)';
-    net1.comment = 'A BOOT gomb (Start) bekapcsolja a motort, a Stop bemenet kikapcsolja.';
+    net1.comment = 'A Start gomb (%I0.0, GPIO18) bekapcsolja a motort, a Stop gomb (%I0.1, GPIO19) kikapcsolja.';
     const net2 = newNetwork([
       { t: 'C', k: 'NO', op: '"Motor"' },
       { t: 'B', k: 'TON', dt: '', dt2: '', inst: 'IEC_Timer_0_DB', pins: { PT: 'T#3s', ET: '' } },
@@ -1003,8 +1024,8 @@
       format: 'taltosplc-project', version: 1, name: 'Projekt1', created: new Date().toISOString(),
       device: { profile: pk, name: 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: cloneTree(prof.pins) },
       tags: [
-        { name: 'Start', type: 'Bool', addr: '%I0.0', comment: 'BOOT gomb' },
-        { name: 'Stop', type: 'Bool', addr: '%I0.1', comment: 'Stop nyomógomb (GPIO -> GND)' },
+        { name: 'Start', type: 'Bool', addr: '%I0.0', comment: 'Start nyomógomb (GPIO18 -> GND)' },
+        { name: 'Stop', type: 'Bool', addr: '%I0.1', comment: 'Stop nyomógomb (GPIO19 -> GND)' },
         { name: 'Motor', type: 'Bool', addr: '%Q0.0', comment: 'Motor (kék LED)' },
         { name: 'Lampa', type: 'Bool', addr: '%Q0.1', comment: 'Lámpa (GPIO1)' },
       ],
@@ -1089,13 +1110,61 @@
     return errors;
   }
 
+  // Lábkiosztás cseréje (pl. „Alapértelmezett kiosztás”): a program bit-címei kövessék a lábakat.
+  // Visszaad: { map: { '%I0.1': '%I0.0', … }, gone: ['%I0.0'], used: { gone: [...], bytes: bool } }
+  function pinRemap(plc, newPins) {
+    const key = (x) => x.kind + ':' + x.gpio;
+    const byPin = new Map(newPins.filter((x) => x.addr && (x.kind === 'DI' || x.kind === 'DO')).map((x) => [key(x), x.addr]));
+    const map = {}, gone = [];
+    for (const x of plc.device.pins) {
+      if (!x.addr || !(x.kind === 'DI' || x.kind === 'DO')) continue;
+      const to = byPin.get(key(x));
+      if (!to) gone.push(x.addr); else if (to !== x.addr) map[x.addr] = to;
+    }
+    // a megszűnő cím az új kiosztásban más lábat jelenthet → kiürítjük (a fordító jelzi), nem mutathat csendben máshová
+    for (const a of gone) if (!(a in map)) map[a] = '';
+    const usedGone = new Set(), all = [];
+    let bytes = false;
+    const visit = (op) => {
+      const a = normBitAddr(op);
+      if (a && gone.indexOf(a) >= 0) usedGone.add(a);
+      if (/^%?[IQ][BWD]\d/i.test(String(op || '').trim())) bytes = true;
+    };
+    eachPlcOperand(plc, (op) => { visit(op); all.push(op); return op; });
+    for (const t of plc.tags) visit(t.addr);
+    return { map, gone, used: { gone: Array.from(usedGone), bytes }, changes: Object.keys(map).filter((a) => map[a]).length };
+  }
+  function normBitAddr(op) {
+    const m = /^%?([IQ])\s*(\d+)\.([0-7])$/i.exec(String(op || '').trim());
+    return m ? '%' + m[1].toUpperCase() + (+m[2]) + '.' + m[3] : null;
+  }
+  // Minden operandus a PLC-ben (hálózatok, megfigyelőtáblák, HMI); fn visszatérési értéke az új operandus
+  function eachPlcOperand(plc, fn) {
+    for (const bl of plc.blocks) {
+      if (!bl.networks) continue;
+      for (const net of bl.networks) walk(net.root, (el) => {
+        if (el.op) el.op = fn(el.op);
+        if (el.mem) el.mem = fn(el.mem);
+        if (el.pins) for (const k in el.pins) if (el.pins[k]) el.pins[k] = fn(el.pins[k]);
+      });
+    }
+    for (const w of plc.watch || []) for (const r of w.rows) if (r.op) r.op = fn(r.op);
+    if (plc.hmi) for (const sc of plc.hmi.screens) for (const o of sc.objects) if (o.tag) o.tag = fn(o.tag);
+  }
+  // A címek átírása egyszerre (a csere nem láncolódik: %I0.1→%I0.0 és %I0.2→%I0.1 is helyes)
+  function applyPinRemap(plc, map) {
+    const f = (op) => { const a = normBitAddr(op); return a && a in map ? map[a] : op; };
+    eachPlcOperand(plc, f);
+    for (const t of plc.tags) t.addr = f(t.addr);
+  }
+
   // Eszközkatalógus (TIA: „Új eszköz hozzáadása”). A korlátok a kiválasztáskor látszanak.
   // `cores`: egymagos lapon a WiFi ugyanazon a magon fut, mint a PLC-ciklus.
   const DEVICE_CATALOG = {
     plc: [
       { key: 'esp32c6-supermini', group: 'TaltosPLC', name: 'TaltosPLC SuperMini (ESP32-C6)', order: 'TPLC-C6-SM', status: 'tesztlap',
         cores: 1, desc: 'Az első TaltosPLC CPU: ESP32-C6 SuperMini modul, előre kiosztott I/O-val. Erre készül az első hordozólap (24 V-os bemenetek, MOSFET-es kimenetek).',
-        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '10 (%I0.0–%I1.1)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', 'külső ADS1115 modullal (I2C), 0–10 V'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)'], ['Firmware', 'egygombos telepítés a Studióból']],
+        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '9 (%I0.0–%I1.0)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', 'külső ADS1115 modullal (I2C), 0–10 V'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)'], ['Firmware', 'egygombos telepítés a Studióból']],
         limits: ['A lábak 3,3 V-os logikai szintűek – hordozólap nélkül közvetlenül nem köthető rájuk 24 V.', 'Egymagos: bekapcsolt WiFi (webes HMI) mellett a ciklusidő néhány ms-ot ingadozhat.', 'Saját analóg bemenete nincs kivezetve – analóg jelhez ADS1115 kell.', 'Programletöltés, RUN/STOP csak USB-n (biztonsági okból).'] },
       { key: 'esp32-devkit', group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
         cores: 2, desc: 'Általános ESP32 fejlesztőlap szabad GPIO-kiosztással. Kísérletezéshez; a lábkiosztást neked kell összeállítanod.',
@@ -2002,12 +2071,13 @@
       const cur = sig(p.device.pins);
       if (prof.legacyPins.some((l) => l.slice().sort().join(',') === cur)) {
         // csak akkor állítjuk át, ha a program nem használ olyan címet, ami az új kiosztásban már nincs
-        const newAddr = new Set(prof.pins.map((x) => x.addr));
+        const target = prof.legacyTarget || prof.pins;
+        const newAddr = new Set(target.map((x) => x.addr));
         const gone = p.device.pins.map((x) => x.addr).filter((a) => a && !newAddr.has(a));
         const text = JSON.stringify(p.blocks) + JSON.stringify(p.tags || []);
         const usedGone = gone.filter((a) => new RegExp(a.replace(/[%.]/g, (c) => '\\' + c) + '(?![0-9])').test(text));
         if (!usedGone.length) {
-          p.device.pins = cloneTree(prof.pins);
+          p.device.pins = cloneTree(target);
           Object.defineProperty(p, 'pinsMigrated', { value: true, enumerable: false, configurable: true });
         }
       }
@@ -2686,7 +2756,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, PIN_KIND, AIX_MODES, i2cPinsOf, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, PIN_KIND, AIX_MODES, i2cPinsOf, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
