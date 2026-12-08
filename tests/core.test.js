@@ -447,4 +447,50 @@ test('ADS1115 külső analóg bemenet: AIX1 függelék, I2C lábütközés, minF
   // ugyanaz a csatorna kétszer
   p.device.i2c = undefined; p.device.pins.push({ addr: '%IW12', kind: 'AIX', ads: 0x48, ch: 2 }); r = E.compileProject(p); assert.ok(!r.ok);
 });
+
+test('HMI: fordítás, változótábla, hibák', () => {
+  const p = E.createProject();
+  p.tags = [{ name: 'Start', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Szint', type: 'Int', addr: '%MW20' }];
+  p.blocks.push({ id: 'db1', type: 'DB', name: 'Beall', number: 1, vars: [{ name: 'Hofok', type: 'Real', init: 0 }] });
+  E.normalizeProject(p);
+  assert.ok(!E.hmiHasContent(p));
+  const sc = p.hmi.screens[0];
+  sc.objects = [
+    { id: 'a', type: 'button', x: 0, y: 0, w: 100, h: 40, tag: '"Start"', mode: 'push' },
+    { id: 'b', type: 'lamp', x: 0, y: 50, w: 40, h: 40, tag: '"Motor"' },
+    { id: 'c', type: 'input', x: 0, y: 100, w: 100, h: 40, tag: '"Beall".Hofok' },
+    { id: 'd', type: 'value', x: 0, y: 150, w: 100, h: 40, tag: '"Szint"' },
+    { id: 'e', type: 'lamp', x: 0, y: 200, w: 40, h: 40, tag: '"Start"' },
+  ];
+  let rc = E.compileProject(p), h = E.compileHmi(p, rc);
+  assert.ok(h.ok, JSON.stringify(h.errors));
+  assert.strictEqual(h.tags.length, 4, 'azonos változó egyszer szerepel');
+  const bin = h.tagsBin;
+  assert.strictEqual(String.fromCharCode(bin[0], bin[1], bin[2], bin[3]), 'HTG1');
+  const m = JSON.parse(h.json);
+  assert.strictEqual(m.screens[0].objects[0].tag, m.screens[0].objects[4].tag);
+  const w = h.tags.filter((t) => t.w).map((t) => t.name).sort();
+  assert.deepStrictEqual(w, ['"Beall".Hofok', '"Start"']);
+  // kimenetre nem írhat, Bool-lámpa Int-re nem köthető, hiányzó változó
+  sc.objects.push({ id: 'f', type: 'button', x: 0, y: 250, w: 100, h: 40, tag: '"Motor"', mode: 'toggle' });
+  sc.objects.push({ id: 'g', type: 'lamp', x: 0, y: 300, w: 40, h: 40, tag: '"Szint"' });
+  sc.objects.push({ id: 'i', type: 'value', x: 0, y: 350, w: 40, h: 40, tag: '"Nincs"' });
+  rc = E.compileProject(p); h = E.compileHmi(p, rc);
+  assert.ok(!h.ok); assert.strictEqual(h.errors.length, 3, JSON.stringify(h.errors));
+  assert.ok(h.errors.every((e) => e.where === 'hmi' && e.screen === sc.id));
+  // régi projekt (hmi nélkül) betöltése: alapértelmezett, üres HMI
+  const old = JSON.parse(JSON.stringify(p)); delete old.hmi; E.normalizeProject(old);
+  assert.strictEqual(old.hmi.screens.length, 1); assert.ok(!E.hmiHasContent(old));
+});
+test('HMI: felhasználók és hálózati beállítás kódolása', () => {
+  const u = E.encodeUsers([{ name: 'kezelo', saltHex: '00'.repeat(16), hashHex: 'ab'.repeat(32), role: 2 }]);
+  assert.strictEqual(String.fromCharCode(u[0], u[1], u[2], u[3]), 'TUS1');
+  assert.strictEqual(u[4], 1); assert.strictEqual(u.length, 5 + 65);
+  assert.throws(() => E.encodeUsers([{ name: '', saltHex: '00'.repeat(16), hashHex: 'ab'.repeat(32), role: 2 }]));
+  assert.throws(() => E.encodeUsers([{ name: 'kezelő', saltHex: '00'.repeat(16), hashHex: 'ab'.repeat(32), role: 2 }]));
+  assert.throws(() => E.encodeUsers([{ name: 'a', saltHex: '00'.repeat(16), hashHex: 'ab'.repeat(32), role: 2 }, { name: 'a', saltHex: '00'.repeat(16), hashHex: 'ab'.repeat(32), role: 1 }]));
+  const c = E.encodeNetCfg({ wifi: true, apFallback: true, ssid: 'Tanya', pass: 'titok123', host: 'taltos-ol', apPass: 'apjelszo1' });
+  assert.strictEqual(c.length, 197); assert.strictEqual(c[0], 3);
+  assert.throws(() => E.encodeNetCfg({ ssid: 'x'.repeat(33) }));
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

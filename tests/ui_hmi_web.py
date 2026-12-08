@@ -1,0 +1,58 @@
+# A PLC által kiszolgált HMI-oldal valódi böngészőben, a PC-n futó firmware hálózati magjával (tests/hmi_bridge.js):
+# bejelentkezés (rossz/jó jelszó), gomb → program → lámpa, beviteli mező, megfigyelő szerepkör (nem írhat), kilépés.
+# Futtatás: python3 tests/ui_hmi_web.py [kimeneti_mappa]
+import sys, os, subprocess
+from playwright.sync_api import sync_playwright
+
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
+os.makedirs(out, exist_ok=True)
+here = os.path.dirname(os.path.abspath(__file__))
+fails = []
+def ok(c, m):
+    print(('  ok  ' if c else '  HIBA ') + m)
+    if not c: fails.append(m)
+
+br = subprocess.Popen(['node', os.path.join(here, 'hmi_bridge.js')], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+line = br.stdout.readline().strip()
+port = int(line.split()[1]) if line.startswith('PORT') else None
+ok(port is not None, 'teszthíd elindult (%s)' % line)
+base = 'http://127.0.0.1:%d' % port
+errors = []
+def login(pg, u, pw):
+    pg.fill('#lu', u); pg.fill('#lp', pw); pg.click('#lf button'); pg.wait_for_timeout(700)
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        pg = b.new_page(viewport={'width': 420, 'height': 800})
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.goto(base + '/'); pg.wait_for_timeout(600)
+        ok(pg.locator('#login').is_visible(), 'bejelentkező oldal')
+        login(pg, 'kezelo', 'rossz')
+        ok('Hibás' in pg.locator('#lm').inner_text(), 'rossz jelszó: %s' % pg.locator('#lm').inner_text())
+        login(pg, 'kezelo', 'jelszo123')
+        ok(not pg.locator('#login').is_visible() and pg.locator('.hmi-button').count() == 1, 'belépés után a HMI-képernyő látszik')
+        ok('kezelő' in pg.locator('#who').inner_text(), 'felhasználó és szerepkör a fejlécben: %s' % pg.locator('#who').inner_text())
+        lamp = pg.locator('.hmi-lamp')
+        c0 = lamp.evaluate('(e) => getComputedStyle(e).backgroundColor')
+        pg.locator('.hmi-button').click(); pg.wait_for_timeout(900)
+        c1 = lamp.evaluate('(e) => getComputedStyle(e).backgroundColor')
+        ok(c0 != c1 and c1 == 'rgb(46, 204, 113)', 'gomb → PLC-program → lámpa zöld (%s → %s)' % (c0, c1))
+        pg.locator('.hmi-input').click(); pg.keyboard.type('-321'); pg.keyboard.press('Enter'); pg.wait_for_timeout(900)
+        ok('-321' in pg.locator('.hmi-input').inner_text(), 'beviteli mező: a PLC-ből visszaolvasva -321')
+        pg.wait_for_timeout(2200)
+        ok('run' in pg.locator('#led').get_attribute('class'), 'CPU-állapot a fejlécben: RUN')
+        pg.screenshot(path=f'{out}/hmi_web_01_operator.png')
+        pg.click('#out'); pg.wait_for_timeout(400)
+        ok(pg.locator('#login').is_visible(), 'kilépés → bejelentkező oldal')
+        login(pg, 'nezo', 'nezo1234')
+        ok('ro' in (pg.locator('.hmi-button').get_attribute('class') or ''), 'megfigyelő: a gomb tiltott')
+        c2 = lamp.evaluate('(e) => getComputedStyle(e).backgroundColor')
+        pg.locator('.hmi-button').click(force=True); pg.wait_for_timeout(700)
+        ok(lamp.evaluate('(e) => getComputedStyle(e).backgroundColor') == c2, 'megfigyelő: a kattintás nem ír a PLC-be')
+        pg.screenshot(path=f'{out}/hmi_web_02_viewer.png')
+        b.close()
+finally:
+    br.kill()
+ok(not errors, 'JS-hibák: %s' % (errors or 'nincs'))
+print('\n' + ('MINDEN RENDBEN' if not fails else '%d HIBA' % len(fails)))
+sys.exit(1 if fails else 0)

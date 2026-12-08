@@ -1,3 +1,4 @@
+#define TPLC_SIM 1
 #include "Arduino.h"
 #include "LittleFS.h"
 uint8_t simGpio[64], simMode[64];

@@ -26,6 +26,10 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `app/src/flasher.js` | beépített firmware-feltöltő: ESP ROM-bootloader protokoll (SLIP, SYNC, FLASH_DEFL_*, MD5), `window.TPLC_FLASH` |
 | `app/src/ui.js` | teljes felület (keretrendszer nélkül, `h()` DOM-építő) |
 | `app/src/examples.js` | példaprojektek |
+| `app/src/hmi.js` | HMI-objektumok rajzolása és futtatása (tervező, előnézet és a PLC-n futó oldal közös kódja), SHA-256, kihívás–válasz (`window.TPLC_HMI`) |
+| `app/src/hmi_editor.js` | HMI-képernyőtervező, futtatási előnézet, HMI-letöltés, „Hálózat és felhasználók” ablak (`TPLC_HMIED(env)`) |
+| `app/src/hmi_runtime.html` | a PLC által kiszolgált webes HMI-oldal (bejelentkezés + képernyők); a build gzip-eli és a Studióba ágyazza |
+| `firmware/TaltosPLC_Runtime/tplc_net.h` | hálózati mag: felhasználók, munkamenetek, kihívás–válasz, HTTP API, írási fehérlista – PC-n is tesztelhető |
 | `firmware/TaltosPLC_Runtime/tplc_vm.h` | a VM C++-ban – **bitre azonos** a `core.js` VM-mel |
 | `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino` | ESP32 runtime: lábak, soros protokoll, LittleFS |
 | `desktop/` | Electron keret (`select-serial-port` kezelés) |
@@ -76,6 +80,25 @@ Láb-típus `AIX` (kód 6, nem a lábtáblában): `{ addr: '%IWn', ads: 0x48..0x
 háttérben (`aixPoll` minden loop-körben, single-shot 250 SPS, kb. 6 ms/csatorna), S7-skála 0..27648, túlvezérlés 32511-ig,
 hiba/nem válaszol = 32767; STOP-ban is frissül. PC-s teszt: `TPLC_ADS_V="v0,v1,v2,v3"` (0x48 válaszol, más cím NACK).
 
+### Webes HMI (0.3.0, WinCC Unified-szerű)
+`project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
+Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset), lamp, value, input, bar, slider, text, rect, nav.
+`compileHmi(project, compiled)` → futtatási JSON (az objektum `tag`-je index) + `HTG1` változótábla
+(`terület, eltolás u16, bit|0xFF, méret, jelzők bit0 = írható`); csak globális operandus, írás csak M/D területre,
+max. 128 változó/képernyő, 512 összesen. Feltöltés USB-n fájlként (`C_FILE_BEGIN/DATA/END/DEL` 0x30–0x33, CRC32):
+`/hmi.json`, `/hmi.tags`, `/hmi.html.gz` (a build `window.TPLC_HMI_PAGE_GZ`-ként beágyazza). Letöltéskor a program után megy,
+ha a firmware ≥ 0.3.0. Firmware: WiFi (STA, 30 s sikertelenség után WPA2-es AP „TaltosPLC-XXXX”), mDNS (`<gépnév>.local`),
+`WebServer` külön FreeRTOS-taszkban; a VM-et csak a `loop()` éri el: postafiók (`serviceMailbox`) a ciklushatáron → konzisztens kép.
+HTTP API: `GET /`, `GET /api/hello`, `POST /api/nonce`, `POST /api/login`; tokennel (`X-Taltos-Token`): `/api/logout`,
+`/hmi.json`, `/api/state`, `/api/read` („3,5,12” → hex), `/api/write` („idx=hex”).
+**Biztonság** (ezt ne gyengítsd): felhasználó nélkül a hálózati HMI zárva; felhasználó, WiFi, HMI-fájl **csak USB-n** állítható
+(`C_NET_SET` 0x40, `C_NET_INFO` 0x41, `C_USERS_SET` 0x42); programletöltés, RUN/STOP hálózaton nincs. A PLC csak
+`H = SHA256(hex(só) + ":" + jelszó)`-t tárol; belépés: `R = SHA256(nonce + ":" + hex(H))`, egyszer használható, 60 s-os nonce
+(ismeretlen névre hamis só). Szerepkörök: 1 megfigyelő, 2 kezelő, 3 mérnök. Olvasás/írás csak a HMI-változótáblán át, írás
+csak az írható jelzésű M/D változóra (a firmware a `loadTags`-ben és a feladatnál is ellenőriz). 5 hibás próba → 60 s zár;
+128 bites token, 30 perc tétlenség / 12 óra; max. 6 munkamenet; kérés max. 1 kB; biztonsági fejlécek + CSP. Nincs HTTPS →
+távoli eléréshez VPN, portnyitás soha. `C_NET_SIM` (0x4F, csak `TPLC_SIM`): HTTP-kérés a PC-s firmware-tesztben.
+
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),
 `O` (tekercs: = / S R P N SET_BF RESET_BF JMP JMPN RET), `B` (doboz: `k` = BOX kulcs, `dt`, `dt2`, `inst`, `pins`).
@@ -125,8 +148,10 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
+A `ui_hmi_web.py` a PLC-n futó HMI-oldalt valódi böngészőben, a PC-s firmware hálózati magjával teszteli (`tests/hmi_bridge.js` híd).
 Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.
 A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 
@@ -160,3 +185,5 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    sok I/O-hoz, gyors számlálóhoz (PCNT, 4 db) és impulzuskimenethez (RMT, FastAccelStepper) – gyors optó (6N137/H11L1)
    és külön gyors push-pull kimenetek kellenek. Addig a C6 SuperMini marad a tesztlap.
 8. **HMI-tervező** (mint a TIA WinCC) és **ipari kommunikáció** (Modbus RTU/TCP, MQTT / Home Assistant).
+   ✓ 0.3.0 (2026-12-08): PLC által kiszolgált webes HMI WiFin, tervező a Studióban, felhasználók + kihívás–válasz belépés.
+   Következő lehet: riasztások, trendek, több képernyőelem; Ethernet (W5500) ugyanezzel az API-val.

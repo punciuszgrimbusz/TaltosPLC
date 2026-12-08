@@ -1,0 +1,357 @@
+/*
+ * TaltosPLC – HMI megjelenítő (közös: a Studio tervezője/előnézete és a PLC által kiszolgált weboldal)
+ * Nincs függősége: a PLC weboldalába önmagában is beágyazható.
+ * Licenc: MIT
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TPLC_HMI = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ SHA-256 (a böngésző WebCrypto-ja
+  // http:// oldalon nem érhető el, ezért saját megvalósítás – a firmware-ével azonos eredményt ad)
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+  function utf8(s) { return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s) : Uint8Array.from(unescape(encodeURIComponent(s)), (c) => c.charCodeAt(0)); }
+  function sha256(data) {
+    const m = typeof data === 'string' ? utf8(data) : data;
+    const l = m.length, nb = ((l + 9 + 63) >> 6) << 6;
+    const b = new Uint8Array(nb); b.set(m); b[l] = 0x80;
+    const bits = l * 8;
+    for (let i = 0; i < 8; i++) b[nb - 1 - i] = i < 4 ? (bits >>> (i * 8)) & 0xFF : Math.floor(bits / 2 ** (i * 8)) & 0xFF;
+    const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const w = new Uint32Array(64);
+    const ror = (x, r) => (x >>> r) | (x << (32 - r));
+    for (let o = 0; o < nb; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = (b[o + i * 4] << 24) | (b[o + i * 4 + 1] << 16) | (b[o + i * 4 + 2] << 8) | b[o + i * 4 + 3];
+      for (let i = 16; i < 64; i++) {
+        const s0 = ror(w[i - 15], 7) ^ ror(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = ror(w[i - 2], 17) ^ ror(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let [a, bb, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+        const t2 = ((ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c))) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = bb; bb = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] += a; H[1] += bb; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 8; i++) { out[i * 4] = H[i] >>> 24; out[i * 4 + 1] = H[i] >>> 16; out[i * 4 + 2] = H[i] >>> 8; out[i * 4 + 3] = H[i]; }
+    return out;
+  }
+  const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  const unhex = (s) => { const o = new Uint8Array(s.length >> 1); for (let i = 0; i < o.length; i++) o[i] = parseInt(s.substr(i * 2, 2), 16); return o; };
+  const sha256Hex = (x) => hex(sha256(x));
+  // jelszó-hash (a PLC ezt tárolja) és a bejelentkezési válasz
+  const passHash = (saltHex, password) => sha256Hex(saltHex + ':' + password);
+  const loginResponse = (nonce, saltHex, password) => sha256Hex(nonce + ':' + passHash(saltHex, password));
+
+  // ------------------------------------------------------------------ értékek
+  const SIZE = { Bool: 1, Byte: 1, Word: 2, Int: 2, DWord: 4, DInt: 4, Real: 4, Time: 4 };
+  const RANGE = { Byte: [0, 255], Word: [0, 65535], Int: [-32768, 32767], DWord: [0, 4294967295], DInt: [-2147483648, 2147483647], Time: [-2147483648, 2147483647] };
+  function decode(type, b) {
+    if (!b || !b.length) return null;
+    switch (type) {
+      case 'Bool': return b[0] ? 1 : 0;
+      case 'Byte': return b[0];
+      case 'Word': return (b[0] << 8) | b[1];
+      case 'Int': { const v = (b[0] << 8) | b[1]; return v >= 0x8000 ? v - 0x10000 : v; }
+      case 'DWord': return ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
+      case 'DInt': case 'Time': return (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3];
+      case 'Real': { const dv = new DataView(new ArrayBuffer(4)); for (let i = 0; i < 4; i++) dv.setUint8(i, b[i]); return dv.getFloat32(0); }
+    }
+    return null;
+  }
+  function encode(type, v) {
+    if (type === 'Bool') return [v ? 1 : 0];
+    if (type === 'Real') { const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, +v); return [0, 1, 2, 3].map((i) => dv.getUint8(i)); }
+    const r = RANGE[type] || [0, 0];
+    let x = Math.round(+v);
+    if (!isFinite(x)) x = 0;
+    x = Math.max(r[0], Math.min(r[1], x));
+    const n = SIZE[type], u = x < 0 ? (n === 4 ? x >>> 0 : x + (1 << (n * 8))) : x;
+    const out = [];
+    for (let i = n - 1; i >= 0; i--) out.push(Math.floor(u / 2 ** (i * 8)) & 0xFF);
+    return out;
+  }
+  function fmtNum(v, dec, type) {
+    if (v === null || v === undefined || Number.isNaN(v)) return '–';
+    if (type === 'Time') { const s = v / 1000; return (Math.abs(s) >= 60 ? (s / 60).toFixed(1).replace('.', ',') + ' min' : s.toFixed(Math.abs(s) < 10 ? 1 : 0).replace('.', ',') + ' s'); }
+    const d = dec === '' || dec === undefined || dec === null ? (type === 'Real' ? 1 : 0) : Math.max(0, Math.min(6, +dec));
+    return (+v).toFixed(d).replace('.', ',');
+  }
+
+  // ------------------------------------------------------------------ objektum-katalógus
+  // tag: 'bool' | 'num' | 'any' | false   ·   writes: a HMI ír a változóba
+  const TYPES = {
+    button: { label: 'Nyomógomb', w: 140, h: 56, tag: 'bool', writes: true, defaults: { tag: '', text: 'Start', mode: 'push', color: '#2f6fde', onColor: '#1f9d55' } },
+    lamp: { label: 'Jelzőlámpa', w: 64, h: 64, tag: 'bool', defaults: { tag: '', text: '', on: '#2ecc71', off: '#56606b', shape: 'circle' } },
+    value: { label: 'Kijelző', w: 170, h: 48, tag: 'any', defaults: { tag: '', label: '', unit: '', dec: '', size: 22, onText: 'BE', offText: 'KI' } },
+    input: { label: 'Beviteli mező', w: 180, h: 48, tag: 'num', writes: true, defaults: { tag: '', label: '', unit: '', dec: '', min: '', max: '' } },
+    bar: { label: 'Sávkijelző', w: 220, h: 36, tag: 'num', defaults: { tag: '', min: 0, max: 100, color: '#2f6fde', vertical: false, showValue: true, unit: '', dec: 0 } },
+    slider: { label: 'Csúszka', w: 220, h: 44, tag: 'num', writes: true, defaults: { tag: '', min: 0, max: 100, step: 1 } },
+    text: { label: 'Szöveg', w: 180, h: 32, tag: false, defaults: { text: 'Szöveg', size: 18, color: '#1d2733', bold: false, align: 'left' } },
+    rect: { label: 'Téglalap / keret', w: 200, h: 120, tag: false, defaults: { fill: '#eef2f6', stroke: '#9aa7b4', radius: 8 } },
+    nav: { label: 'Képernyőváltó', w: 150, h: 48, tag: false, defaults: { text: 'Tovább', target: '', color: '#56606b' } },
+  };
+  const MODES = { push: 'Nyomva tartás (nyomógomb)', toggle: 'Váltó (be/ki)', set: 'Beállítás (1)', reset: 'Törlés (0)' };
+  const SIZES = { '800x480': 'Panel 7" (800×480)', '1024x600': 'Panel 10" (1024×600)', '1280x800': 'Laptop (1280×800)', '390x780': 'Telefon, álló (390×780)', '780x390': 'Telefon, fekvő (780×390)' };
+
+  const CSS = `
+.hmi-stage{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#1d2733;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.hmi-o{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.hmi-button{border-radius:10px;color:#fff;font-weight:600;font-size:18px;cursor:pointer;box-shadow:0 2px 0 rgba(0,0,0,.25);transition:filter .1s}
+.hmi-button.pressed{filter:brightness(.85);box-shadow:none;transform:translateY(1px)}
+.hmi-button.ro,.hmi-input.ro,.hmi-slider.ro{cursor:not-allowed;opacity:.6}
+.hmi-lamp{border-radius:50%;color:#fff;font-weight:600;font-size:13px;box-shadow:inset 0 -3px 6px rgba(0,0,0,.25)}
+.hmi-lamp.sq{border-radius:6px}
+.hmi-value,.hmi-input{flex-direction:column;align-items:stretch;justify-content:center;background:#fff;border:1px solid #b9c3cd;border-radius:6px;padding:2px 10px}
+.hmi-input{cursor:text;border-color:#2f6fde}
+.hmi-lbl{font-size:12px;color:#5b6670;line-height:1.1;white-space:nowrap}
+.hmi-val{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;text-align:right}
+.hmi-input input{font:inherit;font-size:20px;font-weight:600;text-align:right;width:100%;border:0;outline:0;background:transparent;padding:0}
+.hmi-bar{background:#e3e8ee;border:1px solid #b9c3cd;border-radius:6px}
+.hmi-bar>.f{position:absolute;left:0;bottom:0}
+.hmi-bar>.t{position:relative;font-weight:600;font-size:14px;mix-blend-mode:normal}
+.hmi-slider input{width:100%;margin:0 6px}
+.hmi-nav{border-radius:10px;color:#fff;font-weight:600;font-size:16px;cursor:pointer}
+.hmi-text{justify-content:flex-start;white-space:pre-wrap;line-height:1.2}
+.hmi-err{outline:2px dashed #d33}`;
+  function injectCss(doc) {
+    doc = doc || document;
+    if (doc.getElementById('tplc-hmi-css')) return;
+    const st = doc.createElement('style'); st.id = 'tplc-hmi-css'; st.textContent = CSS; doc.head.appendChild(st);
+  }
+  function el(tag, cls, parent) { const e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; }
+
+  // ------------------------------------------------------------------ nézet
+  // model: { size:{w,h}, screens:[{id,name,bg,objects:[…]}], start, tags:[{type,w}] }
+  //   futásidejű modellben az objektum .tag mezője a változó indexe (szám) vagy -1
+  // backend: { read(idxList) → Promise<[Uint8Array|null…]>, write(idx, bytes) → Promise, canWrite: bool }
+  // opts: { design, scale, fit, interval, onScreen(id), onStatus(ok, msg), sample(obj) → érték a tervező nézethez }
+  function createView(rootEl, model, backend, opts) {
+    opts = opts || {};
+    injectCss(rootEl.ownerDocument);
+    const W = model.size.w, H = model.size.h;
+    const stage = el('div', 'hmi-stage', rootEl);
+    stage.style.width = W + 'px'; stage.style.height = H + 'px';
+    const values = new Map();
+    let screen = null, objs = [], timer = null, dead = false, busy = false, writeQ = Promise.resolve();
+    const editing = new Set();
+
+    function fit() {
+      if (opts.scale) { stage.style.transform = `scale(${opts.scale})`; return; }
+      if (!opts.fit) return;
+      const r = rootEl.getBoundingClientRect();
+      const s = Math.min(r.width / W, r.height / H) || 1;
+      stage.style.transform = `scale(${s})`;
+      stage.style.left = Math.max(0, (r.width - W * s) / 2) + 'px';
+      stage.style.top = Math.max(0, (r.height - H * s) / 2) + 'px';
+    }
+    const onResize = () => fit();
+    if (opts.fit && typeof window !== 'undefined') window.addEventListener('resize', onResize);
+
+    const tagOf = (o) => (typeof o.tag === 'number' && o.tag >= 0 && model.tags[o.tag] ? model.tags[o.tag] : null);
+    const canWrite = (o) => { const t = tagOf(o); return !opts.design && backend && backend.canWrite !== false && !!t && !!t.w; };
+    function write(o, v) {
+      const t = tagOf(o);
+      if (!t || !canWrite(o)) return;
+      values.set(o.tag, v); update();
+      writeQ = writeQ.then(() => backend.write(o.tag, encode(t.type, v))).then(() => poll(true)).catch((e) => { if (opts.onStatus) opts.onStatus(false, e.message || String(e)); });
+    }
+    function val(o) {
+      if (opts.design) return opts.sample ? opts.sample(o) : null;
+      return values.has(o.tag) ? values.get(o.tag) : null;
+    }
+
+    function build(o) {
+      const e = el('div', 'hmi-o hmi-' + o.type, stage);
+      e.dataset.oid = o.id;
+      Object.assign(e.style, { left: o.x + 'px', top: o.y + 'px', width: o.w + 'px', height: o.h + 'px' });
+      const t = tagOf(o);
+      if (TYPES[o.type] && TYPES[o.type].tag && !t && !opts.design) e.classList.add('hmi-err');
+      switch (o.type) {
+        case 'button': {
+          e.textContent = o.text || '';
+          if (!opts.design && !canWrite(o)) e.classList.add('ro');
+          if (!opts.design) {
+            const down = (ev) => {
+              if (!canWrite(o)) return;
+              ev.preventDefault();
+              if (o.mode === 'push') { e.classList.add('pressed'); try { e.setPointerCapture(ev.pointerId); } catch (x) { /* */ } write(o, 1); }
+              else e.classList.add('pressed');
+            };
+            const up = () => {
+              if (!e.classList.contains('pressed')) return;
+              e.classList.remove('pressed');
+              if (o.mode === 'push') write(o, 0);
+              else if (o.mode === 'toggle') write(o, val(o) ? 0 : 1);
+              else if (o.mode === 'set') write(o, 1);
+              else if (o.mode === 'reset') write(o, 0);
+            };
+            e.addEventListener('pointerdown', down);
+            e.addEventListener('pointerup', up);
+            e.addEventListener('pointercancel', up);
+            e.addEventListener('lostpointercapture', up);
+          }
+          break;
+        }
+        case 'lamp': if (o.shape === 'rect') e.classList.add('sq'); e.textContent = o.text || ''; break;
+        case 'value': case 'input': {
+          if (o.label) el('div', 'hmi-lbl', e).textContent = o.label;
+          const v = el('div', 'hmi-val', e); v.style.fontSize = (o.size || 20) + 'px';
+          if (o.type === 'input') {
+            if (!opts.design && !canWrite(o)) e.classList.add('ro');
+            if (!opts.design) e.addEventListener('click', () => startInput(o, e, v));
+          }
+          break;
+        }
+        case 'bar': {
+          el('div', 'f', e).style.background = o.color || '#2f6fde';
+          if (o.showValue) el('div', 't', e);
+          break;
+        }
+        case 'slider': {
+          const r = el('input', '', e); r.type = 'range'; r.min = +o.min || 0; r.max = o.max === '' ? 100 : +o.max; r.step = +o.step || 1;
+          if (opts.design || !canWrite(o)) { r.disabled = true; if (!opts.design) e.classList.add('ro'); }
+          r.addEventListener('input', () => editing.add(o.id));
+          r.addEventListener('change', () => { editing.delete(o.id); write(o, +r.value); });
+          break;
+        }
+        case 'text':
+          e.textContent = o.text || '';
+          Object.assign(e.style, { fontSize: (o.size || 18) + 'px', color: o.color || '#1d2733', fontWeight: o.bold ? 700 : 400,
+            justifyContent: { left: 'flex-start', center: 'center', right: 'flex-end' }[o.align || 'left'], textAlign: o.align || 'left' });
+          break;
+        case 'rect':
+          Object.assign(e.style, { background: o.fill || 'transparent', border: `2px solid ${o.stroke || 'transparent'}`, borderRadius: (o.radius || 0) + 'px' });
+          break;
+        case 'nav':
+          e.textContent = o.text || '';
+          e.style.background = o.color || '#56606b';
+          if (!opts.design) e.addEventListener('click', () => { if (o.target) setScreen(o.target); });
+          break;
+      }
+      return e;
+    }
+    function startInput(o, e, v) {
+      if (!canWrite(o) || e.querySelector('input')) return;
+      const t = tagOf(o);
+      const inp = document.createElement('input');
+      inp.inputMode = 'decimal';
+      const cur = val(o);
+      inp.value = cur === null ? '' : String(t.type === 'Real' ? +(+cur).toPrecision(7) : cur).replace('.', ',');
+      v.textContent = ''; v.appendChild(inp); inp.focus(); inp.select();
+      editing.add(o.id);
+      let done = false;
+      const finish = (ok) => {
+        if (done) return; done = true;
+        editing.delete(o.id);
+        const s = inp.value.trim().replace(',', '.');
+        inp.remove();
+        if (ok && s !== '' && isFinite(+s)) {
+          let x = +s;
+          if (o.min !== '' && o.min !== undefined && x < +o.min) x = +o.min;
+          if (o.max !== '' && o.max !== undefined && x > +o.max) x = +o.max;
+          write(o, x);
+        }
+        update();
+      };
+      inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') finish(false); });
+      inp.addEventListener('blur', () => finish(true));
+    }
+
+    function update() {
+      for (const { o, e } of objs) {
+        const t = tagOf(o);
+        const type = t ? t.type : 'Int';
+        const v = val(o);
+        switch (o.type) {
+          case 'button': {
+            const on = !!v;
+            e.style.background = on && o.onColor ? o.onColor : (o.color || '#2f6fde');
+            break;
+          }
+          case 'lamp': e.style.background = v ? (o.on || '#2ecc71') : (o.off || '#56606b'); break;
+          case 'value': case 'input': {
+            if (editing.has(o.id)) break;
+            const box = e.querySelector('.hmi-val');
+            if (!box || box.querySelector('input')) break;
+            box.textContent = type === 'Bool' ? (v === null ? '–' : v ? (o.onText || '1') : (o.offText || '0')) : fmtNum(v, o.dec, type) + (o.unit ? ' ' + o.unit : '');
+            break;
+          }
+          case 'bar': {
+            const mn = +o.min || 0, mx = o.max === '' ? 100 : +o.max;
+            const p = v === null ? 0 : Math.max(0, Math.min(1, (v - mn) / ((mx - mn) || 1)));
+            const f = e.firstChild;
+            if (o.vertical) Object.assign(f.style, { width: '100%', height: p * 100 + '%' });
+            else Object.assign(f.style, { height: '100%', width: p * 100 + '%' });
+            if (o.showValue && e.children[1]) e.children[1].textContent = fmtNum(v, o.dec, type) + (o.unit ? ' ' + o.unit : '');
+            break;
+          }
+          case 'slider': if (!editing.has(o.id) && v !== null) e.firstChild.value = v; break;
+        }
+      }
+    }
+    async function poll(force) {
+      if (dead || opts.design || !backend || (busy && !force)) return;
+      const idx = Array.from(new Set(objs.map(({ o }) => o.tag).filter((t) => typeof t === 'number' && t >= 0)));
+      if (!idx.length) return;
+      busy = true;
+      try {
+        const res = await backend.read(idx);
+        idx.forEach((t, i) => { const tg = model.tags[t]; values.set(t, res[i] ? decode(tg.type, res[i]) : null); });
+        update();
+        if (opts.onStatus) opts.onStatus(true);
+      } catch (e) {
+        if (opts.onStatus) opts.onStatus(false, e.message || String(e));
+      } finally { busy = false; }
+    }
+    function setScreen(id) {
+      const sc = model.screens.find((s) => s.id === id) || model.screens[0];
+      if (!sc) return;
+      screen = sc;
+      stage.innerHTML = '';
+      stage.style.background = sc.bg || '#f4f6f8';
+      objs = (sc.objects || []).map((o) => ({ o, e: build(o) }));
+      update();
+      if (opts.onScreen) opts.onScreen(sc.id, sc);
+      poll(true);
+    }
+    fit();
+    setScreen(opts.screen || model.start || (model.screens[0] && model.screens[0].id));
+    if (!opts.design && backend) timer = setInterval(() => poll(false), opts.interval || 250);
+    return {
+      stage, get screen() { return screen; }, setScreen, update, poll, fit,
+      elementOf: (id) => { const x = objs.find(({ o }) => o.id === id); return x ? x.e : null; },
+      destroy() { dead = true; if (timer) clearInterval(timer); if (typeof window !== 'undefined') window.removeEventListener('resize', onResize); stage.remove(); },
+    };
+  }
+
+  // ------------------------------------------------------------------ háttér a PLC webes API-jához (a futtató oldal használja)
+  function httpBackend(getToken, onAuth) {
+    async function call(path, body) {
+      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Taltos-Token': getToken() || '' }, body, cache: 'no-store' });
+      const t = await r.text();
+      if (r.status === 401 && onAuth) onAuth();
+      if (!r.ok) throw new Error(t || 'HTTP ' + r.status);
+      return t;
+    }
+    return {
+      canWrite: true,
+      async read(idx) { const t = await call('/api/read', idx.join(',')); return t ? t.split(',').map(unhex) : []; },
+      async write(i, bytes) { await call('/api/write', i + '=' + hex(bytes)); },
+      call,
+    };
+  }
+
+  return { TYPES, MODES, SIZES, SIZE, createView, httpBackend, injectCss, decode, encode, fmtNum, sha256, sha256Hex, hex, unhex, passHash, loginResponse };
+});

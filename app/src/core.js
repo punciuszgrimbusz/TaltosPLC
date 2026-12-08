@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.2.7';
+  const VERSION = '0.3.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1014,6 +1014,119 @@
   }
 
   // ------------------------------------------------------------------
+  // HMI (webes kezelőfelület, mint a WinCC Unified) – projektmodell és fordítás
+  // ------------------------------------------------------------------
+  // project.hmi = { size: '800x480', start: képernyő-id, screens: [{ id, name, bg, objects: [{ id, type, x, y, w, h, … }] }] }
+  const HMI_SIZES = { '800x480': [800, 480], '1024x600': [1024, 600], '1280x800': [1280, 800], '390x780': [390, 780], '780x390': [780, 390] };
+  const HMI_TAG_KIND = { button: 'bool', lamp: 'bool', value: 'any', input: 'num', bar: 'num', slider: 'num' };
+  const HMI_WRITES = { button: true, input: true, slider: true };
+  function newHmiScreen(name) { return { id: newId(), name: name || 'Főképernyő', bg: '#f4f6f8', objects: [] }; }
+  function normalizeHmi(p) {
+    if (!p.hmi || typeof p.hmi !== 'object') p.hmi = { size: '800x480', screens: [newHmiScreen()] };
+    const h = p.hmi;
+    if (!HMI_SIZES[h.size]) h.size = '800x480';
+    h.screens = Array.isArray(h.screens) && h.screens.length ? h.screens : [newHmiScreen()];
+    for (const sc of h.screens) {
+      if (!sc.id) sc.id = newId();
+      sc.name = sc.name || 'Képernyő';
+      sc.objects = Array.isArray(sc.objects) ? sc.objects : [];
+      for (const o of sc.objects) { if (!o.id) o.id = newId(); }
+    }
+    if (!h.screens.some((sc) => sc.id === h.start)) h.start = h.screens[0].id;
+    return h;
+  }
+  function hmiHasContent(p) { return !!(p.hmi && p.hmi.screens.some((sc) => sc.objects.length)); }
+
+  // A HMI lefordítása a program szimbólumai alapján: változótábla (cím, típus, írható) + futásidejű modell.
+  // Írni csak M-et és DB-t lehet (a bemenet/kimenet és a program felülírása a hálózatról tiltott).
+  function compileHmi(project, compiled) {
+    const errors = [], warnings = [];
+    const h = normalizeHmi(project);
+    const syms = compiled && compiled.symCtx ? compiled.symCtx : { map: buildSymbols(project.tags).map, dbs: new Map(), dbByNum: new Map() };
+    const tags = [], keyIdx = new Map();
+    const screenIds = new Set(h.screens.map((sc) => sc.id));
+    const [W, H] = HMI_SIZES[h.size];
+    const screens = h.screens.map((sc) => {
+      const used = new Set();
+      const objects = sc.objects.map((o) => {
+        const where = { where: 'hmi', screen: sc.id, obj: o.id, block: 'HMI: ' + sc.name };
+        const out = Object.assign({}, o);
+        delete out.tagText;
+        const kind = HMI_TAG_KIND[o.type];
+        out.tag = -1;
+        if (kind) {
+          const txt = String(o.tag || '').trim();
+          if (!txt) { errors.push(Object.assign({ msg: `${sc.name}: a(z) „${o.text || o.label || o.type}” objektumhoz nincs változó rendelve.` }, where)); return out; }
+          const op = parseOperand(txt, syms);
+          if (op.error || op.kind !== 'mem') { errors.push(Object.assign({ msg: `${sc.name}: ${op.error || 'állandó nem köthető HMI-objektumhoz'} (${txt})` }, where)); return out; }
+          if (op.local) { errors.push(Object.assign({ msg: `${sc.name}: lokális változó (#) nem köthető HMI-hoz: ${txt}` }, where)); return out; }
+          if ([AREA.I, AREA.Q, AREA.M, AREA.D].indexOf(op.area) < 0) { errors.push(Object.assign({ msg: `${sc.name}: ez a memóriaterület nem érhető el a HMI-ből: ${txt}` }, where)); return out; }
+          const isBool = op.type === T.BOOL;
+          if (kind === 'bool' && !isBool) { errors.push(Object.assign({ msg: `${sc.name}: a(z) ${o.type === 'button' ? 'nyomógomb' : 'jelzőlámpa'} Bool változót kér (${txt}: ${TYPE_NAME[op.type]}).` }, where)); return out; }
+          if (kind === 'num' && isBool) { errors.push(Object.assign({ msg: `${sc.name}: ez az objektum számot kér, nem Bool-t (${txt}).` }, where)); return out; }
+          const writes = !!HMI_WRITES[o.type];
+          if (writes && op.area !== AREA.M && op.area !== AREA.D) { errors.push(Object.assign({ msg: `${sc.name}: a HMI csak M-memóriába vagy adatblokkba írhat (${txt}). A bemenetet/kimenetet a program kezelje egy M-bit vagy DB-változó alapján.` }, where)); return out; }
+          const key = op.area + '|' + op.offset + '|' + (isBool ? op.bit : 'x') + '|' + op.type;
+          let i = keyIdx.get(key);
+          if (i === undefined) {
+            i = tags.length; keyIdx.set(key, i);
+            tags.push({ type: TYPE_NAME[op.type], w: false, name: op.sym || (op.tag ? '"' + op.tag + '"' : op.addr) || txt, area: op.area, offset: op.offset, bit: isBool ? op.bit : null, size: isBool ? 1 : TYPE_SIZE[op.type] });
+          }
+          if (writes) tags[i].w = true;
+          used.add(i);
+          out.tag = i;
+        }
+        if (o.type === 'nav' && o.target && !screenIds.has(o.target)) warnings.push(Object.assign({ msg: `${sc.name}: a képernyőváltó célképernyője már nem létezik.` }, where));
+        if (o.x < 0 || o.y < 0 || o.x + o.w > W + 1 || o.y + o.h > H + 1) warnings.push(Object.assign({ msg: `${sc.name}: egy objektum kilóg a képernyőből.` }, where));
+        return out;
+      });
+      if (used.size > 128) errors.push({ where: 'hmi', screen: sc.id, block: 'HMI: ' + sc.name, msg: `${sc.name}: egy képernyőn legfeljebb 128 különböző változó lehet (most ${used.size}).` });
+      return { id: sc.id, name: sc.name, bg: sc.bg, objects };
+    });
+    if (tags.length > 512) errors.push({ where: 'hmi', block: 'HMI', msg: `A HMI legfeljebb 512 változót használhat (most ${tags.length}).` });
+    const model = { v: 1, name: project.name || '', plc: (project.device && project.device.name) || '', size: { w: W, h: H }, start: h.start, screens, tags: tags.map((t) => ({ type: t.type, w: t.w, name: t.name })) };
+    const json = JSON.stringify(model);
+    if (json.length > 98000) errors.push({ where: 'hmi', block: 'HMI', msg: 'A HMI-projekt túl nagy (legfeljebb kb. 96 kB).' });
+    const tagsBin = new Uint8Array(6 + tags.length * 6);
+    tagsBin.set([0x48, 0x54, 0x47, 0x31, tags.length & 0xFF, tags.length >> 8], 0);
+    tags.forEach((t, i) => tagsBin.set([t.area, t.offset & 0xFF, t.offset >> 8, t.bit === null ? 0xFF : t.bit, t.size, t.w ? 1 : 0], 6 + i * 6));
+    return { ok: !errors.length, errors, warnings, model, json, tagsBin, tags, hasContent: hmiHasContent(project) };
+  }
+
+  // HMI-felhasználók (a PLC csak a só + jelszó-hash párost kapja; a projektfájlba nem kerül)
+  // users: [{ name, saltHex, hashHex, role }]
+  function encodeUsers(users) {
+    if (users.length > 8) throw new Error('Legfeljebb 8 felhasználó lehet.');
+    const seen = new Set();
+    for (const u of users) {
+      if (!/^[A-Za-z0-9._-]{1,16}$/.test(u.name || '')) throw new Error('Érvénytelen felhasználónév: ' + u.name);
+      if (seen.has(u.name)) throw new Error('Kétszer szerepel: ' + u.name);
+      seen.add(u.name);
+      if (!/^[0-9a-f]{32}$/i.test(u.saltHex) || !/^[0-9a-f]{64}$/i.test(u.hashHex) || !(u.role >= 1 && u.role <= 3)) throw new Error('Hibás felhasználói adat: ' + u.name);
+    }
+    const out = new Uint8Array(5 + users.length * 65);
+    out.set([0x54, 0x55, 0x53, 0x31, users.length], 0);
+    users.forEach((u, i) => {
+      const o = 5 + i * 65;
+      const nb = new TextEncoder().encode(u.name).slice(0, 16);
+      out.set(nb, o);
+      for (let k = 0; k < 16; k++) out[o + 16 + k] = parseInt(u.saltHex.substr(k * 2, 2), 16);
+      for (let k = 0; k < 32; k++) out[o + 32 + k] = parseInt(u.hashHex.substr(k * 2, 2), 16);
+      out[o + 64] = u.role;
+    });
+    return out;
+  }
+  // Hálózati beállítás: { wifi, apFallback, ssid, pass, keepPass, host, apPass, keepApPass }
+  function encodeNetCfg(c) {
+    const out = new Uint8Array(1 + 33 + 65 + 33 + 65);
+    out[0] = (c.wifi ? 1 : 0) | (c.apFallback ? 2 : 0) | (c.keepPass ? 4 : 0) | (c.keepApPass ? 8 : 0);
+    const put = (str, at, max) => { const b = new TextEncoder().encode(str || ''); if (b.length > max) throw new Error('Túl hosszú: ' + str); out.set(b, at); };
+    put(c.ssid, 1, 32); put(c.pass, 34, 64); put(c.host, 99, 32); put(c.apPass, 132, 64);
+    return out;
+  }
+  const HMI_FILE = { JSON: 1, TAGS: 2, PAGE: 3 };
+
+  // ------------------------------------------------------------------
   // CRC
   // ------------------------------------------------------------------
   const CRC_TABLE = (() => {
@@ -1733,6 +1846,7 @@
     }
     p.watch = p.watch || [];
     p.tags = p.tags || [];
+    normalizeHmi(p);
     // ciklusbeállítás: 0.2.4-től szabadon futó ciklus az alap (mint az S7-1200); a régi 5 ms-os alapértéket átállítjuk
     if (p.device && !p.device.cycleCfg) {
       if (p.device.minCycleMs === undefined || p.device.minCycleMs === 5) {
@@ -2427,6 +2541,8 @@
     INFO: 0x01, STOP: 0x02, RUN: 0x03, MEMRESET: 0x04,
     DL_BEGIN: 0x10, DL_DATA: 0x11, DL_END: 0x12, UPLOAD: 0x13,
     READ: 0x20, WRITE: 0x21, WRITE_BIT: 0x22, FORCE: 0x23, FORCE_CLEAR: 0x24,
+    FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33,
+    NET_SET: 0x40, NET_INFO: 0x41, USERS_SET: 0x42, NET_SIM: 0x4F,
   };
   function frame(cmd, payload) {
     const p = payload || [];
@@ -2468,5 +2584,6 @@
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
+    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg,
   };
 });

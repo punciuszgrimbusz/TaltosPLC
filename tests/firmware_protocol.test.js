@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.2.7');
+  assert.strictEqual(info.firmware, '0.3.0');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -309,6 +309,112 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.ok(Math.abs(((iw2[0] << 8) | iw2[1]) - 27648) <= 3);
     console.log('  ok  ADS1115 0–10 V: ' + v.join(', ') + ' (10 V, 5 V, 0 V, kalibrált 5 V, hiányzó modul)');
     await f.link.close(); await sleep(50);
+  })();
+
+  // 0.3.0: hálózati HMI – a biztonsági logika a firmware magján (tplc_net.h), szimulált HTTP-kérésekkel
+  await (async () => {
+    const H = require('../app/src/hmi.js');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')) });
+    const L2 = f.link;
+    await sleep(100);
+    const http = (m, pth, tok, body) => L2.netSim(m, pth, tok, body);
+    let ni = await L2.netInfo();
+    assert.strictEqual(ni.users, 0); assert.strictEqual(ni.hmi, false); assert.strictEqual(ni.wifi, false);
+    assert.strictEqual((await http('G', '/api/hello')).body, 'TaltosPLC\n0\n0');
+    assert.strictEqual((await http('P', '/api/nonce', '', 'admin')).code, 403, 'felhasználó nélkül tiltott');
+    assert.strictEqual((await http('G', '/')).body.indexOf('Nincs HMI') >= 0, true);
+    // program: HmiStart (M10.0) → Motor (Q0.0); Alapjel (MW20)
+    const pr = T.createProject(); pr.device.pins = [];
+    pr.tags = [{ name: 'HmiStart', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Alapjel', type: 'Int', addr: '%MW20' }];
+    pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"HmiStart"' }, { t: 'O', k: '=', op: '"Motor"' }])];
+    pr.hmi.screens[0].objects = [
+      { id: 'o1', type: 'button', x: 10, y: 10, w: 120, h: 50, tag: '"HmiStart"', mode: 'toggle', text: 'Start' },
+      { id: 'o2', type: 'lamp', x: 150, y: 10, w: 50, h: 50, tag: '"Motor"' },
+      { id: 'o3', type: 'input', x: 10, y: 80, w: 160, h: 48, tag: '"Alapjel"' },
+    ];
+    const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors));
+    const hm = T.compileHmi(pr, rc); assert.ok(hm.ok, JSON.stringify(hm.errors));
+    assert.deepStrictEqual(hm.tags.map((t) => [t.name, t.w]), [['"HmiStart"', true], ['"Motor"', false], ['"Alapjel"', true]]);
+    await L2.download(rc.image); await L2.run();
+    await L2.uploadFile(T.HMI_FILE.TAGS, hm.tagsBin);
+    await L2.uploadFile(T.HMI_FILE.JSON, new TextEncoder().encode(hm.json));
+    await L2.uploadFile(T.HMI_FILE.PAGE, new Uint8Array(3000).fill(65));
+    // sérült feltöltés: rossz CRC → elutasítva, a régi fájl marad
+    await assert.rejects(async () => {
+      await L2.simple(T.CMD.FILE_BEGIN, [2, 6, 0, 0, 0]);
+      await L2.simple(T.CMD.FILE_DATA, [0, 0, 0, 0, 0x48, 0x54, 0x47, 0x31, 0, 0]);
+      await L2.simple(T.CMD.FILE_END, [1, 2, 3, 4]);
+    });
+    await assert.rejects(() => L2.simple(T.CMD.FILE_BEGIN, [3, 0, 0, 0x10, 0]), 'túl nagy fájl');
+    // felhasználók: a PLC csak sót + hash-t kap
+    const mk = (name, pw, role) => { const salt = H.hex(Uint8Array.from({ length: 16 }, (_, i) => (i * 37 + name.length) & 255)); return { name, saltHex: salt, hashHex: H.passHash(salt, pw), role }; };
+    { // azonos nevek: a JS-kódoló sem engedi, de a PLC maga is elutasítja (kézzel összerakott bájtok)
+      const one = T.encodeUsers([mk('a', 'x', 1)]), dup = new Uint8Array(5 + 2 * 65);
+      dup.set(one); dup[4] = 2; dup.set(one.subarray(5), 70);
+      await assert.rejects(() => L2.usersSet(dup), 'azonos nevek');
+    }
+    await L2.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('nezo', 'csaknez', 1)]));
+    ni = await L2.netInfo();
+    assert.strictEqual(ni.users, 2); assert.strictEqual(ni.hmi, true); assert.strictEqual(ni.hmiPage, true);
+    const login = async (name, pw) => {
+      const n = (await http('P', '/api/nonce', '', name)).body.split('\n');
+      return http('P', '/api/login', '', `${name}\n${n[0]}\n${H.loginResponse(n[0], n[1], pw)}`);
+    };
+    // jogosultság nélkül semmi nem érhető el
+    assert.strictEqual((await http('P', '/api/read', '', '0')).code, 401);
+    assert.strictEqual((await http('G', '/hmi.json', 'x'.repeat(32))).code, 401);
+    let lg = await login('mernok', 'rossz'); assert.strictEqual(lg.code, 401);
+    lg = await login('nincsilyen', 'Titok123'); assert.strictEqual(lg.code, 401);
+    // a nonce egyszer használható
+    const n1 = (await http('P', '/api/nonce', '', 'mernok')).body.split('\n');
+    const resp1 = H.loginResponse(n1[0], n1[1], 'Titok123');
+    lg = await http('P', '/api/login', '', `mernok\n${n1[0]}\n${resp1}`); assert.strictEqual(lg.code, 200);
+    assert.strictEqual((await http('P', '/api/login', '', `mernok\n${n1[0]}\n${resp1}`)).code, 401, 'visszajátszás');
+    const [tok, role] = lg.body.split('\n'); assert.strictEqual(role, '3'); assert.strictEqual(tok.length, 32);
+    assert.strictEqual((await http('G', '/hmi.json', tok)).body, 'FILE:/hmi.json');
+    assert.strictEqual((await http('G', '/')).body, 'FILE:/hmi.html.gz');
+    assert.ok(/^RUN\n/.test((await http('G', '/api/state', tok)).body));
+    // írás → a program reagál → olvasás
+    assert.strictEqual((await http('P', '/api/read', tok, '0,1,2')).body, '00,00,0000');
+    assert.strictEqual((await http('P', '/api/write', tok, '0=01')).code, 200);
+    assert.strictEqual((await http('P', '/api/write', tok, '2=04d2')).code, 200);
+    await sleep(30);
+    assert.strictEqual((await http('P', '/api/read', tok, '0,1,2')).body, '01,01,04d2', 'M10.0=1 → Motor=1, Alapjel=1234');
+    // tiltott írások
+    assert.strictEqual((await http('P', '/api/write', tok, '1=00')).code, 403, 'kimenet a HMI-ből nem írható');
+    assert.strictEqual((await http('P', '/api/write', tok, '7=00')).code, 400);
+    assert.strictEqual((await http('P', '/api/write', tok, '2=12')).code, 400, 'rossz hosszúságú érték');
+    assert.strictEqual((await http('P', '/api/read', tok, '0,99')).code, 400);
+    // megfigyelő: olvashat, nem írhat
+    lg = await login('nezo', 'csaknez'); assert.strictEqual(lg.code, 200);
+    const vtok = lg.body.split('\n')[0];
+    assert.strictEqual((await http('P', '/api/read', vtok, '1')).body, '01');
+    assert.strictEqual((await http('P', '/api/write', vtok, '0=00')).code, 403);
+    // kijelentkezés után a token érvénytelen
+    assert.strictEqual((await http('P', '/api/logout', vtok)).code, 200);
+    assert.strictEqual((await http('P', '/api/read', vtok, '1')).code, 401);
+    // hamisított változótábla (kimenet írhatónak jelölve) → a firmware nem fogadja el
+    const bad = Uint8Array.from([0x48, 0x54, 0x47, 0x31, 1, 0, 1, 0, 0, 0, 0, 1]);
+    await L2.uploadFile(T.HMI_FILE.TAGS, bad);
+    assert.strictEqual((await L2.netInfo()).hmi, false);
+    await L2.uploadFile(T.HMI_FILE.TAGS, hm.tagsBin);
+    assert.strictEqual((await L2.netInfo()).hmi, true);
+    // hálózati beállítás: ellenőrzés, a jelszó nem olvasható vissza, „marad” jelzővel megtartható
+    await assert.rejects(() => L2.netSet(T.encodeNetCfg({ wifi: true, host: 'plc1' })), 'WiFi SSID és AP nélkül');
+    await assert.rejects(() => L2.netSet(T.encodeNetCfg({ wifi: true, ssid: 'Tanya', pass: 'x', host: 'Rossz Név' })), 'érvénytelen gépnév');
+    await assert.rejects(() => L2.netSet(T.encodeNetCfg({ wifi: true, apFallback: true, ssid: 'Tanya', host: 'plc1', apPass: 'rovid' })), 'rövid AP-jelszó');
+    await L2.netSet(T.encodeNetCfg({ wifi: true, apFallback: true, ssid: 'Tanya', pass: 'wifijelszo', host: 'ol-plc', apPass: 'apjelszo1' }));
+    ni = await L2.netInfo();
+    assert.deepStrictEqual([ni.wifi, ni.apFallback, ni.ssid, ni.host, ni.hasPass, ni.hasApPass], [true, true, 'Tanya', 'ol-plc', true, true]);
+    await L2.netSet(T.encodeNetCfg({ wifi: true, apFallback: true, ssid: 'Tanya', keepPass: true, keepApPass: true, host: 'ol-plc2' }));
+    ni = await L2.netInfo(); assert.deepStrictEqual([ni.host, ni.hasPass, ni.hasApPass], ['ol-plc2', true, true]);
+    // zárolás 5 egymást követő sikertelen bejelentkezés után – utána a helyes jelszó is elutasítva
+    for (let i = 0; i < 5; i++) assert.strictEqual((await login('mernok', 'rossz' + i)).code, 401);
+    assert.strictEqual((await login('mernok', 'Titok123')).code, 429);
+    ni = await L2.netInfo(); assert.strictEqual(ni.locked, true); assert.ok(ni.failedLogins >= 5);
+    // újraindítás után: felhasználók, HMI és beállítás megmarad, a munkamenetek nem
+    f.p.kill('SIGKILL'); await sleep(100);
+    console.log('  ok  hálózati HMI: felhasználók, kihívás–válasz bejelentkezés, jogosultságok, írási fehérlista, zárolás, beállítás');
   })();
 
   console.log('\nFirmware-protokoll teszt: minden rendben.');

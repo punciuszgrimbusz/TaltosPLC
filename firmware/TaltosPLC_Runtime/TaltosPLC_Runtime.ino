@@ -21,8 +21,18 @@
 #include "esp_system.h"
 #include <stdio.h>
 #include "tplc_vm.h"
+#include "tplc_net.h"
+// Hálózat (WiFi + webes HMI): a valódi lapon. A PC-s szimulációban (TPLC_SIM) a HTTP-réteg helyett
+// a C_NET_SIM soros parancs hívja ugyanazt a magot (tplc_net.h), így a biztonsági logika is tesztelhető.
+#if !defined(TPLC_SIM) && !defined(TPLC_NO_NET)
+#define TPLC_NET 1
+#include <WiFi.h>
+#include <ESPmDNS.h>
+#include <WebServer.h>
+#include "esp_random.h"
+#endif
 
-#define TPLC_FW_VERSION "0.2.7"
+#define TPLC_FW_VERSION "0.3.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -364,15 +374,220 @@ static bool goRun() {
 }
 
 // --------------------------------------------------------------------------
+// Hálózati HMI: fájlok, beállítások, a PLC-memória elérése a ciklushatáron
+// --------------------------------------------------------------------------
+static tnet::Core netCore;
+static const char *NET_FILE = "/net.cfg", *USERS_FILE = "/users.bin";
+static const char *HMI_FILES[4] = { nullptr, "/hmi.json", "/hmi.tags", "/hmi.html.gz" };
+static const uint32_t HMI_MAX[4] = { 0, 98304, 4096, 196608 };
+// net.cfg: jelzők (bit0 WiFi be, bit1 tartalék hozzáférési pont), SSID, jelszó, gépnév, AP-jelszó
+struct NetCfg { uint8_t flags; char ssid[33], pass[65], host[33], apPass[65]; };
+static NetCfg netCfg;
+static const uint16_t NETCFG_LEN = 1 + 33 + 65 + 33 + 65;
+static volatile bool netReloadUsers = false, netReloadTags = false, netApplyReq = false;
+static uint8_t netStatus = 0;   // 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
+
+static uint32_t crc32Upd(uint32_t c, const uint8_t *p, uint32_t n) {
+  c = ~c;
+  for (uint32_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1))); }
+  return ~c;
+}
+static bool readWholeFile(const char *path, uint8_t *buf, uint32_t max, uint32_t &len) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return false;
+  len = f.read(buf, max);
+  bool tooBig = f.read() >= 0;
+  f.close();
+  return !tooBig;
+}
+static void netLoadUsers() {
+  static uint8_t b[5 + 8 * 65 + 1]; uint32_t n = 0;
+  if (readWholeFile(USERS_FILE, b, sizeof b - 1, n)) netCore.loadUsers(b, n); else netCore.userCount = 0;
+  netCore.clearSessions();
+}
+static void netLoadTags() {
+  static uint8_t b[6 + 512 * 6 + 1]; uint32_t n = 0;
+  if (!(readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && netCore.loadTags(b, n))) { netCore.tagCount = 0; netCore.hmiLoaded = false; }
+  netCore.hmiPage = LittleFS.exists(HMI_FILES[3]);
+}
+static void netLoadCfg() {
+  memset(&netCfg, 0, sizeof netCfg);
+  strcpy(netCfg.host, "taltosplc");
+  uint8_t b[NETCFG_LEN + 1]; uint32_t n = 0;
+  if (readWholeFile(NET_FILE, b, sizeof b - 1, n) && n == NETCFG_LEN) {
+    netCfg.flags = b[0];
+    memcpy(netCfg.ssid, b + 1, 33); memcpy(netCfg.pass, b + 34, 65); memcpy(netCfg.host, b + 99, 33); memcpy(netCfg.apPass, b + 132, 65);
+    netCfg.ssid[32] = netCfg.pass[64] = netCfg.host[32] = netCfg.apPass[64] = 0;
+    if (!netCfg.host[0]) strcpy(netCfg.host, "taltosplc");
+  }
+}
+static bool hostOk(const char *h) {
+  size_t l = strlen(h);
+  if (!l || l > 32 || h[0] == '-' || h[l - 1] == '-') return false;
+  for (size_t i = 0; i < l; i++) { char c = h[i]; if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false; }
+  return true;
+}
+
+// A HMI-kérés végrehajtása a VM memóriáján (a hívó gondoskodik róla, hogy ciklushatáron fusson)
+static void netDoJob(tnet::Job &j) {
+  j.ok = true; j.len = 0;
+  for (uint16_t i = 0; i < j.n; i++) {
+    const tnet::Tag &t = j.t[i];
+    uint16_t size; uint8_t *m = vm.areaPtr(t.area, size);
+    uint16_t need = t.bit != 0xFF ? 1 : t.size;
+    if (!m || (t.area != A_I && t.area != A_Q && t.area != A_M && t.area != A_D) || t.off + need > size) { j.ok = false; return; }
+    if (j.op == tnet::J_READ) {
+      if (t.bit != 0xFF) j.data[j.len++] = (m[t.off] >> t.bit) & 1;
+      else { memcpy(j.data + j.len, m + t.off, t.size); j.len += t.size; }
+    } else {
+      if (!(t.flags & 1) || (t.area != A_M && t.area != A_D)) { j.ok = false; return; }
+      if (t.bit != 0xFF) { if (j.data[0]) m[t.off] |= (1 << t.bit); else m[t.off] &= ~(1 << t.bit); }
+      else memcpy(m + t.off, j.data, t.size);
+    }
+  }
+}
+static void netStateText(char *out, size_t n) {
+  snprintf(out, n, "%s\n%lu\n%s\n%s", state == ST_RUN ? "RUN" : state == ST_STOP ? "STOP" : "HIBA",
+           (unsigned long)cycleLastUs, hasProg ? info.name : "", vm.fault);
+}
+
+#if TPLC_NET
+// Postafiók a hálózati taszk és a PLC-ciklus (loop) között: a kérés a ciklus végén fut le,
+// így a HMI mindig teljes ciklus utáni állapotot lát, és az írás a következő ciklus elején hat.
+static portMUX_TYPE mbMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint8_t mbState = 0;   // 0 üres, 1 vár, 3 feldolgozás alatt, 2 kész, 4 elhagyott
+static SemaphoreHandle_t mbSem = nullptr;
+struct LoopIO : tnet::PlcIO {
+  bool ready() override { return mbState == 0; }
+  bool run(tnet::Job &) override {
+    taskENTER_CRITICAL(&mbMux); bool idle = mbState == 0; if (idle) mbState = 1; taskEXIT_CRITICAL(&mbMux);
+    if (!idle) return false;
+    if (xSemaphoreTake(mbSem, pdMS_TO_TICKS(2000)) == pdTRUE) { taskENTER_CRITICAL(&mbMux); mbState = 0; taskEXIT_CRITICAL(&mbMux); return true; }
+    bool done = false;
+    taskENTER_CRITICAL(&mbMux);
+    if (mbState == 1) mbState = 0; else if (mbState == 3) mbState = 4; else if (mbState == 2) { done = true; mbState = 0; }
+    taskEXIT_CRITICAL(&mbMux);
+    if (done) xSemaphoreTake(mbSem, 0);
+    return done;
+  }
+  void state(char *out, size_t n) override { netStateText(out, n); }
+};
+static void serviceMailbox() {
+  if (mbState != 1) return;
+  taskENTER_CRITICAL(&mbMux); bool go = mbState == 1; if (go) mbState = 3; taskEXIT_CRITICAL(&mbMux);
+  if (!go) return;
+  netDoJob(netCore.job);
+  bool give = false;
+  taskENTER_CRITICAL(&mbMux); if (mbState == 3) { mbState = 2; give = true; } else mbState = 0; taskEXIT_CRITICAL(&mbMux);
+  if (give) xSemaphoreGive(mbSem);
+}
+#else
+struct LoopIO : tnet::PlcIO {
+  bool run(tnet::Job &j) override { netDoJob(j); return true; }
+  void state(char *out, size_t n) override { netStateText(out, n); }
+};
+static void serviceMailbox() {}
+#endif
+static LoopIO loopIO;
+static tnet::Resp netResp;
+static uint32_t netNow() { return millis(); }
+static void netRnd(uint8_t *p, size_t n) {
+#if TPLC_NET
+  esp_fill_random(p, n);
+#else
+  static uint32_t x = 0;
+  if (!x) { FILE *f = fopen("/dev/urandom", "rb"); if (!f || fread(&x, 4, 1, f) != 1) x = 0x12345678u ^ (uint32_t)millis(); if (f) fclose(f); if (!x) x = 1; }
+  for (size_t i = 0; i < n; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; p[i] = (uint8_t)x; }
+#endif
+}
+
+#if TPLC_NET
+// ---------------- WiFi + webszerver (külön taszkban, hogy a PLC-ciklust ne tartsa fel) ----------------
+static WebServer *web = nullptr;
+static bool apOn = false, mdnsOn = false;
+static uint32_t netStartMs = 0;
+static void webHandle() {
+  char m = web->method() == HTTP_POST ? 'P' : web->method() == HTTP_GET ? 'G' : 0;
+  web->sendHeader("X-Content-Type-Options", "nosniff");
+  web->sendHeader("X-Frame-Options", "DENY");
+  web->sendHeader("Referrer-Policy", "no-referrer");
+  web->sendHeader("Cache-Control", "no-store");
+  if (!m) { web->send(405, "text/plain", "Nem tamogatott metodus"); return; }
+  if (netReloadUsers) { netReloadUsers = false; netLoadUsers(); }
+  if (netReloadTags) { netReloadTags = false; netLoadTags(); }
+  String body = m == 'P' ? web->arg("plain") : String();
+  String tok = web->header("X-Taltos-Token");
+  netCore.handle(m, web->uri().c_str(), tok.c_str(), body.c_str(), body.length(), netResp, loopIO);
+  if (netResp.file) {
+    File f = LittleFS.open(netResp.file, "r");
+    if (!f) { web->send(404, "text/plain", "Nincs ilyen fajl"); return; }
+    if (netResp.ctype[5] == 'h') web->sendHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
+    web->streamFile(f, netResp.ctype);
+    f.close();
+    return;
+  }
+  web->send(netResp.code, netResp.ctype, String(netResp.body));
+}
+static void netApply() {
+  MDNS.end(); mdnsOn = false;
+  WiFi.softAPdisconnect(true); apOn = false;
+  WiFi.disconnect(true);
+  if (!(netCfg.flags & 1)) { WiFi.mode(WIFI_OFF); netStatus = 0; return; }
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(netCfg.host);
+  WiFi.setSleep(false);
+  if (netCfg.ssid[0]) WiFi.begin(netCfg.ssid, netCfg.pass);
+  netStartMs = millis(); netStatus = 1;
+  if (!web) {
+    web = new WebServer(80);
+    static const char *hk[] = { "X-Taltos-Token" };
+    web->collectHeaders(hk, 1);
+    web->onNotFound(webHandle);
+    web->begin();
+  }
+}
+static void netPoll() {
+  if (netApplyReq) { netApplyReq = false; netApply(); }
+  static uint32_t last = 0;
+  if (millis() - last < 500) return;
+  last = millis();
+  if (!(netCfg.flags & 1)) return;
+  bool sta = netCfg.ssid[0] && WiFi.status() == WL_CONNECTED;
+  if (sta && apOn) { WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
+  if (!sta && !apOn && (netCfg.flags & 2) && strlen(netCfg.apPass) >= 8 && (!netCfg.ssid[0] || millis() - netStartMs > 30000)) {
+    // nem sikerült a hálózathoz csatlakozni: saját, jelszavas hozzáférési pont (WPA2)
+    uint8_t mac[6]; WiFi.macAddress(mac);
+    char ap[24]; snprintf(ap, sizeof ap, "TaltosPLC-%02X%02X", mac[4], mac[5]);
+    WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
+    apOn = WiFi.softAP(ap, netCfg.apPass);
+  }
+  if ((sta || apOn) && !mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
+  netStatus = sta ? 2 : apOn ? 3 : 1;
+}
+static void netTask(void *) {
+  for (;;) {
+    netPoll();
+    if (web) web->handleClient();
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+}
+#endif
+
+// --------------------------------------------------------------------------
 // Soros protokoll: A5 5A len(2) cmd payload crc16(2)
 // --------------------------------------------------------------------------
 enum Cmd : uint8_t {
   C_INFO = 0x01, C_STOP = 0x02, C_RUN = 0x03, C_MEMRESET = 0x04,
   C_DL_BEGIN = 0x10, C_DL_DATA = 0x11, C_DL_END = 0x12,
   C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
+  C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
+  C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SIM = 0x4F,
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
 
+static File upFile;
+static uint8_t upId = 0;
+static uint32_t upSize = 0, upGot = 0, upCrc = 0;
 static uint8_t rx[2200];
 static uint16_t rxLen = 0;
 static uint8_t tx[2200];
@@ -498,6 +713,127 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       break;
     }
     case C_FORCE_CLEAR: memset(vm.forceMask, 0, sizeof vm.forceMask); reply(cmd, S_OK); break;
+
+    // ---- HMI-fájlok feltöltése (csak USB-n): id 1 = hmi.json, 2 = hmi.tags, 3 = hmi.html.gz
+    case C_FILE_BEGIN: {
+      static const char *TMP = "/up.tmp";
+      if (n < 5 || p[0] < 1 || p[0] > 3) { reply(cmd, S_BADARG); break; }
+      uint32_t sz = getU32(p + 1);
+      if (sz > HMI_MAX[p[0]]) { reply(cmd, S_BADARG); break; }
+      if (upFile) upFile.close();
+      upFile = LittleFS.open(TMP, "w");
+      if (!upFile) { reply(cmd, S_FLASH); break; }
+      upId = p[0]; upSize = sz; upGot = 0; upCrc = 0;
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_FILE_DATA: {
+      if (!upId || n < 4 || getU32(p) != upGot || upGot + (n - 4) > upSize) { reply(cmd, S_BADARG); break; }
+      if (upFile.write(p + 4, n - 4) != (size_t)(n - 4)) { upFile.close(); upId = 0; reply(cmd, S_FLASH); break; }
+      upCrc = crc32Upd(upCrc, p + 4, n - 4); upGot += n - 4;
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_FILE_END: {
+      if (!upId || n < 4) { reply(cmd, S_BADARG); break; }
+      upFile.close();
+      uint8_t id = upId; upId = 0;
+      if (upGot != upSize || getU32(p) != upCrc) { LittleFS.remove("/up.tmp"); reply(cmd, S_CRC); break; }
+      LittleFS.remove(HMI_FILES[id]);
+      if (!LittleFS.rename("/up.tmp", HMI_FILES[id])) { reply(cmd, S_FLASH); break; }
+#if TPLC_NET
+      netReloadTags = true;
+#else
+      netLoadTags();
+#endif
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_FILE_DEL: {
+      if (n < 1 || p[0] < 1 || p[0] > 3) { reply(cmd, S_BADARG); break; }
+      LittleFS.remove(HMI_FILES[p[0]]);
+#if TPLC_NET
+      netReloadTags = true;
+#else
+      netLoadTags();
+#endif
+      reply(cmd, S_OK);
+      break;
+    }
+    // ---- hálózati beállítás (csak USB-n): jelzők(bit2: STA-jelszó marad, bit3: AP-jelszó marad), ssid, jelszó, gépnév, AP-jelszó
+    case C_NET_SET: {
+      if (n != NETCFG_LEN) { reply(cmd, S_BADARG); break; }
+      NetCfg c; memset(&c, 0, sizeof c);
+      c.flags = p[0];
+      memcpy(c.ssid, p + 1, 32); memcpy(c.pass, p + 34, 64); memcpy(c.host, p + 99, 32); memcpy(c.apPass, p + 132, 64);
+      if (c.flags & 4) memcpy(c.pass, netCfg.pass, sizeof c.pass);
+      if (c.flags & 8) memcpy(c.apPass, netCfg.apPass, sizeof c.apPass);
+      c.flags &= 3;
+      if (!c.host[0]) strcpy(c.host, "taltosplc");
+      if (!hostOk(c.host) || ((c.flags & 2) && strlen(c.apPass) < 8) || ((c.flags & 1) && !c.ssid[0] && !(c.flags & 2))) { reply(cmd, S_BADARG); break; }
+      uint8_t b[NETCFG_LEN];
+      b[0] = c.flags; memcpy(b + 1, c.ssid, 33); memcpy(b + 34, c.pass, 65); memcpy(b + 99, c.host, 33); memcpy(b + 132, c.apPass, 65);
+      File f = LittleFS.open(NET_FILE, "w");
+      if (!f || f.write(b, sizeof b) != sizeof b) { if (f) f.close(); reply(cmd, S_FLASH); break; }
+      f.close();
+      netCfg = c;
+      netApplyReq = true;
+#if !TPLC_NET
+      netStatus = (c.flags & 1) ? 1 : 0;
+#endif
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_NET_INFO: {
+      static uint8_t o[96];
+      memset(o, 0, sizeof o);
+      o[0] = S_OK; o[1] = netStatus;
+#if TPLC_NET
+      if (netStatus == 2) { IPAddress ip = WiFi.localIP(); for (int i = 0; i < 4; i++) o[2 + i] = ip[i]; o[10] = (uint8_t)(int8_t)WiFi.RSSI(); }
+      if (apOn) { IPAddress ip = WiFi.softAPIP(); for (int i = 0; i < 4; i++) o[6 + i] = ip[i]; }
+      WiFi.macAddress(o + 11);
+#endif
+      o[17] = netCore.userCount; o[18] = netCore.hmiLoaded; o[19] = netCore.hmiPage; o[20] = netCore.sessionCount();
+      o[21] = netCore.failTotal & 0xFF; o[22] = netCore.failTotal >> 8; o[23] = netCore.isLocked();
+      o[24] = netCfg.flags; o[25] = netCfg.pass[0] ? 1 : 0; o[26] = netCfg.apPass[0] ? 1 : 0;
+      memcpy(o + 27, netCfg.host, 32); memcpy(o + 60, netCfg.ssid, 32);
+      sendFrame(cmd | 0x80, o, sizeof o);
+      break;
+    }
+    // ---- HMI-felhasználók (csak USB-n): 'TUS1' db, db×(név[16] só[16] hash[32] szerep)
+    case C_USERS_SET: {
+      if (!tnet::Core::checkUsers(p, n)) { reply(cmd, S_BADARG); break; }
+      File f = LittleFS.open(USERS_FILE, "w");
+      if (!f || f.write(p, n) != n) { if (f) f.close(); reply(cmd, S_FLASH); break; }
+      f.close();
+#if TPLC_NET
+      netReloadUsers = true;
+#else
+      netLoadUsers();
+#endif
+      reply(cmd, S_OK);
+      break;
+    }
+#if defined(TPLC_SIM)
+    // PC-s szimuláció: egy HTTP-kérés a hálózati magon át. metódus, útvonal-hossz, útvonal, token-hossz, token, törzs
+    case C_NET_SIM: {
+      if (n < 3) { reply(cmd, S_BADARG); break; }
+      char path[64] = { 0 }, tok[64] = { 0 };
+      uint8_t pl = p[1]; if (pl > 63 || 2u + pl + 1 > n) { reply(cmd, S_BADARG); break; }
+      memcpy(path, p + 2, pl);
+      uint8_t tl = p[2 + pl]; if (tl > 63 || 3u + pl + tl > n) { reply(cmd, S_BADARG); break; }
+      memcpy(tok, p + 3 + pl, tl);
+      const uint8_t *body = p + 3 + pl + tl; uint16_t bl = n - (3 + pl + tl);
+      netCore.handle((char)p[0], path, tok, (const char *)body, bl, netResp, loopIO);
+      static uint8_t o[2100];
+      o[0] = S_OK; o[1] = netResp.code & 0xFF; o[2] = netResp.code >> 8;
+      uint16_t w = 3;
+      if (netResp.file) { w += snprintf((char *)o + 3, 100, "FILE:%s", netResp.file); }
+      else { memcpy(o + 3, netResp.body, netResp.len); w += netResp.len; }
+      sendFrame(cmd | 0x80, o, w);
+      break;
+    }
+#endif
     default: reply(cmd, S_UNKNOWN); break;
   }
 }
@@ -552,11 +888,24 @@ void setup() {
                                              : "Ujraindulas watchdog miatt - RUN-nal indithato", sizeof vm.fault - 1);
     } else if (autorun) goRun(); else goStop();
   }
+  // hálózati HMI: felhasználók, HMI-változók, WiFi-beállítás
+  netCore.begin(netNow, netRnd);
+  netLoadCfg(); netLoadUsers(); netLoadTags();
+#if TPLC_NET
+  mbSem = xSemaphoreCreateBinary();
+  netApplyReq = true;
+#if CONFIG_FREERTOS_UNICORE
+  xTaskCreate(netTask, "tplc_net", 8192, nullptr, 1, nullptr);
+#else
+  xTaskCreatePinnedToCore(netTask, "tplc_net", 8192, nullptr, 1, nullptr, 0);   // a PLC-ciklus az 1-es magon fut
+#endif
+#endif
   setupWatchdog();
 }
 
 void loop() {
   pollSerial();
+  serviceMailbox();
   if (hasProg) aixPoll();
   uint32_t now = millis();
   // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust

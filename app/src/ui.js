@@ -45,6 +45,8 @@
     device: svgI('<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
     tags: svgI('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h18M3 14h18M9 4v16"/>'),
     watch: svgI('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    hmi: svgI('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="8" cy="10.5" r="2"/><path d="M13 9h5M13 12h3"/>'),
+    screen: svgI('<rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M7 9h4v4H7zM14 9h3M14 12h3"/>'),
     block: svgI('<path d="M5 3v18M19 3v18M5 8h14M5 16h14"/>'),
     folder: svgI('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
     add: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>'),
@@ -121,7 +123,8 @@
     theme: (() => { try { return localStorage.getItem('taltosplc.theme') || 'light'; } catch (e) { return 'light'; } })(),
     log: [], clipboard: null,
     collapsed: new Set(), catOpen: new Set([0, 1, 2]), search: '',
-    treeOpen: new Set(['proj', 'plc', 'blocks', 'tagsF', 'watchF']),
+    treeOpen: new Set(['proj', 'plc', 'blocks', 'tagsF', 'watchF', 'hmiF']),
+    hmiC: null,
   };
   const proj = () => S.project;
   const blockById = (id) => S.project.blocks.find((b) => b.id === id);
@@ -196,6 +199,7 @@
     try { S.compiled = T.compileProject(S.project); } catch (e) { console.error(e); S.compiled = null; }
     S.errIds = new Set();
     if (S.compiled) S.compiled.errors.forEach((e) => { if (e.elem) S.errIds.add(e.elem); });
+    try { S.hmiC = T.hmiHasContent(S.project) ? T.compileHmi(S.project, S.compiled) : null; } catch (e) { console.error(e); S.hmiC = null; }
     updateTagList();
   }
   function updateTagList() {
@@ -263,6 +267,9 @@
         { l: 'CPU leállítása (STOP)', f: () => cpuCmd('stop') },
         { l: 'Memória törlése (MRES)', f: () => cpuCmd('mres') },
         { l: 'Tápkimaradás szimulálása (szimulátor)', f: () => cpuCmd('power'), dis: S.target !== 'sim' },
+        '-',
+        { l: 'HMI futtatása (előnézet)', f: () => HE.openPreview() },
+        { l: 'Hálózat és felhasználók…', f: () => HE.netDialog(), dis: !S.link },
         '-',
         { l: 'Firmware telepítése az ESP32-re…', f: firmwareHelp },
       ] },
@@ -368,6 +375,15 @@
           ] }),
         ] }),
       ] }),
+      treeItem('hmiF', IC.hmi, 'HMI (webes kezelőfelület)', { kids: () => [
+        treeItem('addscr', IC.add, 'Új képernyő', { depth: 1, f: () => HE.addScreen() }),
+        ...p.hmi.screens.map((sc) => treeItem('scr-' + sc.id, IC.screen, sc.name + (p.hmi.start === sc.id ? ' ★' : ''), {
+          depth: 1, on: S.active === 'hmi:' + sc.id, f: () => openTab('hmi:' + sc.id), badge: sc.objects.length || undefined,
+          ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Megnyitás', f: () => openTab('hmi:' + sc.id) }, { l: 'Átnevezés…', f: () => HE.renameScreen(sc.id) }, { l: 'Futtatás (előnézet)', f: () => HE.openPreview(sc.id) }, '-', { l: 'Törlés', f: () => HE.deleteScreen(sc.id) }]),
+        })),
+        treeItem('hmirun', IC.run, 'HMI futtatása (előnézet)', { depth: 1, f: () => HE.openPreview() }),
+        treeItem('hminet', IC.online, 'Hálózat és felhasználók…', { depth: 1, f: () => HE.netDialog(), title: 'WiFi, gépnév és HMI-felhasználók beállítása USB-n' }),
+      ] }),
       treeItem('ex', IC.book, 'Példaprojektek', { kids: () => EXAMPLES.map((ex) => treeItem('ex-' + ex.id, IC.block, ex.name, { depth: 1, title: ex.desc, f: () => loadExample(ex) })) }),
     );
     tr.append(h('div', { class: 'panel-h' }, 'Projektnavigátor'), body);
@@ -379,6 +395,7 @@
     if (id === 'tags') return 'PLC-változók';
     if (id === 'device') return 'Eszközkonfiguráció';
     if (id.startsWith('watch:')) { const w = S.project.watch[+id.slice(6)]; return w ? w.name : '?'; }
+    if (id.startsWith('hmi:')) { const sc = S.project.hmi.screens.find((x) => x.id === id.slice(4)); return sc ? 'HMI: ' + sc.name : '?'; }
     return id;
   }
   function openTab(id) {
@@ -397,7 +414,7 @@
   function renderTabs() {
     const t = $('#tabs');
     t.innerHTML = '';
-    S.tabs = S.tabs.filter((id) => (!id.startsWith('watch:') || S.project.watch[+id.slice(6)]) && (!id.startsWith('block:') || blockById(id.slice(6))));
+    S.tabs = S.tabs.filter((id) => (!id.startsWith('watch:') || S.project.watch[+id.slice(6)]) && (!id.startsWith('block:') || blockById(id.slice(6))) && (!id.startsWith('hmi:') || S.project.hmi.screens.some((x) => x.id === id.slice(4))));
     if (S.active && S.tabs.indexOf(S.active) < 0) S.active = S.tabs[S.tabs.length - 1] || null;
     for (const id of S.tabs) t.append(h('div', { class: 'tab' + (S.active === id ? ' on' : ''), onclick: () => openTab(id) }, tabTitle(id), h('button', { class: 'x', title: 'Bezárás', onclick: (e) => { e.stopPropagation(); closeTab(id); } }, '×')));
   }
@@ -415,6 +432,7 @@
     else if (a === 'tags') renderTagEditor(ed);
     else if (a === 'device') renderDeviceEditor(ed);
     else if (a.startsWith('watch:')) renderWatchEditor(ed, +a.slice(6));
+    else if (a.startsWith('hmi:')) HE.renderScreenEditor(ed, a.slice(4));
   }
 
   // ==================================================================
@@ -2442,6 +2460,12 @@
         for (const e of S.compiled.errors) body.append(msgRow('err', e));
         for (const e of S.compiled.warnings) body.append(msgRow('warn', e));
       }
+      if (S.hmiC) {
+        const he = S.hmiC.errors.length;
+        body.append(h('div', { class: 'msg ' + (he ? 'err' : 'ok') }, h('span', { class: 'ic' }, he ? '✕' : '✓'), h('span', {}, he ? `HMI: ${he} hiba.` : `HMI rendben – ${S.hmiC.model.screens.length} képernyő, ${S.hmiC.tags.length} változó (${S.hmiC.tags.filter((t) => t.w).length} írható).`)));
+        for (const e of S.hmiC.errors) body.append(msgRow('err', e));
+        for (const e of S.hmiC.warnings) body.append(msgRow('warn', e));
+      }
       if (S.log.length) body.append(h('div', { style: { margin: '8px 0 4px', color: 'var(--muted)', fontWeight: 600 } }, 'Napló'));
       for (const l of S.log.slice(0, 60)) body.append(h('div', { class: 'msg ' + l.type }, h('span', { class: 'ic' }, { err: '✕', warn: '!', ok: '✓', info: 'i' }[l.type] || 'i'), h('span', { class: 't' }, l.t), h('span', {}, l.msg)));
     } else body.append(diagPanel());
@@ -2453,6 +2477,7 @@
     return h('div', { class: 'msg ' + kind, onclick: () => gotoMessage(e) }, h('span', { class: 'ic' }, kind === 'err' ? '✕' : '!'), h('span', { class: 't' }, e.block || ''), h('span', {}, e.msg));
   }
   function gotoMessage(e) {
+    if (e.where === 'hmi') { if (e.screen) openTab('hmi:' + e.screen); return; }
     if (e.where === 'tag') { openTab('tags'); setTimeout(() => { const r = $(`#editor tr[data-row="${e.index}"] input`); if (r) r.focus(); }, 30); return; }
     if (e.where === 'device') { openTab('device'); return; }
     if (e.blockId && !(e.network !== undefined)) { const b = blockById(e.blockId); if (b) openTab(blockTab(b)); return; }
@@ -2949,6 +2974,11 @@
     modal('Letöltés a PLC-be', pm, [], { noEsc: true, onOpen: (m, cl) => { closeFn = cl; } });
     try {
       await S.link.download(c.image, (f) => { const d = $('#dlp'); if (d) d.style.width = Math.round(f * 100) + '%'; });
+      // HMI (a programmal együtt, hogy a változócímek mindig egyezzenek)
+      if (S.plc && !T.versionLess(S.plc.firmware, '0.3.0')) {
+        const hr = await HE.downloadHmi(S.link, (t) => { const p0 = pm.querySelector('p'); if (p0) p0.textContent = 'Letöltés folyamatban: ' + t; });
+        if (!hr.skipped) log('ok', `HMI letöltve: ${hr.screens} képernyő, ${hr.tags} változó.`);
+      } else if (T.hmiHasContent(S.project)) log('warn', 'A HMI nem töltődött le: a PLC firmware-e régebbi a 0.3.0-snál.');
       if (start) await S.link.run();
       S.plc = await S.link.info();
       closeFn(null);
@@ -3309,6 +3339,7 @@
     if (ctrl && e.key === '-') { e.preventDefault(); zoom(-0.1); return; }
     if (ctrl && e.key === '0') { e.preventDefault(); S.zoom = 1; renderEditor(); return; }
     if (inField) return;
+    if (HE.onKey(e)) return;
     if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
     if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
     if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); copySel(); return; }
@@ -3338,7 +3369,10 @@
   // ==================================================================
   // Indítás
   // ==================================================================
+  let HE = null;
   function init() {
+    HE = window.TPLC_HMIED({ h, $, $$, S, T, H: window.TPLC_HMI, mutate, toast, modal, withSuggest, openTab, log,
+      renderEditor: () => { renderEditor(); }, renderInsp: () => renderInsp(), symCtx: () => symCtxFor(null) });
     window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
     window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();

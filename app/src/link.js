@@ -91,6 +91,40 @@
     writeBit(area, off, bit, v) { return this.simple(CMD.WRITE_BIT, [area, off & 0xFF, off >> 8, bit, v ? 1 : 0]); }
     force(area, off, bit, mode) { return this.simple(CMD.FORCE, [area, off & 0xFF, off >> 8, bit, mode]); }
     forceClear() { return this.simple(CMD.FORCE_CLEAR); }
+    // ---- HMI-fájlok és hálózat (firmware 0.3.0-tól, csak USB-n) ----
+    async uploadFile(id, bytes, onProgress) {
+      const n = bytes.length;
+      await this.simple(CMD.FILE_BEGIN, [id, n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, n >>> 24], 3000);
+      const CH = 512;
+      for (let off = 0; off < n; off += CH) {
+        const part = bytes.subarray(off, Math.min(n, off + CH));
+        await this.simple(CMD.FILE_DATA, [off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF, off >>> 24, ...part], 3000);
+        if (onProgress) onProgress(Math.min(1, (off + part.length) / n));
+      }
+      const c = TPLC.crc32(bytes, 0);
+      await this.simple(CMD.FILE_END, [c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, c >>> 24], 5000);
+    }
+    deleteFile(id) { return this.simple(CMD.FILE_DEL, [id], 3000); }
+    netSet(cfgBytes) { return this.simple(CMD.NET_SET, Array.from(cfgBytes), 3000); }
+    usersSet(bytes) { return this.simple(CMD.USERS_SET, Array.from(bytes), 3000); }
+    async netInfo() {
+      const r = await this.simple(CMD.NET_INFO, [], 1500);
+      const str = (o, n) => { const s = r.slice(o, o + n); const z = s.indexOf(0); return new TextDecoder().decode(z >= 0 ? s.slice(0, z) : s); };
+      const ip = (o) => Array.from(r.slice(o, o + 4)).join('.');
+      return {
+        status: ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hozzáférési pont'][r[1]] || '?', statusCode: r[1],
+        ip: ip(2), apIp: ip(6), rssi: (r[10] << 24) >> 24, mac: Array.from(r.slice(11, 17), (x) => x.toString(16).padStart(2, '0')).join(':'),
+        users: r[17], hmi: !!r[18], hmiPage: !!r[19], sessions: r[20], failedLogins: r[21] | (r[22] << 8), locked: !!r[23],
+        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
+      };
+    }
+    // csak a PC-s firmware-szimulációban: egy HTTP-kérés a hálózati magon át
+    async netSim(method, path, token, body) {
+      const enc = new TextEncoder();
+      const p = enc.encode(path), t = enc.encode(token || ''), b = enc.encode(body || '');
+      const r = await this.simple(CMD.NET_SIM, [method.charCodeAt(0), p.length, ...p, t.length, ...t, ...b], 3000);
+      return { code: r[1] | (r[2] << 8), body: new TextDecoder().decode(r.slice(3)) };
+    }
     async close() { this.closed = true; if (this.pending) { clearTimeout(this.pending.timer); this.pending.reject(new PlcError('Kapcsolat bontva')); this.pending = null; } try { await this.t.close(); } catch (e) { /* */ } }
   }
 

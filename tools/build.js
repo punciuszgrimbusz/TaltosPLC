@@ -18,5 +18,13 @@ if (!rev) { try { rev = require('child_process').execSync('git rev-parse --short
 const stamp = rev + ' · ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
 html = html.replace('<script>', '<script>window.TPLC_BUILD = ' + JSON.stringify(stamp) + ';</script>\n<script>');
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+// A PLC által kiszolgált HMI-oldal (bejelentkezés + futtató): a Studio ezt tölti fel a PLC-re (gzip)
+const zlib = require('zlib');
+const hmiJs = fs.readFileSync(path.join(app, 'src', 'hmi.js'), 'utf8');
+const hmiPage = fs.readFileSync(path.join(app, 'src', 'hmi_runtime.html'), 'utf8').replace('/*HMI_JS*/', () => hmiJs.replace(/<\/script/gi, '<\\/script'));
+fs.writeFileSync(path.join(root, 'dist', 'hmi_runtime.html'), hmiPage);
+const hmiGz = zlib.gzipSync(Buffer.from(hmiPage, 'utf8'), { level: 9 });
+html = html.replace('<script>', '<script>window.TPLC_HMI_PAGE_GZ = ' + JSON.stringify(hmiGz.toString('base64')) + ';</script>\n<script>');
+console.log('HMI-oldal: ' + Math.round(hmiPage.length / 1024) + ' kB, tömörítve ' + Math.round(hmiGz.length / 1024) + ' kB');
 fs.writeFileSync(path.join(root, 'dist', 'TaltosPLC.html'), html);
 console.log('dist/TaltosPLC.html kész (' + Math.round(html.length / 1024) + ' kB)');
