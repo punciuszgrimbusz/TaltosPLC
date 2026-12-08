@@ -13,7 +13,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 1600, 'height': 950})
     pg.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
     pg.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-    pg.goto(url); pg.wait_for_timeout(500); pg.keyboard.press('Escape')
+    pg.goto(url); pg.wait_for_timeout(500); pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
     S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; ' + js + ' }')
     # Új hálózat és drag&drop: TON a katalógusból
     pg.click('.drop-new')
@@ -89,8 +89,8 @@ with sync_playwright() as p:
     v = S('return (S.sim.vm.mem[2][40] << 8) | S.sim.vm.mem[2][41]')
     ok(v == 12, 'szimulátor: 5 + 7 = %d' % v)
     # Példaprojekt: közlekedési lámpa
-    pg.click('#tree .ti:has-text("Példaprojektek")'); pg.wait_for_timeout(150)
-    pg.click('#tree .ti:has-text("Közlekedési lámpa")'); pg.wait_for_timeout(200)
+    pg.click('#menubar .menu > button:has-text("Projekt")'); pg.wait_for_timeout(100)
+    pg.click('#menubar .menu.open .drop button:has-text("Példa: Közlekedési lámpa")'); pg.wait_for_timeout(200)
     if pg.locator('.modal .btn.pri').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(200)
     errs = S('return S.compiled.errors.map(e => e.msg)')
     ok(errs == [], 'lámpa példa hibátlanul fordul: %s' % errs)

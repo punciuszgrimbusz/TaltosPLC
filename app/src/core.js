@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1014,6 +1014,113 @@
   }
 
   // ------------------------------------------------------------------
+  // Projekt = több eszköz (0.4.0, TIA-szerű): { format, version: 2, name, devices: [PLC, …] }
+  // Egy PLC adatai ugyanazok, mint a régi (v1) projektfájlé: { id, type: 'plc', device, tags, blocks, watch, hmi }.
+  // A webes HMI a PLC-n fut, ezért a PLC `hmi` mezőjében él (null = nincs HMI); a fában külön eszközként látszik.
+  // ------------------------------------------------------------------
+  function emptyMain() { return { name: 'Main', type: 'OB', number: 1, lang: 'LAD', comment: 'Főciklus', networks: [newNetwork([])] }; }
+  function createPlc(profileKey, name) {
+    const prof = PROFILES[profileKey] || PROFILES['esp32c6-supermini'];
+    return normalizeProject({
+      format: 'taltosplc-project', version: 1, id: newId(), type: 'plc',
+      device: { profile: PROFILES[profileKey] ? profileKey : 'esp32c6-supermini', name: name || 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: cloneTree(prof.pins) },
+      tags: [], blocks: [emptyMain()], watch: [], hmi: null,
+    });
+  }
+  function createSolution(name) {
+    return { format: 'taltosplc-project', version: 2, name: name || 'Projekt1', created: new Date().toISOString(), devices: [] };
+  }
+  const isSolution = (p) => !!(p && p.format === 'taltosplc-project' && Array.isArray(p.devices));
+  // Régi (egy-PLC-s) projekt vagy példa → v2 projekt. A 0.3.0 üres alap-HMI-je nem lesz eszköz.
+  function toSolution(p) {
+    if (!p || p.format !== 'taltosplc-project') throw new Error('Ez nem TaltosPLC projektfájl.');
+    if (isSolution(p)) return p;
+    const sol = createSolution(p.name || 'Projekt1');
+    if (p.created) sol.created = p.created;
+    const plc = Object.assign({}, p);
+    for (const k of ['name', 'created', 'saved', 'studio', 'version']) delete plc[k];
+    plc.version = 1; plc.type = 'plc'; plc.id = plc.id || newId();
+    if (plc.hmi && !hmiHasContent(plc)) plc.hmi = null;
+    sol.devices.push(plc);
+    sol.converted = true;
+    return sol;
+  }
+  function normalizeSolution(sol) {
+    sol = toSolution(sol);
+    sol.name = sol.name || 'Projekt1';
+    sol.devices = sol.devices.filter((d) => d && d.type === 'plc');
+    const ids = new Set();
+    for (const d of sol.devices) {
+      if (!d.id || ids.has(d.id)) d.id = newId();
+      ids.add(d.id);
+      d.format = 'taltosplc-project';
+      normalizeProject(d);
+      d.watch = d.watch || [];
+      d.device.host = d.device.host || hostNameFor(d.device.name);
+      if (d.hmi) d.hmi.name = d.hmi.name || 'HMI_' + d.device.name.replace(/^PLC_?/i, '');
+    }
+    return sol;
+  }
+  function hostNameFor(name) {
+    const s = String(name || 'plc').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+    return 'taltos-' + (s || 'plc');
+  }
+  const plcsOf = (sol) => (sol ? sol.devices.filter((d) => d.type === 'plc') : []);
+  function uniqueDeviceName(sol, base) {
+    const used = new Set();
+    for (const d of plcsOf(sol)) { used.add(d.device.name.toLowerCase()); if (d.hmi) used.add(String(d.hmi.name).toLowerCase()); }
+    for (let i = 1; ; i++) { const n = base + '_' + i; if (!used.has(n.toLowerCase())) return n; }
+  }
+  // Projekt szintű ellenőrzés: egyedi nevek és gépnevek (a hálózaton több PLC is lesz)
+  function checkSolution(sol) {
+    const errors = [], names = new Map(), hosts = new Map();
+    for (const d of plcsOf(sol)) {
+      const list = [[d.device.name, d.id]].concat(d.hmi ? [[d.hmi.name, d.id]] : []);
+      for (const [n, id] of list) {
+        const k = String(n || '').trim().toLowerCase();
+        if (!k) errors.push({ plc: id, msg: 'Az eszköznek nincs neve.' });
+        else if (names.has(k)) errors.push({ plc: id, msg: `Két eszköz neve azonos: ${n}` });
+        names.set(k, id);
+      }
+      const hk = String(d.device.host || '').toLowerCase();
+      if (hk && hosts.has(hk)) errors.push({ plc: d.id, msg: `${d.device.name}: a gépnév (${d.device.host}) már foglalt – ${hosts.get(hk)} használja.` });
+      hosts.set(hk, d.device.name);
+    }
+    return errors;
+  }
+
+  // Eszközkatalógus (TIA: „Új eszköz hozzáadása”). A korlátok a kiválasztáskor látszanak.
+  // `cores`: egymagos lapon a WiFi ugyanazon a magon fut, mint a PLC-ciklus.
+  const DEVICE_CATALOG = {
+    plc: [
+      { key: 'esp32c6-supermini', group: 'TaltosPLC', name: 'TaltosPLC SuperMini (ESP32-C6)', order: 'TPLC-C6-SM', status: 'tesztlap',
+        cores: 1, desc: 'Az első TaltosPLC CPU: ESP32-C6 SuperMini modul, előre kiosztott I/O-val. Erre készül az első hordozólap (24 V-os bemenetek, MOSFET-es kimenetek).',
+        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '10 (%I0.0–%I1.1)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', 'külső ADS1115 modullal (I2C), 0–10 V'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)'], ['Firmware', 'egygombos telepítés a Studióból']],
+        limits: ['A lábak 3,3 V-os logikai szintűek – hordozólap nélkül közvetlenül nem köthető rájuk 24 V.', 'Egymagos: bekapcsolt WiFi (webes HMI) mellett a ciklusidő néhány ms-ot ingadozhat.', 'Saját analóg bemenete nincs kivezetve – analóg jelhez ADS1115 kell.', 'Programletöltés, RUN/STOP csak USB-n (biztonsági okból).'] },
+      { key: 'esp32-devkit', group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
+        cores: 2, desc: 'Általános ESP32 fejlesztőlap szabad GPIO-kiosztással. Kísérletezéshez; a lábkiosztást neked kell összeállítanod.',
+        specs: [['Processzor', 'ESP32, 2 mag, 240 MHz'], ['Alap I/O', '4 DI, 4 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB (soros átalakító), WiFi 2,4 GHz']],
+        limits: ['Szabad GPIO-kiosztás – a foglalt és indításkor jelet adó lábakra figyelni kell.', 'Analóg bemenet csak ADC1-es lábon (32–39): az ADC2-t a WiFi lefoglalja.', 'A beépített ADC pontatlan (nemlineáris, ±5 %), 0–3,3 V.', 'Programletöltés, RUN/STOP csak USB-n.'] },
+      { key: 'esp32s3-devkit', group: 'Fejlesztőlapok (haladó)', name: 'ESP32-S3 DevKitC', order: 'DEV-ESP32-S3', status: 'haladó',
+        cores: 2, desc: 'ESP32-S3 fejlesztőlap sok szabad lábbal – a tervezett nagyobb CPU-változat alapja (gyors számláló, impulzuskimenet később).',
+        specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz'], ['Alap I/O', '3 DI, 2 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
+        limits: ['Szabad GPIO-kiosztás – haladó beállítás.', 'Analóg bemenet csak ADC1-es lábon (1–10): az ADC2-t a WiFi lefoglalja.', 'N16R8 változaton a GPIO35–37 a PSRAM-é.', 'Gyors számláló és impulzuskimenet még nincs a firmware-ben.'] },
+      { key: 'esp32c3-supermini', group: 'Fejlesztőlapok (haladó)', name: 'ESP32-C3 SuperMini', order: 'DEV-ESP32-C3', status: 'haladó',
+        cores: 1, desc: 'Kis, olcsó ESP32-C3 modul kevés lábbal.',
+        specs: [['Processzor', 'ESP32-C3, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '3 DI, 2 DO, 1 AI'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
+        limits: ['Kevés szabad láb (13).', 'Egymagos: WiFi mellett a ciklusidő ingadozhat.', 'Analóg bemenet csak ADC1-es lábon (0–4).'] },
+    ],
+    hmi: [
+      { key: 'webhmi', group: 'Webes HMI', name: 'Webes HMI (a PLC-n fut)', order: 'TPLC-WEBHMI', status: 'új',
+        desc: 'A PLC weboldalként szolgálja ki a kezelőfelületet (mint a WinCC Unified): telefonról, tabletről vagy laptopról böngészővel éred el a helyi hálózaton, külön kijelző nélkül.',
+        specs: [['Fut', 'a kiválasztott PLC-n (WiFi, később Ethernet)'], ['Elérés', 'http://<gépnév>.local vagy IP-cím, böngészőből'], ['Képelemek', 'nyomógomb, lámpa, kijelző, beviteli mező, sáv, csúszka, szöveg, keret, képernyőváltó'], ['Felhasználók', 'max. 8, szerepkörrel (megfigyelő / kezelő / mérnök)'], ['Változók', 'max. 512, képernyőnként 128'], ['Frissítés', 'kb. 0,5 s']],
+        limits: ['PLC-nként legfeljebb egy webes HMI, és csak annak a PLC-nek a változóit látja.', 'Frissítés kb. 0,5 s – gyors folyamathoz és biztonsági funkcióhoz (vészleállító!) nem való.', 'Írni csak M-memóriába és DB-be lehet; a kimeneteket a program kapcsolja.', 'Nincs titkosítás (https): csak helyi hálózatra, távoli eléréshez VPN; portot nyitni tilos.', 'Felhasználókat és WiFit csak USB-n lehet beállítani; felhasználó nélkül a HMI zárva.', 'Egyszerre legfeljebb 6 bejelentkezett kezelő.', 'Firmware 0.3.0 vagy újabb kell.'],
+        hostLimits: (prof, cat) => (cat && cat.cores === 1 ? ['Ezen a CPU-n (1 mag) a WiFi a PLC-ciklussal osztozik: sok néző mellett nőhet a ciklusidő – a ciklusidő-felügyelet (max. ciklusidő) ezt jelzi.'] : []) },
+    ],
+  };
+  const catalogPlc = (profile) => DEVICE_CATALOG.plc.find((c) => c.key === profile) || null;
+
+  // ------------------------------------------------------------------
   // HMI (webes kezelőfelület, mint a WinCC Unified) – projektmodell és fordítás
   // ------------------------------------------------------------------
   // project.hmi = { size: '800x480', start: képernyő-id, screens: [{ id, name, bg, objects: [{ id, type, x, y, w, h, … }] }] }
@@ -1041,6 +1148,7 @@
   // Írni csak M-et és DB-t lehet (a bemenet/kimenet és a program felülírása a hálózatról tiltott).
   function compileHmi(project, compiled) {
     const errors = [], warnings = [];
+    if (!project.hmi) return { ok: true, errors, warnings, model: null, json: '', tagsBin: new Uint8Array(0), tags: [], hasContent: false };
     const h = normalizeHmi(project);
     const syms = compiled && compiled.symCtx ? compiled.symCtx : { map: buildSymbols(project.tags).map, dbs: new Map(), dbByNum: new Map() };
     const tags = [], keyIdx = new Map();
@@ -1846,7 +1954,7 @@
     }
     p.watch = p.watch || [];
     p.tags = p.tags || [];
-    normalizeHmi(p);
+    if (p.hmi) normalizeHmi(p); else p.hmi = null;   // a HMI opcionális eszköz (0.4.0-tól)
     // ciklusbeállítás: 0.2.4-től szabadon futó ciklus az alap (mint az S7-1200); a régi 5 ms-os alapértéket átállítjuk
     if (p.device && !p.device.cycleCfg) {
       if (p.device.minCycleMs === undefined || p.device.minCycleMs === 5) {
@@ -2578,7 +2686,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, PIN_KIND, AIX_MODES, i2cPinsOf, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, PIN_KIND, AIX_MODES, i2cPinsOf, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

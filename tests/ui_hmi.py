@@ -22,7 +22,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     pg = b.new_page(viewport={'width': 1500, 'height': 1000})
     pg.on('pageerror', lambda e: errors.append(str(e)))
-    pg.goto(url); pg.wait_for_timeout(500); pg.keyboard.press('Escape')
+    pg.goto(url); pg.wait_for_timeout(500); pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
     # program: HmiStart (M10.0) → Motor (Q0.0); Alapjel (MW20)
     pg.evaluate('''() => { const T = window.TPLC; const p = T.createProject();
       p.tags = [{ name: 'HmiStart', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Alapjel', type: 'Int', addr: '%MW20' }];
@@ -30,7 +30,14 @@ with sync_playwright() as p:
       p.watch = [];
       window.TaltosStudio.loadProject(p, 'hmi.taltos'); }''')
     pg.wait_for_timeout(300)
-    ok(pg.locator('#tree .ti:has-text("HMI (webes kezelőfelület)")').count() == 1, 'HMI csomópont a projektfában')
+    ok(pg.locator('#tree .ti:has-text("Webes HMI")').count() == 0, 'új projektben alapból nincs HMI')
+    pg.click('#tree .ti:has-text("Új eszköz hozzáadása")'); pg.wait_for_timeout(300)
+    pg.click('.cat-it[data-cat="webhmi"]'); pg.wait_for_timeout(200)
+    lim = pg.locator('.cat-lim li').all_inner_texts()
+    ok(len(lim) >= 7 and any('Egymagos' in x or '1 mag' in x for x in lim), 'HMI kiválasztásakor a korlátok látszanak (%d, C6: egymagos figyelmeztetés)' % len(lim))
+    pg.screenshot(path=f'{out}/hmi_00_add_device.png')
+    pg.click('.modal .btn.pri:has-text("Hozzáadás")'); pg.wait_for_timeout(400)
+    ok(pg.locator('#tree .ti:has-text("HMI_1 [Webes HMI – PLC_1]")').count() == 1, 'HMI_1 eszköz a projektfában')
     pg.locator('#tree .ti:has-text("Főképernyő")').click(); pg.wait_for_timeout(300)
     ok(pg.locator('.hmi-ed').count() == 1, 'képernyőszerkesztő megnyílt')
 
@@ -84,7 +91,7 @@ with sync_playwright() as p:
     ok(pg.locator('#hmi-pv').count() == 0, 'Esc bezárja az előnézetet')
 
     # projekt mentés/visszatöltés: a HMI megmarad
-    n = pg.evaluate('() => { const S = window.TaltosStudio.S; const j = JSON.parse(JSON.stringify(S.project)); window.TaltosStudio.loadProject(j, "x.taltos"); return window.TaltosStudio.S.project.hmi.screens[0].objects.length; }')
+    n = pg.evaluate('() => { const S = window.TaltosStudio.S; const j = JSON.parse(JSON.stringify(S.sol)); window.TaltosStudio.loadProject(j, "x.taltos"); return window.TaltosStudio.S.project.hmi.screens[0].objects.length; }')
     ok(n == 4, 'a HMI a projektfájlban marad (%d objektum)' % n)
 
     # a PLC-n futó oldal: bejelentkező űrlap, hiba nélkül

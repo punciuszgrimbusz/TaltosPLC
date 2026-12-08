@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg.goto(url)
     pg.wait_for_timeout(600)
     pg.screenshot(path=f'{out}/01_start.png')
-    pg.keyboard.press('Escape')
+    pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
     pg.wait_for_timeout(200)
     # Letöltés a szimulátorba
     pg.keyboard.press('Control+l')

@@ -327,6 +327,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const pr = T.createProject(); pr.device.pins = [];
     pr.tags = [{ name: 'HmiStart', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Alapjel', type: 'Int', addr: '%MW20' }];
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"HmiStart"' }, { t: 'O', k: '=', op: '"Motor"' }])];
+    pr.hmi = { name: 'HMI_1' }; T.normalizeHmi(pr);
     pr.hmi.screens[0].objects = [
       { id: 'o1', type: 'button', x: 10, y: 10, w: 120, h: 50, tag: '"HmiStart"', mode: 'toggle', text: 'Start' },
       { id: 'o2', type: 'lamp', x: 150, y: 10, w: 50, h: 50, tag: '"Motor"' },

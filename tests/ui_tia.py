@@ -23,7 +23,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     pg = b.new_page(viewport={'width': 1500, 'height': 1000})
     pg.on('pageerror', lambda e: errors.append(str(e)))
-    pg.goto(url); pg.wait_for_timeout(500); pg.keyboard.press('Escape')
+    pg.goto(url); pg.wait_for_timeout(500); pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
 
     # --- 1. ág húzása két pont között (2. hálózat: Motor érintkező köré) ---
     N = '.network[data-net="1"]'

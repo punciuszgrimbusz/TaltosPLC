@@ -86,7 +86,7 @@ with sync_playwright() as p:
     pg.add_init_script(FAKE)
     pg.goto(url)
     pg.wait_for_timeout(600)
-    pg.keyboard.press('Escape')
+    pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
     pg.click('#menubar .menu > button:has-text("PLC")')
     pg.click('#menubar .drop button:has-text("Firmware telepítése")')
     pg.wait_for_timeout(700)

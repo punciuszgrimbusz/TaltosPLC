@@ -36,6 +36,23 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
 | `tools/fw_manifest.js` | CI: `merged.bin` → végéről levágott kép + `firmware/manifest.json` a Pages-re és az exe-be (a levágás miatt a LittleFS-en tárolt PLC-program megmarad) |
 
+### Projekt = több eszköz (0.4.0, TIA-szerű)
+Projektfájl v2: `{ format: 'taltosplc-project', version: 2, name, devices: [PLC…] }`. Egy PLC adatai a régi (v1) projekt
+szerkezete (`{ id, type: 'plc', device, tags, blocks, watch, hmi }`), így a fordító és a szerkesztő változatlanul egy PLC-t kap.
+A UI-ban `S.sol` = a teljes projekt, `S.project` = az **aktív PLC** (null, ha nincs) – a szerkesztő, fordítás, megfigyelés
+mindig erre vonatkozik; `activatePlc(id)` vált. `S.sim` getter → `S.sims[plc.id]` (PLC-nként saját szimulátor, mind fut
+egy közös időzítővel). Az USB-kapcsolat egy PLC-hez tartozik (`S.linkPlc`), másik PLC aktiválásakor bomlik. Fülek:
+`'<plcId>~<fül>'`, projekt szintű: `'net'`. Visszavonás a teljes projektet menti (`snapUndo`). A v1 fájlt (és a példákat)
+a `normalizeSolution`/`toSolution` alakítja át; a 0.3.0 üres alap-HMI-je ekkor eldobódik. **A webes HMI opcionális**:
+`plc.hmi = null`, ha nincs; a `+ Új eszköz` párbeszédben (`DEVICE_CATALOG`) adható hozzá egy PLC-hez (PLC-nként egy),
+a fában külön eszköz (`HMI_n [Webes HMI – PLC_n]`). Katalógus: tételenként `specs` (adatlap) és `limits` (korlátok – a
+kiválasztáskor látszanak), a HMI-nél `hostLimits(profil, katalógustétel)` a futtató PLC-től függő korlátokhoz; új
+korlát/kizárás ide kerüljön (és ha kell, a `checkSolution`-be vagy a fordítóba ellenőrzésként). `checkSolution`: egyedi
+eszköznevek és gépnevek. `device.host` = gépnév (`hostNameFor`), a „Hálózat és felhasználók” ablak ezt ajánlja/menti.
+Indításkor **kezdőlap** (portálnézet: megnyitás, új üres projekt → eszköz hozzáadása, legutóbbi munka = autosave, példák);
+„Projekt bezárása” ide tér vissza. Az **Eszközök és hálózatok** nézet (`renderNetView`) egyelőre áttekintés – a hálózati
+beállítások és a PLC–PLC kapcsolatok helye (még nem működik). A Studio és a firmware verziója független.
+
 ### Blokkok (0.2)
 `project.blocks`: OB1 (Main), OB100 (Startup), FC, FB (`iface`: Input/Output/InOut/Static/Temp, FC-nél `Return`),
 DB (globális: `vars` kezdőértékkel; példány: `instanceOf`). Memóriaterületek: I, Q, M, X (rejtett példánymemória OB/FC-ben),
@@ -148,9 +165,10 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
+A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.
 A `ui_hmi_web.py` a PLC-n futó HMI-oldalt valódi böngészőben, a PC-s firmware hálózati magjával teszteli (`tests/hmi_bridge.js` híd).
 Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduino -I firmware/TaltosPLC_Runtime -x c++ firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`.
 A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
@@ -159,7 +177,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 - Push a `main` ágra → Actions-építés (tesztek, firmware 4 lapra, Windows exe artifact), majd **GitHub Pages**
   (webes változat + `firmware/` csomag; a felhasználó ezen tesztel). Egyetlen workflow: `build.yml`.
 - `v*` címke → GitHub Release az exe-kkel és a firmware-rel.
-- Verziószám: `core.js` `VERSION`, `desktop/package.json`, firmware `TPLC_FW_VERSION`.
+- Verziószám: Studio = `core.js` `VERSION` + `desktop/package.json`; firmware = `TPLC_FW_VERSION` (külön emelendő, ha a firmware változik).
 - Hibajelentések: GitHub Issues (`hiba` / `ötlet` sablon); a Studio Súgó → Hibajelentés… diagnosztikát másol.
 
 ## Ütemterv (a felhasználóval egyeztetve, 2026-12-06)
@@ -187,3 +205,5 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 8. **HMI-tervező** (mint a TIA WinCC) és **ipari kommunikáció** (Modbus RTU/TCP, MQTT / Home Assistant).
    ✓ 0.3.0 (2026-12-08): PLC által kiszolgált webes HMI WiFin, tervező a Studióban, felhasználók + kihívás–válasz belépés.
    Következő lehet: riasztások, trendek, több képernyőelem; Ethernet (W5500) ugyanezzel az API-val.
+   ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy
+   projektben, opcionális HMI-eszköz, Eszközök és hálózatok nézet (a hálózati funkciók helye, még nem él).

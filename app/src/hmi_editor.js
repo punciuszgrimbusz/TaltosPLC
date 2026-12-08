@@ -324,7 +324,8 @@
       const wifi = h('input', { type: 'checkbox', checked: ni.wifi, id: 'net-wifi' });
       const ssid = h('input', { value: ni.ssid, id: 'net-ssid', maxlength: 32, placeholder: 'pl. Tanya-WiFi' });
       const pass = h('input', { type: 'password', id: 'net-pass', maxlength: 64, placeholder: ni.hasPass ? '(változatlan)' : 'WiFi-jelszó' });
-      const host = h('input', { value: ni.host || 'taltosplc', id: 'net-host', maxlength: 32 });
+      // a gépnév a projektben is tárolódik (Eszközök és hálózatok); ha a PLC-n még az alapérték van, a projektbelit ajánljuk
+      const host = h('input', { value: (ni.host && ni.host !== 'taltosplc') ? ni.host : (S.project.device.host || ni.host || 'taltosplc'), id: 'net-host', maxlength: 32 });
       const ap = h('input', { type: 'checkbox', checked: ni.apFallback, id: 'net-ap' });
       const apPass = h('input', { type: 'password', id: 'net-appass', maxlength: 64, placeholder: ni.hasApPass ? '(változatlan)' : 'legalább 8 karakter' });
       const stTxt = ni.statusCode === 2 ? `kapcsolódva – ${ni.ip} (jel: ${ni.rssi} dBm)` : ni.statusCode === 3 ? `saját hozzáférési pont – ${ni.apIp}` : ni.status;
@@ -358,6 +359,7 @@
         if (ap.checked && !(apPass.value.length >= 8 || (ni.hasApPass && !apPass.value))) { toast('Az AP-jelszó legalább 8 karakter legyen.', 'err'); return; }
         try {
           await S.link.netSet(T.encodeNetCfg({ wifi: wifi.checked, apFallback: ap.checked, ssid: ssid.value.trim(), pass: pass.value, keepPass: !pass.value && ni.hasPass && ssid.value.trim() === ni.ssid, host: h1, apPass: apPass.value, keepApPass: !apPass.value && ni.hasApPass }));
+          if (S.project.device.host !== h1) { S.project.device.host = h1; S.dirty = true; }
           toast('Hálózati beállítás elmentve. Kapcsolódás…', 'ok');
           log('ok', `Hálózat: ${wifi.checked ? 'WiFi ' + ssid.value.trim() : 'kikapcsolva'}, gépnév: ${h1}`);
           setTimeout(async () => { try { const x = await S.link.netInfo(); const e = $('#net-state'); if (e) e.textContent = x.statusCode === 2 ? `kapcsolódva – ${x.ip}` : x.status; } catch (e) { /* */ } }, 6000);

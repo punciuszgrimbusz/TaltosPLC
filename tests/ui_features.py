@@ -13,7 +13,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 1600, 'height': 950})
     pg.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
     pg.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-    pg.goto(url); pg.wait_for_timeout(400); pg.keyboard.press('Escape')
+    pg.goto(url); pg.wait_for_timeout(400); pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
     S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; ' + js + ' }')
     pg.keyboard.press('Control+l'); pg.wait_for_timeout(200); pg.click('.modal .btn.pri'); pg.wait_for_timeout(200)
     # Kapcsolgatás

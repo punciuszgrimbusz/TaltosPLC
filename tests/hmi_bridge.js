@@ -16,6 +16,7 @@ process.on('exit', () => p.kill());
   const pr = T.createProject(); pr.device.pins = [];
   pr.tags = [{ name: 'HmiStart', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Alapjel', type: 'Int', addr: '%MW20' }];
   pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"HmiStart"' }, { t: 'O', k: '=', op: '"Motor"' }])];
+  pr.hmi = { name: 'HMI_1' }; T.normalizeHmi(pr);
   pr.hmi.screens[0].objects = [
     { id: 'b1', type: 'button', x: 40, y: 40, w: 160, h: 60, tag: '"HmiStart"', mode: 'toggle', text: 'Motor', color: '#2f6fde', onColor: '#1f9d55' },
     { id: 'l1', type: 'lamp', x: 240, y: 40, w: 60, h: 60, tag: '"Motor"', on: '#2ecc71', off: '#56606b', shape: 'circle', text: '' },

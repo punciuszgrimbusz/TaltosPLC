@@ -458,3 +458,65 @@ table.grid select.filt { width: 86px; }
 .hmi-grid4 > .hmi-f { min-width: 0; }
 .hmi-pv-x { font: inherit; background: #33414f; color: #e8edf3; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
 .hmi-pv-x:hover { background: #44566a; }
+
+/* ---- Kezdőlap (portálnézet) ---- */
+body.start-mode #app { visibility: hidden; }
+#start { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #16263a 0%, #1f3a56 60%, #22476a 100%); overflow: auto; padding: 24px; }
+.st-box { width: min(980px, 100%); background: var(--panel, #fff); color: var(--text); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.35); padding: 26px 30px 18px; }
+.st-head { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.st-logo { width: 54px; height: 54px; display: inline-block; }
+.st-logo svg { width: 100%; height: 100%; }
+.st-head h1 { margin: 0; font-size: 24px; color: var(--heading); }
+.st-ver { color: var(--muted); font-size: 12.5px; }
+.st-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+.st-col h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+.st-act { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; margin-bottom: 8px; cursor: pointer; font: inherit; color: inherit; }
+.st-act:hover { border-color: var(--accent, #2f6fde); background: rgba(47,111,222,.06); }
+.st-act b { display: block; color: var(--heading); font-size: 14px; }
+.st-act small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.st-ic { width: 26px; height: 26px; flex: none; color: var(--accent, #2f6fde); }
+.st-ic svg { width: 100%; height: 100%; }
+.st-foot { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.st-foot .grow, .edbar .grow { flex: 1; }
+@media (max-width: 760px) { .st-cols { grid-template-columns: 1fr; } }
+
+/* ---- Új eszköz hozzáadása ---- */
+.cat-wrap { display: grid; grid-template-columns: 270px 1fr; gap: 16px; min-height: 420px; }
+.cat-list { border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 62vh; padding: 4px 0; }
+.cat-h { display: flex; gap: 6px; align-items: center; font-weight: 700; color: var(--heading); padding: 8px 10px 4px; }
+.cat-h svg { width: 16px; height: 16px; }
+.cat-g { color: var(--muted); font-size: 11.5px; padding: 6px 12px 2px 26px; }
+.cat-it { padding: 6px 10px 6px 34px; cursor: pointer; display: flex; justify-content: space-between; gap: 6px; }
+.cat-it:hover { background: rgba(47,111,222,.08); }
+.cat-it.on { background: var(--accent, #2f6fde); color: #fff; }
+.cat-st { flex: none; align-self: center; font-size: 10.5px; border: 1px solid currentColor; border-radius: 9px; padding: 0 6px; opacity: .75; white-space: nowrap; }
+.cat-info { overflow: auto; max-height: 62vh; }
+.cat-info h3 { margin: 0 0 2px; color: var(--heading); }
+.cat-order { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.cat-specs { margin: 8px 0; }
+.cat-lim-h { font-weight: 700; color: var(--heading); margin: 10px 0 4px; }
+.cat-lim { margin: 0; padding-left: 20px; }
+.cat-lim li { margin: 3px 0; }
+.cat-lim li::marker { content: '⚠  '; color: #d39a1b; }
+.cat-form { margin: 8px 0 10px; padding: 8px 10px; background: rgba(47,111,222,.06); border-radius: 6px; }
+.cat-warn { color: var(--err); }
+
+/* ---- Eszközök és hálózatok ---- */
+.nv { padding: 18px 22px; }
+.nv-bus { height: 8px; background: #3aa0a0; border-radius: 4px; position: relative; margin: 8px 0 0; }
+.nv-bus span { position: absolute; left: 0; top: -20px; font-size: 12px; color: var(--muted); }
+.nv-row { display: flex; gap: 26px; flex-wrap: wrap; }
+.nv-col { display: flex; flex-direction: column; align-items: center; }
+.nv-drop { width: 3px; height: 26px; background: #3aa0a0; }
+.nv-link { width: 3px; height: 18px; background: var(--line); border-left: 3px dashed #8a99a8; background: none; }
+.nv-dev { width: 190px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; background: var(--panel, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.nv-dev:hover, .nv-dev.on { border-color: var(--accent, #2f6fde); }
+.nv-dev.nv-hmi { border-style: dashed; }
+.nv-ic { width: 28px; height: 28px; color: var(--accent, #2f6fde); }
+.nv-ic svg { width: 100%; height: 100%; }
+.nv-n { font-weight: 700; color: var(--heading); margin-top: 4px; }
+.nv-t, .nv-a, .nv-st { font-size: 12px; color: var(--muted); }
+.nv-st { display: flex; gap: 5px; align-items: center; margin-top: 3px; }
+.nv-empty { padding: 30px 0; color: var(--muted); }
+.nv-note { margin-top: 26px; padding: 10px 12px; border-left: 3px solid #d39a1b; background: rgba(211,154,27,.08); font-size: 12.5px; max-width: 760px; }
+#tree .ti.act-plc .tl { font-weight: 700; color: var(--heading); }

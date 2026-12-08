@@ -1,0 +1,131 @@
+# Kezdőlap (portálnézet), új üres projekt, eszközök hozzáadása a katalógusból (PLC-k, webes HMI), korlátok,
+# több PLC (aktív PLC váltása, PLC-nkénti szimulátor), Eszközök és hálózatok nézet, mentés/visszatöltés, régi fájl.
+# Futtatás: python3 tests/ui_devices.py [kimeneti_mappa]   (előtte: node tools/build.js)
+import sys, os, json
+from playwright.sync_api import sync_playwright
+
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
+os.makedirs(out, exist_ok=True)
+url = 'file://' + os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'dist', 'TaltosPLC.html'))
+fails = []
+def ok(c, m):
+    print(('  ok  ' if c else '  HIBA ') + m)
+    if not c: fails.append(m)
+errors = []
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    pg = b.new_page(viewport={'width': 1500, 'height': 1000})
+    pg.on('pageerror', lambda e: errors.append(str(e)))
+    S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; ' + js + ' }')
+    pg.goto(url); pg.wait_for_timeout(500)
+    ok(pg.locator('#start').is_visible(), 'indításkor a kezdőlap látszik')
+    ok(pg.locator('#st-last').count() == 0, 'első indításkor nincs „legutóbbi munka”')
+    ok(pg.locator('#start .st-act:has-text("Közlekedési lámpa")').count() == 1, 'példaprojektek a kezdőlapon')
+    pg.screenshot(path=f'{out}/dev_01_start.png')
+
+    # új üres projekt → rögtön az eszköz hozzáadása
+    pg.click('#st-new'); pg.wait_for_timeout(200)
+    pg.fill('.modal input', 'Tanya'); pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
+    ok(pg.locator('.modal .cat-wrap').count() == 1, 'új projekt után megnyílik az „Új eszköz hozzáadása”')
+    ok(pg.locator('.cat-it.on').inner_text().startswith('TaltosPLC SuperMini'), 'alapból a TaltosPLC SuperMini van kijelölve')
+    lim = pg.locator('.cat-lim li').all_inner_texts()
+    ok(any('3,3 V' in x for x in lim), 'a PLC korlátai látszanak (%d)' % len(lim))
+    pg.click('.cat-it[data-cat="webhmi"]'); pg.wait_for_timeout(150)
+    ok(pg.locator('.modal .btn.pri').is_disabled() and 'Előbb adj hozzá egy PLC-t' in pg.locator('.cat-warn').inner_text(), 'PLC nélkül HMI nem adható hozzá')
+    pg.click('.cat-it[data-cat="esp32c6-supermini"]'); pg.wait_for_timeout(150)
+    ok(pg.locator('.modal .devform input').first.input_value() == 'PLC_1', 'javasolt név: PLC_1')
+    pg.screenshot(path=f'{out}/dev_02_add_plc.png')
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
+    ok(S('return S.sol.devices.length') == 1 and S('return S.project.device.name') == 'PLC_1', 'PLC_1 hozzáadva, aktív')
+    ok(S('return S.project.tags.length') == 0 and S('return S.project.blocks[0].networks.length') == 1, 'az új PLC programja üres (TIA-szerű)')
+    ok(S('return S.project.hmi') is None, 'HMI nincs, amíg nem adod hozzá')
+    ok(S('return S.active') == 'device', 'az eszközkonfiguráció nyílik meg')
+
+    # második PLC (haladó lap) – a fa-ból
+    pg.click('#tree .ti:has-text("Új eszköz hozzáadása")'); pg.wait_for_timeout(250)
+    pg.click('.cat-it[data-cat="esp32-devkit"]'); pg.wait_for_timeout(150)
+    ok(any('ADC1' in x for x in pg.locator('.cat-lim li').all_inner_texts()), 'ESP32 DevKit: ADC2/WiFi korlát látszik')
+    ok(pg.locator('.modal .devform input').first.input_value() == 'PLC_2', 'javasolt név: PLC_2')
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
+    ok(S('return S.sol.devices.length') == 2 and S('return S.project.device.name') == 'PLC_2', 'PLC_2 hozzáadva és aktív')
+    ok(S('return S.project.device.host') == 'taltos-plc-2', 'gépnév: taltos-plc-2')
+
+    # HMI a PLC_1-re
+    pg.click('#tree .ti:has-text("Új eszköz hozzáadása")'); pg.wait_for_timeout(250)
+    pg.click('.cat-it[data-cat="webhmi"]'); pg.wait_for_timeout(150)
+    opts = pg.locator('.modal .cat-form select option').all_inner_texts()
+    ok(len(opts) == 2, 'HMI: két PLC közül választhatsz: %s' % opts)
+    pg.locator('.modal .cat-form select').select_option(index=[i for i, t in enumerate(opts) if t.startswith('PLC_1')][0]); pg.wait_for_timeout(150)
+    ok(any('1 mag' in x for x in pg.locator('.cat-lim li').all_inner_texts()), 'egymagos PLC-n futó HMI: ciklusidő-figyelmeztetés')
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
+    ok(S('return S.project.device.name') == 'PLC_1' and S('return S.project.hmi && S.project.hmi.name') == 'HMI_1', 'HMI_1 a PLC_1-en, PLC_1 lett aktív')
+    ok(S('return S.active').startswith('hmi:'), 'megnyílt a HMI első képernyője')
+    ok(pg.locator('#tree .ti:has-text("HMI_1 [Webes HMI – PLC_1]")').count() == 1, 'HMI_1 külön eszköz a fában')
+
+    # PLC_1 programja: BOOT → Q0.0; letöltés a PLC_1 szimulátorába
+    S('''const T = window.TPLC; S.project.tags.push({ name: 'Be', type: 'Bool', addr: '%I0.0' }, { name: 'Ki', type: 'Bool', addr: '%Q0.0' });
+      S.project.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"Be"' }, { t: 'O', k: '=', op: '"Ki"' }])]; window.TaltosStudio.renderAll();''')
+    pg.click('#tree .ti:has-text("Main [OB1]") >> nth=0'); pg.wait_for_timeout(200)
+    pg.keyboard.press('Control+l'); pg.wait_for_timeout(300); pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
+    ok(S('return S.sims[S.project.id].state') == 'RUN', 'PLC_1 szimulátora RUN')
+    # aktív PLC váltása a fában: PLC_2 programja
+    pg.locator('#tree .ti:has-text("Main [OB1]")').nth(1).click(); pg.wait_for_timeout(300)
+    ok(S('return S.project.device.name') == 'PLC_2', 'a PLC_2 elemére kattintva PLC_2 lett aktív')
+    ok(S('return S.sim.vm') is None, 'PLC_2-nek saját (üres) szimulátora van')
+    tabs = pg.locator('#tabs .tab').all_inner_texts()
+    ok(any('PLC_1' in t for t in tabs) and any('PLC_2' in t for t in tabs), 'a fülek jelzik a PLC-t: %s' % [t.replace('×', '').strip() for t in tabs])
+    S('const p1 = S.sol.devices[0]; window.__s1 = S.sims[p1.id].scans;')
+    pg.wait_for_timeout(400)
+    ok(S('return S.sims[S.sol.devices[0].id].scans > window.__s1'), 'a PLC_1 szimulátora a háttérben is fut')
+    # vissza PLC_1-re a fülön
+    pg.locator('#tabs .tab:has-text("Main [OB1] – PLC_1")').click(); pg.wait_for_timeout(300)
+    ok(S('return S.project.device.name') == 'PLC_1' and S('return S.sim.state') == 'RUN', 'fülről vissza PLC_1-re, szimulátora fut')
+    ok('PLC_1' in pg.locator('#toolbar .chip').inner_text() and 'PLC_1' in pg.locator('#menubar').inner_text(), 'eszköztár és menü is az aktív PLC-t mutatja')
+    ok(pg.locator('#tree .ti.act-plc:has-text("PLC_1")').count() == 1, 'az aktív PLC kiemelve a fában')
+
+    # Eszközök és hálózatok
+    pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(300)
+    ok(pg.locator('.nv-dev').count() == 3, 'hálózati nézet: 2 PLC + 1 HMI')
+    ok('taltos-plc-1.local' in pg.locator('.nv').inner_text() and 'Fejlesztés alatt' in pg.locator('.nv-note').inner_text(), 'gépnevek és a jövőbeli hálózati funkciók helye')
+    pg.screenshot(path=f'{out}/dev_03_network.png')
+
+    # névütközés: PLC átnevezése HMI_1-re → elutasítva
+    pg.locator('#tree .ti:has-text("PLC_2")').first.click(button='right'); pg.wait_for_timeout(150)
+    pg.click('.ctxmenu button:has-text("Átnevezés")'); pg.wait_for_timeout(150)
+    pg.fill('.modal input', 'HMI_1'); pg.click('.modal .btn.pri'); pg.wait_for_timeout(200)
+    ok(S('return S.sol.devices[1].device.name') == 'PLC_2', 'foglalt név elutasítva')
+
+    # mentés/visszatöltés (v2 formátum)
+    data = S('return JSON.stringify(S.sol)')
+    sol = json.loads(data)
+    ok(sol['version'] == 2 and len(sol['devices']) == 2 and sol['devices'][0]['hmi']['name'] == 'HMI_1', 'v2 projektfájl: 2 PLC, HMI a PLC_1-en')
+    pg.evaluate('(d) => window.TaltosStudio.loadProject(JSON.parse(d), "tanya.taltos")', data); pg.wait_for_timeout(300)
+    ok(S('return S.sol.devices.length') == 2 and S('return S.sol.name') == 'Tanya' and not S('return S.dirty'), 'visszatöltés után ugyanaz')
+
+    # HMI törlése, PLC törlése, visszavonás
+    pg.locator('#tree .ti:has-text("HMI_1")').first.click(button='right'); pg.wait_for_timeout(150)
+    pg.click('.ctxmenu button:has-text("Törlés")'); pg.wait_for_timeout(150); pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
+    ok(S('return S.sol.devices[0].hmi') is None, 'HMI törölve (opcionális eszköz)')
+    pg.locator('#tree .ti:has-text("PLC_2")').first.click(button='right'); pg.wait_for_timeout(150)
+    pg.click('.ctxmenu button:has-text("Törlés")'); pg.wait_for_timeout(150); pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
+    ok(S('return S.sol.devices.length') == 1, 'PLC_2 törölve')
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(300)
+    ok(S('return S.sol.devices.length') == 2, 'visszavonás: PLC_2 visszajött')
+
+    # bezárás → kezdőlap, „legutóbbi munka”
+    S('S.dirty = false;')
+    pg.click('#menubar .menu > button:has-text("Projekt")'); pg.click('#menubar .menu.open .drop button:has-text("Projekt bezárása")'); pg.wait_for_timeout(400)
+    ok(pg.locator('#start').is_visible() and pg.locator('#st-last').count() == 1, 'bezárás után kezdőlap, „legutóbbi munka” ajánlattal')
+    ok('Tanya' in pg.locator('#st-last').inner_text(), 'a legutóbbi munka: Tanya')
+    pg.click('#st-last'); pg.wait_for_timeout(400)
+    ok(S('return S.sol && S.sol.name') == 'Tanya' and S('return S.sol.devices.length') == 2, 'a legutóbbi munka visszatöltve')
+
+    # régi (v1, 0.3.0) projektfájl
+    pg.evaluate('''() => { const p = window.TPLC.createProject(); p.hmi = { size: '800x480', screens: [{ id: 'a', name: 'Főképernyő', objects: [] }] };
+      window.TaltosStudio.loadProject(JSON.parse(JSON.stringify(p)), 'regi.taltos'); }'''); pg.wait_for_timeout(300)
+    ok(S('return S.sol.version') == 2 and S('return S.sol.devices.length') == 1 and S('return S.project.hmi') is None, 'régi fájl: 1 PLC, az üres alap-HMI nem lesz eszköz')
+    ok(S('return S.dirty'), 'régi fájl: mentendőként jelölve (új formátum)')
+    b.close()
+ok(not errors, 'JS-hibák: %s' % (errors or 'nincs'))
+print('\n' + ('MINDEN RENDBEN' if not fails else '%d HIBA' % len(fails)))
+sys.exit(1 if fails else 0)

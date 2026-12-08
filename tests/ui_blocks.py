@@ -13,7 +13,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 1600, 'height': 950})
     pg.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
     pg.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-    pg.goto(url); pg.wait_for_timeout(400); pg.keyboard.press('Escape')
+    pg.goto(url); pg.wait_for_timeout(400); pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
     S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; ' + js + ' }')
     # 1. Új FB
     pg.click('#tree .ti:has-text("Új blokk hozzáadása")'); pg.wait_for_timeout(200)
@@ -91,8 +91,8 @@ with sync_playwright() as p:
     ok(S('return S.project.blocks.find(b => b.name === "Szivattyu_DB").instanceOf') == 'Pumpa' and S('const n = S.project.blocks[0].networks; return n[n.length-1].root.items[0].block') == 'Pumpa', 'átnevezés: hívás és példány-DB frissült')
     ok(S('return S.compiled.errors.length') == 0, 'átnevezés után hibátlan')
     # 9. Példa: motorvezérlés FB-vel
-    pg.click('#tree .ti:has-text("Példaprojektek")'); pg.wait_for_timeout(150)
-    pg.click('#tree .ti:has-text("Motorvezérlés FB-vel")'); pg.wait_for_timeout(200)
+    pg.click('#menubar .menu > button:has-text("Projekt")'); pg.wait_for_timeout(100)
+    pg.click('#menubar .menu.open .drop button:has-text("Példa: Motorvezérlés FB-vel")'); pg.wait_for_timeout(200)
     if pg.locator('.modal .btn.pri').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     ok(S('return S.compiled.errors.length') == 0, 'FB példa hibátlan')
     pg.keyboard.press('Control+l'); pg.wait_for_timeout(250); pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)

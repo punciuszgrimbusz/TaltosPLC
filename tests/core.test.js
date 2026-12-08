@@ -453,6 +453,9 @@ test('HMI: fordítás, változótábla, hibák', () => {
   p.tags = [{ name: 'Start', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Szint', type: 'Int', addr: '%MW20' }];
   p.blocks.push({ id: 'db1', type: 'DB', name: 'Beall', number: 1, vars: [{ name: 'Hofok', type: 'Real', init: 0 }] });
   E.normalizeProject(p);
+  assert.strictEqual(p.hmi, null, 'a HMI opcionális: alapból nincs');
+  assert.ok(E.compileHmi(p, E.compileProject(p)).ok);
+  p.hmi = {}; E.normalizeProject(p);
   assert.ok(!E.hmiHasContent(p));
   const sc = p.hmi.screens[0];
   sc.objects = [
@@ -478,9 +481,36 @@ test('HMI: fordítás, változótábla, hibák', () => {
   rc = E.compileProject(p); h = E.compileHmi(p, rc);
   assert.ok(!h.ok); assert.strictEqual(h.errors.length, 3, JSON.stringify(h.errors));
   assert.ok(h.errors.every((e) => e.where === 'hmi' && e.screen === sc.id));
-  // régi projekt (hmi nélkül) betöltése: alapértelmezett, üres HMI
+  // régi projekt (hmi nélkül) betöltése: nincs HMI
   const old = JSON.parse(JSON.stringify(p)); delete old.hmi; E.normalizeProject(old);
-  assert.strictEqual(old.hmi.screens.length, 1); assert.ok(!E.hmiHasContent(old));
+  assert.strictEqual(old.hmi, null);
+});
+test('Projekt több eszközzel (v2): átalakítás, új PLC, ellenőrzés, katalógus', () => {
+  // v1 (0.3.0) projekt üres alap-HMI-vel → v2, HMI nélkül
+  const v1 = E.createProject(); v1.hmi = { size: '800x480', screens: [{ id: 'x', name: 'Főképernyő', objects: [] }] };
+  let sol = E.normalizeSolution(JSON.parse(JSON.stringify(v1)));
+  assert.ok(E.isSolution(sol) && sol.version === 2 && sol.devices.length === 1 && sol.converted);
+  assert.strictEqual(sol.devices[0].hmi, null); assert.strictEqual(sol.devices[0].device.name, 'PLC_1');
+  assert.strictEqual(sol.devices[0].device.host, 'taltos-plc-1');
+  // tartalommal bíró HMI megmarad és nevet kap
+  v1.hmi.screens[0].objects = [{ id: 'o', type: 'text', x: 0, y: 0, w: 10, h: 10, text: 'x' }];
+  sol = E.normalizeSolution(JSON.parse(JSON.stringify(v1)));
+  assert.strictEqual(sol.devices[0].hmi.name, 'HMI_1');
+  // v2 újratöltése változatlan szerkezetű
+  const again = E.normalizeSolution(JSON.parse(JSON.stringify(sol)));
+  assert.strictEqual(again.devices[0].id, sol.devices[0].id); assert.strictEqual(again.devices[0].hmi.screens[0].objects.length, 1);
+  // új, üres PLC
+  const name = E.uniqueDeviceName(sol, 'PLC'); assert.strictEqual(name, 'PLC_2');
+  const p2 = E.createPlc('esp32-devkit', name); sol.devices.push(p2); E.normalizeSolution(sol);
+  assert.ok(E.compileProject(p2).ok); assert.strictEqual(p2.tags.length, 0); assert.strictEqual(p2.device.host, 'taltos-plc-2');
+  assert.deepStrictEqual(E.checkSolution(sol), []);
+  p2.device.host = 'taltos-plc-1'; p2.hmi = null;
+  assert.strictEqual(E.checkSolution(sol).length, 1);
+  p2.device.host = 'x'; p2.device.name = 'plc_1';
+  assert.ok(/azonos/.test(E.checkSolution(sol)[0].msg));
+  // katalógus: minden PLC-tételhez van profil, és mindnek vannak korlátai
+  for (const c of E.DEVICE_CATALOG.plc) { assert.ok(E.PROFILES[c.key], c.key); assert.ok(c.limits.length && c.specs.length); }
+  assert.strictEqual(E.hostNameFor('Szivattyú PLC'), 'taltos-szivattyu-plc');
 });
 test('HMI: felhasználók és hálózati beállítás kódolása', () => {
   const u = E.encodeUsers([{ name: 'kezelo', saltHex: '00'.repeat(16), hashHex: 'ab'.repeat(32), role: 2 }]);
