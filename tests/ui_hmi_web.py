@@ -1,6 +1,7 @@
 # A PLC által kiszolgált HMI-oldal valódi böngészőben, a PC-n futó firmware hálózati magjával (tests/hmi_bridge.js):
 # bejelentkezés (rossz/jó jelszó), gomb → program → lámpa, beviteli mező, megfigyelő szerepkör (nem írhat), kilépés.
 # Futtatás: python3 tests/ui_hmi_web.py [kimeneti_mappa]
+import time
 import sys, os, subprocess
 from playwright.sync_api import sync_playwright
 
@@ -39,6 +40,15 @@ try:
         ok(c0 != c1 and c1 == 'rgb(46, 204, 113)', 'gomb → PLC-program → lámpa zöld (%s → %s)' % (c0, c1))
         pg.locator('.hmi-input').click(); pg.keyboard.type('-321'); pg.keyboard.press('Enter'); pg.wait_for_timeout(900)
         ok('-321' in pg.locator('.hmi-input').inner_text(), 'beviteli mező: a PLC-ből visszaolvasva -321')
+        # csépelés: 40 gyors kattintás → a felület a sűrű nyomásokat eldobja, nem gyűlnek fel (0.4.6)
+        writes = []
+        pg.on('request', lambda r: writes.append(time.time()) if r.url.endswith('/api/write') else None)
+        t0 = time.time()
+        for _ in range(40): pg.locator('.hmi-button').click(delay=5)
+        dt = time.time() - t0
+        pg.wait_for_timeout(800); n1 = len(writes)
+        pg.wait_for_timeout(1500); n2 = len(writes)
+        ok(1 <= n1 <= dt / 0.25 + 3 and n2 == n1, 'csépelés: 40 kattintás %.1f s alatt → %d írás, utána nincs lemaradás (%d)' % (dt, n1, n2))
         pg.wait_for_timeout(2200)
         ok('run' in pg.locator('#led').get_attribute('class'), 'CPU-állapot a fejlécben: RUN')
         pg.screenshot(path=f'{out}/hmi_web_01_operator.png')

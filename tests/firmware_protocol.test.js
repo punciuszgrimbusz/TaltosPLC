@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.4');
+  assert.strictEqual(info.firmware, '0.3.5');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -437,6 +437,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.strictEqual((await http('P', '/api/write', tok, '7=00')).code, 400);
     assert.strictEqual((await http('P', '/api/write', tok, '2=12')).code, 400, 'rossz hosszúságú érték');
     assert.strictEqual((await http('P', '/api/read', tok, '0,99')).code, 400);
+    // írási gyakoriság-korlát (fw 0.3.5): legfeljebb 5 egymás után, aztán 5/s; a fölösleg 429 (eldobva, nem gyűlik fel)
+    await sleep(1100);
+    { const codes = []; for (let i = 0; i < 12; i++) codes.push((await http('P', '/api/write', tok, '0=0' + (i & 1))).code);
+      const ok = codes.filter((c) => c === 200).length, lim = codes.filter((c) => c === 429).length;
+      assert.ok(ok >= 5 && ok <= 7 && lim >= 5 && ok + lim === 12, 'csépelés: ' + codes.join(','));
+      assert.strictEqual(codes.slice(0, 5).join(), '200,200,200,200,200');
+      await sleep(1100);
+      assert.strictEqual((await http('P', '/api/write', tok, '0=01')).code, 200, 'szünet után újra írható');
+      assert.strictEqual((await http('P', '/api/read', tok, '0')).code, 200, 'olvasást nem korlátoz'); }
     // megfigyelő: olvashat, nem írhat
     lg = await login('nezo', 'csaknez'); assert.strictEqual(lg.code, 200);
     const vtok = lg.body.split('\n')[0];

@@ -110,6 +110,9 @@
 .hmi-o{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .hmi-button{border-radius:10px;color:#fff;font-weight:600;font-size:18px;cursor:pointer;box-shadow:0 2px 0 rgba(0,0,0,.25);transition:filter .1s}
 .hmi-button.pressed{filter:brightness(.85);box-shadow:none;transform:translateY(1px)}
+.hmi-button.busy{cursor:progress}
+.hmi-o.hmi-wait{animation:hmiwait .3s}
+@keyframes hmiwait{0%,100%{opacity:1}50%{opacity:.55}}
 .hmi-button.ro,.hmi-input.ro,.hmi-slider.ro{cursor:not-allowed;opacity:.6}
 .hmi-lamp{border-radius:50%;color:#fff;font-weight:600;font-size:13px;box-shadow:inset 0 -3px 6px rgba(0,0,0,.25)}
 .hmi-lamp.sq{border-radius:6px}
@@ -144,7 +147,7 @@
     const stage = el('div', 'hmi-stage', rootEl);
     stage.style.width = W + 'px'; stage.style.height = H + 'px';
     const values = new Map();
-    let screen = null, objs = [], timer = null, dead = false, busy = false, writeQ = Promise.resolve();
+    let screen = null, objs = [], timer = null, dead = false, busy = false;
     const editing = new Set();
 
     function fit() {
@@ -161,11 +164,38 @@
 
     const tagOf = (o) => (typeof o.tag === 'number' && o.tag >= 0 && model.tags[o.tag] ? model.tags[o.tag] : null);
     const canWrite = (o) => { const t = tagOf(o); return !opts.design && backend && backend.canWrite !== false && !!t && !!t.w; };
-    function write(o, v) {
+    // Írások (0.4.6): nincs korlátlan sor. Egyszerre egy kérés megy a PLC-re; a még el nem küldött írások közül ugyanarra
+    // a változóra csak a legutolsó marad (pl. csúszka), a nyomógomb impulzusa (1 → 0) viszont mindig egészben megy ki.
+    // Egy objektum új parancsot csak akkor fogad, ha az előző már kiment, és legalább GAP_MS eltelt – a sűrűbb
+    // nyomkodást a kezelőfelület figyelmen kívül hagyja (rövid „várj” jelzéssel), így nem gyűlik fel percekre való gombnyomás.
+    const GAP_MS = 250;
+    const queue = [];   // { tag, type, v, pulse, o }
+    let sending = false;
+    function gateOk(o) { return !o._busy && Date.now() - (o._last || 0) >= GAP_MS; }
+    function refuse(e) { if (!e) return; e.classList.add('hmi-wait'); clearTimeout(e._wt); e._wt = setTimeout(() => e.classList.remove('hmi-wait'), 300); }
+    function setBusy(o, b) { o._busy = b; const x = objs.find((q) => q.o === o); if (x) x.e.classList.toggle('busy', b); }
+    function write(o, v, pulse) {
       const t = tagOf(o);
       if (!t || !canWrite(o)) return;
       values.set(o.tag, v); update();
-      writeQ = writeQ.then(() => backend.write(o.tag, encode(t.type, v))).then(() => poll(true)).catch((e) => { if (opts.onStatus) opts.onStatus(false, e.message || String(e)); });
+      if (!pulse) { for (let i = queue.length - 1; i >= 0; i--) if (queue[i].tag === o.tag && !queue[i].pulse) queue.splice(i, 1); }
+      if (queue.length >= 8) return;   // végső biztosíték: ennél többet nem tartunk vissza
+      queue.push({ tag: o.tag, type: t.type, v, pulse: !!pulse, o });
+      setBusy(o, true);
+      pump();
+    }
+    async function pump() {
+      if (sending) return;
+      sending = true;
+      try {
+        while (queue.length && !dead) {
+          const q = queue.shift();
+          try { await backend.write(q.tag, encode(q.type, q.v)); }
+          catch (e) { if (opts.onStatus) opts.onStatus(!/429|Túl gyors/.test(e.message || ''), e.message || String(e)); }
+          if (!queue.some((x) => x.o === q.o)) { q.o._last = Date.now(); setBusy(q.o, false); }
+        }
+        await poll(true);
+      } finally { sending = false; if (queue.length) pump(); }
     }
     function val(o) {
       if (opts.design) return opts.sample ? opts.sample(o) : null;
@@ -186,13 +216,14 @@
             const down = (ev) => {
               if (!canWrite(o)) return;
               ev.preventDefault();
-              if (o.mode === 'push') { e.classList.add('pressed'); try { e.setPointerCapture(ev.pointerId); } catch (x) { /* */ } write(o, 1); }
-              else e.classList.add('pressed');
+              if (!gateOk(o)) { refuse(e); return; }   // túl sűrű nyomás: elvetjük (a hozzá tartozó elengedést is)
+              e.classList.add('pressed');
+              if (o.mode === 'push') { try { e.setPointerCapture(ev.pointerId); } catch (x) { /* */ } write(o, 1, true); }
             };
             const up = () => {
               if (!e.classList.contains('pressed')) return;
               e.classList.remove('pressed');
-              if (o.mode === 'push') write(o, 0);
+              if (o.mode === 'push') write(o, 0, true);
               else if (o.mode === 'toggle') write(o, val(o) ? 0 : 1);
               else if (o.mode === 'set') write(o, 1);
               else if (o.mode === 'reset') write(o, 0);

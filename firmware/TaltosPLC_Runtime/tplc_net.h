@@ -89,11 +89,15 @@ static const uint8_t LOCK_FAILS = 5; static const uint32_t LOCK_MS = 60000, FAIL
 
 struct User { char name[17]; uint8_t salt[16]; uint8_t hash[32]; uint8_t role; };
 struct Tag { uint8_t area, bit, size, flags; uint16_t off; };   // bit = 0xFF: nem bit; flags bit0 = írható
-struct Session { char tok[33]; uint8_t role, user; uint32_t born, last; bool used; };
+struct Session { char tok[33]; uint8_t role, user; uint32_t born, last; bool used; uint32_t wrAt; uint8_t wrTok; };   // wr*: írási gyakoriság-korlát
 struct Nonce { char v[33]; uint32_t t; bool used; };
 
 // VM-hozzáférés egy „munka” formájában: a firmware a ciklushatáron hajtja végre (konzisztens kép)
 enum JobOp : uint8_t { J_READ = 1, J_WRITE = 2 };
+// Írási gyakoriság-korlát munkamenetenként (0.3.5): 5 írás/s, legfeljebb 5 egymás után; a többit a PLC eldobja (429),
+// így egy „csépelt” vagy beragadt kezelő sem tudja elárasztani a PLC-t, és nem gyűlik fel percekre való gombnyomás.
+static const uint8_t WRITE_BURST = 5;
+static const uint32_t WRITE_EVERY_MS = 200;
 struct Job { uint8_t op; uint16_t n; Tag t[MAX_REQ_TAGS]; uint8_t data[MAX_REQ_TAGS * 4]; uint16_t len; bool ok; };
 struct PlcIO {
   virtual bool ready() { return true; }                // a postafiók szabad-e
@@ -188,7 +192,7 @@ struct Core {
     for (auto &s : ses) if (!s.used || t - s.last > SESSION_IDLE_MS) { pick = &s; break; }
     if (!pick) { pick = &ses[0]; for (auto &s : ses) if (s.last < pick->last) pick = &s; }   // a legrégebben használt kiesik
     uint8_t r[16]; rnd(r, 16); toHex(r, 16, pick->tok);
-    pick->role = role; pick->user = user; pick->born = pick->last = t; pick->used = true;
+    pick->role = role; pick->user = user; pick->born = pick->last = t; pick->used = true; pick->wrAt = t; pick->wrTok = WRITE_BURST;
     return pick;
   }
   uint8_t sessionCount() { uint8_t c = 0; uint32_t t = now(); for (auto &s : ses) if (s.used && t - s.last <= SESSION_IDLE_MS) c++; return c; }
@@ -307,6 +311,11 @@ struct Core {
     }
     if (method == 'P' && !strcmp(path, "/api/write")) {
       if (s->role < R_OPERATE) { r.set(403, "Nincs írási jogosultságod (megfigyelő)"); return; }
+      { uint32_t t = now(), add = (t - s->wrAt) / WRITE_EVERY_MS;
+        if (add) { s->wrTok = (uint8_t)(s->wrTok + add > WRITE_BURST ? WRITE_BURST : s->wrTok + add); s->wrAt += add * WRITE_EVERY_MS; }
+        if (s->wrTok == WRITE_BURST) s->wrAt = t;
+        if (!s->wrTok) { r.set(429, "Túl gyors kezelés – a parancsot a PLC eldobta"); return; }
+        s->wrTok--; }
       char *eq = strchr(b, '=');
       if (!eq) { r.set(400, "Hibás kérés"); return; }
       *eq = 0;

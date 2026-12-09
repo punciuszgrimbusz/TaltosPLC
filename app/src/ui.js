@@ -2695,15 +2695,27 @@
       case 6: return 'WiFi: ' + ({ 1: `kapcsolódva, IP ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}, jel ${i8(e.b)} dBm`, 2: 'kapcsolat megszakadt', 3: 'saját hálózat bekapcsolva', 4: 'saját hálózat kikapcsolva', 5: `saját hálózaton ${e.b} eszköz`, 6: 'keresés indul', 7: `keresés kész: ${e.b === 0xFFFF ? 'sikertelen' : e.b + ' hálózat'}, ${e.c} ms`, 8: `beállítás alkalmazva (jelzők 0x${e.b.toString(16)})`, 9: 'saját hálózat indítása SIKERTELEN' }[e.a] || 'esemény ' + e.a);
       case 7: return `Remanens mentés: ${e.d} bájt, ${(e.c / 1000).toFixed(1)} ms` + (e.b ? ' (azonnali)' : '') + (e.a ? ' – SIKERTELEN' : '');
       case 8: return `30 s: CPU ${['STOP', 'RUN', 'HIBA'][e.a] || e.a}, ${Math.round(e.c / 30).toLocaleString('hu-HU')} ciklus/s, max. ciklus ${(e.d / 1000).toFixed(2)} ms, WiFi: ${NET_ST[e.b & 255] || e.b & 255}` + (e.b >> 8 ? `, ${e.b >> 8} eszköz a saját hálózaton` : '');
+      case 11: {
+        const L = { 1: 'soros parancs', 2: 'HMI-postafiók', 3: 'analóg (I2C)', 4: 'PLC-ciklus', 5: 'diagnosztika', 6: 'átadás a hálózatnak' };
+        const N = { 1: 'WiFi-kezelés', 2: 'webszerver', 3: 'kérés feldolgozása', 4: 'válasz küldése', 5: 'alvás' };
+        const P = { 1: '/', 2: 'hello', 3: 'nonce', 4: 'login', 5: 'logout', 6: 'hmi.json', 7: 'state', 8: 'read', 9: 'write', 10: 'egyéb' };
+        const ns = e.b & 255, pa = e.b >> 8;
+        return `Újraindulás előtt utoljára – loop: ${L[e.a] || e.a || '?'} (${e.c} ms), hálózat: ${N[ns] || ns || '?'}` + (pa ? ` [${P[pa] || pa}]` : '') + ` (${e.d} ms)`;
+      }
       case 9: return `Memória: szabad ${e.c.toLocaleString('hu-HU')} B, legkevesebb ${e.d.toLocaleString('hu-HU')} B` + (e.a ? `, jel ${i8(e.a)} dBm` : '') + `, bejelentkezve: ${e.b}`;
       default: return 'esemény ' + e.type;
     }
   }
   function dgSample(p) {
     if (!DG.start) DG.start = new Date().toISOString();
-    if (DG.lastUp && p.uptimeMs < DG.lastUp) {   // a PLC újraindult (az üzemidő visszaesett)
-      DG.reboots++; DG.nextSeq = 0;
+    // Újraindulás: az üzemidő nagyot esett, vagy újra az elejéről indul. Az esp_timer kis visszaugrása (2026-12-09: 1,5 s)
+    // NEM újraindulás – azt a PLC monoton órája kiszűri, és a napló „Rendszeróra-ugrás” eseményként mutatja.
+    // A naplósorszámot itt nem nullázzuk: azt a dgPoll a PLC válaszából (sorszám visszaesése) maga ismeri fel.
+    if (DG.lastUp && p.uptimeMs < DG.lastUp && (DG.lastUp - p.uptimeMs > 10000 || p.uptimeMs < 30000)) {
+      DG.reboots++;
       DG.events.push({ src: 'studio', wall: new Date().toISOString(), text: 'Studio: a PLC újraindult (üzemidő visszaesett)' });
+    } else if (DG.lastUp && p.uptimeMs < DG.lastUp) {
+      DG.events.push({ src: 'studio', wall: new Date().toISOString(), text: `Studio: a PLC üzemideje ${DG.lastUp - p.uptimeMs} ms-ot visszalépett (óraugrás, nem újraindulás)` });
     }
     DG.lastUp = p.uptimeMs;
     DG.samples.push([Date.now(), p.uptimeMs, p.state, p.cycleUs, p.cycleMaxUs, p.scans, p.clockJumps || 0, p.sysOverruns || 0]);

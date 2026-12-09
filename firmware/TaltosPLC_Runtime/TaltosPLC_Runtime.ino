@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.4"
+#define TPLC_FW_VERSION "0.3.5"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -103,11 +103,24 @@ static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítá
 // DRAM-ja szűkös), a Studio C_DIAG_LOG-gal olvassa és fájlba menti. Minden bejegyzés két időalappal: millis() és a
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
-                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10 };
+                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11 };
+// „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
+// watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
+// 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
+// feldolgozása, 4 válasz/fájl küldése, 5 alvás; útvonal: 1 /, 2 hello, 3 nonce, 4 login, 5 logout, 6 hmi.json, 7 state,
+// 8 read, 9 write, 10 egyéb.
+struct Crumbs { uint32_t magic; uint8_t loopSt, netSt, path, pad; uint32_t loopMs, netMs; };
+static const uint32_t CRUMB_MAGIC = 0x434D5242;
 struct DiagRec { uint32_t ms, tick; uint8_t type, a; uint16_t b; uint32_t c, d; };   // 20 bájt
 struct DiagRate { uint32_t at; uint8_t n; };   // gyakoriság-korlát (lásd diagRateOk)
 static const uint32_t DIAG_N = 128;
 static DiagRec *diagBuf = nullptr;
+#ifndef RTC_NOINIT_ATTR
+#define RTC_NOINIT_ATTR
+#endif
+RTC_NOINIT_ATTR static Crumbs crumbs;
+#define CRUMB_LOOP(x) do { crumbs.loopSt = (x); crumbs.loopMs = millis(); } while (0)
+#define CRUMB_NET(x) do { crumbs.netSt = (x); crumbs.netMs = millis(); } while (0)
 static volatile uint32_t diagSeq = 0;   // a következő bejegyzés sorszáma (összesen ennyi volt)
 #if TPLC_NET
 static portMUX_TYPE diagMux = portMUX_INITIALIZER_UNLOCKED;
@@ -609,15 +622,24 @@ static void webHandle() {
   if (netReloadTags) { netReloadTags = false; netLoadTags(); }
   String body = m == 'P' ? web->arg("plain") : String();
   String tok = web->header("X-Taltos-Token");
+  {
+    const char *u = web->uri().c_str();
+    static const char *P[] = { "/", "/api/hello", "/api/nonce", "/api/login", "/api/logout", "/hmi.json", "/api/state", "/api/read", "/api/write" };
+    uint8_t pc = 10; for (uint8_t i = 0; i < 9; i++) if (!strcmp(u, P[i])) { pc = i + 1; break; }
+    crumbs.path = pc;
+  }
+  CRUMB_NET(3);
   netCore.handle(m, web->uri().c_str(), tok.c_str(), body.c_str(), body.length(), netResp, loopIO);
   if (netResp.file) {
     File f = LittleFS.open(netResp.file, "r");
     if (!f) { web->send(404, "text/plain", "Nincs ilyen fajl"); return; }
     if (netResp.ctype[5] == 'h') web->sendHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
+    CRUMB_NET(4);
     web->streamFile(f, netResp.ctype);
     f.close();
     return;
   }
+  CRUMB_NET(4);
   web->send(netResp.code, netResp.ctype, String(netResp.body));
 }
 static void netApply() {
@@ -704,9 +726,9 @@ static void netPoll() {
 }
 static void netTask(void *) {
   for (;;) {
-    netPoll();
-    if (web) web->handleClient();
-    vTaskDelay(pdMS_TO_TICKS(2));
+    CRUMB_NET(1); netPoll();
+    CRUMB_NET(2); if (web) web->handleClient();
+    CRUMB_NET(5); vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
 #endif
@@ -1065,6 +1087,8 @@ void setup() {
   esp_reset_reason_t rr = esp_reset_reason();
   diagBuf = (DiagRec *)calloc(DIAG_N, sizeof(DiagRec));
   diagAdd(DE_BOOT, (uint8_t)rr, 0, 0, 0);
+  if (crumbs.magic == CRUMB_MAGIC && rr != ESP_RST_POWERON) diagAdd(DE_CRUMB, crumbs.loopSt, (uint16_t)(crumbs.netSt | (crumbs.path << 8)), crumbs.loopMs, crumbs.netMs);
+  memset(&crumbs, 0, sizeof crumbs); crumbs.magic = CRUMB_MAGIC;
   bool crashReset = rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC;
   if (!LittleFS.begin(true)) {
     strncpy(vm.fault, "LittleFS hiba - ellenorizd a Partition Scheme-et", sizeof vm.fault - 1);
@@ -1103,9 +1127,10 @@ void loop() {
     static DiagRate rl = { 0, 0 };
     if (loopEndUs && t - loopEndUs > 30000 && diagRateOk(rl)) diagAdd(DE_LOOPGAP, netBusyNow(), netStatus, (uint32_t)(t - loopEndUs), 0);
   }
-  pollSerial();
-  serviceMailbox();
-  if (hasProg) aixPoll();
+  CRUMB_LOOP(1); pollSerial();
+  CRUMB_LOOP(2); serviceMailbox();
+  CRUMB_LOOP(3); if (hasProg) aixPoll();
+  CRUMB_LOOP(4);
   uint32_t now = monoMs();   // a PLC ideje (TON, TP, órajel-memória, ciklus): monoton, lásd monoUs
   // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust
   static uint32_t lastWdt = 0;
@@ -1156,6 +1181,7 @@ void loop() {
   }
   statusLed();
   // diagnosztika: állapotváltás, 30 s-os statisztika
+  CRUMB_LOOP(5);
   {
     static uint8_t prevState = 255;
     if (state != prevState) { diagAdd(DE_STATE, state, 0, 0, 0); prevState = state; }
@@ -1173,6 +1199,7 @@ void loop() {
     }
   }
   // Ha most nem volt ciklus, adjunk időt a rendszernek (watchdog, USB)
+  CRUMB_LOOP(6);
   if (!worked) delay(1);
 #if TPLC_NET && CONFIG_FREERTOS_UNICORE
   // Kommunikációs terhelés (mint az S7-1200 „Cycle load due to communication”, kb. 20%): egymagos lapkán a PLC-ciklus
