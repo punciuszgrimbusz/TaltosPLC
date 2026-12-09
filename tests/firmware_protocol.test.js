@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.2');
+  assert.strictEqual(info.firmware, '0.3.3');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -180,6 +180,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('  ok  ciklusidő-túllépés → HIBA: "' + i2.fault + '"');
     await L2.close(); await sleep(100);
   })();
+
+  // WiFi-rádió indítása közbeni túllépés (0.3.3): 1 s-ig eltűrve és számolva, e fölött HIBA; a max. ideje és oka a diagnosztikában
+  for (const [extra, expect] of [['200000', 'RUN'], ['1200000', 'HIBA']]) {
+    const fw4 = startFw({ TPLC_SCAN_EXTRA_US: extra, TPLC_SIM_NETBUSY: '1' });
+    const L4 = fw4.link;
+    await sleep(100);
+    await L4.download(r.image); await L4.run();
+    await sleep(extra === '200000' ? 600 : 2600);
+    const i4 = await L4.info();
+    assert.strictEqual(i4.state, expect, `WiFi-indítás közben ${extra / 1000} ms-os ciklus → ${expect} (${i4.fault})`);
+    if (expect === 'RUN') assert.ok(i4.sysOverruns >= 1 && i4.cycleMaxNet && i4.cycleMaxAtMs > 0, JSON.stringify([i4.sysOverruns, i4.cycleMaxNet, i4.cycleMaxAtMs]));
+    await L4.close(); await sleep(100);
+  }
+  console.log('  ok  WiFi-indítás közbeni túllépés: 200 ms eltűrve és számolva, 1,2 s → HIBA');
 
   // Rendszeróra-ugrás (valódi ESP32-C6-on WiFi mellett megfigyelve: kb. 239 s vissza → hamis „Ciklusidő-túllépés: 4055892 ms”):
   // a CPU RUN-ban marad, a TON nem fut le idő előtt, az ugrás a diagnosztikában látszik

@@ -78,6 +78,14 @@ PC-s firmware-tesztben: `TPLC_SCAN_EXTRA_US` (ciklusidő-túllépés), `TPLC_RES
 szűrés, ADS1115, retain-időköz) a `monoUs()`/`monoMs()`-ből vesz: soha nem megy vissza, > 5 s-os ugrást két loop-kör között
 nem fogad el (a 3 s-os watchdog miatt valódi nem lehet); a kiszűrt ugrások száma `C_INFO` @132 (136 bájtos válasz) →
 Diagnosztika „Rendszeróra-ugrás”. PC-s teszt: `TPLC_CLOCK_JUMP=utána_ms,ugrás_us` (a fw_sim órája 300 s-ról indul).
+**Kommunikációs terhelés** (fw 0.3.3, egymagos lapkán: C6, C3): a loop (PLC-ciklus) prioritása 2, a webszerver-taszké 1,
+így a webszerver nem szakítja meg a ciklust; a ciklusok között legfeljebb 4 ms-onként `vTaskDelay(1)` ad időt a hálózatnak
+(S7-1200 „Cycle load due to communication”-szerű, kb. 20%). A WiFi-rádió indítása/átkapcsolása (PHY-kalibrálás, keresés)
+magasabb prioritású rendszertaszkokban fut és megszakíthatja a ciklust (valódi C6-on 139 ms-os max. ciklusidő, 2026-12-09):
+ezt a hálózati taszk `netMarkBusy()`-val jelzi (1,5 s ablak); ilyenkor a ciklusidő-túllépés 1 s-ig nem állítja le a CPU-t,
+csak számolja (`sysOverruns`). `WiFi.persistent(false)` (nincs NVS-flash-írás WiFi-indításkor). `C_INFO` 0.3.3-tól 148 bájt:
+@136 a max. ciklusidő ideje (üzemidő ms), @140 eltűrt túllépések, @144 a max. WiFi-átkapcsolás közben volt-e. PC-s teszt:
+`TPLC_SIM_NETBUSY=1`. Az Arduino automatikus prototípusai miatt új függvény csak a típusdeklarációk (AixCh) után állhat!
 
 ### Rendszer- és órajel-memória (0.2.5, TIA: System and clock memory)
 `device.sysMem` / `device.clockMem` = `{ enabled, byte }` (TIA-alap: MB1 / MB0). `OP_SYSB` (0x70, `sysBájt u16, órajelBájt u16`,

@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.2"
+#define TPLC_FW_VERSION "0.3.3"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -65,6 +65,16 @@ static uint8_t pinCount = 0;
 static int statusGpio = -1;
 
 static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
+// Diagnosztika (0.3.3): mikor volt a max. ciklusidő (üzemidő ms), az a WiFi átkapcsolása közben volt-e,
+// és hány ciklusidő-túllépést tűrtünk el, mert a WiFi-rádió (újra)indítása foglalta a processzort.
+static uint32_t cycleMaxAtMs = 0, sysOverruns = 0;
+static bool cycleMaxNet = false;
+// A WiFi-rádió indítása/átkapcsolása (PHY-kalibrálás, keresés) egymagos lapkán (C6, C3) a PLC-ciklusnál magasabb
+// prioritású rendszertaszkokban több tíz–száz ms-ig foglalja a processzort; ezt a hálózati taszk jelzi.
+// Ilyenkor a ciklusidő-túllépés 1 s-ig nem állítja le a CPU-t (számoljuk), e fölött viszont igen.
+static volatile uint32_t netBusyUntil = 0;
+static volatile bool netBusySet = false;
+static const uint32_t NETBUSY_MAX_US = 1000000;
 static bool firstScan = false;  // az első ciklus RUN után: OB100 (Startup) fut
 
 static const char *PROG_FILE = "/program.tplc";
@@ -107,6 +117,13 @@ static uint64_t monoUs() {
   return monoBase;
 }
 static inline uint32_t monoMs() { return (uint32_t)(monoUs() / 1000u); }
+static void netMarkBusy() { netBusyUntil = millis() + 1500; netBusySet = true; }
+static bool netBusyNow() {
+#if TPLC_SIM
+  if (getenv("TPLC_SIM_NETBUSY")) return true;
+#endif
+  return netBusySet && (int32_t)(netBusyUntil - millis()) > 0;
+}
 static bool gpioReserved(uint8_t g) {
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   return g == 12 || g == 13 || (g >= 24 && g <= 30);
@@ -386,7 +403,7 @@ static bool goRun() {
   vm.fault[0] = 0;
   state = ST_RUN;
   firstScan = true;
-  cycleMaxUs = 0;
+  cycleMaxUs = 0; cycleMaxAtMs = 0; cycleMaxNet = false;
   lastCycleMs = monoMs() - minCycleMs;
   return true;
 }
@@ -568,6 +585,8 @@ static void webHandle() {
   web->send(netResp.code, netResp.ctype, String(netResp.body));
 }
 static void netApply() {
+  netMarkBusy();
+  WiFi.persistent(false);   // a beállítás a /net.cfg-ben van: a WiFi-könyvtár ne írjon NVS-be (flash-írás = minden áll)
   MDNS.end(); mdnsOn = false;
   WiFi.softAPdisconnect(true); apOn = false;
   WiFi.disconnect(true);
@@ -591,6 +610,7 @@ static bool scanTempOff = false, scanWasAp = false;
 static uint32_t scanStartMs = 0;
 static void scanPoll() {
   if (scanState == 1) {
+    netMarkBusy();
     wifi_mode_t m = WiFi.getMode();
     scanTempOff = (m == WIFI_OFF); scanWasAp = (m == WIFI_AP);
     if (scanTempOff) WiFi.mode(WIFI_STA); else if (scanWasAp) WiFi.mode(WIFI_AP_STA);
@@ -606,6 +626,7 @@ static void scanPoll() {
   if (scanState != 2) return;
   int k = WiFi.scanComplete();
   if (k == WIFI_SCAN_RUNNING && millis() - scanStartMs < 12000) return;
+  netMarkBusy();
   for (int i = 0; i < k; i++) scanAdd(WiFi.SSID(i).c_str(), WiFi.RSSI(i), (uint8_t)WiFi.encryptionType(i), (uint8_t)WiFi.channel(i));
   WiFi.scanDelete();
   scanState = k >= 0 ? 3 : 4;
@@ -624,8 +645,9 @@ static void netPoll() {
   bool apOk = strlen(netCfg.apPass) >= 8;
   // saját hálózat: mindig (bit4), vagy tartaléknak, ha a megadott hálózathoz 30 s alatt sem sikerült csatlakozni
   bool wantAp = apOk && ((netCfg.flags & NF_AP_ALWAYS) || ((netCfg.flags & NF_AP_FALLBACK) && !sta && (!netCfg.ssid[0] || millis() - netStartMs > 30000)));
-  if (apOn && !wantAp) { WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
+  if (apOn && !wantAp) { netMarkBusy(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
   if (!apOn && wantAp) {
+    netMarkBusy();
     uint8_t mac[6]; WiFi.macAddress(mac);
     char ap[33]; apNameOf(ap, sizeof ap, mac);
     WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
@@ -680,13 +702,14 @@ static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      const size_t oN = 136; uint8_t *o = rbuf;
+      const size_t oN = 148; uint8_t *o = rbuf;
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
       putU32(o + 8, cycleLastUs); putU32(o + 12, cycleMaxUs);
       putU32(o + 16, millis()); putU32(o + 20, scanCount);
-      putU32(o + 132, clockJumps);   // 0.3.1: az óra ugrásai (lásd monoUs)
+      putU32(o + 132, clockJumps);   // 0.3.2: az óra ugrásai (lásd monoUs)
+      putU32(o + 136, cycleMaxAtMs); putU32(o + 140, sysOverruns); o[144] = cycleMaxNet;   // 0.3.3
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
@@ -996,6 +1019,7 @@ void setup() {
   mbSem = xSemaphoreCreateBinary();
   netApplyReq = true;
 #if CONFIG_FREERTOS_UNICORE
+  vTaskPrioritySet(nullptr, 2);   // a PLC-ciklus (loop) a webszerver fölött – lásd a kommunikációs terhelést a loop végén
   xTaskCreate(netTask, "tplc_net", 8192, nullptr, 1, nullptr);
 #else
   xTaskCreatePinnedToCore(netTask, "tplc_net", 8192, nullptr, 1, nullptr, 0);   // a PLC-ciklus az 1-es magon fut
@@ -1025,19 +1049,25 @@ void loop() {
     if (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs) {
       worked = true;
       lastCycleMs = now;
+      bool busy0 = netBusyNow();
       uint64_t t0 = monoUs();
       readInputs();
       bool ok = vm.scan(now, firstScan);
       firstScan = false;
       cycleLastUs = (uint32_t)(monoUs() - t0);
-      // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak
+      bool netBusy = busy0 || netBusyNow();
+      // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak – kivéve, ha a WiFi-rádió indítása
+      // foglalta a processzort (és a ciklus 1 s alatt maradt): ezt csak számoljuk
       if (ok && maxCycleMs && cycleLastUs > (uint32_t)maxCycleMs * 1000u) {
-        ok = false;
-        snprintf(vm.fault, sizeof vm.fault, "Ciklusido-tullepes: %lu ms > %u ms", (unsigned long)(cycleLastUs / 1000), (unsigned)maxCycleMs);
+        if (netBusy && cycleLastUs < NETBUSY_MAX_US) sysOverruns++;
+        else {
+          ok = false;
+          snprintf(vm.fault, sizeof vm.fault, "Ciklusido-tullepes: %lu ms > %u ms", (unsigned long)(cycleLastUs / 1000), (unsigned)maxCycleMs);
+        }
       }
       if (ok) writeOutputs(false);
       else { state = ST_FAULT; writeOutputs(true); }
-      if (cycleLastUs > cycleMaxUs) cycleMaxUs = cycleLastUs;
+      if (cycleLastUs > cycleMaxUs) { cycleMaxUs = cycleLastUs; cycleMaxAtMs = millis(); cycleMaxNet = netBusy; }
       scanCount++;
       if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
     }
@@ -1049,4 +1079,14 @@ void loop() {
   statusLed();
   // Ha most nem volt ciklus, adjunk időt a rendszernek (watchdog, USB)
   if (!worked) delay(1);
+#if TPLC_NET && CONFIG_FREERTOS_UNICORE
+  // Kommunikációs terhelés (mint az S7-1200 „Cycle load due to communication”, kb. 20%): egymagos lapkán a PLC-ciklus
+  // magasabb prioritáson fut, mint a webszerver, így az nem szakítja meg a ciklust; helyette a ciklusok között,
+  // legfeljebb 4 ms-onként egy rendszer-ütemnyi időt adunk a hálózatnak.
+  else {
+    static uint64_t lastYield = 0;
+    uint64_t t = monoUs();
+    if (t - lastYield >= 4000) { vTaskDelay(1); lastYield = monoUs(); }
+  }
+#endif
 }

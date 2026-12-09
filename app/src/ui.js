@@ -2677,6 +2677,7 @@
     SR: 'Flip-flop: S beállít, R1 töröl – törlés az erősebb.',
     RS: 'Flip-flop: R töröl, S1 beállít – beállítás az erősebb.',
   };
+  function fmtUptime(ms) { const t = Math.floor(ms / 1000), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60; return (hh ? hh + ' ó ' : '') + mm + ' p ' + ss + ' mp'; }
   function diagPanel() {
     const rows = [];
     if (S.target === 'sim') {
@@ -2686,9 +2687,10 @@
       const p = S.plc;
       rows.push(['Célrendszer', 'ESP32 (USB)'], ['Lapka', p.chip], ['Firmware', p.firmware], ['CPU állapot', p.state], ['Program', p.hasProgram ? p.programName + ' (CRC ' + p.crc.toString(16).toUpperCase().padStart(8, '0') + ')' : '—'],
         ['Online ≡ offline', S.compiled && p.crc === S.compiled.crc ? 'igen' : 'NEM – töltsd le a programot'],
-        ['Ciklusidő (utolsó / max.)', fmtUs(p.cycleUs) + ' / ' + fmtUs(p.cycleMaxUs)],
+        ['Ciklusidő (utolsó / max.)', fmtUs(p.cycleUs) + ' / ' + fmtUs(p.cycleMaxUs) + (p.cycleMaxAtMs ? ` – a max. ${fmtUptime(p.cycleMaxAtMs)} üzemidőnél` + (p.cycleMaxNet ? ', WiFi-átkapcsolás közben' : '') : '')],
         ['Ciklusbeállítás', (S.project.device.minCycleMs | 0) ? `min. ${S.project.device.minCycleMs} ms` : 'szabadon futó'], ['Ciklus / másodperc', S.plcRate !== undefined && p.state === 'RUN' ? S.plcRate.toLocaleString('hu-HU') : '—'],
         ['Ciklusidő-felügyelet', (S.project.device.maxCycleMs || 150) + ' ms'], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s'],
+        ['WiFi miatt eltűrt túllépés', T.versionLess(p.firmware, '0.3.3') ? '— (firmware 0.3.3-tól)' : p.sysOverruns ? p.sysOverruns + ' × – a WiFi-rádió indítása/átkapcsolása foglalta a processzort (1 s-ig nem állítja le a CPU-t)' : 'nem volt'],
         ['Rendszeróra-ugrás', T.versionLess(p.firmware, '0.3.2') ? '— (firmware 0.3.2-től figyeli és szűri)' : p.clockJumps ? p.clockJumps + ' × – kiszűrve, a ciklusidő-felügyeletet és az időzítőket nem zavarja' : 'nem volt']);
       if (p.fault) rows.push(['Hiba', p.fault]);
     } else rows.push(['Célrendszer', 'ESP32 (USB) – nincs kapcsolat']);

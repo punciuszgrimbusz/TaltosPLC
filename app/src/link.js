@@ -61,7 +61,9 @@
         state: ['STOP', 'RUN', 'HIBA'][r[1]] || '?', hasProgram: !!r[2], crc: u32(4),
         cycleUs: u32(8), cycleMaxUs: u32(12), uptimeMs: u32(16), scans: u32(20),
         firmware: str(24, 12), chip: str(36, 16), programName: str(52, 16), fault: str(68, 64),
-        clockJumps: r.length >= 136 ? u32(132) : 0,   // fw 0.3.1: a rendszeróra kiszűrt ugrásai
+        clockJumps: r.length >= 136 ? u32(132) : 0,   // fw 0.3.2: a rendszeróra kiszűrt ugrásai
+        // fw 0.3.3: a max. ciklusidő ideje (üzemidő ms), WiFi-átkapcsolás közben volt-e; eltűrt túllépések száma
+        cycleMaxAtMs: r.length >= 145 ? u32(136) : 0, sysOverruns: r.length >= 145 ? u32(140) : 0, cycleMaxNet: r.length >= 145 ? !!r[144] : false,
       };
     }
     run() { return this.simple(CMD.RUN); }

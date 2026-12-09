@@ -36,6 +36,7 @@ struct WiFiC {
   wifi_auth_mode_t encryptionType(uint8_t) { return WIFI_AUTH_OPEN; }
   int32_t channel(uint8_t) { return 0; }
   uint8_t softAPgetStationNum() { return 0; }
+  void persistent(bool) {}
 };
 extern WiFiC WiFi;
 // FreeRTOS-utánzat
@@ -51,5 +52,6 @@ inline SemaphoreHandle_t xSemaphoreCreateBinary() { return nullptr; }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, uint32_t) { return 1; }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return 1; }
 inline void vTaskDelay(uint32_t) {}
+inline void vTaskPrioritySet(void *, int) {}
 inline BaseType_t xTaskCreate(void (*)(void *), const char *, uint32_t, void *, int, void *) { return 1; }
 inline BaseType_t xTaskCreatePinnedToCore(void (*)(void *), const char *, uint32_t, void *, int, void *, int) { return 1; }
