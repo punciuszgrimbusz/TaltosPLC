@@ -65,23 +65,6 @@ static uint8_t pinCount = 0;
 static int statusGpio = -1;
 
 static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
-// Monoton PLC-óra (0.3.1). A valódi ESP32-C6-on WiFi mellett megfigyeltük, hogy a micros()/millis() (esp_timer)
-// egyszer kb. 239 s-ot visszaugrott → hamis „Ciklusidő-túllépés: 4055892 ms”. A PLC ideje ezért soha nem megy vissza,
-// és lehetetlen előreugrást (> 5 s két loop-kör között – a 3 s-os feladat-watchdog miatt valódi nem lehet) sem fogad el.
-// Csak a loop taszk hívja. Az ugrásokat számoljuk (C_INFO @132), hogy a diagnosztikában látszódjon.
-static uint64_t monoBase = 0;
-static uint32_t monoLast = 0, clockJumps = 0;
-static bool monoInit = false;
-static uint64_t monoUs() {
-  uint32_t m = micros();
-  if (!monoInit) { monoInit = true; monoLast = m; monoBase = m; return monoBase; }
-  uint32_t d = m - monoLast;              // a 71 percenkénti 32 bites körbefordulás így magától rendben van
-  monoLast = m;
-  if (d > 5000000u) { clockJumps++; d = 0; }   // visszaugrás (d „negatív”) vagy lehetetlen előreugrás: kihagyjuk
-  monoBase += d;
-  return monoBase;
-}
-static inline uint32_t monoMs() { return (uint32_t)(monoUs() / 1000u); }
 static bool firstScan = false;  // az első ciklus RUN után: OB100 (Startup) fut
 
 static const char *PROG_FILE = "/program.tplc";
@@ -106,6 +89,24 @@ static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítá
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
 // --------------------------------------------------------------------------
+// Monoton PLC-óra (0.3.2). (Az első függvénydefiníció előtt az Arduino automatikus prototípusai miatt nem állhat
+// olyan típus-hivatkozás, ami később van – ezért áll itt, a típusok után.) A valódi ESP32-C6-on WiFi mellett megfigyeltük, hogy a micros()/millis() (esp_timer)
+// egyszer kb. 239 s-ot visszaugrott → hamis „Ciklusidő-túllépés: 4055892 ms”. A PLC ideje ezért soha nem megy vissza,
+// és lehetetlen előreugrást (> 5 s két loop-kör között – a 3 s-os feladat-watchdog miatt valódi nem lehet) sem fogad el.
+// Csak a loop taszk hívja. Az ugrásokat számoljuk (C_INFO @132), hogy a diagnosztikában látszódjon.
+static uint64_t monoBase = 0;
+static uint32_t monoLast = 0, clockJumps = 0;
+static bool monoInit = false;
+static uint64_t monoUs() {
+  uint32_t m = micros();
+  if (!monoInit) { monoInit = true; monoLast = m; monoBase = m; return monoBase; }
+  uint32_t d = m - monoLast;              // a 71 percenkénti 32 bites körbefordulás így magától rendben van
+  monoLast = m;
+  if (d > 5000000u) { clockJumps++; d = 0; }   // visszaugrás (d „negatív”) vagy lehetetlen előreugrás: kihagyjuk
+  monoBase += d;
+  return monoBase;
+}
+static inline uint32_t monoMs() { return (uint32_t)(monoUs() / 1000u); }
 static bool gpioReserved(uint8_t g) {
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   return g == 12 || g == 13 || (g >= 24 && g <= 30);
