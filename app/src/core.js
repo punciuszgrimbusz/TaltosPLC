@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.4.4';
+  const VERSION = '0.4.5';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2738,7 +2738,7 @@
     DL_BEGIN: 0x10, DL_DATA: 0x11, DL_END: 0x12, UPLOAD: 0x13,
     READ: 0x20, WRITE: 0x21, WRITE_BIT: 0x22, FORCE: 0x23, FORCE_CLEAR: 0x24,
     FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33,
-    NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, USERS_SET: 0x42, NET_SIM: 0x4F,
+    NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, DIAG_LOG: 0x50, USERS_SET: 0x42, NET_SIM: 0x4F,
   };
   function frame(cmd, payload) {
     const p = payload || [];

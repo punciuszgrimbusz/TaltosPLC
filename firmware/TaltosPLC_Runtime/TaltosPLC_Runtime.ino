@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.3"
+#define TPLC_FW_VERSION "0.3.4"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -67,7 +67,7 @@ static int statusGpio = -1;
 static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
 // Diagnosztika (0.3.3): mikor volt a max. ciklusidő (üzemidő ms), az a WiFi átkapcsolása közben volt-e,
 // és hány ciklusidő-túllépést tűrtünk el, mert a WiFi-rádió (újra)indítása foglalta a processzort.
-static uint32_t cycleMaxAtMs = 0, sysOverruns = 0;
+static uint32_t cycleMaxAtMs = 0, sysOverruns = 0, diagWinMaxUs = 0;
 static bool cycleMaxNet = false;
 // A WiFi-rádió indítása/átkapcsolása (PHY-kalibrálás, keresés) egymagos lapkán (C6, C3) a PLC-ciklusnál magasabb
 // prioritású rendszertaszkokban több tíz–száz ms-ig foglalja a processzort; ezt a hálózati taszk jelzi.
@@ -99,6 +99,40 @@ static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítá
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
 // --------------------------------------------------------------------------
+// Diagnosztikai eseménynapló (0.3.4, tesztüzemhez): körpuffer a RAM-ban (kupacon, mert a klasszikus ESP32 statikus
+// DRAM-ja szűkös), a Studio C_DIAG_LOG-gal olvassa és fájlba menti. Minden bejegyzés két időalappal: millis() és a
+// FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
+enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
+                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10 };
+struct DiagRec { uint32_t ms, tick; uint8_t type, a; uint16_t b; uint32_t c, d; };   // 20 bájt
+struct DiagRate { uint32_t at; uint8_t n; };   // gyakoriság-korlát (lásd diagRateOk)
+static const uint32_t DIAG_N = 128;
+static DiagRec *diagBuf = nullptr;
+static volatile uint32_t diagSeq = 0;   // a következő bejegyzés sorszáma (összesen ennyi volt)
+#if TPLC_NET
+static portMUX_TYPE diagMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
+static uint32_t diagTick() {
+#if TPLC_NET
+  return (uint32_t)xTaskGetTickCount();
+#else
+  return 0;
+#endif
+}
+// sűrűn ismétlődő eseményfajtánál legfeljebb 5 bejegyzés másodpercenként (ne szorítsa ki a többit a körpufferből)
+static bool diagRateOk(DiagRate &r) { uint32_t ms = millis(); if (ms - r.at > 1000) { r.at = ms; r.n = 0; } return r.n++ < 5; }
+static void diagAdd(uint8_t type, uint8_t a, uint16_t b, uint32_t c, uint32_t d) {
+  if (!diagBuf) return;
+  DiagRec r = { (uint32_t)millis(), diagTick(), type, a, b, c, d };
+#if TPLC_NET
+  taskENTER_CRITICAL(&diagMux);
+#endif
+  diagBuf[diagSeq % DIAG_N] = r; diagSeq = diagSeq + 1;
+#if TPLC_NET
+  taskEXIT_CRITICAL(&diagMux);
+#endif
+}
+
 // Monoton PLC-óra (0.3.2). (Az első függvénydefiníció előtt az Arduino automatikus prototípusai miatt nem állhat
 // olyan típus-hivatkozás, ami később van – ezért áll itt, a típusok után.) A valódi ESP32-C6-on WiFi mellett megfigyeltük, hogy a micros()/millis() (esp_timer)
 // egyszer kb. 239 s-ot visszaugrott → hamis „Ciklusidő-túllépés: 4055892 ms”. A PLC ideje ezért soha nem megy vissza,
@@ -112,7 +146,7 @@ static uint64_t monoUs() {
   if (!monoInit) { monoInit = true; monoLast = m; monoBase = m; return monoBase; }
   uint32_t d = m - monoLast;              // a 71 percenkénti 32 bites körbefordulás így magától rendben van
   monoLast = m;
-  if (d > 5000000u) { clockJumps++; d = 0; }   // visszaugrás (d „negatív”) vagy lehetetlen előreugrás: kihagyjuk
+  if (d > 5000000u) { clockJumps++; diagAdd(DE_CLOCK, 0, 0, m - d, m); d = 0; }   // visszaugrás (d „negatív”) vagy lehetetlen előreugrás: kihagyjuk
   monoBase += d;
   return monoBase;
 }
@@ -275,13 +309,15 @@ static void retainSave(bool force) {
   if (retainDirtyKnown && c == retainLastCrc) return;   // nincs változás: nem koptatjuk a flash-t
   uint8_t hdr[16] = { 'R', 'T', 'D', '1' };
   putLE32(hdr + 4, info.retainSig); putLE32(hdr + 8, n); putLE32(hdr + 12, c);
+  uint64_t w0 = monoUs();
   File f = LittleFS.open(RETAIN_TMP, "w");
   if (!f) return;
   bool ok = f.write(hdr, 16) == 16 && f.write(retainBuf, n) == n;
   f.close();
-  if (!ok) return;
+  if (!ok) { diagAdd(DE_RETAIN, 1, force, (uint32_t)(monoUs() - w0), n); return; }
   LittleFS.remove(RETAIN_FILE);
   if (LittleFS.rename(RETAIN_TMP, RETAIN_FILE)) { retainLastCrc = c; retainDirtyKnown = true; }
+  diagAdd(DE_RETAIN, 0, force, (uint32_t)(monoUs() - w0), n);   // a flash-írás ideje (ezalatt a ciklus áll)
 }
 // visszatöltés: csak ha az aláírás (a remanens elrendezés) egyezik
 static void retainRestore() {
@@ -586,6 +622,7 @@ static void webHandle() {
 }
 static void netApply() {
   netMarkBusy();
+  diagAdd(DE_WIFI, 8, netCfg.flags, 0, 0);
   WiFi.persistent(false);   // a beállítás a /net.cfg-ben van: a WiFi-könyvtár ne írjon NVS-be (flash-írás = minden áll)
   MDNS.end(); mdnsOn = false;
   WiFi.softAPdisconnect(true); apOn = false;
@@ -617,6 +654,7 @@ static void scanPoll() {
     // egy éppen kapcsolódó (de nem kapcsolódott) állomás mellett a keresés nem indul el
     if (netCfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.disconnect(false);
     scanN = 0;
+    diagAdd(DE_WIFI, 6, 0, 0, 0);
     int r = WiFi.scanNetworks(true, false);
     scanStartMs = millis();
     scanState = (r == WIFI_SCAN_FAILED) ? 4 : 2;
@@ -630,6 +668,7 @@ static void scanPoll() {
   for (int i = 0; i < k; i++) scanAdd(WiFi.SSID(i).c_str(), WiFi.RSSI(i), (uint8_t)WiFi.encryptionType(i), (uint8_t)WiFi.channel(i));
   WiFi.scanDelete();
   scanState = k >= 0 ? 3 : 4;
+  diagAdd(DE_WIFI, 7, (uint16_t)(k < 0 ? 0xFFFF : k), millis() - scanStartMs, 0);
   if (scanTempOff) WiFi.mode(WIFI_OFF);
   else if (scanWasAp && !netCfg.ssid[0]) WiFi.mode(WIFI_AP);
   if ((netCfg.flags & NF_WIFI) && netCfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.begin(netCfg.ssid, netCfg.pass);
@@ -642,16 +681,23 @@ static void netPoll() {
   last = millis();
   if (!(netCfg.flags & NF_WIFI) || scanState == 2) return;
   bool sta = netCfg.ssid[0] && WiFi.status() == WL_CONNECTED;
+  {
+    static bool prevSta = false; static uint8_t prevClients = 0;
+    if (sta != prevSta) { prevSta = sta; IPAddress ip = WiFi.localIP(); diagAdd(DE_WIFI, sta ? 1 : 2, (uint16_t)(int8_t)(sta ? WiFi.RSSI() : 0), sta ? ((uint32_t)ip[0] << 24 | (uint32_t)ip[1] << 16 | (uint32_t)ip[2] << 8 | ip[3]) : 0, 0); }
+    uint8_t cl = apOn ? WiFi.softAPgetStationNum() : 0;
+    if (cl != prevClients) { prevClients = cl; diagAdd(DE_WIFI, 5, cl, 0, 0); }
+  }
   bool apOk = strlen(netCfg.apPass) >= 8;
   // saját hálózat: mindig (bit4), vagy tartaléknak, ha a megadott hálózathoz 30 s alatt sem sikerült csatlakozni
   bool wantAp = apOk && ((netCfg.flags & NF_AP_ALWAYS) || ((netCfg.flags & NF_AP_FALLBACK) && !sta && (!netCfg.ssid[0] || millis() - netStartMs > 30000)));
-  if (apOn && !wantAp) { netMarkBusy(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
+  if (apOn && !wantAp) { netMarkBusy(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; diagAdd(DE_WIFI, 4, 0, 0, 0); }
   if (!apOn && wantAp) {
     netMarkBusy();
     uint8_t mac[6]; WiFi.macAddress(mac);
     char ap[33]; apNameOf(ap, sizeof ap, mac);
     WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
     apOn = WiFi.softAP(ap, netCfg.apPass);
+    diagAdd(DE_WIFI, apOn ? 3 : 9, 0, 0, 0);
   }
   if ((sta || apOn) && !mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
   netStatus = sta ? 2 : apOn ? 3 : 1;
@@ -673,7 +719,7 @@ enum Cmd : uint8_t {
   C_DL_BEGIN = 0x10, C_DL_DATA = 0x11, C_DL_END = 0x12,
   C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
   C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
-  C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F,
+  C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F, C_DIAG_LOG = 0x50,
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
 
@@ -904,6 +950,26 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       sendFrame(cmd | 0x80, o, oN);
       break;
     }
+    // ---- diagnosztikai napló (0.3.4): p = u32 „ettől a sorszámtól”; válasz: u32 következő sorszám, u32 első, db (≤ 64),
+    //      db × 20 bájt (ms u32, ütem u32, típus, a, b u16, c u32, d u32) – a régebbiek a körpufferből már kikerülhettek
+    case C_DIAG_LOG: {
+      uint8_t *o = rbuf;
+      uint32_t from = n >= 4 ? getLE32(p) : 0;
+#if TPLC_NET
+      taskENTER_CRITICAL(&diagMux);
+#endif
+      uint32_t seq = diagSeq, first = from;
+      if (seq > DIAG_N && first < seq - DIAG_N) first = seq - DIAG_N;
+      if (first > seq) first = seq;
+      uint8_t k = (uint8_t)((seq - first) > 64 ? 64 : (seq - first));
+      for (uint8_t i = 0; i < k && diagBuf; i++) memcpy(o + 10 + i * 20, &diagBuf[(first + i) % DIAG_N], 20);
+#if TPLC_NET
+      taskEXIT_CRITICAL(&diagMux);
+#endif
+      o[0] = S_OK; putLE32(o + 1, seq); putLE32(o + 5, first); o[9] = k;
+      sendFrame(cmd | 0x80, o, 10 + k * 20);
+      break;
+    }
     // ---- közeli WiFi-hálózatok keresése (csak USB-n): p[0] = 1 indítás, 0 lekérdezés
     //      válasz: állapot (0 nincs, 1–2 fut, 3 kész, 4 sikertelen), db, db×(jel i8, titkosítás, csatorna, név[33])
     case C_NET_SCAN: {
@@ -997,6 +1063,8 @@ void setup() {
   // Ha a lap watchdog vagy összeomlás miatt indult újra, NEM indulunk magától RUN-ba:
   // a kimenetek kikapcsolva maradnak, a CPU HIBA állapotban vár (mint egy ipari PLC diagnosztikai esemény után).
   esp_reset_reason_t rr = esp_reset_reason();
+  diagBuf = (DiagRec *)calloc(DIAG_N, sizeof(DiagRec));
+  diagAdd(DE_BOOT, (uint8_t)rr, 0, 0, 0);
   bool crashReset = rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC;
   if (!LittleFS.begin(true)) {
     strncpy(vm.fault, "LittleFS hiba - ellenorizd a Partition Scheme-et", sizeof vm.fault - 1);
@@ -1029,6 +1097,12 @@ void setup() {
 }
 
 void loop() {
+  static uint64_t loopEndUs = 0;
+  { // a loop két köre közötti szünet (más taszk foglalta a processzort, vagy flash-művelet)
+    uint64_t t = monoUs();
+    static DiagRate rl = { 0, 0 };
+    if (loopEndUs && t - loopEndUs > 30000 && diagRateOk(rl)) diagAdd(DE_LOOPGAP, netBusyNow(), netStatus, (uint32_t)(t - loopEndUs), 0);
+  }
   pollSerial();
   serviceMailbox();
   if (hasProg) aixPoll();
@@ -1068,6 +1142,10 @@ void loop() {
       if (ok) writeOutputs(false);
       else { state = ST_FAULT; writeOutputs(true); }
       if (cycleLastUs > cycleMaxUs) { cycleMaxUs = cycleLastUs; cycleMaxAtMs = millis(); cycleMaxNet = netBusy; }
+      if (cycleLastUs > diagWinMaxUs) diagWinMaxUs = cycleLastUs;
+      // 20 ms fölötti ciklus a naplóba (legfeljebb 5/s): a = WiFi-átkapcsolás közben, b = hálózati állapot
+      static DiagRate rc = { 0, 0 };
+      if (cycleLastUs > 20000 && diagRateOk(rc)) diagAdd(DE_LONGCYC, netBusy, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u);
       scanCount++;
       if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
     }
@@ -1077,6 +1155,23 @@ void loop() {
     if (hasProg && now - lastIn >= 20) { lastIn = now; readInputs(); }
   }
   statusLed();
+  // diagnosztika: állapotváltás, 30 s-os statisztika
+  {
+    static uint8_t prevState = 255;
+    if (state != prevState) { diagAdd(DE_STATE, state, 0, 0, 0); prevState = state; }
+    static uint32_t lastStat = 0, lastScans = 0;
+    uint32_t ms = millis();
+    if (ms - lastStat >= 30000) {
+      lastStat = ms;
+      uint8_t clients = 0;
+#if TPLC_NET
+      if (apOn) clients = WiFi.softAPgetStationNum();
+      diagAdd(DE_HEAP, (uint8_t)(int8_t)(netStatus == 2 ? WiFi.RSSI() : 0), netCore.sessionCount(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
+#endif
+      diagAdd(DE_STATS, state, (uint16_t)(netStatus | (clients << 8)), scanCount - lastScans, diagWinMaxUs);
+      lastScans = scanCount; diagWinMaxUs = 0;
+    }
+  }
   // Ha most nem volt ciklus, adjunk időt a rendszernek (watchdog, USB)
   if (!worked) delay(1);
 #if TPLC_NET && CONFIG_FREERTOS_UNICORE
@@ -1089,4 +1184,5 @@ void loop() {
     if (t - lastYield >= 4000) { vTaskDelay(1); lastYield = monoUs(); }
   }
 #endif
+  loopEndUs = monoUs();
 }

@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.3');
+  assert.strictEqual(info.firmware, '0.3.4');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -191,6 +191,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const i4 = await L4.info();
     assert.strictEqual(i4.state, expect, `WiFi-indítás közben ${extra / 1000} ms-os ciklus → ${expect} (${i4.fault})`);
     if (expect === 'RUN') assert.ok(i4.sysOverruns >= 1 && i4.cycleMaxNet && i4.cycleMaxAtMs > 0, JSON.stringify([i4.sysOverruns, i4.cycleMaxNet, i4.cycleMaxAtMs]));
+    const lc = (await L4.diagLog(0)).recs.filter((e) => e.type === 4);
+    assert.ok(lc.length >= 1 && lc[0].a === 1 && lc[0].c >= 150000, 'hosszú ciklus a naplóban (WiFi-jelzővel, korlátozva): ' + JSON.stringify(lc.slice(0, 2)));
     await L4.close(); await sleep(100);
   }
   console.log('  ok  WiFi-indítás közbeni túllépés: 200 ms eltűrve és számolva, 1,2 s → HIBA');
@@ -217,6 +219,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(Math.max(0, 3700 - (Date.now() - t0)));
     [q] = await L3.read([{ area: 1, off: 0, len: 1 }]);
     assert.strictEqual(q[0] & 2, 2, what + ': a TON a valós 3 s után lefut');
+    // diagnosztikai napló: indulás, RUN, az ugrás nyers értékekkel
+    const lg = await L3.diagLog(0);
+    const types = lg.recs.map((e) => e.type);
+    assert.strictEqual(types[0], 1, 'első bejegyzés: indulás');
+    assert.ok(lg.recs.some((e) => e.type === 2 && e.a === 1), 'állapotváltás RUN-ba a naplóban');
+    const cj = lg.recs.find((e) => e.type === 3);
+    assert.ok(cj, what + ': óraugrás a naplóban');
+    assert.ok(Math.abs(((cj.d - cj.c) | 0) - jump) < 50000, what + ': az ugrás nagysága a naplóban: ' + ((cj.d - cj.c) | 0));
+    const lg2 = await L3.diagLog(lg.seq); assert.strictEqual(lg2.recs.length, 0, 'folytatás a sorszámtól: nincs új');
     await L3.close(); await sleep(100);
   }
   console.log('  ok  rendszeróra-ugrás (vissza 239 s / előre 60 s): CPU RUN, TON pontos, ugrásszámláló');

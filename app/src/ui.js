@@ -306,6 +306,7 @@
         '-',
         { l: 'HMI futtatása (előnézet)', f: () => HE.openPreview(), dis: !S.project.hmi },
         { l: 'WiFi és felhasználók (online)…', f: () => HE.netDialog(), dis: !S.link },
+        { l: 'Diagnosztikai fájl mentése…', f: saveDiagFile },
         '-',
         { l: 'Firmware telepítése az ESP32-re…', f: firmwareHelp },
       ] },
@@ -2677,6 +2678,95 @@
     SR: 'Flip-flop: S beállít, R1 töröl – törlés az erősebb.',
     RS: 'Flip-flop: R töröl, S1 beállít – beállítás az erősebb.',
   };
+  // ---------- Diagnosztikai napló (tesztüzem, fw 0.3.4) ----------
+  // Online kapcsolat alatt a Studio másodpercenként mintát vesz (ciklusidő, állapot, ugrások…), 2 s-onként letölti
+  // a PLC eseménynaplóját, és mindezt egy JSON-fájlba menti, amiből a hibák utólag elemezhetők.
+  const DG = { events: [], samples: [], nextSeq: null, lost: 0, start: null, lastFetch: 0, reboots: 0, lastUp: 0 };
+  const RESET_REASONS = { 0: 'ismeretlen', 1: 'bekapcsolás', 2: 'külső reset (EN gomb)', 3: 'szoftveres újraindítás', 4: 'összeomlás (panic)', 5: 'megszakítás-watchdog', 6: 'feladat-watchdog', 7: 'egyéb watchdog', 8: 'mélyalvásból', 9: 'tápfeszültség-esés (brownout)', 10: 'SDIO', 11: 'USB', 12: 'JTAG', 13: 'eFuse', 14: 'tápzavar', 15: 'CPU-lefagyás' };
+  const NET_ST = ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hálózat'];
+  const i8 = (v) => ((v & 255) << 24) >> 24;
+  function dgText(e) {
+    switch (e.type) {
+      case 1: return 'Indulás – oka: ' + (RESET_REASONS[e.a] || e.a);
+      case 2: return 'CPU-állapot: ' + (['STOP', 'RUN', 'HIBA'][e.a] || e.a);
+      case 3: { const dl = (e.d - e.c) | 0; return `Rendszeróra-ugrás: ${dl < 0 ? 'vissza' : 'előre'} ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms (micros ${e.c} → ${e.d}) – kiszűrve`; }
+      case 4: return `Hosszú ciklus: ${(e.c / 1000).toFixed(1)} ms (határ ${e.d / 1000} ms)` + (e.a ? ' – WiFi-átkapcsolás közben' : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
+      case 5: return `A loop ${(e.c / 1000).toFixed(1)} ms-ig nem futott` + (e.a ? ' (WiFi-átkapcsolás közben)' : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
+      case 6: return 'WiFi: ' + ({ 1: `kapcsolódva, IP ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}, jel ${i8(e.b)} dBm`, 2: 'kapcsolat megszakadt', 3: 'saját hálózat bekapcsolva', 4: 'saját hálózat kikapcsolva', 5: `saját hálózaton ${e.b} eszköz`, 6: 'keresés indul', 7: `keresés kész: ${e.b === 0xFFFF ? 'sikertelen' : e.b + ' hálózat'}, ${e.c} ms`, 8: `beállítás alkalmazva (jelzők 0x${e.b.toString(16)})`, 9: 'saját hálózat indítása SIKERTELEN' }[e.a] || 'esemény ' + e.a);
+      case 7: return `Remanens mentés: ${e.d} bájt, ${(e.c / 1000).toFixed(1)} ms` + (e.b ? ' (azonnali)' : '') + (e.a ? ' – SIKERTELEN' : '');
+      case 8: return `30 s: CPU ${['STOP', 'RUN', 'HIBA'][e.a] || e.a}, ${Math.round(e.c / 30).toLocaleString('hu-HU')} ciklus/s, max. ciklus ${(e.d / 1000).toFixed(2)} ms, WiFi: ${NET_ST[e.b & 255] || e.b & 255}` + (e.b >> 8 ? `, ${e.b >> 8} eszköz a saját hálózaton` : '');
+      case 9: return `Memória: szabad ${e.c.toLocaleString('hu-HU')} B, legkevesebb ${e.d.toLocaleString('hu-HU')} B` + (e.a ? `, jel ${i8(e.a)} dBm` : '') + `, bejelentkezve: ${e.b}`;
+      default: return 'esemény ' + e.type;
+    }
+  }
+  function dgSample(p) {
+    if (!DG.start) DG.start = new Date().toISOString();
+    if (DG.lastUp && p.uptimeMs < DG.lastUp) {   // a PLC újraindult (az üzemidő visszaesett)
+      DG.reboots++; DG.nextSeq = 0;
+      DG.events.push({ src: 'studio', wall: new Date().toISOString(), text: 'Studio: a PLC újraindult (üzemidő visszaesett)' });
+    }
+    DG.lastUp = p.uptimeMs;
+    DG.samples.push([Date.now(), p.uptimeMs, p.state, p.cycleUs, p.cycleMaxUs, p.scans, p.clockJumps || 0, p.sysOverruns || 0]);
+    if (DG.samples.length > 20000) DG.samples.splice(0, 1000);
+  }
+  async function dgPoll(link, info) {
+    DG.lastFetch = Date.now();
+    for (let i = 0; i < 8; i++) {
+      const r = await link.diagLog(DG.nextSeq || 0);
+      if (DG.nextSeq !== null && r.first > DG.nextSeq) DG.lost += r.first - DG.nextSeq;
+      if (DG.nextSeq !== null && r.seq < DG.nextSeq) { DG.nextSeq = 0; continue; }   // a PLC újraindult
+      for (const e of r.recs) {
+        // falióra-becslés: az utolsó INFO üzemidejéhez viszonyítva (óraugrásnál pontatlan – az ütemszámláló független)
+        e.wall = new Date(Date.now() - Math.max(0, info.uptimeMs - e.ms)).toISOString();
+        e.text = dgText(e);
+        DG.events.push(e);
+      }
+      if (DG.events.length > 5000) DG.events.splice(0, DG.events.length - 5000);
+      DG.nextSeq = r.first + r.recs.length;
+      if (r.recs.length < 64) break;
+    }
+  }
+  function dgSummary() {
+    const ev = DG.events.filter((e) => e.type);
+    const count = (t) => ev.filter((e) => e.type === t).length;
+    return { esemenyek: ev.length, minta: DG.samples.length, oraugras: count(3), hosszuCiklus: count(4), loopSzunet: count(5), wifi: count(6), remanensMentes: count(7), ujraindulas: DG.reboots, elveszettBejegyzes: DG.lost };
+  }
+  async function saveDiagFile() {
+    let net = null;
+    if (S.link && S.plc && !T.versionLess(S.plc.firmware, '0.3.0')) { try { net = await S.link.netInfo(); } catch (e) { /* */ } }
+    const d = S.project ? S.project.device : null;
+    const data = {
+      tipus: 'TaltosPLC diagnosztikai napló', mentve: new Date().toISOString(), studio: T.VERSION, bongeszo: navigator.userAgent,
+      gyujtesKezdete: DG.start, osszegzes: dgSummary(),
+      plc: S.plc, wifi: net ? Object.assign({}, net, { mac: net.mac }) : null,
+      eszkoz: d ? { nev: d.name, profil: d.profile, gepnev: d.host, minCiklusMs: d.minCycleMs, maxCiklusMs: d.maxCycleMs, remanensM: d.retainM, labak: d.pins } : null,
+      program: S.compiled ? { crc: S.compiled.crc.toString(16), meret: S.compiled.image.length, hibak: S.compiled.errors.length } : null,
+      hmi: S.project && S.project.hmi ? { kepernyok: S.project.hmi.screens.length } : null,
+      esemenyek: DG.events.map((e) => (e.src ? e : { sorszam: e.seq, ido: e.wall, uzemidoMs: e.ms, utem: e.tick, szoveg: e.text, nyers: [e.type, e.a, e.b, e.c, e.d] })),
+      mintakOszlopai: ['idő (ms, PC)', 'üzemidő (ms)', 'állapot', 'ciklus (µs)', 'max. ciklus (µs)', 'ciklusok', 'óraugrás', 'eltűrt túllépés'],
+      mintak: DG.samples,
+      studioNaplo: S.log.slice().reverse(),
+    };
+    const nw = new Date(), z = (v) => String(v).padStart(2, '0');
+    const stamp = `${nw.getFullYear()}${z(nw.getMonth() + 1)}${z(nw.getDate())}-${z(nw.getHours())}${z(nw.getMinutes())}`;   // helyi idő
+    const name = `TaltosPLC-diag-${(d ? d.name : 'PLC').replace(/[^\w.-]+/g, '_')}-${stamp}.json`;
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })), download: name });
+    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    log('ok', `Diagnosztikai fájl mentve: ${name} (${DG.events.length} esemény, ${DG.samples.length} minta)`);
+    toast('Diagnosztikai fájl mentve: ' + name, 'ok');
+  }
+  function dgSection() {
+    const sm = dgSummary();
+    const fwOk = S.plc && !T.versionLess(S.plc.firmware, '0.3.4');
+    return h('div', { class: 'dg', id: 'dg-sec' },
+      h('div', { class: 'cat-lim-h' }, 'Diagnosztikai napló (tesztüzem)'),
+      h('div', { class: 'hint' }, fwOk ? `Gyűjtés ${DG.start ? 'kezdete: ' + new Date(DG.start).toLocaleTimeString('hu-HU') : 'még nem indult'} · ${sm.esemenyek} esemény, ${sm.minta} minta · óraugrás ${sm.oraugras}, hosszú ciklus ${sm.hosszuCiklus}, loop-szünet ${sm.loopSzunet}` + (sm.elveszettBejegyzes ? ` · ${sm.elveszettBejegyzes} bejegyzés elveszett` : '')
+        : (S.link ? 'A PLC eseménynaplója firmware 0.3.4-től érhető el; addig csak a Studio mintái gyűlnek.' : 'Online kapcsolat alatt gyűlik (USB).')),
+      h('div', { class: 'dg-list' }, DG.events.slice(-8).reverse().map((e) => h('div', { class: 'dg-ev' + (e.type === 3 || e.type === 4 || e.type === 5 ? ' warn' : '') }, h('span', { class: 'muted' }, e.wall ? new Date(e.wall).toLocaleTimeString('hu-HU') : ''), ' ', e.text))),
+      h('div', { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+        h('button', { class: 'btn pri', id: 'dg-save', onclick: saveDiagFile }, 'Diagnosztikai fájl mentése…'),
+        h('button', { class: 'btn', onclick: () => { Object.assign(DG, { events: [], samples: [], lost: 0, start: null, reboots: 0 }); renderInsp(); } }, 'Napló ürítése')));
+  }
   function fmtUptime(ms) { const t = Math.floor(ms / 1000), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60; return (hh ? hh + ' ó ' : '') + mm + ' p ' + ss + ' mp'; }
   function diagPanel() {
     const rows = [];
@@ -2694,7 +2784,8 @@
         ['Rendszeróra-ugrás', T.versionLess(p.firmware, '0.3.2') ? '— (firmware 0.3.2-től figyeli és szűri)' : p.clockJumps ? p.clockJumps + ' × – kiszűrve, a ciklusidő-felügyeletet és az időzítőket nem zavarja' : 'nem volt']);
       if (p.fault) rows.push(['Hiba', p.fault]);
     } else rows.push(['Célrendszer', 'ESP32 (USB) – nincs kapcsolat']);
-    return h('div', { class: 'kv', style: { maxWidth: '640px' } }, rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))]));
+    const kv = h('div', { class: 'kv', style: { maxWidth: '640px' } }, rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))]));
+    return S.target === 'plc' || DG.samples.length ? h('div', {}, kv, dgSection()) : kv;
   }
 
   // ==================================================================
@@ -3004,6 +3095,8 @@
             const oldState = S.plc && S.plc.state;
             const prevInfo = S.plc;
             S.plc = await link.info();
+            dgSample(S.plc);
+            if (!T.versionLess(S.plc.firmware, '0.3.4') && now - DG.lastFetch > 2000) { try { await dgPoll(link, S.plc); } catch (e) { /* a következő körben újra */ } }
             // ciklus/másodperc a két legutóbbi INFO különbségéből
             if (prevInfo && S.plc.uptimeMs > prevInfo.uptimeMs && S.plc.scans >= prevInfo.scans) S.plcRate = Math.round((S.plc.scans - prevInfo.scans) * 1000 / (S.plc.uptimeMs - prevInfo.uptimeMs));
             lastInfo = now;

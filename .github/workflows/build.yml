@@ -23,6 +23,7 @@ jobs:
           node tests/core.test.js
           node tests/blocks.test.js
           node tests/flasher.test.js
+          node tests/arduino_order.test.js
       - name: JS <-> C++ virtuális gép keresztellenőrzés
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host

@@ -48,7 +48,7 @@ try:
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
         ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'online kapcsolat a PC-s firmware-rel')
         fwv = pg.evaluate('() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.firmware')
-        ok(fwv == '0.3.3', 'firmware-verzió: %s' % fwv)
+        ok(fwv == '0.3.4', 'firmware-verzió: %s' % fwv)
         pg.click('#tree .ti:has-text("WiFi (online)")'); pg.wait_for_timeout(700)
         live = lambda: pg.locator('#net-live').inner_text()
         ok('WiFi kikapcsolva' in live(), 'élő állapot: WiFi kikapcsolva (alapállapot)')
@@ -103,6 +103,23 @@ try:
         ok('felhasználók: 1' in live(), 'felhasználó mentve, az élő állapot mutatja')
         pg.screenshot(path=f'{out}/wifi_03_users.png')
         pg.click('.modal .btn:has-text("Bezárás")'); pg.wait_for_timeout(200)
+
+        # diagnosztikai napló: a Studio gyűjti, fájlba menthető
+        pg.evaluate("() => { window.TaltosStudio.S.insp = 'diag'; window.TaltosStudio.renderAll(true); }"); pg.wait_for_timeout(3500)
+        sec = pg.locator('#dg-sec').inner_text()
+        ok('Diagnosztikai napló' in sec and 'Indulás' in sec, 'diagnosztikai napló a panelen: %s' % sec.replace('\n', ' | ')[:160])
+        pg.screenshot(path=f'{out}/wifi_04_diag.png')
+        with pg.expect_download() as dl:
+            pg.click('#dg-save')
+        path = dl.value.path()
+        import json
+        d = json.load(open(path, encoding='utf-8'))
+        texts = [e.get('szoveg') or e.get('text') for e in d['esemenyek']]
+        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.3.4', 'diagnosztikai fájl: fejléc, PLC-adatok')
+        ok(any(t and t.startswith('Indulás') for t in texts), 'indulás-esemény a fájlban')
+        ok(len(d['mintak']) >= 2 and len(d['mintakOszlopai']) == len(d['mintak'][0]), 'Studio-minták a fájlban (%d)' % len(d['mintak']))
+        ok(d['eszkoz']['nev'] == 'PLC_1' and len(d['studioNaplo']) > 0, 'eszközadatok és Studio-napló a fájlban')
+        ok(dl.value.suggested_filename.startswith('TaltosPLC-diag-PLC_1-'), 'fájlnév: %s' % dl.value.suggested_filename)
         b.close()
 finally:
     br.kill()

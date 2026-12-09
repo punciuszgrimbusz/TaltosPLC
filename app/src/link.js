@@ -124,6 +124,18 @@
         apOn: r.length >= 132 ? !!r[131] : r[1] === 3, extended: r.length >= 132,
       };
     }
+    // diagnosztikai napló (fw 0.3.4): a „from” sorszámtól legfeljebb 64 bejegyzés; first > from → a köztes elveszett
+    async diagLog(from) {
+      const q = new Uint8Array(4); new DataView(q.buffer).setUint32(0, from >>> 0, true);
+      const r = await this.simple(CMD.DIAG_LOG, q, 1500);
+      const dv = new DataView(r.buffer, r.byteOffset, r.byteLength);
+      const seq = dv.getUint32(1, true), first = dv.getUint32(5, true), k = r[9], recs = [];
+      for (let i = 0; i < k; i++) {
+        const o = 10 + i * 20;
+        recs.push({ seq: first + i, ms: dv.getUint32(o, true), tick: dv.getUint32(o + 4, true), type: r[o + 8], a: r[o + 9], b: dv.getUint16(o + 10, true), c: dv.getUint32(o + 12, true), d: dv.getUint32(o + 16, true) });
+      }
+      return { seq, first, recs };
+    }
     // közeli WiFi-hálózatok keresése (fw 0.3.1): start = true indítja, utána lekérdezés; állapot 3 = kész
     async netScan(start) {
       const r = await this.simple(CMD.NET_SCAN, [start ? 1 : 0], 1500);

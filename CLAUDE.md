@@ -85,7 +85,16 @@ magasabb prioritású rendszertaszkokban fut és megszakíthatja a ciklust (val�
 ezt a hálózati taszk `netMarkBusy()`-val jelzi (1,5 s ablak); ilyenkor a ciklusidő-túllépés 1 s-ig nem állítja le a CPU-t,
 csak számolja (`sysOverruns`). `WiFi.persistent(false)` (nincs NVS-flash-írás WiFi-indításkor). `C_INFO` 0.3.3-tól 148 bájt:
 @136 a max. ciklusidő ideje (üzemidő ms), @140 eltűrt túllépések, @144 a max. WiFi-átkapcsolás közben volt-e. PC-s teszt:
-`TPLC_SIM_NETBUSY=1`. Az Arduino automatikus prototípusai miatt új függvény csak a típusdeklarációk (AixCh) után állhat!
+`TPLC_SIM_NETBUSY=1`. **Az Arduino automatikus prototípusai** az első függvénydefiníció elé kerülnek: függvény-szignatúrában
+használt saját típus (struct/enum) csak az első függvény ELŐTT deklarálható – ezt a `tests/arduino_order.test.js` ellenőrzi
+(a PC-s fordítás nem veszi észre, a valódi ESP32-fordítás elhasal).
+**Diagnosztikai napló** (fw 0.3.4, tesztüzemhez): RAM-körpuffer (128 × 20 bájt, kupacon), `diagAdd(típus, a, b, c, d)`,
+bejegyzés: millis + FreeRTOS-ütem (független időalap óraugráshoz). Események: 1 indulás (a = reset oka), 2 állapot, 3 óraugrás
+(c → d nyers micros), 4 hosszú ciklus > 20 ms (a = WiFi-átkapcsolás közben), 5 loop-szünet > 30 ms, 6 WiFi (a: 1 kapcsolódva
+c = IP, 2 megszakadt, 3/4 AP be/ki, 5 AP-eszközök, 6/7 keresés, 8 beállítás, 9 AP-hiba), 7 remanens mentés (c = µs), 8 30 s-os
+statisztika, 9 memória/jel. Sűrű fajták legfeljebb 5/s (`diagRateOk`). `C_DIAG_LOG` (0x50, u32 sorszámtól ≤ 64 bejegyzés).
+Studio: online pollozáskor 1 s-os minták + 2 s-onként a napló (`DG`), Diagnosztika fül → „Diagnosztikai fájl mentése…”
+(JSON: PLC-adatok, WiFi, eszköz, események szöveggel és nyersen, minták, Studio-napló); a PLC menüben is.
 
 ### Rendszer- és órajel-memória (0.2.5, TIA: System and clock memory)
 `device.sysMem` / `device.clockMem` = `{ enabled, byte }` (TIA-alap: MB1 / MB0). `OP_SYSB` (0x70, `sysBájt u16, órajelBájt u16`,
@@ -189,7 +198,7 @@ Kimenet utáni érintkező / sorba kötött tekercsek: nincs figyelmeztetés (S7
 
 ## Tesztek (minden változtatás után)
 ```
-node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js
+node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js

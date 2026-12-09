@@ -22,5 +22,5 @@ inline void delay(uint32_t) {}
 inline void rgbLedWrite(uint8_t, uint8_t, uint8_t, uint8_t) {}
 struct SerialC { void begin(unsigned long) {} size_t setRxBufferSize(size_t n) { return n; } int available() { return 0; } int read() { return -1; } size_t write(const uint8_t *, size_t n) { return n; } };
 extern SerialC Serial;
-struct EspC { const char *getChipModel() { return "ESP32-C6"; } };
+struct EspC { const char *getChipModel() { return "ESP32-C6"; } uint32_t getFreeHeap() { return 0; } uint32_t getMinFreeHeap() { return 0; } };
 extern EspC ESP;

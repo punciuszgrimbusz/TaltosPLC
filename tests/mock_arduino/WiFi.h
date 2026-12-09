@@ -53,5 +53,6 @@ inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, uint32_t) { return 1; }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return 1; }
 inline void vTaskDelay(uint32_t) {}
 inline void vTaskPrioritySet(void *, int) {}
+inline uint32_t xTaskGetTickCount() { return 0; }
 inline BaseType_t xTaskCreate(void (*)(void *), const char *, uint32_t, void *, int, void *) { return 1; }
 inline BaseType_t xTaskCreatePinnedToCore(void (*)(void *), const char *, uint32_t, void *, int, void *, int) { return 1; }
