@@ -178,7 +178,8 @@ static inline uint32_t monoMs() { return (uint32_t)(monoUs() / 1000u); }
 // leakadást és megszakítás-watchdogot. Ezért a loop minden körben összeveti az esp_timer-t a FreeRTOS-ütemmel (külön
 // számláló, nem érinti a hiba), és visszaugráskor az esp_timer-t előretolja oda, ahol lennie kellene (ugyanezt teszi a
 // közösségi „clock_guard” is). Előreugrást soha nem javít (lassú olvasás csak előre tévedhet).
-#if !TPLC_SIM && !defined(TPLC_NO_NET)
+// Csak C6-on (ott ismert a hiba; a klasszikus ESP32 DRAM-ja amúgy is tele van).
+#if !TPLC_SIM && !defined(TPLC_NO_NET) && (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TPLC_MOCK_C6))
 extern "C" void esp_timer_private_advance(int64_t time_diff_us);
 static uint32_t clockFixes = 0;
 static void clockGuard() {
