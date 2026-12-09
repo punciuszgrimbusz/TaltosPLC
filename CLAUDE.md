@@ -73,6 +73,11 @@ Ciklus: bemenetek beolvasása → program → kimenetek kiírása a ciklus vég�
 üresjárati taszkot (`esp_task_wdt_reconfigure`, idle_core_mask = 0) – ezért a ciklusnak nem kell várakoznia.
 Watchdog/összeomlás utáni újraindításkor (`esp_reset_reason`) a CPU HIBA állapotban vár, nem indul magától RUN-ba.
 PC-s firmware-tesztben: `TPLC_SCAN_EXTRA_US` (ciklusidő-túllépés), `TPLC_RESET=wdt|panic` (újraindítás oka).
+**Monoton PLC-óra** (fw 0.3.2): valódi C6-on WiFi mellett a `micros()` egyszer ~239 s-ot visszaugrott → hamis
+„Ciklusido-tullepes: 4055892 ms” (2026-12-09). Ezért a loop taszk minden PLC-időt (`now` a VM-nek, ciklusmérés, bemeneti
+szűrés, ADS1115, retain-időköz) a `monoUs()`/`monoMs()`-ből vesz: soha nem megy vissza, > 5 s-os ugrást két loop-kör között
+nem fogad el (a 3 s-os watchdog miatt valódi nem lehet); a kiszűrt ugrások száma `C_INFO` @132 (136 bájtos válasz) →
+Diagnosztika „Rendszeróra-ugrás”. PC-s teszt: `TPLC_CLOCK_JUMP=utána_ms,ugrás_us` (a fw_sim órája 300 s-ról indul).
 
 ### Rendszer- és órajel-memória (0.2.5, TIA: System and clock memory)
 `device.sysMem` / `device.clockMem` = `{ enabled, byte }` (TIA-alap: MB1 / MB0). `OP_SYSB` (0x70, `sysBájt u16, órajelBájt u16`,

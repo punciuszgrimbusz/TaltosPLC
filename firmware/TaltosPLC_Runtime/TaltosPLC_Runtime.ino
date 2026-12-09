@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.1"
+#define TPLC_FW_VERSION "0.3.2"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -65,6 +65,23 @@ static uint8_t pinCount = 0;
 static int statusGpio = -1;
 
 static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
+// Monoton PLC-óra (0.3.1). A valódi ESP32-C6-on WiFi mellett megfigyeltük, hogy a micros()/millis() (esp_timer)
+// egyszer kb. 239 s-ot visszaugrott → hamis „Ciklusidő-túllépés: 4055892 ms”. A PLC ideje ezért soha nem megy vissza,
+// és lehetetlen előreugrást (> 5 s két loop-kör között – a 3 s-os feladat-watchdog miatt valódi nem lehet) sem fogad el.
+// Csak a loop taszk hívja. Az ugrásokat számoljuk (C_INFO @132), hogy a diagnosztikában látszódjon.
+static uint64_t monoBase = 0;
+static uint32_t monoLast = 0, clockJumps = 0;
+static bool monoInit = false;
+static uint64_t monoUs() {
+  uint32_t m = micros();
+  if (!monoInit) { monoInit = true; monoLast = m; monoBase = m; return monoBase; }
+  uint32_t d = m - monoLast;              // a 71 percenkénti 32 bites körbefordulás így magától rendben van
+  monoLast = m;
+  if (d > 5000000u) { clockJumps++; d = 0; }   // visszaugrás (d „negatív”) vagy lehetetlen előreugrás: kihagyjuk
+  monoBase += d;
+  return monoBase;
+}
+static inline uint32_t monoMs() { return (uint32_t)(monoUs() / 1000u); }
 static bool firstScan = false;  // az első ciklus RUN után: OB100 (Startup) fut
 
 static const char *PROG_FILE = "/program.tplc";
@@ -124,7 +141,7 @@ static void configurePins() {
       case PK_DI: case PK_PFAIL: {
         pinMode(p.gpio, (p.flags & 2) ? INPUT_PULLUP : INPUT);
         uint8_t v = digitalRead(p.gpio) ? 1 : 0; if (p.flags & 1) v = !v;
-        diStable[pinCount] = 0; diCand[pinCount] = v; diSince[pinCount] = micros();   // induláskor is a szűrési idő után érvényes
+        diStable[pinCount] = 0; diCand[pinCount] = v; diSince[pinCount] = (uint32_t)monoUs();   // induláskor is a szűrési idő után érvényes
         break;
       }
       case PK_DO: pinMode(p.gpio, OUTPUT); writeDo(p, 0); break;
@@ -145,7 +162,7 @@ static void readInputs() {
       // szoftveres szűrés: az új szint csak akkor érvényes, ha a szűrési ideig stabil (pergésmentesítés)
       uint32_t fus = FILTER_US[((p.flags >> 2) & 0x0F) < 11 ? ((p.flags >> 2) & 0x0F) : 0];
       if (fus) {
-        uint32_t t = micros();
+        uint32_t t = (uint32_t)monoUs();
         if (v != diCand[i]) { diCand[i] = v; diSince[i] = t; }
         if (diCand[i] != diStable[i] && (uint32_t)(t - diSince[i]) >= fus) diStable[i] = diCand[i];
         v = diStable[i];
@@ -232,7 +249,7 @@ static uint32_t getLE32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p
 // force: mentés akkor is, ha az időköz még nem telt le (STOP, letöltés, tápkimaradás)
 static void retainSave(bool force) {
   if (!hasProg || !info.retainCount) return;
-  uint32_t now = millis();
+  uint32_t now = monoMs();
   if (!force && (uint32_t)(now - retainLastSave) < (uint32_t)(info.retainSaveS ? info.retainSaveS : 10) * 1000u) return;
   retainLastSave = now;
   uint32_t n = retainGather();
@@ -313,7 +330,7 @@ static void aixSetup() {
 static void aixPoll() {
   if (!aixCount || !wireOn) return;
   AixCh &c = aix[aixCur];
-  uint32_t now = micros();
+  uint32_t now = (uint32_t)monoUs();
   if (!aixBusy) {
     if (adsStart(c)) { aixBusy = true; aixStartUs = now; return; }
     c.value = 32767;                               // nem válaszol (nincs bekötve / hibás cím)
@@ -369,7 +386,7 @@ static bool goRun() {
   state = ST_RUN;
   firstScan = true;
   cycleMaxUs = 0;
-  lastCycleMs = millis() - minCycleMs;
+  lastCycleMs = monoMs() - minCycleMs;
   return true;
 }
 
@@ -662,12 +679,13 @@ static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      const size_t oN = 132; uint8_t *o = rbuf;
+      const size_t oN = 136; uint8_t *o = rbuf;
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
       putU32(o + 8, cycleLastUs); putU32(o + 12, cycleMaxUs);
       putU32(o + 16, millis()); putU32(o + 20, scanCount);
+      putU32(o + 132, clockJumps);   // 0.3.1: az óra ugrásai (lásd monoUs)
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
@@ -989,7 +1007,7 @@ void loop() {
   pollSerial();
   serviceMailbox();
   if (hasProg) aixPoll();
-  uint32_t now = millis();
+  uint32_t now = monoMs();   // a PLC ideje (TON, TP, órajel-memória, ciklus): monoton, lásd monoUs
   // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust
   static uint32_t lastWdt = 0;
   if (now - lastWdt >= 100) { lastWdt = now; esp_task_wdt_reset(); }
@@ -1006,11 +1024,11 @@ void loop() {
     if (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs) {
       worked = true;
       lastCycleMs = now;
-      uint32_t t0 = micros();
+      uint64_t t0 = monoUs();
       readInputs();
       bool ok = vm.scan(now, firstScan);
       firstScan = false;
-      cycleLastUs = micros() - t0;
+      cycleLastUs = (uint32_t)(monoUs() - t0);
       // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak
       if (ok && maxCycleMs && cycleLastUs > (uint32_t)maxCycleMs * 1000u) {
         ok = false;

@@ -61,6 +61,7 @@
         state: ['STOP', 'RUN', 'HIBA'][r[1]] || '?', hasProgram: !!r[2], crc: u32(4),
         cycleUs: u32(8), cycleMaxUs: u32(12), uptimeMs: u32(16), scans: u32(20),
         firmware: str(24, 12), chip: str(36, 16), programName: str(52, 16), fault: str(68, 64),
+        clockJumps: r.length >= 136 ? u32(132) : 0,   // fw 0.3.1: a rendszeróra kiszűrt ugrásai
       };
     }
     run() { return this.simple(CMD.RUN); }

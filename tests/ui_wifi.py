@@ -48,7 +48,7 @@ try:
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
         ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'online kapcsolat a PC-s firmware-rel')
         fwv = pg.evaluate('() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.firmware')
-        ok(fwv == '0.3.1', 'firmware-verzió: %s' % fwv)
+        ok(fwv == '0.3.2', 'firmware-verzió: %s' % fwv)
         pg.click('#tree .ti:has-text("WiFi (online)")'); pg.wait_for_timeout(700)
         live = lambda: pg.locator('#net-live').inner_text()
         ok('WiFi kikapcsolva' in live(), 'élő állapot: WiFi kikapcsolva (alapállapot)')

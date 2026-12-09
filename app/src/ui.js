@@ -2688,7 +2688,8 @@
         ['Online ≡ offline', S.compiled && p.crc === S.compiled.crc ? 'igen' : 'NEM – töltsd le a programot'],
         ['Ciklusidő (utolsó / max.)', fmtUs(p.cycleUs) + ' / ' + fmtUs(p.cycleMaxUs)],
         ['Ciklusbeállítás', (S.project.device.minCycleMs | 0) ? `min. ${S.project.device.minCycleMs} ms` : 'szabadon futó'], ['Ciklus / másodperc', S.plcRate !== undefined && p.state === 'RUN' ? S.plcRate.toLocaleString('hu-HU') : '—'],
-        ['Ciklusidő-felügyelet', (S.project.device.maxCycleMs || 150) + ' ms'], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s']);
+        ['Ciklusidő-felügyelet', (S.project.device.maxCycleMs || 150) + ' ms'], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s'],
+        ['Rendszeróra-ugrás', T.versionLess(p.firmware, '0.3.2') ? '— (firmware 0.3.2-től figyeli és szűri)' : p.clockJumps ? p.clockJumps + ' × – kiszűrve, a ciklusidő-felügyeletet és az időzítőket nem zavarja' : 'nem volt']);
       if (p.fault) rows.push(['Hiba', p.fault]);
     } else rows.push(['Célrendszer', 'ESP32 (USB) – nincs kapcsolat']);
     return h('div', { class: 'kv', style: { maxWidth: '640px' } }, rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))]));
@@ -2829,6 +2830,7 @@
         if (S.sim.vm) rows.push(['Online ≡ offline', S.compiled && S.sim.loadedCrc === S.compiled.crc ? '✓ egyezik' : '✗ eltér']);
       } else if (S.plc) {
         rows.push(['Állapot', S.plc.state], ['Lapka / FW', S.plc.chip + ' / ' + S.plc.firmware], ['Ciklusidő', fmtUs(S.plc.cycleUs) + ' (max ' + fmtUs(S.plc.cycleMaxUs) + ')'], ['Program', S.plc.hasProgram ? S.plc.programName : '—'], ['Online ≡ offline', S.compiled && S.plc.crc === S.compiled.crc ? '✓ egyezik' : '✗ eltér']);
+        if (S.plc.clockJumps) rows.push(['Óraugrás', S.plc.clockJumps + ' × (kiszűrve, a PLC fut tovább)']);
         if (S.plc.fault) rows.push(['Hiba', S.plc.fault]);
       } else rows.push(['Kapcsolat', 'nincs']);
       kv.innerHTML = '';

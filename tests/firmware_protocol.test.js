@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.1');
+  assert.strictEqual(info.firmware, '0.3.2');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -180,6 +180,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('  ok  ciklusidő-túllépés → HIBA: "' + i2.fault + '"');
     await L2.close(); await sleep(100);
   })();
+
+  // Rendszeróra-ugrás (valódi ESP32-C6-on WiFi mellett megfigyelve: kb. 239 s vissza → hamis „Ciklusidő-túllépés: 4055892 ms”):
+  // a CPU RUN-ban marad, a TON nem fut le idő előtt, az ugrás a diagnosztikában látszik
+  const pj = T.createProject(); pj.tags = [];
+  pj.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NC', op: '%M50.0' }, { t: 'B', k: 'TON', dt: '', dt2: '', inst: 'IEC_Timer_0_DB', pins: { PT: 'T#3s', ET: '' } }, { t: 'O', k: '=', op: '%Q0.1' }])];
+  const rj = T.compileProject(pj); assert.ok(rj.ok, JSON.stringify(rj.errors));
+  for (const [jump, what] of [[-239000000, 'vissza 239 s'], [60000000, 'előre 60 s']]) {
+    const fw3 = startFw({ TPLC_CLOCK_JUMP: '800,' + jump });
+    const L3 = fw3.link;
+    await sleep(100);
+    await L3.download(rj.image);
+    await L3.run();
+    const t0 = Date.now();
+    await sleep(1500);
+    const i3 = await L3.info();
+    assert.strictEqual(i3.state, 'RUN', what + ': a CPU fut (' + i3.fault + ')');
+    assert.ok(i3.clockJumps >= 1, what + ': az ugrás megszámolva (' + i3.clockJumps + ')');
+    assert.ok(i3.cycleMaxUs < 100000, what + ': a max. ciklusidő valós (' + i3.cycleMaxUs + ' µs)');
+    let [q] = await L3.read([{ area: 1, off: 0, len: 1 }]);
+    assert.strictEqual(q[0] & 2, 0, what + ': a 3 s-os TON még nem futott le');
+    await sleep(Math.max(0, 3700 - (Date.now() - t0)));
+    [q] = await L3.read([{ area: 1, off: 0, len: 1 }]);
+    assert.strictEqual(q[0] & 2, 2, what + ': a TON a valós 3 s után lefut');
+    await L3.close(); await sleep(100);
+  }
+  console.log('  ok  rendszeróra-ugrás (vissza 239 s / előre 60 s): CPU RUN, TON pontos, ugrásszámláló');
 
   // Watchdog-újraindítás után nem indul magától RUN-ba (a kimenetek kikapcsolva maradnak)
   await (async () => {

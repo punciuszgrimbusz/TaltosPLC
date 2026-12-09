@@ -23,7 +23,20 @@ inline void pinMode(uint8_t p, uint8_t m) { simMode[p] = m; if (m == INPUT_PULLU
 inline void digitalWrite(uint8_t p, uint8_t v) { simGpio[p] = v; }
 inline uint16_t analogRead(uint8_t) { return 2048; }
 inline void analogReadResolution(uint8_t) {}
-inline uint64_t nowUs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000ull + t.tv_nsec / 1000; }
+inline uint64_t realUs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000ull + t.tv_nsec / 1000; }
+// TPLC_CLOCK_JUMP="utána_ms,ugrás_us": az indulás után ennyi ms-mal a rendszeróra egyszer ugrik (negatív = vissza) –
+// a valódi ESP32-C6-on WiFi mellett megfigyelt esp_timer-ugrás utánzása
+#include <stdlib.h>
+#include <stdio.h>
+inline uint64_t nowUs() {
+  static uint64_t t0 = 0; static long long at = -1, jump = 0;
+  uint64_t r = realUs();
+  if (!t0) { t0 = r; const char *e = getenv("TPLC_CLOCK_JUMP"); if (e) { long long a, b; if (sscanf(e, "%lld,%lld", &a, &b) == 2) { at = a * 1000; jump = b; } } }
+  // a fw_sim órája 300 s-ról indul, hogy egy visszaugrás se menjen 0 alá
+  uint64_t t = r - t0 + 300000000ull;
+  if (at >= 0 && (long long)(r - t0) >= at) t = (uint64_t)((long long)t + jump);
+  return t;
+}
 #include <stdlib.h>
 // TPLC_GPIO_PULSE="gpio,periódus_us,magas_us": a láb periodikus impulzust ad (pergés / zavarjel szimulálása)
 inline int digitalRead(uint8_t p) {
