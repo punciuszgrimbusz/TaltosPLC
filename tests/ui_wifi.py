@@ -48,7 +48,7 @@ try:
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
         ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'online kapcsolat a PC-s firmware-rel')
         fwv = pg.evaluate('() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.firmware')
-        ok(fwv == '0.3.5', 'firmware-verzió: %s' % fwv)
+        ok(fwv == '0.3.6', 'firmware-verzió: %s' % fwv)
         pg.click('#tree .ti:has-text("WiFi (online)")'); pg.wait_for_timeout(700)
         live = lambda: pg.locator('#net-live').inner_text()
         ok('WiFi kikapcsolva' in live(), 'élő állapot: WiFi kikapcsolva (alapállapot)')
@@ -115,7 +115,7 @@ try:
         import json
         d = json.load(open(path, encoding='utf-8'))
         texts = [e.get('szoveg') or e.get('text') for e in d['esemenyek']]
-        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.3.5', 'diagnosztikai fájl: fejléc, PLC-adatok')
+        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.3.6', 'diagnosztikai fájl: fejléc, PLC-adatok')
         ok(any(t and t.startswith('Indulás') for t in texts), 'indulás-esemény a fájlban')
         ok(len(d['mintak']) >= 2 and len(d['mintakOszlopai']) == len(d['mintak'][0]), 'Studio-minták a fájlban (%d)' % len(d['mintak']))
         ok(d['eszkoz']['nev'] == 'PLC_1' and len(d['studioNaplo']) > 0, 'eszközadatok és Studio-napló a fájlban')

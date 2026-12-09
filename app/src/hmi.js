@@ -164,23 +164,34 @@
 
     const tagOf = (o) => (typeof o.tag === 'number' && o.tag >= 0 && model.tags[o.tag] ? model.tags[o.tag] : null);
     const canWrite = (o) => { const t = tagOf(o); return !opts.design && backend && backend.canWrite !== false && !!t && !!t.w; };
-    // Írások (0.4.6): nincs korlátlan sor. Egyszerre egy kérés megy a PLC-re; a még el nem küldött írások közül ugyanarra
-    // a változóra csak a legutolsó marad (pl. csúszka), a nyomógomb impulzusa (1 → 0) viszont mindig egészben megy ki.
+    // Írások (0.4.6, 0.4.7): nincs korlátlan sor. Egyszerre egy kérés megy a PLC-re; a még el nem küldött írások közül
+    // ugyanarra a változóra csak a legutolsó marad (pl. csúszka), a nyomógomb impulzusa (1 → 0) viszont mindig egészben megy ki.
     // Egy objektum új parancsot csak akkor fogad, ha az előző már kiment, és legalább GAP_MS eltelt – a sűrűbb
     // nyomkodást a kezelőfelület figyelmen kívül hagyja (rövid „várj” jelzéssel), így nem gyűlik fel percekre való gombnyomás.
-    const GAP_MS = 250;
-    const queue = [];   // { tag, type, v, pulse, o }
-    let sending = false;
-    function gateOk(o) { return !o._busy && Date.now() - (o._last || 0) >= GAP_MS; }
+    // A PLC munkamenetenként korlátozza az írásokat (fw 0.3.5: 5/s, 0.3.6-tól 8 egymás után): az oldal ugyanezt a keretet
+    // tartja, és a nyomógombnál a lenyomáskor az ELENGEDÉS írását is lefoglalja – így az elengedés (0) soha nem marad el
+    // (2026-12-09: csépeléskor a „KI” gomb 1-ben ragadt, mert az elengedést a PLC 429-cel eldobta). Ha mégis elutasítják vagy
+    // hálózati hiba van, a lefoglalt írást az oldal addig ismétli, amíg ki nem megy.
+    const GAP_MS = 250, BURST = 5, EVERY_MS = 200;
+    const queue = [];   // { tag, type, v, pulse, reserved, o }
+    let sending = false, tok = BURST, tokAt = Date.now();
+    function refill() {
+      const n = Date.now(), add = Math.floor((n - tokAt) / EVERY_MS);
+      if (add > 0) { tok = Math.min(BURST, tok + add); tokAt += add * EVERY_MS; }
+      if (tok >= BURST) tokAt = n;
+    }
+    function take(k) { refill(); if (tok >= k) { tok -= k; return true; } return false; }
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    function gateOk(o, k) { return !o._busy && Date.now() - (o._last || 0) >= GAP_MS && take(k); }
     function refuse(e) { if (!e) return; e.classList.add('hmi-wait'); clearTimeout(e._wt); e._wt = setTimeout(() => e.classList.remove('hmi-wait'), 300); }
     function setBusy(o, b) { o._busy = b; const x = objs.find((q) => q.o === o); if (x) x.e.classList.toggle('busy', b); }
-    function write(o, v, pulse) {
+    function write(o, v, pulse, reserved) {
       const t = tagOf(o);
       if (!t || !canWrite(o)) return;
       values.set(o.tag, v); update();
-      if (!pulse) { for (let i = queue.length - 1; i >= 0; i--) if (queue[i].tag === o.tag && !queue[i].pulse) queue.splice(i, 1); }
-      if (queue.length >= 8) return;   // végső biztosíték: ennél többet nem tartunk vissza
-      queue.push({ tag: o.tag, type: t.type, v, pulse: !!pulse, o });
+      if (!pulse) { for (let i = queue.length - 1; i >= 0; i--) if (queue[i].tag === o.tag && !queue[i].pulse && !queue[i].reserved) queue.splice(i, 1); }
+      if (!reserved && queue.length >= 8) return;   // végső biztosíték: ennél többet nem tartunk vissza (lefoglaltat soha nem dobunk el)
+      queue.push({ tag: o.tag, type: t.type, v, pulse: !!pulse, reserved: !!reserved, o });
       setBusy(o, true);
       pump();
     }
@@ -188,14 +199,24 @@
       if (sending) return;
       sending = true;
       try {
-        while (queue.length && !dead) {
-          const q = queue.shift();
-          try { await backend.write(q.tag, encode(q.type, q.v)); }
-          catch (e) { if (opts.onStatus) opts.onStatus(!/429|Túl gyors/.test(e.message || ''), e.message || String(e)); }
+        while (queue.length && (!dead || queue[0].reserved)) {
+          const q = queue[0];
+          if (!q.reserved) { while (!dead && !take(1)) await sleep(EVERY_MS / 2); }   // csúszka, beviteli mező: kivárja a keretet
+          for (let n = 0; !dead || n < 4; n++) {   // bezáráskor a lefoglalt (elengedés) írás még néhányszor próbálkozik
+            try { await backend.write(q.tag, encode(q.type, q.v)); if (opts.onStatus) opts.onStatus(true); break; }
+            catch (e) {
+              const msg = e.message || String(e), st = e.status || 0, busy = st === 429 || st === 503;
+              if (opts.onStatus) opts.onStatus(busy, msg);
+              if (st === 400 || st === 401 || st === 403) break;   // ezen az ismétlés nem segít
+              if (!q.reserved && n >= 2) break;
+              await sleep(Math.min(1000, 250 * (n + 1)));
+            }
+          }
+          queue.shift();
           if (!queue.some((x) => x.o === q.o)) { q.o._last = Date.now(); setBusy(q.o, false); }
         }
-        await poll(true);
-      } finally { sending = false; if (queue.length) pump(); }
+        if (!dead) await poll(true);
+      } finally { sending = false; if (queue.length && !dead) pump(); }
     }
     function val(o) {
       if (opts.design) return opts.sample ? opts.sample(o) : null;
@@ -216,22 +237,24 @@
             const down = (ev) => {
               if (!canWrite(o)) return;
               ev.preventDefault();
-              if (!gateOk(o)) { refuse(e); return; }   // túl sűrű nyomás: elvetjük (a hozzá tartozó elengedést is)
+              // túl sűrű nyomás: elvetjük (a hozzá tartozó elengedést is); nyomógombnál két írás (lenyomás + elengedés) foglalódik
+              if (!gateOk(o, o.mode === 'push' ? 2 : 1)) { refuse(e); return; }
               e.classList.add('pressed');
-              if (o.mode === 'push') { try { e.setPointerCapture(ev.pointerId); } catch (x) { /* */ } write(o, 1, true); }
+              if (o.mode === 'push') { try { e.setPointerCapture(ev.pointerId); } catch (x) { /* */ } write(o, 1, true, true); }
             };
             const up = () => {
               if (!e.classList.contains('pressed')) return;
               e.classList.remove('pressed');
-              if (o.mode === 'push') write(o, 0, true);
-              else if (o.mode === 'toggle') write(o, val(o) ? 0 : 1);
-              else if (o.mode === 'set') write(o, 1);
-              else if (o.mode === 'reset') write(o, 0);
+              if (o.mode === 'push') write(o, 0, true, true);
+              else if (o.mode === 'toggle') write(o, val(o) ? 0 : 1, false, true);
+              else if (o.mode === 'set') write(o, 1, false, true);
+              else if (o.mode === 'reset') write(o, 0, false, true);
             };
             e.addEventListener('pointerdown', down);
             e.addEventListener('pointerup', up);
             e.addEventListener('pointercancel', up);
             e.addEventListener('lostpointercapture', up);
+            e._up = up;
           }
           break;
         }
@@ -360,10 +383,14 @@
     fit();
     setScreen(opts.screen || model.start || (model.screens[0] && model.screens[0].id));
     if (!opts.design && backend) timer = setInterval(() => poll(false), opts.interval || 250);
+    // ha a lap háttérbe kerül (telefon zárolása, másik alkalmazás) lenyomott gombbal, az elengedés akkor is menjen ki
+    const releaseAll = () => { objs.forEach(({ e }) => { if (e._up && e.classList.contains('pressed')) e._up(); }); };
+    const onVis = () => { if (typeof document !== 'undefined' && document.hidden) releaseAll(); };
+    if (!opts.design && typeof window !== 'undefined') { document.addEventListener('visibilitychange', onVis); window.addEventListener('blur', releaseAll); }
     return {
       stage, get screen() { return screen; }, setScreen, update, poll, fit,
       elementOf: (id) => { const x = objs.find(({ o }) => o.id === id); return x ? x.e : null; },
-      destroy() { dead = true; if (timer) clearInterval(timer); if (typeof window !== 'undefined') window.removeEventListener('resize', onResize); stage.remove(); },
+      destroy() { releaseAll(); if (typeof window !== 'undefined') { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('blur', releaseAll); } dead = true; if (timer) clearInterval(timer); if (typeof window !== 'undefined') window.removeEventListener('resize', onResize); stage.remove(); },
     };
   }
 
@@ -373,7 +400,7 @@
       const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Taltos-Token': getToken() || '' }, body, cache: 'no-store' });
       const t = await r.text();
       if (r.status === 401 && onAuth) onAuth();
-      if (!r.ok) throw new Error(t || 'HTTP ' + r.status);
+      if (!r.ok) { const err = new Error(t || 'HTTP ' + r.status); err.status = r.status; throw err; }
       return t;
     }
     return {

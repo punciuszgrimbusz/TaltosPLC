@@ -93,6 +93,9 @@ bejegyzés: millis + FreeRTOS-ütem (független időalap óraugráshoz). Esemén
 (c → d nyers micros), 4 hosszú ciklus > 20 ms (a = WiFi-átkapcsolás közben), 5 loop-szünet > 30 ms, 6 WiFi (a: 1 kapcsolódva
 c = IP, 2 megszakadt, 3/4 AP be/ki, 5 AP-eszközök, 6/7 keresés, 8 beállítás, 9 AP-hiba), 7 remanens mentés (c = µs), 8 30 s-os
 statisztika, 9 memória/jel. Sűrű fajták legfeljebb 5/s (`diagRateOk`). `C_DIAG_LOG` (0x50, u32 sorszámtól ≤ 64 bejegyzés).
+**esp_timer-visszaugrás** (2026-12-09, valódi C6, saját hálózat + HMI): a `micros()` többször is néhány s-ra esett vissza
+(977 s → 4 s) újraindulás NÉLKÜL – a FreeRTOS-ütem és a napló sorszáma folytonos maradt; a monoton óra kiszűrte. Ezért a
+`C_INFO` üzemideje 0.3.6-tól a `monoMs()` (nem a `millis()`), hogy a Studio ne vegye újraindulásnak.
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.
@@ -141,10 +144,12 @@ HTTP API: `GET /`, `GET /api/hello`, `POST /api/nonce`, `POST /api/login`; token
 (`C_NET_SET` 0x40, `C_NET_INFO` 0x41, `C_USERS_SET` 0x42); programletöltés, RUN/STOP hálózaton nincs. A PLC csak
 `H = SHA256(hex(só) + ":" + jelszó)`-t tárol; belépés: `R = SHA256(nonce + ":" + hex(H))`, egyszer használható, 60 s-os nonce
 (ismeretlen névre hamis só). Szerepkörök: 1 megfigyelő, 2 kezelő, 3 mérnök. Olvasás/írás csak a HMI-változótáblán át, írás
-csak az írható jelzésű M/D változóra (a firmware a `loadTags`-ben és a feladatnál is ellenőriz). 5 hibás próba → 60 s zár; **írási gyakoriság-korlát** (fw 0.3.5) munkamenetenként 5 egymás után, utána 5/s, a fölösleg
-429 és eldobva; a HMI-oldal (`hmi.js`, 0.4.6) nem sorba állít: egyszerre egy kérés, ugyanarra a változóra csak a legutolsó
-érték, nyomógomb-impulzus (1→0) egészben, objektumonként új parancs csak az előző kiküldése + 250 ms után (különben eldobva,
-`hmi-wait` villanás) – így csépeléskor sem gyűlik fel percekre való gombnyomás;
+csak az írható jelzésű M/D változóra (a firmware a `loadTags`-ben és a feladatnál is ellenőriz). 5 hibás próba → 60 s zár; **írási gyakoriság-korlát** (fw 0.3.5) munkamenetenként 5/s, 0.3.6-tól 8 egymás után, a fölösleg
+429 és eldobva; a HMI-oldal (`hmi.js`, 0.4.6/0.4.7) nem sorba állít: egyszerre egy kérés, ugyanarra a változóra csak a legutolsó
+érték, objektumonként új parancs csak az előző kiküldése + 250 ms után (különben eldobva, `hmi-wait` villanás), és ugyanazt a
+keretet tartja (5 egymás után, 5/s), mint a PLC. **Nyomógomb**: lenyomáskor az elengedés írását is lefoglalja (2 token); a
+lefoglalt írást 429/hálózati hiba után addig ismétli, amíg ki nem megy, bezáráskor/háttérbe kerüléskor (`visibilitychange`,
+`blur`) elenged – 2026-12-09: csépeléskor a „KI” gomb 1-ben ragadt, mert az elengedést a PLC 429-cel eldobta (`ui_hmi_web.py` teszteli);
 128 bites token, 30 perc tétlenség / 12 óra; max. 6 munkamenet; kérés max. 1 kB; biztonsági fejlécek + CSP. Nincs HTTPS →
 távoli eléréshez VPN, portnyitás soha. `C_NET_SIM` (0x4F, csak `TPLC_SIM`): HTTP-kérés a PC-s firmware-tesztben.
 **WiFi-módok** (fw 0.3.1, Studio 0.4.2): `/net.cfg` jelzők bit0 WiFi, bit1 saját hálózat tartaléknak (30 s sikertelen

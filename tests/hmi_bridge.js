@@ -14,12 +14,14 @@ process.on('exit', () => p.kill());
 (async () => {
   await new Promise((r) => setTimeout(r, 100));
   const pr = T.createProject(); pr.device.pins = [];
-  pr.tags = [{ name: 'HmiStart', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Alapjel', type: 'Int', addr: '%MW20' }];
+  pr.tags = [{ name: 'HmiStart', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }, { name: 'Alapjel', type: 'Int', addr: '%MW20' }, { name: 'HmiKi', type: 'Bool', addr: '%M10.1' }];
   pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"HmiStart"' }, { t: 'O', k: '=', op: '"Motor"' }])];
   pr.hmi = { name: 'HMI_1' }; T.normalizeHmi(pr);
   pr.hmi.screens[0].objects = [
     { id: 'b1', type: 'button', x: 40, y: 40, w: 160, h: 60, tag: '"HmiStart"', mode: 'toggle', text: 'Motor', color: '#2f6fde', onColor: '#1f9d55' },
     { id: 'l1', type: 'lamp', x: 240, y: 40, w: 60, h: 60, tag: '"Motor"', on: '#2ecc71', off: '#56606b', shape: 'circle', text: '' },
+    { id: 'b2', type: 'button', x: 340, y: 40, w: 120, h: 60, tag: '"HmiKi"', mode: 'push', text: 'KI', color: '#c0392b', onColor: '#e74c3c' },
+    { id: 'l2', type: 'lamp', x: 480, y: 40, w: 60, h: 60, tag: '"HmiKi"', on: '#e74c3c', off: '#56606b', shape: 'circle', text: '' },
     { id: 'i1', type: 'input', x: 40, y: 140, w: 200, h: 56, tag: '"Alapjel"', label: 'Alapjel', unit: '', dec: '', min: '', max: '' },
   ];
   const rc = T.compileProject(pr), hm = T.compileHmi(pr, rc);

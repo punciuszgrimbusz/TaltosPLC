@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.5"
+#define TPLC_FW_VERSION "0.3.6"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -775,7 +775,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
       putU32(o + 8, cycleLastUs); putU32(o + 12, cycleMaxUs);
-      putU32(o + 16, millis()); putU32(o + 20, scanCount);
+      putU32(o + 16, (uint32_t)monoMs()); putU32(o + 20, scanCount);   // üzemidő a monoton óráról (0.3.6): az esp_timer visszaugrása (2026-12-09, C6) ne látszódjon újraindulásnak
       putU32(o + 132, clockJumps);   // 0.3.2: az óra ugrásai (lásd monoUs)
       putU32(o + 136, cycleMaxAtMs); putU32(o + 140, sysOverruns); o[144] = cycleMaxNet;   // 0.3.3
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);

@@ -94,9 +94,10 @@ struct Nonce { char v[33]; uint32_t t; bool used; };
 
 // VM-hozzáférés egy „munka” formájában: a firmware a ciklushatáron hajtja végre (konzisztens kép)
 enum JobOp : uint8_t { J_READ = 1, J_WRITE = 2 };
-// Írási gyakoriság-korlát munkamenetenként (0.3.5): 5 írás/s, legfeljebb 5 egymás után; a többit a PLC eldobja (429),
-// így egy „csépelt” vagy beragadt kezelő sem tudja elárasztani a PLC-t, és nem gyűlik fel percekre való gombnyomás.
-static const uint8_t WRITE_BURST = 5;
+// Írási gyakoriság-korlát munkamenetenként (0.3.5): 5 írás/s, legfeljebb 8 egymás után (0.3.6-tól; a HMI-oldal 5-öt használ,
+// a különbség tartalék az időzítési eltérésre); a többit a PLC eldobja (429), így egy „csépelt” vagy beragadt kezelő sem tudja
+// elárasztani a PLC-t, és nem gyűlik fel percekre való gombnyomás.
+static const uint8_t WRITE_BURST = 8;
 static const uint32_t WRITE_EVERY_MS = 200;
 struct Job { uint8_t op; uint16_t n; Tag t[MAX_REQ_TAGS]; uint8_t data[MAX_REQ_TAGS * 4]; uint16_t len; bool ok; };
 struct PlcIO {
