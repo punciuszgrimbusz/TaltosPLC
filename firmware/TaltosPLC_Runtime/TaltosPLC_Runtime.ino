@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.7"
+#define TPLC_FW_VERSION "0.3.8"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -48,7 +48,10 @@ enum PlcState : uint8_t { ST_STOP = 0, ST_RUN = 1, ST_FAULT = 2 };
 static VM vm;
 static uint8_t progBuf[16384];
 static uint32_t progLen = 0;
-static uint8_t dlBuf[16384];
+// letöltési puffer: csak letöltés közben foglalt (0.3.8, kupacon) – 16 kB-tal több szabad RAM futás közben,
+// és a klasszikus ESP32 statikus DRAM-jában is marad tartalék
+static const uint32_t DL_MAX = 16384;
+static uint8_t *dlBuf = nullptr;
 static uint32_t dlSize = 0, dlGot = 0;
 static bool dlActive = false;
 
@@ -103,7 +106,7 @@ static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítá
 // DRAM-ja szűkös), a Studio C_DIAG_LOG-gal olvassa és fájlba menti. Minden bejegyzés két időalappal: millis() és a
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
-                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11 };
+                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12 };
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
@@ -653,6 +656,13 @@ static void webHandle() {
   web->sendHeader("Referrer-Policy", "no-referrer");
   web->sendHeader("Cache-Control", "no-store");
   if (!m) { web->send(405, "text/plain", "Nem tamogatott metodus"); return; }
+  // biztonsági szelep (0.3.8): kevés szabad memóriánál a PLC nem szolgál ki (a ciklus fontosabb, mint a HMI)
+  if (ESP.getFreeHeap() < 24576) {
+    static uint32_t lastLog = 0;
+    if (millis() - lastLog > 10000) { lastLog = millis(); diagAdd(DE_TASKS, 2, 0, ESP.getFreeHeap(), ESP.getMinFreeHeap()); }
+    web->send(503, "text/plain; charset=utf-8", "A PLC-nek most kevés a szabad memóriája - próbáld újra később");
+    return;
+  }
   if (netReloadUsers) { netReloadUsers = false; netLoadUsers(); }
   if (netReloadTags) { netReloadTags = false; netLoadTags(); }
   String body = m == 'P' ? web->arg("plain") : String();
@@ -749,7 +759,8 @@ static void netPoll() {
   // saját hálózat: mindig (bit4), vagy tartaléknak, ha a megadott hálózathoz 30 s alatt sem sikerült csatlakozni
   bool wantAp = apOk && ((netCfg.flags & NF_AP_ALWAYS) || ((netCfg.flags & NF_AP_FALLBACK) && !sta && (!netCfg.ssid[0] || millis() - netStartMs > 30000)));
   if (apOn && !wantAp) { netMarkBusy(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; diagAdd(DE_WIFI, 4, 0, 0, 0); }
-  if (!apOn && wantAp) {
+  static uint32_t apFailMs = 0;   // sikertelen indítás után legfeljebb 10 s-onként próbáljuk újra (0.3.8)
+  if (!apOn && wantAp && (!apFailMs || millis() - apFailMs > 10000)) {
     netMarkBusy();
     uint8_t mac[6]; WiFi.macAddress(mac);
     char ap[33]; apNameOf(ap, sizeof ap, mac);
@@ -757,12 +768,16 @@ static void netPoll() {
     apOn = WiFi.softAP(ap, netCfg.apPass);
     WiFi.setTxPower(WIFI_POWER_15dBm);
     diagAdd(DE_WIFI, apOn ? 3 : 9, 0, 0, 0);
+    apFailMs = apOn ? 0 : (millis() | 1);
   }
   if ((sta || apOn) && !mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
   netStatus = sta ? 2 : apOn ? 3 : 1;
 }
+static volatile uint32_t netBeatMs = 0;      // a hálózati taszk életjele (0.3.8)
+static TaskHandle_t netTaskH = nullptr;
 static void netTask(void *) {
   for (;;) {
+    netBeatMs = millis();
     CRUMB_NET(1); netPoll();
     CRUMB_NET(2); if (web) web->handleClient();
     CRUMB_NET(5); vTaskDelay(pdMS_TO_TICKS(2));
@@ -833,14 +848,16 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     case C_DL_BEGIN: {
       if (n < 4) { reply(cmd, S_BADARG); break; }
       uint32_t sz = getU32(p);
-      if (sz < 36 || sz > sizeof dlBuf) { reply(cmd, S_BADARG); break; }
+      if (sz < 36 || sz > DL_MAX) { reply(cmd, S_BADARG); break; }
+      if (!dlBuf) dlBuf = (uint8_t *)malloc(DL_MAX);
+      if (!dlBuf) { reply(cmd, S_ERR); break; }
       goStop();
       dlSize = sz; dlGot = 0; dlActive = true;
       reply(cmd, S_OK);
       break;
     }
     case C_DL_DATA: {
-      if (!dlActive || n < 4) { reply(cmd, S_BADARG); break; }
+      if (!dlActive || !dlBuf || n < 4) { reply(cmd, S_BADARG); break; }
       uint32_t off = getU32(p);
       uint16_t len = n - 4;
       if (off + len > dlSize) { reply(cmd, S_BADARG); break; }
@@ -850,18 +867,24 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       break;
     }
     case C_DL_END: {
-      if (!dlActive || dlGot != dlSize) { reply(cmd, S_BADARG); break; }
+      if (!dlActive || !dlBuf || dlGot != dlSize) { reply(cmd, S_BADARG); break; }
       dlActive = false;
+      uint8_t st = S_OK;
       ImageInfo h;
-      if (parseImage(dlBuf, dlSize, h) != 0) { reply(cmd, S_CRC); break; }
-      File f = LittleFS.open(PROG_FILE, "w");
-      if (!f || f.write(dlBuf, dlSize) != dlSize) { if (f) f.close(); reply(cmd, S_FLASH); break; }
-      f.close();
-      retainSave(true);           // a régi program remanens adatai (azonos elrendezésnél az új program megkapja)
-      vm.memReset();
-      loadImage(dlBuf, dlSize);
-      goStop();
-      reply(cmd, S_OK);
+      if (parseImage(dlBuf, dlSize, h) != 0) st = S_CRC;
+      else {
+        File f = LittleFS.open(PROG_FILE, "w");
+        if (!f || f.write(dlBuf, dlSize) != dlSize) { if (f) f.close(); st = S_FLASH; }
+        else {
+          f.close();
+          retainSave(true);           // a régi program remanens adatai (azonos elrendezésnél az új program megkapja)
+          vm.memReset();
+          loadImage(dlBuf, dlSize);   // a progBuf-ba másol
+          goStop();
+        }
+      }
+      free(dlBuf); dlBuf = nullptr;
+      reply(cmd, st);
       break;
     }
 
@@ -1158,9 +1181,9 @@ void setup() {
   netApplyReq = true;
 #if CONFIG_FREERTOS_UNICORE
   vTaskPrioritySet(nullptr, 2);   // a PLC-ciklus (loop) a webszerver fölött – lásd a kommunikációs terhelést a loop végén
-  xTaskCreate(netTask, "tplc_net", 8192, nullptr, 1, nullptr);
+  xTaskCreate(netTask, "tplc_net", 8192, nullptr, 1, &netTaskH);
 #else
-  xTaskCreatePinnedToCore(netTask, "tplc_net", 8192, nullptr, 1, nullptr, 0);   // a PLC-ciklus az 1-es magon fut
+  xTaskCreatePinnedToCore(netTask, "tplc_net", 8192, nullptr, 1, &netTaskH, 0);   // a PLC-ciklus az 1-es magon fut
 #endif
 #endif
   setupWatchdog();
@@ -1229,6 +1252,14 @@ void loop() {
   statusLed();
   // diagnosztika: állapotváltás, 30 s-os statisztika
   CRUMB_LOOP(5);
+#if TPLC_NET
+  { // a hálózati taszk 10 s-nál tovább nem adott életjelet (pl. egy lassú kliensre vár, vagy elakadt): naplózzuk egyszer
+    static bool stallLogged = false;
+    uint32_t age = netBeatMs ? millis() - netBeatMs : 0;
+    if (age > 10000 && !stallLogged) { stallLogged = true; diagAdd(DE_TASKS, 1, (uint16_t)(age / 1000), crumbs.netSt, crumbs.path); }
+    else if (age < 2000) stallLogged = false;
+  }
+#endif
   {
     static uint8_t prevState = 255;
     if (state != prevState) { diagAdd(DE_STATE, state, 0, 0, 0); prevState = state; }
@@ -1240,6 +1271,9 @@ void loop() {
 #if TPLC_NET
       if (apOn) clients = WiFi.softAPgetStationNum();
       diagAdd(DE_HEAP, (uint8_t)(int8_t)(netStatus == 2 ? WiFi.RSSI() : 0), netCore.sessionCount(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
+      // taszkok (0.3.8): a hálózati taszk utolsó életjele, a loop és a hálózati taszk legkevesebb szabad verme (bájt)
+      { uint32_t age = netBeatMs ? (millis() - netBeatMs) / 1000 : 0;
+        diagAdd(DE_TASKS, 0, (uint16_t)(age > 0xFFFF ? 0xFFFF : age), uxTaskGetStackHighWaterMark(nullptr), netTaskH ? uxTaskGetStackHighWaterMark(netTaskH) : 0); }
 #endif
       diagAdd(DE_STATS, state, (uint16_t)(netStatus | (clients << 8)), scanCount - lastScans, diagWinMaxUs);
       lastScans = scanCount; diagWinMaxUs = 0;

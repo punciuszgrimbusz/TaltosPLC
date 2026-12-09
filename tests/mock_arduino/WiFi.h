@@ -44,6 +44,8 @@ extern WiFiC WiFi;
 // FreeRTOS-utánzat
 typedef void *SemaphoreHandle_t;
 typedef int BaseType_t;
+typedef void *TaskHandle_t;
+inline uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t) { return 0; }
 typedef struct { int x; } portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED { 0 }
 #define pdTRUE 1

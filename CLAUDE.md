@@ -102,6 +102,11 @@ modemalvás rontja, a megszakítás-watchdog is ebből jöhet). `clockGuard()` a
 (UNIT1, nem érintett) méri, visszaugráskor `esp_timer_private_advance`-szel előretolja (napló: óraugrás a = 1), csak valódi
 lapon, csak C6-on (a klasszikus ESP32 DRAM-ja tele; szintaxis: `-DTPLC_MOCK_C6`). WiFi: `setSleep(false)` + `setTxPower(WIFI_POWER_15dBm)` (STA és AP). `C_INFO` @153 lapka-revízió
 (`ESP.getChipRevision()`, C6 v0.2 = 2), @154 u16 óravédő-javítások; Studio: Diagnosztika „Lapka … v0.2”, „Óravédő javítások”.
+**Stabilitás** (fw 0.3.8): a letöltési puffer (`dlBuf`, 16 kB) csak letöltés közben foglalt, kupacon (`DL_MAX`) – több
+szabad RAM és statikus DRAM-tartalék a klasszikus ESP32-n; hálózati taszk életjele (`netBeatMs`) – 10 s fölött egyszer
+naplózza (`DE_TASKS` 12, a = 1); 30 s-onként `DE_TASKS` a = 0: életjel kora, loop és hálózati taszk legkevesebb szabad verme;
+24 kB alatti szabad kupacnál a webszerver 503-mal válaszol (a = 2); sikertelen AP-indítás után 10 s-os várakozás. HMI-oldal
+(Studio 0.4.9): háttérbe került lapnál (`document.hidden`) nincs lekérdezés, hibák után lassul (legfeljebb 2 s).
 **Indulás oka a `C_INFO`-ban** (fw 0.3.6, 164 bájt): @148 `esp_reset_reason`, @149 morzsák érvényesek, @150 loop-szakasz,
 @151 hálózati szakasz, @152 HTTP-útvonal, @156/@160 ms – a napló körpufferéből (vagy „Napló ürítése” után) kieshet, ez nem.
 Studio: Diagnosztika „Utolsó indulás oka”, diagnosztikai fájl `inditasOka`. **Megszakadt USB** (Studio 0.4.7): Firefoxban a

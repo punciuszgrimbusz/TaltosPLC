@@ -355,8 +355,15 @@
         }
       }
     }
+    // Lekérdezés (0.4.9): háttérbe került lapnál (lezárt telefon, másik fül) szünetel, hibák után lassul (legfeljebb 2 s-ig),
+    // így egy elfelejtett vagy rossz térerejű telefon sem terheli feleslegesen a PLC-t.
+    let failCount = 0, nextPollAt = 0;
     async function poll(force) {
       if (dead || opts.design || !backend || (busy && !force)) return;
+      if (!force) {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (Date.now() < nextPollAt) return;
+      }
       const idx = Array.from(new Set(objs.map(({ o }) => o.tag).filter((t) => typeof t === 'number' && t >= 0)));
       if (!idx.length) return;
       busy = true;
@@ -364,8 +371,10 @@
         const res = await backend.read(idx);
         idx.forEach((t, i) => { const tg = model.tags[t]; values.set(t, res[i] ? decode(tg.type, res[i]) : null); });
         update();
+        failCount = 0; nextPollAt = 0;
         if (opts.onStatus) opts.onStatus(true);
       } catch (e) {
+        failCount++; nextPollAt = Date.now() + Math.min(2000, 250 * failCount);
         if (opts.onStatus) opts.onStatus(false, e.message || String(e));
       } finally { busy = false; }
     }
@@ -385,7 +394,7 @@
     if (!opts.design && backend) timer = setInterval(() => poll(false), opts.interval || 250);
     // ha a lap háttérbe kerül (telefon zárolása, másik alkalmazás) lenyomott gombbal, az elengedés akkor is menjen ki
     const releaseAll = () => { objs.forEach(({ e }) => { if (e._up && e.classList.contains('pressed')) e._up(); }); };
-    const onVis = () => { if (typeof document !== 'undefined' && document.hidden) releaseAll(); };
+    const onVis = () => { if (typeof document === 'undefined') return; if (document.hidden) releaseAll(); else { nextPollAt = 0; poll(false); } };
     if (!opts.design && typeof window !== 'undefined') { document.addEventListener('visibilitychange', onVis); window.addEventListener('blur', releaseAll); }
     return {
       stage, get screen() { return screen; }, setScreen, update, poll, fit,

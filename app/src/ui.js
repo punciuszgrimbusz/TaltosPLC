@@ -2704,6 +2704,11 @@
         const ns = e.b & 255, pa = e.b >> 8;
         return `Újraindulás előtt utoljára – loop: ${L[e.a] || e.a || '?'} (${e.c} ms), hálózat: ${N[ns] || ns || '?'}` + (pa ? ` [${P[pa] || pa}]` : '') + ` (${e.d} ms)`;
       }
+      case 12: {
+        if (e.a === 1) return `Hálózati taszk: ${e.b} s óta nem adott életjelet` + (e.c ? ` (utoljára: ${['', 'WiFi-kezelés', 'webszerver', 'kérés feldolgozása', 'válasz küldése', 'alvás'][e.c] || e.c})` : '');
+        if (e.a === 2) return `Kevés szabad memória: ${e.c.toLocaleString('hu-HU')} B – a HMI-kéréseket a PLC átmenetileg elutasítja`;
+        return `Taszkok: hálózati taszk életjele ${e.b} s, szabad verem: loop ${e.c.toLocaleString('hu-HU')} B, hálózat ${e.d.toLocaleString('hu-HU')} B`;
+      }
       case 9: return `Memória: szabad ${e.c.toLocaleString('hu-HU')} B, legkevesebb ${e.d.toLocaleString('hu-HU')} B` + (e.a ? `, jel ${i8(e.a)} dBm` : '') + `, bejelentkezve: ${e.b}`;
       default: return 'esemény ' + e.type;
     }
