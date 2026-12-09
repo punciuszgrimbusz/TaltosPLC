@@ -120,9 +120,12 @@ static DiagRec *diagBuf = nullptr;
 #endif
 RTC_NOINIT_ATTR static Crumbs crumbs;
 // az indulás oka és az előző futás morzsái a C_INFO-ban is (0.3.6, @148..163): a napló körpufferéből kieshetnek
-static uint8_t bootReason = 0;
-static Crumbs bootCrumbs;
-static bool bootCrumbsValid = false;
+// (RTC-memóriában, mert a klasszikus ESP32 DRAM-ja tele van; minden induláskor újra kitöltjük)
+struct BootInfo { uint8_t reason, crumbsValid, pad[2]; Crumbs c; };
+RTC_NOINIT_ATTR static BootInfo bootInfo;
+#define bootReason bootInfo.reason
+#define bootCrumbsValid bootInfo.crumbsValid
+#define bootCrumbs bootInfo.c
 #define CRUMB_LOOP(x) do { crumbs.loopSt = (x); crumbs.loopMs = millis(); } while (0)
 #define CRUMB_NET(x) do { crumbs.netSt = (x); crumbs.netMs = millis(); } while (0)
 static volatile uint32_t diagSeq = 0;   // a következő bejegyzés sorszáma (összesen ennyi volt)
@@ -1093,6 +1096,7 @@ void setup() {
   esp_reset_reason_t rr = esp_reset_reason();
   diagBuf = (DiagRec *)calloc(DIAG_N, sizeof(DiagRec));
   diagAdd(DE_BOOT, (uint8_t)rr, 0, 0, 0);
+  memset(&bootInfo, 0, sizeof bootInfo);
   bootReason = (uint8_t)rr;
   if (crumbs.magic == CRUMB_MAGIC && rr != ESP_RST_POWERON) {
     diagAdd(DE_CRUMB, crumbs.loopSt, (uint16_t)(crumbs.netSt | (crumbs.path << 8)), crumbs.loopMs, crumbs.netMs);
