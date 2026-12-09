@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.6"
+#define TPLC_FW_VERSION "0.3.7"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -171,6 +171,33 @@ static uint64_t monoUs() {
   return monoBase;
 }
 static inline uint32_t monoMs() { return (uint32_t)(monoUs() / 1000u); }
+// Óravédő (0.3.7). Az ESP32-C6 (főleg a v0.2-es revízió) ismert hibája: WiFi mellett a rendszeridőzítő (SYSTIMER UNIT0,
+// az esp_timer alapja) számlálójából bitek törlődnek, így az esp_timer percekkel–órákkal VISSZAUGRIK (esp-idf #19036,
+// arduino-esp32 #13215; nálunk 2026-12-09: 977 s → 4 s, 944 s → 2 s, újraindulás nélkül). A PLC-időt a monoUs() már
+// védi, de a WiFi-meghajtó, a webszerver és a többi esp_timer-ütemezett feladat az ugrás idejére „megfagy” – ez okozhat
+// leakadást és megszakítás-watchdogot. Ezért a loop minden körben összeveti az esp_timer-t a FreeRTOS-ütemmel (külön
+// számláló, nem érinti a hiba), és visszaugráskor az esp_timer-t előretolja oda, ahol lennie kellene (ugyanezt teszi a
+// közösségi „clock_guard” is). Előreugrást soha nem javít (lassú olvasás csak előre tévedhet).
+#if !TPLC_SIM && !defined(TPLC_NO_NET)
+extern "C" void esp_timer_private_advance(int64_t time_diff_us);
+static uint32_t clockFixes = 0;
+static void clockGuard() {
+  static int64_t lastUs = 0; static uint32_t lastTick = 0; static bool init = false;
+  int64_t now = esp_timer_get_time(); uint32_t tk = xTaskGetTickCount();
+  if (!init) { init = true; lastUs = now; lastTick = tk; return; }
+  if (now < lastUs - 1000) {   // visszaugrott: ahol lennie kellene = az előző érték + az azóta eltelt ütemidő
+    int64_t want = lastUs + (int64_t)(uint32_t)(tk - lastTick) * (1000000LL / configTICK_RATE_HZ);
+    esp_timer_private_advance(want - now);
+    clockFixes++;
+    diagAdd(DE_CLOCK, 1, 0, (uint32_t)lastUs, (uint32_t)now);
+    now = esp_timer_get_time();
+  }
+  lastUs = now; lastTick = tk;
+}
+#else
+static uint32_t clockFixes = 0;
+static inline void clockGuard() {}
+#endif
 static void netMarkBusy() { netBusyUntil = millis() + 1500; netBusySet = true; }
 static bool netBusyNow() {
 #if TPLC_SIM
@@ -659,7 +686,8 @@ static void netApply() {
   if (!(netCfg.flags & 1)) { WiFi.mode(WIFI_OFF); netStatus = 0; return; }
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(netCfg.host);
-  WiFi.setSleep(false);
+  WiFi.setSleep(false);              // nincs modemalvás: az óra-hibánál ez vezetett megszakítás-watchdoghoz (esp-idf #19036)
+  WiFi.setTxPower(WIFI_POWER_15dBm); // csökkentett adóteljesítmény (0.3.7): kisebb áramlökések a 3,3 V-on; több felhasználónál ez szüntette meg az óra-hibát
   if (netCfg.ssid[0]) WiFi.begin(netCfg.ssid, netCfg.pass);
   netStartMs = millis(); netStatus = 1;
   if (!web) {
@@ -726,6 +754,7 @@ static void netPoll() {
     char ap[33]; apNameOf(ap, sizeof ap, mac);
     WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
     apOn = WiFi.softAP(ap, netCfg.apPass);
+    WiFi.setTxPower(WIFI_POWER_15dBm);
     diagAdd(DE_WIFI, apOn ? 3 : 9, 0, 0, 0);
   }
   if ((sta || apOn) && !mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
@@ -785,6 +814,8 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       putU32(o + 16, (uint32_t)monoMs()); putU32(o + 20, scanCount);   // üzemidő a monoton óráról (0.3.6): az esp_timer visszaugrása (2026-12-09, C6) ne látszódjon újraindulásnak
       putU32(o + 132, clockJumps);   // 0.3.2: az óra ugrásai (lásd monoUs)
       putU32(o + 136, cycleMaxAtMs); putU32(o + 140, sysOverruns); o[144] = cycleMaxNet;   // 0.3.3
+      o[153] = (uint8_t)ESP.getChipRevision();   // 0.3.7: lapka-revízió (C6-on 2 = v0.2, az óra-hiba főleg ezt érinti)
+      { uint16_t cf = (uint16_t)(clockFixes > 0xFFFF ? 0xFFFF : clockFixes); o[154] = cf & 0xFF; o[155] = cf >> 8; }   // 0.3.7: javított esp_timer-visszaugrások
       o[148] = bootReason; o[149] = bootCrumbsValid;   // 0.3.6: indulás oka + az előző futás utolsó szakaszai
       if (bootCrumbsValid) { o[150] = bootCrumbs.loopSt; o[151] = bootCrumbs.netSt; o[152] = bootCrumbs.path; putU32(o + 156, bootCrumbs.loopMs); putU32(o + 160, bootCrumbs.netMs); }
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
@@ -1135,6 +1166,7 @@ void setup() {
 }
 
 void loop() {
+  clockGuard();
   static uint64_t loopEndUs = 0;
   { // a loop két köre közötti szünet (más taszk foglalta a processzort, vagy flash-művelet)
     uint64_t t = monoUs();

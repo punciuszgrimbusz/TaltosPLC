@@ -96,6 +96,12 @@ statisztika, 9 memória/jel. Sűrű fajták legfeljebb 5/s (`diagRateOk`). `C_DI
 **esp_timer-visszaugrás** (2026-12-09, valódi C6, saját hálózat + HMI): a `micros()` többször is néhány s-ra esett vissza
 (977 s → 4 s) újraindulás NÉLKÜL – a FreeRTOS-ütem és a napló sorszáma folytonos maradt; a monoton óra kiszűrte. Ezért a
 `C_INFO` üzemideje 0.3.6-tól a `monoMs()` (nem a `millis()`), hogy a Studio ne vegye újraindulásnak.
+**C6 óra-hiba és óravédő** (fw 0.3.7): az ESP32-C6 (főleg v0.2) ismert hibája, hogy WiFi mellett a SYSTIMER UNIT0
+(esp_timer) számlálójából bitek törlődnek → percekkel–órákkal visszaugrik (esp-idf #19036, arduino-esp32 #13215; I2C és
+modemalvás rontja, a megszakítás-watchdog is ebből jöhet). `clockGuard()` a loop elején: az esp_timer-t a FreeRTOS-ütemhez
+(UNIT1, nem érintett) méri, visszaugráskor `esp_timer_private_advance`-szel előretolja (napló: óraugrás a = 1), csak valódi
+lapon. WiFi: `setSleep(false)` + `setTxPower(WIFI_POWER_15dBm)` (STA és AP). `C_INFO` @153 lapka-revízió
+(`ESP.getChipRevision()`, C6 v0.2 = 2), @154 u16 óravédő-javítások; Studio: Diagnosztika „Lapka … v0.2”, „Óravédő javítások”.
 **Indulás oka a `C_INFO`-ban** (fw 0.3.6, 164 bájt): @148 `esp_reset_reason`, @149 morzsák érvényesek, @150 loop-szakasz,
 @151 hálózati szakasz, @152 HTTP-útvonal, @156/@160 ms – a napló körpufferéből (vagy „Napló ürítése” után) kieshet, ez nem.
 Studio: Diagnosztika „Utolsó indulás oka”, diagnosztikai fájl `inditasOka`. **Megszakadt USB** (Studio 0.4.7): Firefoxban a

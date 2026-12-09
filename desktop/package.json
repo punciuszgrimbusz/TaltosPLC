@@ -1,7 +1,7 @@
 {
   "name": "taltosplc-studio",
   "productName": "TaltosPLC Studio",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "TaltosPLC Studio – TIA Portal-szerű PLC programozó környezet ESP32-höz",
   "main": "main.js",
   "author": "TaltosPLC",

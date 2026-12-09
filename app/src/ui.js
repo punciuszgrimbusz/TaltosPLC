@@ -2689,7 +2689,9 @@
     switch (e.type) {
       case 1: return 'Indulás – oka: ' + (RESET_REASONS[e.a] || e.a);
       case 2: return 'CPU-állapot: ' + (['STOP', 'RUN', 'HIBA'][e.a] || e.a);
-      case 3: { const dl = (e.d - e.c) | 0; return `Rendszeróra-ugrás: ${dl < 0 ? 'vissza' : 'előre'} ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms (micros ${e.c} → ${e.d}) – kiszűrve`; }
+      case 3: { const dl = (e.d - e.c) | 0;
+        if (e.a === 1) return `Rendszeróra-ugrás (esp_timer): vissza ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms – az óravédő visszaállította`;
+        return `Rendszeróra-ugrás: ${dl < 0 ? 'vissza' : 'előre'} ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms (micros ${e.c} → ${e.d}) – kiszűrve`; }
       case 4: return `Hosszú ciklus: ${(e.c / 1000).toFixed(1)} ms (határ ${e.d / 1000} ms)` + (e.a ? ' – WiFi-átkapcsolás közben' : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
       case 5: return `A loop ${(e.c / 1000).toFixed(1)} ms-ig nem futott` + (e.a ? ' (WiFi-átkapcsolás közben)' : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
       case 6: return 'WiFi: ' + ({ 1: `kapcsolódva, IP ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}, jel ${i8(e.b)} dBm`, 2: 'kapcsolat megszakadt', 3: 'saját hálózat bekapcsolva', 4: 'saját hálózat kikapcsolva', 5: `saját hálózaton ${e.b} eszköz`, 6: 'keresés indul', 7: `keresés kész: ${e.b === 0xFFFF ? 'sikertelen' : e.b + ' hálózat'}, ${e.c} ms`, 8: `beállítás alkalmazva (jelzők 0x${e.b.toString(16)})`, 9: 'saját hálózat indítása SIKERTELEN' }[e.a] || 'esemény ' + e.a);
@@ -2795,12 +2797,13 @@
       if (S.sim.fault) rows.push(['Hiba', S.sim.fault]);
     } else if (S.plc) {
       const p = S.plc;
-      rows.push(['Célrendszer', 'ESP32 (USB)'], ['Lapka', p.chip], ['Firmware', p.firmware], ['CPU állapot', p.state], ['Program', p.hasProgram ? p.programName + ' (CRC ' + p.crc.toString(16).toUpperCase().padStart(8, '0') + ')' : '—'],
+      rows.push(['Célrendszer', 'ESP32 (USB)'], ['Lapka', p.chipRev === null || p.chipRev === undefined ? p.chip : `${p.chip} v${Math.floor(p.chipRev / 100)}.${p.chipRev % 100}` + (/C6/.test(p.chip) && p.chipRev < 100 ? ' (ismert óra-hiba WiFi mellett – az óravédő javítja)' : '')], ['Firmware', p.firmware], ['CPU állapot', p.state], ['Program', p.hasProgram ? p.programName + ' (CRC ' + p.crc.toString(16).toUpperCase().padStart(8, '0') + ')' : '—'],
         ['Online ≡ offline', S.compiled && p.crc === S.compiled.crc ? 'igen' : 'NEM – töltsd le a programot'],
         ['Ciklusidő (utolsó / max.)', fmtUs(p.cycleUs) + ' / ' + fmtUs(p.cycleMaxUs) + (p.cycleMaxAtMs ? ` – a max. ${fmtUptime(p.cycleMaxAtMs)} üzemidőnél` + (p.cycleMaxNet ? ', WiFi-átkapcsolás közben' : '') : '')],
         ['Ciklusbeállítás', (S.project.device.minCycleMs | 0) ? `min. ${S.project.device.minCycleMs} ms` : 'szabadon futó'], ['Ciklus / másodperc', S.plcRate !== undefined && p.state === 'RUN' ? S.plcRate.toLocaleString('hu-HU') : '—'],
         ['Ciklusidő-felügyelet', (S.project.device.maxCycleMs || 150) + ' ms'], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s'],
         ['WiFi miatt eltűrt túllépés', T.versionLess(p.firmware, '0.3.3') ? '— (firmware 0.3.3-tól)' : p.sysOverruns ? p.sysOverruns + ' × – a WiFi-rádió indítása/átkapcsolása foglalta a processzort (1 s-ig nem állítja le a CPU-t)' : 'nem volt'],
+        ['Óravédő javítások', p.clockFixes === null || p.clockFixes === undefined ? '— (firmware 0.3.7-től)' : String(p.clockFixes)],
         ['Utolsó indulás oka', p.bootReason === null || p.bootReason === undefined ? '— (firmware 0.3.6-tól)' : bootText(p)],
         ['Rendszeróra-ugrás', T.versionLess(p.firmware, '0.3.2') ? '— (firmware 0.3.2-től figyeli és szűri)' : p.clockJumps ? p.clockJumps + ' × – kiszűrve, a ciklusidő-felügyeletet és az időzítőket nem zavarja' : 'nem volt']);
       if (p.fault) rows.push(['Hiba', p.fault]);

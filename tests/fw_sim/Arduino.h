@@ -66,5 +66,5 @@ struct SerialC {
   size_t write(const uint8_t *p, size_t k) { size_t w = 0; while (w < k) { ssize_t x = ::write(1, p + w, k - w); if (x > 0) w += x; } return k; }
 };
 extern SerialC Serial;
-struct EspC { const char *getChipModel() { return "SIM-C6"; } };
+struct EspC { const char *getChipModel() { return "SIM-C6"; } uint16_t getChipRevision() { return 2; } };
 extern EspC ESP;

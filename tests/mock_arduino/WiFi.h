@@ -13,11 +13,13 @@ struct IPAddress { uint8_t b[4] = { 0, 0, 0, 0 }; uint8_t operator[](int i) cons
 enum { WL_CONNECTED = 3 };
 enum { WIFI_SCAN_RUNNING = -1, WIFI_SCAN_FAILED = -2 };
 enum wifi_auth_mode_t { WIFI_AUTH_OPEN = 0 };
+enum wifi_power_t { WIFI_POWER_15dBm = 60 };
 enum wifi_mode_t { WIFI_OFF = 0, WIFI_STA = 1, WIFI_AP = 2, WIFI_AP_STA = 3 };
 struct WiFiC {
   bool mode(wifi_mode_t) { return true; }
   bool setHostname(const char *) { return true; }
   bool setSleep(bool) { return true; }
+  bool setTxPower(wifi_power_t) { return true; }
   int begin(const char *, const char *) { return 0; }
   bool disconnect(bool) { return true; }
   bool softAPdisconnect(bool) { return true; }
@@ -45,6 +47,7 @@ typedef int BaseType_t;
 typedef struct { int x; } portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED { 0 }
 #define pdTRUE 1
+#define configTICK_RATE_HZ 1000
 #define pdMS_TO_TICKS(x) (x)
 inline void taskENTER_CRITICAL(portMUX_TYPE *) {}
 inline void taskEXIT_CRITICAL(portMUX_TYPE *) {}

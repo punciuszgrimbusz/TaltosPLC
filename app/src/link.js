@@ -66,6 +66,8 @@
         cycleMaxAtMs: r.length >= 145 ? u32(136) : 0, sysOverruns: r.length >= 145 ? u32(140) : 0, cycleMaxNet: r.length >= 145 ? !!r[144] : false,
         // fw 0.3.6: az utolsó indulás oka (esp_reset_reason) és – watchdog/összeomlás után – az előző futás utolsó szakaszai
         bootReason: r.length >= 164 ? r[148] : null,
+        chipRev: r.length >= 164 && r[153] ? r[153] : null,                 // fw 0.3.7 (0 = régebbi firmware)
+        clockFixes: r.length >= 164 && r[153] ? r[154] | (r[155] << 8) : null,
         bootCrumbs: r.length >= 164 && r[149] ? { loop: r[150], net: r[151], path: r[152], loopMs: u32(156), netMs: u32(160) } : null,
       };
     }
