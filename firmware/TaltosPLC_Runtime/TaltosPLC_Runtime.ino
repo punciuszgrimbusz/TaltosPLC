@@ -643,6 +643,8 @@ static uint32_t upSize = 0, upGot = 0, upCrc = 0;
 static uint8_t rx[2200];
 static uint16_t rxLen = 0;
 static uint8_t tx[2200];
+// közös válaszpuffer: a soros parancsok egymás után, ugyanabban a taszkban futnak (a klasszikus ESP32 DRAM-ja szűkös)
+static uint8_t rbuf[2100];
 
 static void sendFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   uint16_t len = n + 1;
@@ -660,8 +662,8 @@ static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      static uint8_t o[132];
-      memset(o, 0, sizeof o);
+      const size_t oN = 132; uint8_t *o = rbuf;
+      memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
       putU32(o + 8, cycleLastUs); putU32(o + 12, cycleMaxUs);
@@ -670,7 +672,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
       strncpy((char *)o + 68, vm.fault, 63);
-      sendFrame(cmd | 0x80, o, sizeof o);
+      sendFrame(cmd | 0x80, o, oN);
       break;
     }
     case C_STOP: goStop(); saveAutorun(false); reply(cmd, S_OK); break;
@@ -717,7 +719,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       if (n < 1) { reply(cmd, S_BADARG); break; }
       uint8_t cnt = p[0];
       if (n < 1 + cnt * 5) { reply(cmd, S_BADARG); break; }
-      static uint8_t o[2050];
+      const size_t oN = 2050; uint8_t *o = rbuf;
       uint16_t w = 1;
       o[0] = S_OK;
       for (uint8_t i = 0; i < cnt; i++) {
@@ -726,7 +728,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
         uint16_t off = q[1] | (q[2] << 8), len = q[3] | (q[4] << 8);
         uint16_t size;
         uint8_t *src = vm.areaPtr(area, size);
-        if (!src || off + len > size || w + len > sizeof o) { o[0] = S_BADARG; w = 1; break; }
+        if (!src || off + len > size || w + len > oN) { o[0] = S_BADARG; w = 1; break; }
         memcpy(o + w, src + off, len);
         w += len;
       }
@@ -839,8 +841,8 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     }
     case C_NET_INFO: {
       // 0.3.1-től 132 bájt: … ssid@60, saját hálózat neve@96 (33), csatlakozott eszközök@129, keresés állapota@130, AP be@131
-      static uint8_t o[132];
-      memset(o, 0, sizeof o);
+      const size_t oN = 132; uint8_t *o = rbuf;
+      memset(o, 0, oN);
       o[0] = S_OK; o[1] = netStatus;
 #if TPLC_NET
       if (netStatus == 2) { IPAddress ip = WiFi.localIP(); for (int i = 0; i < 4; i++) o[2 + i] = ip[i]; o[10] = (uint8_t)(int8_t)WiFi.RSSI(); }
@@ -857,7 +859,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       o[21] = netCore.failTotal & 0xFF; o[22] = netCore.failTotal >> 8; o[23] = netCore.isLocked();
       o[24] = netCfg.flags; o[25] = netCfg.pass[0] ? 1 : 0; o[26] = netCfg.apPass[0] ? 1 : 0;
       memcpy(o + 27, netCfg.host, 32); memcpy(o + 60, netCfg.ssid, 32);
-      sendFrame(cmd | 0x80, o, sizeof o);
+      sendFrame(cmd | 0x80, o, oN);
       break;
     }
     // ---- közeli WiFi-hálózatok keresése (csak USB-n): p[0] = 1 indítás, 0 lekérdezés
@@ -873,7 +875,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
         scanState = 4;
 #endif
       }
-      static uint8_t o[3 + SCAN_MAX * 36];
+      uint8_t *o = rbuf;   // legfeljebb 3 + SCAN_MAX * 36 bájt
       uint8_t st = scanState, k = st == 3 ? scanN : 0;
       o[0] = S_OK; o[1] = st; o[2] = k;
       for (int i = 0; i < k; i++) { uint8_t *e = o + 3 + i * 36; e[0] = (uint8_t)scanRes[i].rssi; e[1] = scanRes[i].enc; e[2] = scanRes[i].ch; memcpy(e + 3, scanRes[i].ssid, 33); }
@@ -905,7 +907,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       memcpy(tok, p + 3 + pl, tl);
       const uint8_t *body = p + 3 + pl + tl; uint16_t bl = n - (3 + pl + tl);
       netCore.handle((char)p[0], path, tok, (const char *)body, bl, netResp, loopIO);
-      static uint8_t o[2100];
+      uint8_t *o = rbuf;
       o[0] = S_OK; o[1] = netResp.code & 0xFF; o[2] = netResp.code >> 8;
       uint16_t w = 3;
       if (netResp.file) { w += snprintf((char *)o + 3, 100, "FILE:%s", netResp.file); }
