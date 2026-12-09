@@ -122,6 +122,8 @@ távoli eléréshez VPN, portnyitás soha. `C_NET_SIM` (0x4F, csak `TPLC_SIM`): 
 **WiFi-módok** (fw 0.3.1, Studio 0.4.2): `/net.cfg` jelzők bit0 WiFi, bit1 saját hálózat tartaléknak (30 s sikertelen
 csatlakozás után), bit4 saját hálózat mindig. Studio: `WIFI_MODES` Ki / Meglévő hálózat / Saját hálózat / Mindkettő
 (`netCfgFromMode`, `wifiModeOf`); a „Saját hálózat” SSID nélkül + bit1 + bit4 – így a 0.3.0-s firmware is azonnal AP-t indít.
+A 30 s utáni automatikus tartalékot a Studio már nem kínálja (a felhasználó kérésére, 2026-12-09): a mód mindig kifejezett;
+a firmware a régi bit1-es beállítást még érti.
 Firmware alapból WiFi KI. Saját hálózat neve = gépnév (ha nem az alap „taltosplc”), különben TaltosPLC-xxxx (MAC);
 cím 192.168.4.1. `C_NET_SCAN` (0x43, p[0]=1 indít, 0 lekérdez → állapot, db, db×(jel, titkosítás, csatorna, név[33]),
 legfeljebb 16, erősség szerint, ismétlés és rejtett hálózat nélkül; a keresés a hálózati taszkban fut, kikapcsolt WiFinél

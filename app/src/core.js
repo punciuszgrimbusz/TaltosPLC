@@ -1300,7 +1300,9 @@
     return Object.assign({}, o, {
       wifi: mode !== 'off',
       ssid: mode === 'sta' || mode === 'both' ? o.ssid : '',
-      apFallback: mode === 'ap' ? true : mode === 'sta' ? !!o.apFallback : false,
+      // nincs automatikus (30 s utáni) tartalék: a mód mindig kifejezetten választott. A bit1 csak a „Saját hálózat”
+      // módban kerül be, hogy a 0.3.0-s firmware is azonnal AP-t indítson.
+      apFallback: mode === 'ap',
       apAlways: mode === 'ap' || mode === 'both',
     });
   }

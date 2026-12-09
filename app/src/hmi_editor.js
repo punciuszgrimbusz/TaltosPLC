@@ -330,7 +330,6 @@
       const ssid = h('input', { value: ni.ssid, id: 'net-ssid', maxlength: 32, placeholder: 'pl. Tanya-WiFi', autocomplete: 'off' });
       const pass = h('input', { type: 'password', id: 'net-pass', maxlength: 64, placeholder: ni.hasPass ? '(változatlan)' : 'WiFi-jelszó', autocomplete: 'new-password' });
       const host = h('input', { value: (ni.host && ni.host !== 'taltosplc') ? ni.host : (S.project.device.host || ni.host || 'taltosplc'), id: 'net-host', maxlength: 32 });
-      const fb = h('input', { type: 'checkbox', checked: ni.apFallback && !!ni.ssid, id: 'net-ap' });
       const apPass = h('input', { type: 'password', id: 'net-appass', maxlength: 64, placeholder: ni.hasApPass ? '(változatlan)' : 'legalább 8 karakter', autocomplete: 'new-password' });
       const apNameEl = h('b', { id: 'net-apname' });
       const live = h('div', { class: 'wf-live', id: 'net-live' });
@@ -346,19 +345,17 @@
           modeBar.append(h('button', { class: 'wf-mode' + (mode === k ? ' on' : ''), 'data-mode': k, disabled: dis, title: dis ? 'Firmware 0.3.1 kell hozzá' : '', onclick: () => { mode = k; drawModes(); } }, label));
         }
         staBox.style.display = mode === 'sta' || mode === 'both' ? '' : 'none';
-        apBox.style.display = mode === 'ap' || mode === 'both' || (mode === 'sta' && fb.checked) ? '' : 'none';
-        fbRow.style.display = mode === 'sta' ? '' : 'none';
+        apBox.style.display = mode === 'ap' || mode === 'both' ? '' : 'none';
         apNameEl.textContent = apNamePreview();
       }
-      const fbRow = h('label', { class: 'chkl' }, fb, 'Ha a hálózat 30 s alatt nem érhető el, induljon a saját hálózat (tartalék)');
-      fb.onchange = drawModes; host.oninput = () => { apNameEl.textContent = apNamePreview(); };
+      host.oninput = () => { apNameEl.textContent = apNamePreview(); };
       // élő állapot
       function drawLive(x) {
         live.innerHTML = '';
         const dot = (c) => h('span', { class: 'dotled ' + c });
         const staLine = !x.wifi ? [dot(''), 'WiFi kikapcsolva']
           : x.statusCode === 2 ? [dot('run'), 'Csatlakozva: ', h('b', {}, x.ssid), ' ', bars(x.rssi), ` ${x.rssi} dBm · IP ${x.ip}`]
-          : x.ssid ? [dot('stop'), `Kapcsolódás ide: ${x.ssid}…` + (x.apOn ? ' (nem sikerült – a saját hálózat fut)' : '')]
+          : x.ssid ? [dot('stop'), `Kapcsolódás ide: ${x.ssid}…`]
           : [dot(''), 'Meglévő hálózat nincs beállítva'];
         const apLine = x.apOn ? [dot('run'), 'Saját hálózat: ', h('b', {}, x.apName || 'TaltosPLC-xxxx'), ` · ${x.apIp}` + (x.extended ? ` · ${x.apClients} eszköz csatlakozva` : '')]
           : [dot(''), 'Saját hálózat kikapcsolva'];
@@ -403,8 +400,7 @@
         h('div', { class: 'wf-h' }, 'Meglévő hálózat'),
         h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve (SSID)'), h('div', { class: 'wf-ssidrow' }, ssid,
           fw031 ? h('button', { class: 'btn', id: 'net-scan', onclick: scan }, 'Hálózatok keresése') : h('span', { class: 'muted', title: 'Firmware 0.3.1 kell hozzá' }, '(keresés: fw 0.3.1)')),
-        h('span', {}, ''), scanList, h('span', {}, 'Jelszó'), pass),
-        fbRow);
+        h('span', {}, ''), scanList, h('span', {}, 'Jelszó'), pass));
       apBox.append(
         h('div', { class: 'wf-h' }, 'Saját hálózat (hozzáférési pont)'),
         h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve'), h('span', {}, apNameEl, h('span', { class: 'muted' }, '  – a gépnévből; telefonon ezt keresd')), h('span', {}, 'Jelszó (WPA2)'), apPass, h('span', {}, 'Cím'), h('span', {}, 'http://192.168.4.1')));
@@ -437,13 +433,13 @@
       async function saveNet() {
         const h1 = host.value.trim().toLowerCase();
         if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(h1)) { toast('A gépnév csak kisbetű, szám és kötőjel lehet (pl. ol-plc).', 'err'); return; }
-        const needSta = mode === 'sta' || mode === 'both', needAp = mode === 'ap' || mode === 'both' || (mode === 'sta' && fb.checked);
+        const needSta = mode === 'sta' || mode === 'both', needAp = mode === 'ap' || mode === 'both';
         if (needSta && !ssid.value.trim()) { toast('Add meg a hálózat nevét, vagy válaszd ki a keresésből.', 'err'); return; }
         const found = scanned.find((n) => n.ssid === ssid.value.trim());
         const keepsOld = ni.hasPass && ssid.value.trim() === ni.ssid;
         if (needSta && found && !found.open && !pass.value && !keepsOld) { toast(`A(z) ${found.ssid} jelszóval védett – add meg a WiFi-jelszót.`, 'err'); pass.focus(); return; }
         if (needAp && !(apPass.value.length >= 8 || (ni.hasApPass && !apPass.value))) { toast('A saját hálózat jelszava legalább 8 karakter legyen.', 'err'); return; }
-        const cfg = T.netCfgFromMode(mode, { ssid: ssid.value.trim(), pass: pass.value, apFallback: fb.checked, host: h1, apPass: apPass.value });
+        const cfg = T.netCfgFromMode(mode, { ssid: ssid.value.trim(), pass: pass.value, host: h1, apPass: apPass.value });
         cfg.keepPass = !pass.value && ni.hasPass && cfg.ssid === ni.ssid && !!cfg.ssid;
         cfg.keepApPass = !apPass.value && ni.hasApPass;
         try {

@@ -549,7 +549,7 @@ test('HMI: felhasználók és hálózati beállítás kódolása', () => {
   // WiFi-módok → jelzők; a „csak saját hálózat” a 0.3.0-s firmware-nek is érthető (SSID nélkül + tartalék = azonnal AP)
   const fl = (m, o) => E.encodeNetCfg(E.netCfgFromMode(m, Object.assign({ ssid: 'Tanya', host: 'plc', apPass: 'apjelszo1' }, o)));
   assert.strictEqual(fl('off')[0], 0); assert.strictEqual(fl('off')[1], 0, 'kikapcsolva nincs SSID');
-  assert.strictEqual(fl('sta')[0], 1); assert.strictEqual(fl('sta', { apFallback: true })[0], 3);
+  assert.strictEqual(fl('sta')[0], 1); assert.strictEqual(fl('sta', { apFallback: true })[0], 1, 'nincs 30 s-os tartalék');
   assert.strictEqual(fl('ap')[0], 1 | 2 | 16); assert.strictEqual(fl('ap')[1], 0, 'saját hálózatnál nincs SSID');
   assert.strictEqual(fl('both')[0], 1 | 16); assert.strictEqual(String.fromCharCode(...fl('both').slice(1, 6)), 'Tanya');
   for (const m of ['off', 'sta', 'ap', 'both']) {

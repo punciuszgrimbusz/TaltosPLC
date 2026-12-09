@@ -79,11 +79,11 @@ try:
         pg.click('#net-save'); pg.wait_for_timeout(300)
         ok('jelszóval védett' in pg.locator('.toast').last.inner_text(), 'védett hálózat jelszó nélkül: figyelmeztet, nem menti')
         ok(pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).ssid') == '', 'a PLC-n nem változott semmi')
-        pg.fill('#net-pass', 'wifijelszo'); pg.check('#net-ap'); pg.wait_for_timeout(100)
-        ok(pg.locator('#net-appass').is_visible(), 'tartalék saját hálózatnál az AP-jelszó is látszik')
+        ok(pg.locator('#net-ap').count() == 0 and pg.locator('#net-appass').is_hidden(), 'Meglévő hálózat: nincs 30 s-os tartalék, AP-mezők rejtve')
+        pg.fill('#net-pass', 'wifijelszo')
         pg.click('#net-save'); pg.wait_for_timeout(2200)
         ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
-        ok(ni['ssid'] == 'Tanya-WiFi' and ni['hasPass'] and ni['apFallback'] and not ni['apAlways'] and ni['hasApPass'], 'a firmware-ben: Tanya-WiFi, tartalék saját hálózat, az AP-jelszó megmaradt')
+        ok(ni['ssid'] == 'Tanya-WiFi' and ni['hasPass'] and not ni['apFallback'] and not ni['apAlways'] and ni['hasApPass'], 'a firmware-ben: Tanya-WiFi, saját hálózat ki, az AP-jelszó megmaradt')
         ok('Kapcsolódás ide: Tanya-WiFi' in live(), 'élő állapot: kapcsolódás')
 
         # mindkettő

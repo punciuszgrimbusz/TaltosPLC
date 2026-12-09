@@ -422,8 +422,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.strictEqual(sc.state, 3);
     assert.deepStrictEqual(sc.list.map((x) => [x.ssid, x.rssi, x.open]), [['Tanya-WiFi', -48, false], ['Szomszed_5G', -79, false], ['Vendeg', -86, true]]);
     sc = await L2.netScan(false); assert.strictEqual(sc.list.length, 3, 'lekérdezés újraindítás nélkül');
-    await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('sta', { ssid: 'Tanya', keepPass: true, apFallback: true, keepApPass: true, host: 'ol-plc2' })));
-    ni = await L2.netInfo(); assert.deepStrictEqual([T.wifiModeOf(ni), ni.apFallback, ni.apAlways, ni.hasPass], ['sta', true, false, true]);
+    await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('sta', { ssid: 'Tanya', keepPass: true, keepApPass: true, host: 'ol-plc2' })));
+    ni = await L2.netInfo(); assert.deepStrictEqual([T.wifiModeOf(ni), ni.apFallback, ni.apAlways, ni.hasPass], ['sta', false, false, true]);
     // zárolás 5 egymást követő sikertelen bejelentkezés után – utána a helyes jelszó is elutasítva
     for (let i = 0; i < 5; i++) assert.strictEqual((await login('mernok', 'rossz' + i)).code, 401);
     assert.strictEqual((await login('mernok', 'Titok123')).code, 429);
