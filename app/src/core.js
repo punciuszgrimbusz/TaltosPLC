@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.4.1';
+  const VERSION = '0.4.2';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1294,9 +1294,25 @@
     return out;
   }
   // Hálózati beállítás: { wifi, apFallback, ssid, pass, keepPass, host, apPass, keepApPass }
+  // WiFi-mód (Studio) → jelzők. A „csak saját hálózat” üres SSID-vel + tartalék jelzővel is megy, így a 0.3.0-s firmware is érti.
+  const WIFI_MODES = { off: 'Ki', sta: 'Meglévő hálózat', ap: 'Saját hálózat', both: 'Mindkettő' };
+  function netCfgFromMode(mode, o) {
+    return Object.assign({}, o, {
+      wifi: mode !== 'off',
+      ssid: mode === 'sta' || mode === 'both' ? o.ssid : '',
+      apFallback: mode === 'ap' ? true : mode === 'sta' ? !!o.apFallback : false,
+      apAlways: mode === 'ap' || mode === 'both',
+    });
+  }
+  function wifiModeOf(ni) {
+    if (!ni.wifi) return 'off';
+    if (ni.apAlways || (ni.apFallback && !ni.ssid)) return ni.ssid ? 'both' : 'ap';
+    return 'sta';
+  }
   function encodeNetCfg(c) {
     const out = new Uint8Array(1 + 33 + 65 + 33 + 65);
-    out[0] = (c.wifi ? 1 : 0) | (c.apFallback ? 2 : 0) | (c.keepPass ? 4 : 0) | (c.keepApPass ? 8 : 0);
+    // bit0 WiFi be, bit1 saját hálózat tartaléknak, bit2/3 jelszó változatlan, bit4 saját hálózat mindig (fw 0.3.1)
+    out[0] = (c.wifi ? 1 : 0) | (c.apFallback ? 2 : 0) | (c.keepPass ? 4 : 0) | (c.keepApPass ? 8 : 0) | (c.apAlways ? 16 : 0);
     const put = (str, at, max) => { const b = new TextEncoder().encode(str || ''); if (b.length > max) throw new Error('Túl hosszú: ' + str); out.set(b, at); };
     put(c.ssid, 1, 32); put(c.pass, 34, 64); put(c.host, 99, 32); put(c.apPass, 132, 64);
     return out;
@@ -2720,7 +2736,7 @@
     DL_BEGIN: 0x10, DL_DATA: 0x11, DL_END: 0x12, UPLOAD: 0x13,
     READ: 0x20, WRITE: 0x21, WRITE_BIT: 0x22, FORCE: 0x23, FORCE_CLEAR: 0x24,
     FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33,
-    NET_SET: 0x40, NET_INFO: 0x41, USERS_SET: 0x42, NET_SIM: 0x4F,
+    NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, USERS_SET: 0x42, NET_SIM: 0x4F,
   };
   function frame(cmd, payload) {
     const p = payload || [];
@@ -2762,6 +2778,6 @@
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
-    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg,
+    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
 });

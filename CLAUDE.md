@@ -9,7 +9,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 - A felület **magyar nyelvű**; a felhasználóval tegező, közvetlen hangnemben, magyarul beszélünk.
 - Az utasítások nevei és viselkedése a **TIA Portal V20 / S7-1200/1500** konvencióit követi
   (TON, CTU, MOVE, NORM_X…, %I/%Q/%M címzés, big-endian szavak, 0..27648 analóg tartomány).
-- Tesztlap: **ESP32-C6 SuperMini** (BOOT = GPIO9 = %I0.0, kék LED = GPIO15 = %Q0.0, RGB = GPIO8 állapotjelző).
+- Tesztlap: **ESP32-C6 SuperMini** (BOOT = GPIO9 – nem PLC-bemenet, kék LED = GPIO15 = %Q0.0, RGB = GPIO8 állapotjelző).
   Alapkiosztás (Studio 0.4.1-től; elérhető: GPIO0–9, 14–20 oldalt + 21, 22, 23 a lap közepén; 12/13 = USB, tilos):
   **9 DI** %I0.0–%I1.0 = GPIO 18, 19, 20, 14, 17, 0, 6, 7, 21 (a BOOT gomb, GPIO9 indító láb, nincs a kiosztásban – a
   hordozólapra nem vezethető ki); 6 DO %Q0.0–0.5 = GPIO 15, 1–5; RGB = 8; I2C (ADS1115) SDA 22 / SCL 23; GPIO16 (UART TX,
@@ -119,6 +119,16 @@ HTTP API: `GET /`, `GET /api/hello`, `POST /api/nonce`, `POST /api/login`; token
 csak az írható jelzésű M/D változóra (a firmware a `loadTags`-ben és a feladatnál is ellenőriz). 5 hibás próba → 60 s zár;
 128 bites token, 30 perc tétlenség / 12 óra; max. 6 munkamenet; kérés max. 1 kB; biztonsági fejlécek + CSP. Nincs HTTPS →
 távoli eléréshez VPN, portnyitás soha. `C_NET_SIM` (0x4F, csak `TPLC_SIM`): HTTP-kérés a PC-s firmware-tesztben.
+**WiFi-módok** (fw 0.3.1, Studio 0.4.2): `/net.cfg` jelzők bit0 WiFi, bit1 saját hálózat tartaléknak (30 s sikertelen
+csatlakozás után), bit4 saját hálózat mindig. Studio: `WIFI_MODES` Ki / Meglévő hálózat / Saját hálózat / Mindkettő
+(`netCfgFromMode`, `wifiModeOf`); a „Saját hálózat” SSID nélkül + bit1 + bit4 – így a 0.3.0-s firmware is azonnal AP-t indít.
+Firmware alapból WiFi KI. Saját hálózat neve = gépnév (ha nem az alap „taltosplc”), különben TaltosPLC-xxxx (MAC);
+cím 192.168.4.1. `C_NET_SCAN` (0x43, p[0]=1 indít, 0 lekérdez → állapot, db, db×(jel, titkosítás, csatorna, név[33]),
+legfeljebb 16, erősség szerint, ismétlés és rejtett hálózat nélkül; a keresés a hálózati taszkban fut, kikapcsolt WiFinél
+ideiglenesen STA, AP-nál AP+STA). `C_NET_INFO` 0.3.1-től 132 bájt (+ AP neve@96, csatlakozott eszközök@129, keresés@130,
+AP be@131). Studio: **„WiFi (online)”** a PLC alatt a fában (USB-n, élő állapot 1,5 s-onként, keresés, mód, gépnév) és
+„HMI-felhasználók” fül (`HE.netDialog('users')`). Teszt: `tests/serial_bridge.js` (fw_sim „soros portként” a böngészőnek,
+a Studiót is kiszolgálja) + `tests/ui_wifi.py`; a PC-s firmware keresése fix hálózatlistát ad.
 
 ### Hálózat-modell
 Soros/párhuzamos fa: `S` (sor, `items`), `P` (párhuzamos, `branches`: S-ek), `C` (érintkező: NO/NC/P/N/NOT),
@@ -169,7 +179,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.

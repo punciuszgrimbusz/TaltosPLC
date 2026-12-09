@@ -11,6 +11,8 @@ struct String {
 };
 struct IPAddress { uint8_t b[4] = { 0, 0, 0, 0 }; uint8_t operator[](int i) const { return b[i]; } };
 enum { WL_CONNECTED = 3 };
+enum { WIFI_SCAN_RUNNING = -1, WIFI_SCAN_FAILED = -2 };
+enum wifi_auth_mode_t { WIFI_AUTH_OPEN = 0 };
 enum wifi_mode_t { WIFI_OFF = 0, WIFI_STA = 1, WIFI_AP = 2, WIFI_AP_STA = 3 };
 struct WiFiC {
   bool mode(wifi_mode_t) { return true; }
@@ -25,6 +27,15 @@ struct WiFiC {
   IPAddress softAPIP() { return IPAddress(); }
   int8_t RSSI() { return 0; }
   uint8_t *macAddress(uint8_t *m) { return m; }
+  wifi_mode_t getMode() { return WIFI_OFF; }
+  int16_t scanNetworks(bool, bool) { return WIFI_SCAN_FAILED; }
+  int16_t scanComplete() { return 0; }
+  void scanDelete() {}
+  String SSID(uint8_t) { return String(""); }
+  int32_t RSSI(uint8_t) { return 0; }
+  wifi_auth_mode_t encryptionType(uint8_t) { return WIFI_AUTH_OPEN; }
+  int32_t channel(uint8_t) { return 0; }
+  uint8_t softAPgetStationNum() { return 0; }
 };
 extern WiFiC WiFi;
 // FreeRTOS-utánzat

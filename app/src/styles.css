@@ -520,3 +520,33 @@ body.start-mode #app { visibility: hidden; }
 .nv-empty { padding: 30px 0; color: var(--muted); }
 .nv-note { margin-top: 26px; padding: 10px 12px; border-left: 3px solid #d39a1b; background: rgba(211,154,27,.08); font-size: 12.5px; max-width: 760px; }
 #tree .ti.act-plc .tl { font-weight: 700; color: var(--heading); }
+
+/* ---- WiFi online felület ---- */
+.wf-online { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+.wf-badge { background: #1f9d55; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .04em; border-radius: 4px; padding: 2px 7px; }
+.wf-live { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: rgba(31,157,85,.05); }
+.wf-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 3px 0; }
+.wf-url code { font-size: 12.5px; }
+.muted { color: var(--muted); }
+.wf-bars { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 12px; }
+.wf-bars i { display: inline-block; width: 3px; background: var(--line); border-radius: 1px; }
+.wf-bars i:nth-child(1) { height: 4px; } .wf-bars i:nth-child(2) { height: 6px; } .wf-bars i:nth-child(3) { height: 9px; } .wf-bars i:nth-child(4) { height: 12px; }
+.wf-bars i.on { background: #1f9d55; }
+.wf-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 12px 0 8px; }
+.wf-tabs button { font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 12px; cursor: pointer; color: var(--muted); }
+.wf-tabs button.on { color: var(--heading); border-bottom-color: var(--accent, #2f6fde); font-weight: 600; }
+.wf-h { font-weight: 700; color: var(--heading); margin: 10px 0 5px; }
+.wf-modes { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.wf-mode { font: inherit; background: none; border: 0; border-right: 1px solid var(--line); padding: 6px 14px; cursor: pointer; color: inherit; }
+.wf-mode:last-child { border-right: 0; }
+.wf-mode.on { background: var(--accent, #2f6fde); color: #fff; }
+.wf-mode:disabled { opacity: .45; cursor: not-allowed; }
+.wf-box { border-left: 3px solid var(--line); padding-left: 10px; margin-top: 6px; }
+.wf-ssidrow { display: flex; gap: 6px; align-items: center; }
+.wf-ssidrow input { flex: 1; min-width: 0; }
+.wf-scan { display: flex; flex-direction: column; gap: 3px; max-height: 210px; overflow: auto; }
+.wf-scan:empty { display: none; }
+.wf-net { display: flex; gap: 8px; align-items: center; font: inherit; text-align: left; background: none; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; cursor: pointer; color: inherit; }
+.wf-net:hover { border-color: var(--accent, #2f6fde); }
+.wf-net.on { border-color: var(--accent, #2f6fde); background: rgba(47,111,222,.08); }
+.wf-ssid { font-weight: 600; flex: 1; }

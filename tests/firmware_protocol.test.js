@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.0');
+  assert.strictEqual(info.firmware, '0.3.1');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
   // Program: %M0.0 öntartás, TON a %Q0.0-ra, számláló
@@ -269,7 +269,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_GPIO_PULSE: '5,40000,' + highUs });
     await sleep(100);
     await f.link.download(rf.image); await f.link.run();
-    await sleep(500);
+    await sleep(1000);   // 40 ms-os periódus → kb. 25 impulzus; terhelt gépen (CI) is bőven 8 fölött
     const [m] = await f.link.read([{ area: 2, off: 30, len: 2 }]);
     await f.link.close(); await sleep(50);
     return w16(m, 0);
@@ -409,6 +409,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.deepStrictEqual([ni.wifi, ni.apFallback, ni.ssid, ni.host, ni.hasPass, ni.hasApPass], [true, true, 'Tanya', 'ol-plc', true, true]);
     await L2.netSet(T.encodeNetCfg({ wifi: true, apFallback: true, ssid: 'Tanya', keepPass: true, keepApPass: true, host: 'ol-plc2' }));
     ni = await L2.netInfo(); assert.deepStrictEqual([ni.host, ni.hasPass, ni.hasApPass], ['ol-plc2', true, true]);
+    // 0.3.1: saját hálózat mindig (bit4), neve a gépnévből; csak saját hálózat (SSID nélkül); keresés
+    await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('ap', { host: 'ol-plc2', apPass: 'apjelszo1' })));
+    ni = await L2.netInfo();
+    assert.deepStrictEqual([ni.wifi, ni.apAlways, ni.ssid, ni.statusCode, ni.apOn, ni.apName, ni.apIp], [true, true, '', 3, true, 'ol-plc2', '192.168.4.1']);
+    assert.strictEqual(T.wifiModeOf(ni), 'ap');
+    await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('both', { ssid: 'Tanya', pass: 'wifijelszo', host: 'taltosplc', keepApPass: true })));
+    ni = await L2.netInfo();
+    assert.deepStrictEqual([T.wifiModeOf(ni), ni.ssid, ni.hasApPass, ni.apName], ['both', 'Tanya', true, 'TaltosPLC-A3F2'], 'alapértelmezett gépnévnél MAC-alapú név');
+    await assert.rejects(() => L2.netSet(T.encodeNetCfg(T.netCfgFromMode('ap', { host: 'x1', apPass: '' }))), 'saját hálózat jelszó nélkül');
+    let sc = await L2.netScan(true);
+    assert.strictEqual(sc.state, 3);
+    assert.deepStrictEqual(sc.list.map((x) => [x.ssid, x.rssi, x.open]), [['Tanya-WiFi', -48, false], ['Szomszed_5G', -79, false], ['Vendeg', -86, true]]);
+    sc = await L2.netScan(false); assert.strictEqual(sc.list.length, 3, 'lekérdezés újraindítás nélkül');
+    await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('sta', { ssid: 'Tanya', keepPass: true, apFallback: true, keepApPass: true, host: 'ol-plc2' })));
+    ni = await L2.netInfo(); assert.deepStrictEqual([T.wifiModeOf(ni), ni.apFallback, ni.apAlways, ni.hasPass], ['sta', true, false, true]);
     // zárolás 5 egymást követő sikertelen bejelentkezés után – utána a helyes jelszó is elutasítva
     for (let i = 0; i < 5; i++) assert.strictEqual((await login('mernok', 'rossz' + i)).code, 401);
     assert.strictEqual((await login('mernok', 'Titok123')).code, 429);

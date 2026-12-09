@@ -1,0 +1,111 @@
+# Online WiFi-felület a PC-n futó firmware ellen (tests/serial_bridge.js): élő állapot, módváltás (saját hálózat,
+# meglévő hálózat keresésből, mindkettő), a beállítás a firmware-ben, HMI-felhasználók fül.
+# Futtatás: python3 tests/ui_wifi.py [kimeneti_mappa]   (előtte: node tools/build.js és a fw_sim fordítása)
+import sys, os, subprocess
+from playwright.sync_api import sync_playwright
+
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
+os.makedirs(out, exist_ok=True)
+here = os.path.dirname(os.path.abspath(__file__))
+fails = []
+def ok(c, m):
+    print(('  ok  ' if c else '  HIBA ') + m)
+    if not c: fails.append(m)
+
+FAKE_SERIAL = """
+(() => {
+  class BridgePort {
+    getInfo() { return { usbVendorId: 0x303A, usbProductId: 0x1001 }; }
+    async open() {
+      this.alive = true;
+      this.readable = new ReadableStream({ start: (c) => {
+        const pump = async () => { while (this.alive) { try { const r = new Uint8Array(await (await fetch('/r')).arrayBuffer()); if (r.length) c.enqueue(r); } catch (e) { /* */ } await new Promise((ok) => setTimeout(ok, 10)); } };
+        pump();
+      } });
+      this.writable = new WritableStream({ write: (ch) => fetch('/w', { method: 'POST', body: ch }) });
+    }
+    async close() { this.alive = false; this.readable = null; this.writable = null; }
+    async setSignals() {}
+  }
+  const port = new BridgePort();
+  Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port], addEventListener() {} }, configurable: true });
+})();
+"""
+
+br = subprocess.Popen(['node', os.path.join(here, 'serial_bridge.js')], stdout=subprocess.PIPE, text=True)
+line = br.stdout.readline().strip()
+port = int(line.split()[1]) if line.startswith('PORT') else None
+ok(port is not None, 'teszthíd elindult (%s)' % line)
+errors = []
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        pg = b.new_page(viewport={'width': 1400, 'height': 1000})
+        pg.add_init_script(FAKE_SERIAL)
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.goto('http://127.0.0.1:%d/' % port); pg.wait_for_timeout(500)
+        pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(200)
+        pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
+        ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'online kapcsolat a PC-s firmware-rel')
+        fwv = pg.evaluate('() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.firmware')
+        ok(fwv == '0.3.1', 'firmware-verzió: %s' % fwv)
+        pg.click('#tree .ti:has-text("WiFi (online)")'); pg.wait_for_timeout(700)
+        live = lambda: pg.locator('#net-live').inner_text()
+        ok('WiFi kikapcsolva' in live(), 'élő állapot: WiFi kikapcsolva (alapállapot)')
+        ok(pg.locator('.wf-mode.on').inner_text() == 'Ki', 'mód: Ki')
+
+        # saját hálózat
+        pg.click('.wf-mode[data-mode="ap"]'); pg.wait_for_timeout(150)
+        ok(pg.locator('#net-ssid').is_hidden() and pg.locator('#net-appass').is_visible(), 'Saját hálózat: csak az AP-mezők látszanak')
+        ok(pg.locator('#net-apname').inner_text() == 'taltos-plc-1', 'a saját hálózat neve a gépnévből: %s' % pg.locator('#net-apname').inner_text())
+        pg.fill('#net-appass', 'rovid'); pg.click('#net-save'); pg.wait_for_timeout(300)
+        ok('legalább 8' in pg.locator('.toast').last.inner_text(), 'rövid AP-jelszó elutasítva')
+        pg.fill('#net-appass', 'tanya2026'); pg.click('#net-save'); pg.wait_for_timeout(2200)
+        aps = ' '.join(pg.locator('#net-apstate').inner_text().split())
+        ok('Saját hálózat: taltos-plc-1 · 192.168.4.1' in aps, 'élő állapot: saját hálózat fut (%s)' % pg.locator('#net-apstate').inner_text())
+        ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
+        ok(ni['wifi'] and ni['apAlways'] and ni['ssid'] == '' and ni['host'] == 'taltos-plc-1', 'a firmware-ben: WiFi be, saját hálózat mindig, nincs SSID')
+        pg.screenshot(path=f'{out}/wifi_01_ap.png')
+
+        # meglévő hálózat a keresésből
+        pg.click('.wf-mode[data-mode="sta"]'); pg.wait_for_timeout(150)
+        pg.click('#net-scan'); pg.wait_for_timeout(1200)
+        nets = pg.locator('.wf-net .wf-ssid').all_inner_texts()
+        ok(nets == ['Tanya-WiFi', 'Szomszed_5G', 'Vendeg'], 'keresés: erősség szerint, ismétlés és rejtett hálózat nélkül: %s' % nets)
+        ok('nyílt' in pg.locator('.wf-net').nth(2).inner_text(), 'nyílt hálózat jelölve')
+        pg.locator('.wf-net').first.click(); pg.wait_for_timeout(100)
+        ok(pg.input_value('#net-ssid') == 'Tanya-WiFi', 'kattintásra kitölti a hálózat nevét')
+        pg.screenshot(path=f'{out}/wifi_02_scan.png')
+        pg.click('#net-save'); pg.wait_for_timeout(300)
+        ok('jelszóval védett' in pg.locator('.toast').last.inner_text(), 'védett hálózat jelszó nélkül: figyelmeztet, nem menti')
+        ok(pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).ssid') == '', 'a PLC-n nem változott semmi')
+        pg.fill('#net-pass', 'wifijelszo'); pg.check('#net-ap'); pg.wait_for_timeout(100)
+        ok(pg.locator('#net-appass').is_visible(), 'tartalék saját hálózatnál az AP-jelszó is látszik')
+        pg.click('#net-save'); pg.wait_for_timeout(2200)
+        ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
+        ok(ni['ssid'] == 'Tanya-WiFi' and ni['hasPass'] and ni['apFallback'] and not ni['apAlways'] and ni['hasApPass'], 'a firmware-ben: Tanya-WiFi, tartalék saját hálózat, az AP-jelszó megmaradt')
+        ok('Kapcsolódás ide: Tanya-WiFi' in live(), 'élő állapot: kapcsolódás')
+
+        # mindkettő
+        pg.click('.wf-mode[data-mode="both"]'); pg.wait_for_timeout(150)
+        ok(pg.locator('#net-ssid').is_visible() and pg.locator('#net-appass').is_visible(), 'Mindkettő: mindkét rész látszik')
+        pg.click('#net-save'); pg.wait_for_timeout(2200)
+        ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
+        ok(ni['ssid'] == 'Tanya-WiFi' and ni['apAlways'] and ni['hasPass'], 'a firmware-ben: hálózat + saját hálózat mindig (jelszó megmaradt)')
+
+        # ki
+        pg.click('.wf-mode[data-mode="off"]'); pg.click('#net-save'); pg.wait_for_timeout(2200)
+        ok('WiFi kikapcsolva' in live(), 'kikapcsolás')
+
+        # felhasználók fül
+        pg.click('#net-tab-users'); pg.wait_for_timeout(150)
+        pg.locator('.net-urow input[type=password]').first.fill('Titok123'); pg.click('#net-users-save'); pg.wait_for_timeout(2000)
+        ok('felhasználók: 1' in live(), 'felhasználó mentve, az élő állapot mutatja')
+        pg.screenshot(path=f'{out}/wifi_03_users.png')
+        pg.click('.modal .btn:has-text("Bezárás")'); pg.wait_for_timeout(200)
+        b.close()
+finally:
+    br.kill()
+ok(not errors, 'JS-hibák: %s' % (errors or 'nincs'))
+print('\n' + ('MINDEN RENDBEN' if not fails else '%d HIBA' % len(fails)))
+sys.exit(1 if fails else 0)

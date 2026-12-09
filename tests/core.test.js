@@ -546,5 +546,16 @@ test('HMI: felhasználók és hálózati beállítás kódolása', () => {
   const c = E.encodeNetCfg({ wifi: true, apFallback: true, ssid: 'Tanya', pass: 'titok123', host: 'taltos-ol', apPass: 'apjelszo1' });
   assert.strictEqual(c.length, 197); assert.strictEqual(c[0], 3);
   assert.throws(() => E.encodeNetCfg({ ssid: 'x'.repeat(33) }));
+  // WiFi-módok → jelzők; a „csak saját hálózat” a 0.3.0-s firmware-nek is érthető (SSID nélkül + tartalék = azonnal AP)
+  const fl = (m, o) => E.encodeNetCfg(E.netCfgFromMode(m, Object.assign({ ssid: 'Tanya', host: 'plc', apPass: 'apjelszo1' }, o)));
+  assert.strictEqual(fl('off')[0], 0); assert.strictEqual(fl('off')[1], 0, 'kikapcsolva nincs SSID');
+  assert.strictEqual(fl('sta')[0], 1); assert.strictEqual(fl('sta', { apFallback: true })[0], 3);
+  assert.strictEqual(fl('ap')[0], 1 | 2 | 16); assert.strictEqual(fl('ap')[1], 0, 'saját hálózatnál nincs SSID');
+  assert.strictEqual(fl('both')[0], 1 | 16); assert.strictEqual(String.fromCharCode(...fl('both').slice(1, 6)), 'Tanya');
+  for (const m of ['off', 'sta', 'ap', 'both']) {
+    const b = fl(m); const ni = { wifi: !!(b[0] & 1), apFallback: !!(b[0] & 2), apAlways: !!(b[0] & 16), ssid: b[1] ? 'Tanya' : '' };
+    assert.strictEqual(E.wifiModeOf(ni), m, 'oda-vissza: ' + m);
+  }
+  assert.strictEqual(E.wifiModeOf({ wifi: true, apFallback: true, apAlways: false, ssid: '' }), 'ap', '0.3.0-s firmware „csak AP” beállítása');
 });
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

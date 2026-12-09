@@ -186,7 +186,7 @@
       out.append(h('div', { class: 'hmi-ph' }, 'HMI (minden képernyőre)'));
       out.append(field('Képernyőméret', h('select', { id: 'hmi-size', onchange: (e) => { mutate(() => { hmi().size = e.target.value; }, { render: false }); env.renderEditor(); } }, Object.keys(H.SIZES).map((k) => h('option', { value: k, selected: hmi().size === k }, H.SIZES[k])))));
       out.append(h('p', { class: 'hint' }, 'Objektum hozzáadása a fenti gombokkal. Húzással mozgatod (8 px-es rácsra, Alt-tal szabadon), a jobb alsó saroknál méretezed. Del: törlés, nyilak: finom mozgatás, Ctrl+D: másolat.'));
-      out.append(h('p', { class: 'hint' }, 'A HMI a PLC-vel együtt töltődik le (USB). A PLC weboldalként szolgálja ki a WiFi-hálózaton – a hálózatot és a felhasználókat a PLC → Hálózat és felhasználók menüben állítod be.'));
+      out.append(h('p', { class: 'hint' }, 'A HMI a PLC-vel együtt töltődik le (USB). A PLC weboldalként szolgálja ki a WiFi-hálózaton – a WiFit és a felhasználókat online, a PLC → WiFi és felhasználók menüben állítod be.'));
       return out;
     }
     function duplicate(sc) {
@@ -316,53 +316,143 @@
 
     // ------------------------------------------------------------ hálózat és felhasználók (csak USB-n)
     const ROLES = { 1: 'Megfigyelő (csak néz)', 2: 'Kezelő (kezelhet)', 3: 'Mérnök' };
-    async function netDialog() {
-      if (!S.link) { toast('A hálózat és a felhasználók csak USB-kapcsolaton állíthatók be: előbb Online kapcsolat.', 'err', 6000); return; }
+    // ---------- WiFi és felhasználók – online felület (csak USB-n) ----------
+    // Élő állapot (1,5 s-onként), módválasztás (Ki / Meglévő hálózat / Saját hálózat / Mindkettő),
+    // közeli hálózatok keresése, a HMI-felhasználók kezelése.
+    const bars = (rssi) => { const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1; return h('span', { class: 'wf-bars', title: rssi + ' dBm' }, [1, 2, 3, 4].map((i) => h('i', { class: i <= n ? 'on' : '' }))); };
+    async function netDialog(tab) {
+      if (!S.link) { toast('A WiFi és a felhasználók csak USB-kapcsolaton állíthatók be: előbb Online kapcsolat.', 'err', 6000); return; }
       if (S.plc && T.versionLess(S.plc.firmware, '0.3.0')) { toast(`A PLC firmware-e (${S.plc.firmware}) még nem tud hálózatot – telepítsd a 0.3.0-s vagy újabb firmware-t.`, 'err', 7000); return; }
       let ni;
       try { ni = await S.link.netInfo(); } catch (e) { toast('Nem sikerült lekérdezni: ' + e.message, 'err'); return; }
-      const wifi = h('input', { type: 'checkbox', checked: ni.wifi, id: 'net-wifi' });
-      const ssid = h('input', { value: ni.ssid, id: 'net-ssid', maxlength: 32, placeholder: 'pl. Tanya-WiFi' });
-      const pass = h('input', { type: 'password', id: 'net-pass', maxlength: 64, placeholder: ni.hasPass ? '(változatlan)' : 'WiFi-jelszó' });
-      // a gépnév a projektben is tárolódik (Eszközök és hálózatok); ha a PLC-n még az alapérték van, a projektbelit ajánljuk
+      const fw031 = ni.extended;   // keresés és „mindkettő” mód: firmware 0.3.1-től
+      let mode = T.wifiModeOf(ni);
+      const ssid = h('input', { value: ni.ssid, id: 'net-ssid', maxlength: 32, placeholder: 'pl. Tanya-WiFi', autocomplete: 'off' });
+      const pass = h('input', { type: 'password', id: 'net-pass', maxlength: 64, placeholder: ni.hasPass ? '(változatlan)' : 'WiFi-jelszó', autocomplete: 'new-password' });
       const host = h('input', { value: (ni.host && ni.host !== 'taltosplc') ? ni.host : (S.project.device.host || ni.host || 'taltosplc'), id: 'net-host', maxlength: 32 });
-      const ap = h('input', { type: 'checkbox', checked: ni.apFallback, id: 'net-ap' });
-      const apPass = h('input', { type: 'password', id: 'net-appass', maxlength: 64, placeholder: ni.hasApPass ? '(változatlan)' : 'legalább 8 karakter' });
-      const stTxt = ni.statusCode === 2 ? `kapcsolódva – ${ni.ip} (jel: ${ni.rssi} dBm)` : ni.statusCode === 3 ? `saját hozzáférési pont – ${ni.apIp}` : ni.status;
-      const url = ni.statusCode >= 2 ? `http://${ni.host}.local  ·  http://${ni.statusCode === 2 ? ni.ip : ni.apIp}` : '–';
+      const fb = h('input', { type: 'checkbox', checked: ni.apFallback && !!ni.ssid, id: 'net-ap' });
+      const apPass = h('input', { type: 'password', id: 'net-appass', maxlength: 64, placeholder: ni.hasApPass ? '(változatlan)' : 'legalább 8 karakter', autocomplete: 'new-password' });
+      const apNameEl = h('b', { id: 'net-apname' });
+      const live = h('div', { class: 'wf-live', id: 'net-live' });
+      const scanList = h('div', { class: 'wf-scan', id: 'net-scanlist' });
+      let scanned = [];   // az utolsó keresés találatai (titkosítás ellenőrzéséhez)
+      const modeBar = h('div', { class: 'wf-modes', id: 'net-modes' });
+      const staBox = h('div', { class: 'wf-box' }), apBox = h('div', { class: 'wf-box' });
+      const apNamePreview = () => { const hv = host.value.trim().toLowerCase(); return hv && hv !== 'taltosplc' ? hv : (ni.apName && ni.apName.startsWith('TaltosPLC-') ? ni.apName : 'TaltosPLC-xxxx'); };
+      function drawModes() {
+        modeBar.innerHTML = '';
+        for (const [k, label] of Object.entries(T.WIFI_MODES)) {
+          const dis = k === 'both' && !fw031;
+          modeBar.append(h('button', { class: 'wf-mode' + (mode === k ? ' on' : ''), 'data-mode': k, disabled: dis, title: dis ? 'Firmware 0.3.1 kell hozzá' : '', onclick: () => { mode = k; drawModes(); } }, label));
+        }
+        staBox.style.display = mode === 'sta' || mode === 'both' ? '' : 'none';
+        apBox.style.display = mode === 'ap' || mode === 'both' || (mode === 'sta' && fb.checked) ? '' : 'none';
+        fbRow.style.display = mode === 'sta' ? '' : 'none';
+        apNameEl.textContent = apNamePreview();
+      }
+      const fbRow = h('label', { class: 'chkl' }, fb, 'Ha a hálózat 30 s alatt nem érhető el, induljon a saját hálózat (tartalék)');
+      fb.onchange = drawModes; host.oninput = () => { apNameEl.textContent = apNamePreview(); };
+      // élő állapot
+      function drawLive(x) {
+        live.innerHTML = '';
+        const dot = (c) => h('span', { class: 'dotled ' + c });
+        const staLine = !x.wifi ? [dot(''), 'WiFi kikapcsolva']
+          : x.statusCode === 2 ? [dot('run'), 'Csatlakozva: ', h('b', {}, x.ssid), ' ', bars(x.rssi), ` ${x.rssi} dBm · IP ${x.ip}`]
+          : x.ssid ? [dot('stop'), `Kapcsolódás ide: ${x.ssid}…` + (x.apOn ? ' (nem sikerült – a saját hálózat fut)' : '')]
+          : [dot(''), 'Meglévő hálózat nincs beállítva'];
+        const apLine = x.apOn ? [dot('run'), 'Saját hálózat: ', h('b', {}, x.apName || 'TaltosPLC-xxxx'), ` · ${x.apIp}` + (x.extended ? ` · ${x.apClients} eszköz csatlakozva` : '')]
+          : [dot(''), 'Saját hálózat kikapcsolva'];
+        const urls = [];
+        if (x.statusCode === 2) urls.push(`http://${x.host}.local`, `http://${x.ip}`);
+        if (x.apOn) urls.push(`http://${x.apIp}`);
+        live.append(
+          h('div', { class: 'wf-line', id: 'net-state' }, ...staLine),
+          h('div', { class: 'wf-line', id: 'net-apstate' }, ...apLine),
+          h('div', { class: 'wf-line wf-url' }, h('span', {}, 'HMI elérése: '), urls.length ? urls.map((u, i) => h('code', {}, (i ? ' · ' : '') + u)) : h('span', { class: 'muted' }, 'még nincs hálózat')),
+          h('div', { class: 'wf-line muted' }, `HMI a PLC-n: ${x.hmi ? 'letöltve' : 'nincs'} · felhasználók: ${x.users}` + (x.users ? '' : ' (felhasználó nélkül a HMI zárva!)') + ` · bejelentkezve: ${x.sessions} · sikertelen belépés: ${x.failedLogins}${x.locked ? ' (zárolva)' : ''} · MAC ${x.mac}`));
+      }
+      drawLive(ni);
+      let alive = true, busy = false;
+      const timer = setInterval(async () => {
+        if (!alive || busy || !S.link || !document.getElementById('net-live')) return;
+        busy = true;
+        try { const x = await S.link.netInfo(); ni = Object.assign(ni, { apName: x.apName }); drawLive(x); } catch (e) { /* kapcsolat bontva */ }
+        busy = false;
+      }, 1500);
+      // közeli hálózatok keresése
+      async function scan() {
+        const btn = $('#net-scan');
+        btn.disabled = true; btn.textContent = 'Keresés…';
+        scanList.innerHTML = ''; scanList.append(h('div', { class: 'muted' }, 'Közeli hálózatok keresése (kb. 3–5 s)…'));
+        try {
+          let r = await S.link.netScan(true);
+          for (let i = 0; i < 40 && r.state !== 3 && r.state !== 4; i++) { await new Promise((ok) => setTimeout(ok, 400)); if (!alive) return; r = await S.link.netScan(false); }
+          scanList.innerHTML = '';
+          scanned = r.list;
+          if (r.state !== 3) scanList.append(h('div', { class: 'cat-warn' }, 'A keresés nem sikerült – próbáld újra.'));
+          else if (!r.list.length) scanList.append(h('div', { class: 'muted' }, 'Nem található hálózat (csak 2,4 GHz-es hálózatok látszanak).'));
+          for (const n of r.list) {
+            scanList.append(h('button', { class: 'wf-net' + (n.ssid === ssid.value ? ' on' : ''), onclick: (ev) => { ssid.value = n.ssid; pass.value = ''; pass.placeholder = n.open ? '(nyílt hálózat)' : 'WiFi-jelszó'; for (const b of scanList.querySelectorAll('.wf-net')) b.classList.toggle('on', b === ev.currentTarget); if (!n.open) pass.focus(); } },
+              bars(n.rssi), h('span', { class: 'wf-ssid' }, n.ssid), h('span', { class: 'muted' }, `${n.open ? 'nyílt' : '🔒'} · ${n.ch}. csatorna · ${n.rssi} dBm`)));
+          }
+          if (r.state === 3) scanList.append(h('div', { class: 'hint' }, 'Az ESP32 csak 2,4 GHz-es hálózatot lát (5 GHz-eset nem).'));
+        } catch (e) { scanList.innerHTML = ''; scanList.append(h('div', { class: 'cat-warn' }, 'Hiba: ' + e.message)); }
+        finally { btn.disabled = false; btn.textContent = 'Hálózatok keresése'; }
+      }
+      staBox.append(
+        h('div', { class: 'wf-h' }, 'Meglévő hálózat'),
+        h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve (SSID)'), h('div', { class: 'wf-ssidrow' }, ssid,
+          fw031 ? h('button', { class: 'btn', id: 'net-scan', onclick: scan }, 'Hálózatok keresése') : h('span', { class: 'muted', title: 'Firmware 0.3.1 kell hozzá' }, '(keresés: fw 0.3.1)')),
+        h('span', {}, ''), scanList, h('span', {}, 'Jelszó'), pass),
+        fbRow);
+      apBox.append(
+        h('div', { class: 'wf-h' }, 'Saját hálózat (hozzáférési pont)'),
+        h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve'), h('span', {}, apNameEl, h('span', { class: 'muted' }, '  – a gépnévből; telefonon ezt keresd')), h('span', {}, 'Jelszó (WPA2)'), apPass, h('span', {}, 'Cím'), h('span', {}, 'http://192.168.4.1')));
+      // felhasználók
       const users = [];
       const ulist = h('div', { class: 'net-users' });
       const addUser = (u) => {
-        const row = { name: h('input', { value: u ? u.name : '', maxlength: 16, placeholder: 'név' }), role: h('select', {}, Object.keys(ROLES).map((k) => h('option', { value: k, selected: +k === (u ? u.role : 2) }, ROLES[k]))), pass: h('input', { type: 'password', placeholder: 'jelszó (min. 6)', maxlength: 64 }) };
+        const row = { name: h('input', { value: u ? u.name : '', maxlength: 16, placeholder: 'név' }), role: h('select', {}, Object.keys(ROLES).map((k) => h('option', { value: k, selected: +k === (u ? u.role : 2) }, ROLES[k]))), pass: h('input', { type: 'password', placeholder: 'jelszó (min. 6)', maxlength: 64, autocomplete: 'new-password' }) };
         const el = h('div', { class: 'net-urow' }, row.name, row.role, row.pass, h('button', { class: 'btn', title: 'Eltávolítás', onclick: () => { el.remove(); users.splice(users.indexOf(row), 1); } }, '×'));
         users.push(row); ulist.append(el);
       };
       addUser({ name: 'admin', role: 3 });
-      const body = h('div', { class: 'net-dlg' },
-        h('div', { class: 'kv' }, h('span', {}, 'Állapot'), h('span', { id: 'net-state' }, stTxt), h('span', {}, 'Elérés'), h('span', {}, url), h('span', {}, 'MAC'), h('span', {}, ni.mac),
-          h('span', {}, 'HMI a PLC-n'), h('span', {}, ni.hmi ? 'letöltve' : 'nincs'), h('span', {}, 'Felhasználók'), h('span', {}, `${ni.users} db · aktív munkamenet: ${ni.sessions} · sikertelen belépés: ${ni.failedLogins}${ni.locked ? ' (zárolva)' : ''}`)),
-        h('h4', {}, 'WiFi'),
-        h('label', { class: 'chkl' }, wifi, 'WiFi bekapcsolása (a hálózati HMI-hez)'),
-        h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve (SSID)'), ssid, h('span', {}, 'Jelszó'), pass, h('span', {}, 'Gépnév'), host),
-        h('label', { class: 'chkl' }, ap, 'Saját hozzáférési pont, ha a hálózat nem érhető el (TaltosPLC-xxxx)'),
-        h('div', { class: 'net-grid' }, h('span', {}, 'AP-jelszó (WPA2)'), apPass),
-        h('div', { class: 'btns' }, h('button', { class: 'btn pri', id: 'net-save', onclick: () => saveNet() }, 'Hálózat mentése a PLC-re')),
-        h('h4', {}, 'HMI-felhasználók'),
-        h('p', { class: 'hint' }, 'A PLC csak a jelszavak sóval képzett hash-ét tárolja, a jelszó nem olvasható vissza. Mentéskor a teljes lista felülírja a PLC-n lévőt, és minden bejelentkezés megszűnik. Felhasználó nélkül a hálózati HMI zárva marad.'),
+      const wifiPane = h('div', { class: 'wf-pane', id: 'net-pane-wifi' },
+        h('div', { class: 'wf-h' }, 'WiFi-mód'), modeBar, staBox, apBox,
+        h('div', { class: 'net-grid', style: { marginTop: '8px' } }, h('span', { title: 'A PLC neve a hálózaton: http://<gépnév>.local' }, 'Gépnév'), host),
+        h('div', { class: 'btns' }, h('button', { class: 'btn pri', id: 'net-save', onclick: () => saveNet() }, 'Mentés a PLC-re')),
+        h('p', { class: 'hint' }, 'Biztonság: a PLC-t ne tedd ki közvetlenül az internetre (port-továbbítás). Távoli eléréshez VPN-t használj (pl. a router WireGuard-szervere). Programot letölteni és RUN/STOP-ot váltani csak USB-n lehet.'));
+      const userPane = h('div', { class: 'wf-pane', id: 'net-pane-users', style: { display: 'none' } },
+        h('p', { class: 'hint', style: { marginTop: 0 } }, 'A PLC csak a jelszavak sóval képzett hash-ét tárolja, a jelszó nem olvasható vissza. Mentéskor a teljes lista felülírja a PLC-n lévőt, és minden bejelentkezés megszűnik. Felhasználó nélkül a hálózati HMI zárva marad.'),
         ulist,
         h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => addUser(null) }, '+ Felhasználó'), h('button', { class: 'btn pri', id: 'net-users-save', onclick: () => saveUsers() }, 'Felhasználók mentése a PLC-re')),
-        h('p', { class: 'hint' }, 'Biztonság: a PLC-t ne tedd ki közvetlenül az internetre (port-továbbítás). Távoli eléréshez VPN-t használj (pl. a router WireGuard-szervere). A hálózatról csak a HMI-ben szereplő változók érhetők el, írni csak az írható (M/DB) változókat lehet; programot letölteni és RUN/STOP-ot váltani csak USB-n lehet.'));
+        h('p', { class: 'hint' }, 'Szerepkörök: a megfigyelő csak néz, a kezelő kezelheti a HMI-t, a mérnök is (később: beállítások).'));
+      const tabs = h('div', { class: 'wf-tabs' });
+      const showTab = (t) => { wifiPane.style.display = t === 'wifi' ? '' : 'none'; userPane.style.display = t === 'users' ? '' : 'none'; for (const b of tabs.children) b.classList.toggle('on', b.dataset.t === t); };
+      tabs.append(h('button', { 'data-t': 'wifi', onclick: () => showTab('wifi') }, 'WiFi'), h('button', { 'data-t': 'users', id: 'net-tab-users', onclick: () => showTab('users') }, 'HMI-felhasználók'));
+      const body = h('div', { class: 'net-dlg' },
+        h('div', { class: 'wf-online' }, h('span', { class: 'wf-badge' }, 'ONLINE · ' + S.project.device.name), h('span', { class: 'muted' }, 'élő állapot, 1,5 s-onként')),
+        live, tabs, wifiPane, userPane);
+      drawModes(); showTab(tab === 'users' ? 'users' : 'wifi');
       async function saveNet() {
         const h1 = host.value.trim().toLowerCase();
         if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(h1)) { toast('A gépnév csak kisbetű, szám és kötőjel lehet (pl. ol-plc).', 'err'); return; }
-        if (wifi.checked && !ssid.value.trim() && !ap.checked) { toast('Add meg a WiFi-hálózat nevét, vagy kapcsold be a saját hozzáférési pontot.', 'err'); return; }
-        if (ap.checked && !(apPass.value.length >= 8 || (ni.hasApPass && !apPass.value))) { toast('Az AP-jelszó legalább 8 karakter legyen.', 'err'); return; }
+        const needSta = mode === 'sta' || mode === 'both', needAp = mode === 'ap' || mode === 'both' || (mode === 'sta' && fb.checked);
+        if (needSta && !ssid.value.trim()) { toast('Add meg a hálózat nevét, vagy válaszd ki a keresésből.', 'err'); return; }
+        const found = scanned.find((n) => n.ssid === ssid.value.trim());
+        const keepsOld = ni.hasPass && ssid.value.trim() === ni.ssid;
+        if (needSta && found && !found.open && !pass.value && !keepsOld) { toast(`A(z) ${found.ssid} jelszóval védett – add meg a WiFi-jelszót.`, 'err'); pass.focus(); return; }
+        if (needAp && !(apPass.value.length >= 8 || (ni.hasApPass && !apPass.value))) { toast('A saját hálózat jelszava legalább 8 karakter legyen.', 'err'); return; }
+        const cfg = T.netCfgFromMode(mode, { ssid: ssid.value.trim(), pass: pass.value, apFallback: fb.checked, host: h1, apPass: apPass.value });
+        cfg.keepPass = !pass.value && ni.hasPass && cfg.ssid === ni.ssid && !!cfg.ssid;
+        cfg.keepApPass = !apPass.value && ni.hasApPass;
         try {
-          await S.link.netSet(T.encodeNetCfg({ wifi: wifi.checked, apFallback: ap.checked, ssid: ssid.value.trim(), pass: pass.value, keepPass: !pass.value && ni.hasPass && ssid.value.trim() === ni.ssid, host: h1, apPass: apPass.value, keepApPass: !apPass.value && ni.hasApPass }));
+          await S.link.netSet(T.encodeNetCfg(cfg));
           if (S.project.device.host !== h1) { S.project.device.host = h1; S.dirty = true; }
-          toast('Hálózati beállítás elmentve. Kapcsolódás…', 'ok');
-          log('ok', `Hálózat: ${wifi.checked ? 'WiFi ' + ssid.value.trim() : 'kikapcsolva'}, gépnév: ${h1}`);
-          setTimeout(async () => { try { const x = await S.link.netInfo(); const e = $('#net-state'); if (e) e.textContent = x.statusCode === 2 ? `kapcsolódva – ${x.ip}` : x.status; } catch (e) { /* */ } }, 6000);
+          ni.ssid = cfg.ssid; ni.hasPass = cfg.ssid ? (cfg.keepPass || !!pass.value) : false; ni.hasApPass = needAp ? true : ni.hasApPass;
+          pass.value = ''; apPass.value = '';
+          toast('WiFi-beállítás elmentve – az állapot fent frissül.', 'ok');
+          log('ok', `WiFi (${S.project.device.name}): ${T.WIFI_MODES[mode]}` + (needSta ? `, hálózat: ${cfg.ssid}` : '') + (needAp ? `, saját hálózat: ${apNamePreview()}` : '') + `, gépnév: ${h1}`);
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
       }
       async function saveUsers() {
@@ -384,7 +474,8 @@
           for (const r of users) r.pass.value = '';
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
       }
-      await modal('Hálózat és felhasználók', body, [{ label: 'Bezárás', value: true }], { width: '640px' });
+      try { await modal('WiFi és HMI-felhasználók – ' + S.project.device.name, body, [{ label: 'Bezárás', value: true }], { width: '720px' }); }
+      finally { alive = false; clearInterval(timer); }
     }
 
     return { renderScreenEditor, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, compiled, get selected() { return st.sel; } };

@@ -32,7 +32,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.0"
+#define TPLC_FW_VERSION "0.3.1"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -386,6 +386,27 @@ static NetCfg netCfg;
 static const uint16_t NETCFG_LEN = 1 + 33 + 65 + 33 + 65;
 static volatile bool netReloadUsers = false, netReloadTags = false, netApplyReq = false;
 static uint8_t netStatus = 0;   // 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
+// Jelzők (/net.cfg 0. bájt): bit0 WiFi be, bit1 saját hálózat tartaléknak (ha a megadott hálózat nem érhető el),
+// bit4 saját hálózat mindig (0.3.1). Saját hálózat neve: a gépnév, ha nem az alapértelmezett, különben TaltosPLC-xxxx.
+static const uint8_t NF_WIFI = 1, NF_AP_FALLBACK = 2, NF_AP_ALWAYS = 16;
+// WiFi-keresés (C_NET_SCAN): 0 nincs, 1 kérve, 2 fut, 3 kész, 4 sikertelen
+struct ScanNet { int8_t rssi; uint8_t enc, ch; char ssid[33]; };
+static const int SCAN_MAX = 16;
+static ScanNet scanRes[SCAN_MAX];
+static volatile uint8_t scanState = 0;
+static uint8_t scanN = 0;
+static void apNameOf(char *out, size_t n, const uint8_t *mac) {
+  if (strcmp(netCfg.host, "taltosplc") != 0) { strncpy(out, netCfg.host, n - 1); out[n - 1] = 0; }
+  else snprintf(out, n, "TaltosPLC-%02X%02X", mac[4], mac[5]);
+}
+// a találatok rendezése jelerősség szerint, azonos nevűekből a legerősebb, rejtett hálózat nélkül
+static void scanAdd(const char *ssid, int rssi, uint8_t enc, uint8_t ch) {
+  if (!ssid[0]) return;
+  for (int i = 0; i < scanN; i++) if (!strcmp(scanRes[i].ssid, ssid)) { if (rssi > scanRes[i].rssi) { scanRes[i].rssi = rssi; scanRes[i].enc = enc; scanRes[i].ch = ch; } return; }
+  if (scanN < SCAN_MAX) { ScanNet &r = scanRes[scanN++]; r.rssi = rssi; r.enc = enc; r.ch = ch; strncpy(r.ssid, ssid, 32); r.ssid[32] = 0; }
+  else if (rssi > scanRes[SCAN_MAX - 1].rssi) { ScanNet &r = scanRes[SCAN_MAX - 1]; r.rssi = rssi; r.enc = enc; r.ch = ch; strncpy(r.ssid, ssid, 32); r.ssid[32] = 0; }
+  for (int i = scanN - 1; i > 0 && scanRes[i].rssi > scanRes[i - 1].rssi; i--) { ScanNet t = scanRes[i]; scanRes[i] = scanRes[i - 1]; scanRes[i - 1] = t; }
+}
 
 static uint32_t crc32Upd(uint32_t c, const uint8_t *p, uint32_t n) {
   c = ~c;
@@ -546,18 +567,49 @@ static void netApply() {
     web->begin();
   }
 }
+// Közeli hálózatok keresése (a Studio online WiFi-felületéhez). Keresni csak állomás (STA) módban lehet:
+// kikapcsolt WiFinél ideiglenesen bekapcsoljuk, csak saját hálózatnál AP+STA-ra váltunk, utána visszaállítjuk.
+static bool scanTempOff = false, scanWasAp = false;
+static uint32_t scanStartMs = 0;
+static void scanPoll() {
+  if (scanState == 1) {
+    wifi_mode_t m = WiFi.getMode();
+    scanTempOff = (m == WIFI_OFF); scanWasAp = (m == WIFI_AP);
+    if (scanTempOff) WiFi.mode(WIFI_STA); else if (scanWasAp) WiFi.mode(WIFI_AP_STA);
+    // egy éppen kapcsolódó (de nem kapcsolódott) állomás mellett a keresés nem indul el
+    if (netCfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.disconnect(false);
+    scanN = 0;
+    int r = WiFi.scanNetworks(true, false);
+    scanStartMs = millis();
+    scanState = (r == WIFI_SCAN_FAILED) ? 4 : 2;
+    if (scanState != 2) { if (scanTempOff) WiFi.mode(WIFI_OFF); else if (scanWasAp) WiFi.mode(WIFI_AP); }
+    return;
+  }
+  if (scanState != 2) return;
+  int k = WiFi.scanComplete();
+  if (k == WIFI_SCAN_RUNNING && millis() - scanStartMs < 12000) return;
+  for (int i = 0; i < k; i++) scanAdd(WiFi.SSID(i).c_str(), WiFi.RSSI(i), (uint8_t)WiFi.encryptionType(i), (uint8_t)WiFi.channel(i));
+  WiFi.scanDelete();
+  scanState = k >= 0 ? 3 : 4;
+  if (scanTempOff) WiFi.mode(WIFI_OFF);
+  else if (scanWasAp && !netCfg.ssid[0]) WiFi.mode(WIFI_AP);
+  if ((netCfg.flags & NF_WIFI) && netCfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.begin(netCfg.ssid, netCfg.pass);
+}
 static void netPoll() {
   if (netApplyReq) { netApplyReq = false; netApply(); }
+  scanPoll();
   static uint32_t last = 0;
   if (millis() - last < 500) return;
   last = millis();
-  if (!(netCfg.flags & 1)) return;
+  if (!(netCfg.flags & NF_WIFI) || scanState == 2) return;
   bool sta = netCfg.ssid[0] && WiFi.status() == WL_CONNECTED;
-  if (sta && apOn) { WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
-  if (!sta && !apOn && (netCfg.flags & 2) && strlen(netCfg.apPass) >= 8 && (!netCfg.ssid[0] || millis() - netStartMs > 30000)) {
-    // nem sikerült a hálózathoz csatlakozni: saját, jelszavas hozzáférési pont (WPA2)
+  bool apOk = strlen(netCfg.apPass) >= 8;
+  // saját hálózat: mindig (bit4), vagy tartaléknak, ha a megadott hálózathoz 30 s alatt sem sikerült csatlakozni
+  bool wantAp = apOk && ((netCfg.flags & NF_AP_ALWAYS) || ((netCfg.flags & NF_AP_FALLBACK) && !sta && (!netCfg.ssid[0] || millis() - netStartMs > 30000)));
+  if (apOn && !wantAp) { WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
+  if (!apOn && wantAp) {
     uint8_t mac[6]; WiFi.macAddress(mac);
-    char ap[24]; snprintf(ap, sizeof ap, "TaltosPLC-%02X%02X", mac[4], mac[5]);
+    char ap[33]; apNameOf(ap, sizeof ap, mac);
     WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
     apOn = WiFi.softAP(ap, netCfg.apPass);
   }
@@ -581,7 +633,7 @@ enum Cmd : uint8_t {
   C_DL_BEGIN = 0x10, C_DL_DATA = 0x11, C_DL_END = 0x12,
   C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
   C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
-  C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SIM = 0x4F,
+  C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F,
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
 
@@ -768,9 +820,10 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       memcpy(c.ssid, p + 1, 32); memcpy(c.pass, p + 34, 64); memcpy(c.host, p + 99, 32); memcpy(c.apPass, p + 132, 64);
       if (c.flags & 4) memcpy(c.pass, netCfg.pass, sizeof c.pass);
       if (c.flags & 8) memcpy(c.apPass, netCfg.apPass, sizeof c.apPass);
-      c.flags &= 3;
+      c.flags &= NF_WIFI | NF_AP_FALLBACK | NF_AP_ALWAYS;
       if (!c.host[0]) strcpy(c.host, "taltosplc");
-      if (!hostOk(c.host) || ((c.flags & 2) && strlen(c.apPass) < 8) || ((c.flags & 1) && !c.ssid[0] && !(c.flags & 2))) { reply(cmd, S_BADARG); break; }
+      if (!hostOk(c.host) || ((c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)) && strlen(c.apPass) < 8) ||
+          ((c.flags & NF_WIFI) && !c.ssid[0] && !(c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)))) { reply(cmd, S_BADARG); break; }
       uint8_t b[NETCFG_LEN];
       b[0] = c.flags; memcpy(b + 1, c.ssid, 33); memcpy(b + 34, c.pass, 65); memcpy(b + 99, c.host, 33); memcpy(b + 132, c.apPass, 65);
       File f = LittleFS.open(NET_FILE, "w");
@@ -779,25 +832,52 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       netCfg = c;
       netApplyReq = true;
 #if !TPLC_NET
-      netStatus = (c.flags & 1) ? 1 : 0;
+      netStatus = !(c.flags & NF_WIFI) ? 0 : (!c.ssid[0] || (c.flags & NF_AP_ALWAYS)) ? 3 : 1;   // a PC-s tesztben: ki / AP / kapcsolódik
 #endif
       reply(cmd, S_OK);
       break;
     }
     case C_NET_INFO: {
-      static uint8_t o[96];
+      // 0.3.1-től 132 bájt: … ssid@60, saját hálózat neve@96 (33), csatlakozott eszközök@129, keresés állapota@130, AP be@131
+      static uint8_t o[132];
       memset(o, 0, sizeof o);
       o[0] = S_OK; o[1] = netStatus;
 #if TPLC_NET
       if (netStatus == 2) { IPAddress ip = WiFi.localIP(); for (int i = 0; i < 4; i++) o[2 + i] = ip[i]; o[10] = (uint8_t)(int8_t)WiFi.RSSI(); }
-      if (apOn) { IPAddress ip = WiFi.softAPIP(); for (int i = 0; i < 4; i++) o[6 + i] = ip[i]; }
+      if (apOn) { IPAddress ip = WiFi.softAPIP(); for (int i = 0; i < 4; i++) o[6 + i] = ip[i]; o[129] = WiFi.softAPgetStationNum(); }
       WiFi.macAddress(o + 11);
+      o[131] = apOn;
+#else
+      { static const uint8_t fm[6] = { 0x54, 0x32, 0x04, 0x11, 0xA3, 0xF2 }; memcpy(o + 11, fm, 6); }
+      if (netStatus == 3) { o[6] = 192; o[7] = 168; o[8] = 4; o[9] = 1; o[131] = 1; }
 #endif
+      apNameOf((char *)o + 96, 33, o + 11);
+      o[130] = scanState;
       o[17] = netCore.userCount; o[18] = netCore.hmiLoaded; o[19] = netCore.hmiPage; o[20] = netCore.sessionCount();
       o[21] = netCore.failTotal & 0xFF; o[22] = netCore.failTotal >> 8; o[23] = netCore.isLocked();
       o[24] = netCfg.flags; o[25] = netCfg.pass[0] ? 1 : 0; o[26] = netCfg.apPass[0] ? 1 : 0;
       memcpy(o + 27, netCfg.host, 32); memcpy(o + 60, netCfg.ssid, 32);
       sendFrame(cmd | 0x80, o, sizeof o);
+      break;
+    }
+    // ---- közeli WiFi-hálózatok keresése (csak USB-n): p[0] = 1 indítás, 0 lekérdezés
+    //      válasz: állapot (0 nincs, 1–2 fut, 3 kész, 4 sikertelen), db, db×(jel i8, titkosítás, csatorna, név[33])
+    case C_NET_SCAN: {
+      if (n >= 1 && p[0] == 1 && scanState != 1 && scanState != 2) {
+#if TPLC_NET
+        scanState = 1;
+#elif TPLC_SIM
+        scanN = 0; scanAdd("Tanya-WiFi", -48, 3, 6); scanAdd("Szomszed_5G", -79, 3, 11); scanAdd("Tanya-WiFi", -70, 3, 6); scanAdd("Vendeg", -86, 0, 1); scanAdd("", -40, 3, 1);
+        scanState = 3;
+#else
+        scanState = 4;
+#endif
+      }
+      static uint8_t o[3 + SCAN_MAX * 36];
+      uint8_t st = scanState, k = st == 3 ? scanN : 0;
+      o[0] = S_OK; o[1] = st; o[2] = k;
+      for (int i = 0; i < k; i++) { uint8_t *e = o + 3 + i * 36; e[0] = (uint8_t)scanRes[i].rssi; e[1] = scanRes[i].enc; e[2] = scanRes[i].ch; memcpy(e + 3, scanRes[i].ssid, 33); }
+      sendFrame(cmd | 0x80, o, 3 + k * 36);
       break;
     }
     // ---- HMI-felhasználók (csak USB-n): 'TUS1' db, db×(név[16] só[16] hash[32] szerep)

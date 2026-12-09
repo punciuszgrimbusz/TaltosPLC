@@ -115,8 +115,21 @@
         status: ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hozzáférési pont'][r[1]] || '?', statusCode: r[1],
         ip: ip(2), apIp: ip(6), rssi: (r[10] << 24) >> 24, mac: Array.from(r.slice(11, 17), (x) => x.toString(16).padStart(2, '0')).join(':'),
         users: r[17], hmi: !!r[18], hmiPage: !!r[19], sessions: r[20], failedLogins: r[21] | (r[22] << 8), locked: !!r[23],
-        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
+        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), apAlways: !!(r[24] & 16), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
+        // 0.3.1-től: a saját hálózat neve, a rá csatlakozott eszközök, a keresés állapota, AP bekapcsolva
+        apName: r.length >= 132 ? str(96, 33) : '', apClients: r.length >= 132 ? r[129] : 0, scanState: r.length >= 132 ? r[130] : 0,
+        apOn: r.length >= 132 ? !!r[131] : r[1] === 3, extended: r.length >= 132,
       };
+    }
+    // közeli WiFi-hálózatok keresése (fw 0.3.1): start = true indítja, utána lekérdezés; állapot 3 = kész
+    async netScan(start) {
+      const r = await this.simple(CMD.NET_SCAN, [start ? 1 : 0], 1500);
+      const list = [];
+      for (let i = 0; i < r[2]; i++) {
+        const e = r.slice(3 + i * 36, 3 + (i + 1) * 36), z = e.indexOf(0, 3);
+        list.push({ rssi: (e[0] << 24) >> 24, open: e[1] === 0, enc: e[1], ch: e[2], ssid: new TextDecoder().decode(e.slice(3, z >= 0 ? z : 36)) });
+      }
+      return { state: r[1], list };
     }
     // csak a PC-s firmware-szimulációban: egy HTTP-kérés a hálózati magon át
     async netSim(method, path, token, body) {

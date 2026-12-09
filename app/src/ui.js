@@ -305,7 +305,7 @@
         { l: 'Tápkimaradás szimulálása (szimulátor)', f: () => cpuCmd('power'), dis: S.target !== 'sim' },
         '-',
         { l: 'HMI futtatása (előnézet)', f: () => HE.openPreview(), dis: !S.project.hmi },
-        { l: 'Hálózat és felhasználók…', f: () => HE.netDialog(), dis: !S.link },
+        { l: 'WiFi és felhasználók (online)…', f: () => HE.netDialog(), dis: !S.link },
         '-',
         { l: 'Firmware telepítése az ESP32-re…', f: firmwareHelp },
       ] },
@@ -404,6 +404,7 @@
         kids: () => [
           treeItem(k('dev'), IC.device, 'Eszközkonfiguráció', { depth: 2, on: act && S.active === 'device', f: go('device') }),
           treeItem(k('online'), IC.diag, 'Online és diagnosztika', { depth: 2, f: () => { if (!act) activatePlc(p.id); S.card = 'online'; renderCards(); } }),
+          treeItem(k('wifi'), IC.online, 'WiFi (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, online kapcsolatban' }),
           treeItem(k('blocks'), IC.folder, 'Programblokkok', { depth: 2, kids: () => [
             treeItem(k('addblk'), IC.add, 'Új blokk hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addBlockDialog(); } }),
             ...blocks.map((b) => {
@@ -442,7 +443,7 @@
             })),
           ] }),
           treeItem(k('hmirun'), IC.run, 'HMI futtatása (előnézet)', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.openPreview(); } }),
-          treeItem(k('hminet'), IC.online, 'Hálózat és felhasználók…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi, gépnév és HMI-felhasználók beállítása USB-n' }),
+          treeItem(k('hminet'), IC.online, 'HMI-felhasználók (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog('users'); }, title: 'A HMI felhasználói – USB-n, online kapcsolatban' }),
         ] });
     });
     const body = h('div', { class: 'body' },
@@ -2283,7 +2284,7 @@
         h('div', {},
           h('div', { class: 'devform' },
             h('label', {}, 'PLC neve'), h('input', { value: d.name, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } mutate(() => { d.name = n; }); } }),
-            h('label', { title: 'A PLC neve a helyi hálózaton: http://<gépnév>.local. A PLC-re a „Hálózat és felhasználók” ablakban (USB-n) kerül.' }, 'Gépnév (hálózat)'),
+            h('label', { title: 'A PLC neve a helyi hálózaton: http://<gépnév>.local. A PLC-re a „WiFi (online)” ablakban (USB-n) kerül.' }, 'Gépnév (hálózat)'),
             h('input', { value: d.host || '', maxlength: 32, onchange: (e) => { const v = e.target.value.trim().toLowerCase(); if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(v)) { toast('A gépnév csak kisbetű, szám és kötőjel lehet (pl. ol-plc).', 'err'); renderEditor(); return; } mutate(() => { d.host = v; }); } }),
             h('label', {}, 'Lap típusa'), h('select', { onchange: async (e) => {
               const k = e.target.value;
@@ -3408,7 +3409,7 @@
         plcs().length ? h('div', { class: 'nv-row' }, cols) : h('div', { class: 'nv-empty' }, h('p', {}, 'A projektben még nincs eszköz.'), h('button', { class: 'btn pri', onclick: () => addDeviceDialog('plc') }, '+ PLC hozzáadása')),
         h('div', { class: 'nv-note' },
           h('b', {}, 'Fejlesztés alatt: '), 'ide kerülnek a hálózati beállítások (IP-cím, gépnév, WiFi/Ethernet) és a PLC-k közötti kapcsolatok (adatcsere, Modbus TCP, MQTT). ',
-          'Most minden PLC külön, USB-n kap programot; a gépnév a „Hálózat és felhasználók” ablakban állítható.')));
+          'Most minden PLC külön, USB-n kap programot; a WiFi és a gépnév a PLC „WiFi (online)” ablakában állítható.')));
   }
 
   // ---------- HMI-eszköz beállításai ----------
@@ -3429,7 +3430,7 @@
           h('label', {}, 'Kezdőképernyő'), h('select', { onchange: (e) => mutate(() => { hm.start = e.target.value; }) }, hm.screens.map((sc) => h('option', { value: sc.id, selected: sc.id === hm.start }, sc.name)))),
         h('div', { style: { display: 'flex', gap: '8px', margin: '12px 0' } },
           h('button', { class: 'btn', onclick: () => HE.openPreview() }, '▶ Futtatás (előnézet)'),
-          h('button', { class: 'btn', onclick: () => HE.netDialog() }, 'Hálózat és felhasználók…'),
+          h('button', { class: 'btn', onclick: () => HE.netDialog('users') }, 'HMI-felhasználók (online)…'),
           h('button', { class: 'btn', onclick: () => deleteDevice(p, 'hmi') }, 'HMI törlése…')),
         h('div', { class: 'cat-lim-h' }, 'Korlátok'),
         h('ul', { class: 'cat-lim' }, limits.map((l) => h('li', {}, l))))));
