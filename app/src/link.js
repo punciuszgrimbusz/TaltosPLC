@@ -64,6 +64,9 @@
         clockJumps: r.length >= 136 ? u32(132) : 0,   // fw 0.3.2: a rendszeróra kiszűrt ugrásai
         // fw 0.3.3: a max. ciklusidő ideje (üzemidő ms), WiFi-átkapcsolás közben volt-e; eltűrt túllépések száma
         cycleMaxAtMs: r.length >= 145 ? u32(136) : 0, sysOverruns: r.length >= 145 ? u32(140) : 0, cycleMaxNet: r.length >= 145 ? !!r[144] : false,
+        // fw 0.3.6: az utolsó indulás oka (esp_reset_reason) és – watchdog/összeomlás után – az előző futás utolsó szakaszai
+        bootReason: r.length >= 164 ? r[148] : null,
+        bootCrumbs: r.length >= 164 && r[149] ? { loop: r[150], net: r[151], path: r[152], loopMs: u32(156), netMs: u32(160) } : null,
       };
     }
     run() { return this.simple(CMD.RUN); }

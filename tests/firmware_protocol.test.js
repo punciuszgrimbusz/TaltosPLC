@@ -240,6 +240,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let i3 = await L3.info();
     assert.strictEqual(i3.state, 'HIBA');
     assert.ok(/watchdog/.test(i3.fault), i3.fault);
+    assert.ok(i3.bootReason >= 4 && i3.bootReason <= 7, 'C_INFO: az indulás oka watchdog (' + i3.bootReason + ')');
     await L3.run();
     i3 = await L3.info();
     assert.strictEqual(i3.state, 'RUN', 'RUN paranccsal újraindítható');

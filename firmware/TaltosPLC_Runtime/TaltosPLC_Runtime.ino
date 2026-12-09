@@ -119,6 +119,10 @@ static DiagRec *diagBuf = nullptr;
 #define RTC_NOINIT_ATTR
 #endif
 RTC_NOINIT_ATTR static Crumbs crumbs;
+// az indulás oka és az előző futás morzsái a C_INFO-ban is (0.3.6, @148..163): a napló körpufferéből kieshetnek
+static uint8_t bootReason = 0;
+static Crumbs bootCrumbs;
+static bool bootCrumbsValid = false;
 #define CRUMB_LOOP(x) do { crumbs.loopSt = (x); crumbs.loopMs = millis(); } while (0)
 #define CRUMB_NET(x) do { crumbs.netSt = (x); crumbs.netMs = millis(); } while (0)
 static volatile uint32_t diagSeq = 0;   // a következő bejegyzés sorszáma (összesen ennyi volt)
@@ -770,7 +774,7 @@ static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      const size_t oN = 148; uint8_t *o = rbuf;
+      const size_t oN = 164; uint8_t *o = rbuf;
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
@@ -778,6 +782,8 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       putU32(o + 16, (uint32_t)monoMs()); putU32(o + 20, scanCount);   // üzemidő a monoton óráról (0.3.6): az esp_timer visszaugrása (2026-12-09, C6) ne látszódjon újraindulásnak
       putU32(o + 132, clockJumps);   // 0.3.2: az óra ugrásai (lásd monoUs)
       putU32(o + 136, cycleMaxAtMs); putU32(o + 140, sysOverruns); o[144] = cycleMaxNet;   // 0.3.3
+      o[148] = bootReason; o[149] = bootCrumbsValid;   // 0.3.6: indulás oka + az előző futás utolsó szakaszai
+      if (bootCrumbsValid) { o[150] = bootCrumbs.loopSt; o[151] = bootCrumbs.netSt; o[152] = bootCrumbs.path; putU32(o + 156, bootCrumbs.loopMs); putU32(o + 160, bootCrumbs.netMs); }
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
@@ -1087,7 +1093,11 @@ void setup() {
   esp_reset_reason_t rr = esp_reset_reason();
   diagBuf = (DiagRec *)calloc(DIAG_N, sizeof(DiagRec));
   diagAdd(DE_BOOT, (uint8_t)rr, 0, 0, 0);
-  if (crumbs.magic == CRUMB_MAGIC && rr != ESP_RST_POWERON) diagAdd(DE_CRUMB, crumbs.loopSt, (uint16_t)(crumbs.netSt | (crumbs.path << 8)), crumbs.loopMs, crumbs.netMs);
+  bootReason = (uint8_t)rr;
+  if (crumbs.magic == CRUMB_MAGIC && rr != ESP_RST_POWERON) {
+    diagAdd(DE_CRUMB, crumbs.loopSt, (uint16_t)(crumbs.netSt | (crumbs.path << 8)), crumbs.loopMs, crumbs.netMs);
+    bootCrumbs = crumbs; bootCrumbsValid = true;
+  }
   memset(&crumbs, 0, sizeof crumbs); crumbs.magic = CRUMB_MAGIC;
   bool crashReset = rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC;
   if (!LittleFS.begin(true)) {

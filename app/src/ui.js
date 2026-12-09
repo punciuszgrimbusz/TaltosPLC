@@ -2706,6 +2706,14 @@
       default: return 'esemény ' + e.type;
     }
   }
+  // az utolsó indulás oka szövegesen (fw 0.3.6, C_INFO @148), watchdog/összeomlás után az előző futás utolsó szakaszaival
+  function bootText(p) {
+    if (p.bootReason === null || p.bootReason === undefined) return null;
+    let t = RESET_REASONS[p.bootReason] || String(p.bootReason);
+    const c = p.bootCrumbs;
+    if (c) t += ' – ' + dgText({ type: 11, a: c.loop, b: c.net | (c.path << 8), c: c.loopMs, d: c.netMs }).replace('Újraindulás előtt utoljára', 'előtte utoljára');
+    return t;
+  }
   function dgSample(p) {
     if (!DG.start) DG.start = new Date().toISOString();
     // Újraindulás: az üzemidő nagyot esett, vagy újra az elejéről indul. Az esp_timer kis visszaugrása (2026-12-09: 1,5 s)
@@ -2749,7 +2757,7 @@
     const d = S.project ? S.project.device : null;
     const data = {
       tipus: 'TaltosPLC diagnosztikai napló', mentve: new Date().toISOString(), studio: T.VERSION, bongeszo: navigator.userAgent,
-      gyujtesKezdete: DG.start, osszegzes: dgSummary(),
+      gyujtesKezdete: DG.start, osszegzes: dgSummary(), inditasOka: S.plc ? bootText(S.plc) : null,
       plc: S.plc, wifi: net ? Object.assign({}, net, { mac: net.mac }) : null,
       eszkoz: d ? { nev: d.name, profil: d.profile, gepnev: d.host, minCiklusMs: d.minCycleMs, maxCiklusMs: d.maxCycleMs, remanensM: d.retainM, labak: d.pins } : null,
       program: S.compiled ? { crc: S.compiled.crc.toString(16), meret: S.compiled.image.length, hibak: S.compiled.errors.length } : null,
@@ -2793,6 +2801,7 @@
         ['Ciklusbeállítás', (S.project.device.minCycleMs | 0) ? `min. ${S.project.device.minCycleMs} ms` : 'szabadon futó'], ['Ciklus / másodperc', S.plcRate !== undefined && p.state === 'RUN' ? S.plcRate.toLocaleString('hu-HU') : '—'],
         ['Ciklusidő-felügyelet', (S.project.device.maxCycleMs || 150) + ' ms'], ['Ciklusok', p.scans], ['Üzemidő', Math.floor(p.uptimeMs / 1000) + ' s'],
         ['WiFi miatt eltűrt túllépés', T.versionLess(p.firmware, '0.3.3') ? '— (firmware 0.3.3-tól)' : p.sysOverruns ? p.sysOverruns + ' × – a WiFi-rádió indítása/átkapcsolása foglalta a processzort (1 s-ig nem állítja le a CPU-t)' : 'nem volt'],
+        ['Utolsó indulás oka', p.bootReason === null || p.bootReason === undefined ? '— (firmware 0.3.6-tól)' : bootText(p)],
         ['Rendszeróra-ugrás', T.versionLess(p.firmware, '0.3.2') ? '— (firmware 0.3.2-től figyeli és szűri)' : p.clockJumps ? p.clockJumps + ' × – kiszűrve, a ciklusidő-felügyeletet és az időzítőket nem zavarja' : 'nem volt']);
       if (p.fault) rows.push(['Hiba', p.fault]);
     } else rows.push(['Célrendszer', 'ESP32 (USB) – nincs kapcsolat']);
@@ -3039,12 +3048,13 @@
     }
     await connectPort(port);
   }
-  async function connectPort(port, retried) {
+  async function connectPort(port, retried, silent) {
     if (!retried) toast('Kapcsolódás az ESP32-höz…');
     let link;
     try {
       link = await LINK.openWebSerial(port, (ev) => { if (ev === 'lost') onLinkLost(); });
     } catch (e) {
+      if (silent) return;
       toast('Nem sikerült megnyitni a portot: ' + e.message + ' (Nyitva van máshol, pl. Arduino soros monitorban?)', 'err', 9000);
       return;
     }
@@ -3052,6 +3062,10 @@
       const info = await LINK.waitForPlc(link, 16);
       S.link = link; S.port = port; S.plc = info; S.forces = new Map(); S.linkPlc = S.project ? S.project.id : null;
       log('ok', `Kapcsolódva: ${info.chip}, firmware ${info.firmware}, CPU ${info.state}.`);
+      if (silent) {
+        const bt = bootText(info);
+        log(info.state === 'HIBA' ? 'err' : 'warn', 'Visszakapcsolódva a PLC-hez.' + (bt ? ' Utolsó indulás oka: ' + bt + '.' : '') + (info.state === 'HIBA' ? ' CPU HIBA: ' + info.fault : ''));
+      }
       toast(`Kapcsolódva: ${info.chip} (${info.state})`, 'ok');
       pollLoop();
       renderAll(true);
@@ -3068,6 +3082,7 @@
         return connectPort(again, true);
       }
       await link.close();
+      if (silent) return;
       modal('A PLC nem válaszol', h('div', {},
         h('p', {}, 'A port megnyílt, de nem jött válasz a TaltosPLC firmware-től.'),
         h('ul', {}, h('li', {}, 'Fel van töltve a TaltosPLC Runtime firmware az ESP32-re? Ha nem: PLC → Firmware telepítése… (egy gombnyomás).'),
@@ -3077,10 +3092,31 @@
   }
   function onLinkLost() {
     if (!S.link) return;
+    const l = S.link, port = S.port;
     S.link = null; S.plc = null; S.snap = S.target === 'plc' ? null : S.snap;
-    log('err', 'Megszakadt a kapcsolat a PLC-vel.');
-    toast('Megszakadt a kapcsolat a PLC-vel.', 'err');
+    try { l.close(); } catch (e) { /* */ }
+    log('err', 'Megszakadt a kapcsolat a PLC-vel (újraindult vagy kihúzták?) – visszakapcsolódás…');
+    toast('Megszakadt a kapcsolat a PLC-vel – visszakapcsolódás…', 'err', 6000);
     renderAll(true);
+    autoReconnect(port);
+  }
+  // A PLC újraindulása után (watchdog, reset gomb) az USB-port újra megjelenik: 60 s-ig próbáljuk ugyanazt a portot.
+  // Visszakapcsolódás után a diagnosztikai napló az újraindulás okát és az előző futás utolsó szakaszait is beolvassa.
+  let reconnecting = false;
+  async function autoReconnect(port) {
+    if (reconnecting || !port || !('serial' in navigator)) return;
+    reconnecting = true;
+    const vid = (port.getInfo() || {}).usbVendorId;
+    try {
+      for (let i = 0; i < 30 && !S.link; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        if (S.link) break;
+        const p = (await navigator.serial.getPorts()).find((x) => x === port) || (await findPortAgain(vid));
+        if (!p) continue;
+        try { await connectPort(p, true, true); } catch (e) { /* következő próbálkozás */ }
+      }
+      if (!S.link) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
+    } finally { reconnecting = false; }
   }
   async function disconnectPlc() {
     if (!S.link) return;
@@ -3092,8 +3128,10 @@
     renderAll(true);
   }
   let polling = false;
+  let commErrors = 0;
   async function pollLoop() {
     if (polling) return;
+    commErrors = 0;
     polling = true;
     let lastInfo = 0;
     const mem = { 0: new Uint8Array(64), 1: new Uint8Array(64), 2: new Uint8Array(1024), 3: new Uint8Array(2048), 6: new Uint8Array(8192) };
@@ -3146,9 +3184,14 @@
             }
             S.snap = { mem, trace };
           }
+          commErrors = 0;
         } catch (e) {
           if (!S.link) break;
-          log('warn', 'Kommunikációs hiba: ' + e.message);
+          commErrors++;
+          if (commErrors <= 3) log('warn', 'Kommunikációs hiba: ' + e.message);
+          // Tartós hiba (pl. a PLC újraindult, és az USB-port eltűnt – Firefoxban a 'disconnect' esemény nem mindig jön):
+          // a kapcsolatot megszakadtnak vesszük, így a felület nem mutat elavult RUN-t, és a Studio megpróbál visszakapcsolódni.
+          if (commErrors >= 4 || /writ|closed|lost|disconnect/i.test(e.message || '')) { onLinkLost(true); break; }
         }
         await new Promise((r) => setTimeout(r, 180));
       }

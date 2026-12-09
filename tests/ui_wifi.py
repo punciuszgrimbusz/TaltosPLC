@@ -17,12 +17,13 @@ FAKE_SERIAL = """
   class BridgePort {
     getInfo() { return { usbVendorId: 0x303A, usbProductId: 0x1001 }; }
     async open() {
+      if (window.__serialDown) throw new Error('A port nem érhető el');
       this.alive = true;
       this.readable = new ReadableStream({ start: (c) => {
         const pump = async () => { while (this.alive) { try { const r = new Uint8Array(await (await fetch('/r')).arrayBuffer()); if (r.length) c.enqueue(r); } catch (e) { /* */ } await new Promise((ok) => setTimeout(ok, 10)); } };
         pump();
       } });
-      this.writable = new WritableStream({ write: (ch) => fetch('/w', { method: 'POST', body: ch }) });
+      this.writable = new WritableStream({ write: (ch) => { if (window.__serialDown) throw new Error('error writing data'); return fetch('/w', { method: 'POST', body: ch }); } });
     }
     async close() { this.alive = false; this.readable = null; this.writable = null; }
     async setSignals() {}
@@ -120,6 +121,15 @@ try:
         ok(len(d['mintak']) >= 2 and len(d['mintakOszlopai']) == len(d['mintak'][0]), 'Studio-minták a fájlban (%d)' % len(d['mintak']))
         ok(d['eszkoz']['nev'] == 'PLC_1' and len(d['studioNaplo']) > 0, 'eszközadatok és Studio-napló a fájlban')
         ok(dl.value.suggested_filename.startswith('TaltosPLC-diag-PLC_1-'), 'fájlnév: %s' % dl.value.suggested_filename)
+        ok('Utolsó indulás oka' in pg.locator('#insp').inner_text() and d.get('inditasOka'), 'indulás oka a panelen és a fájlban: %s' % d.get('inditasOka'))
+
+        # megszakadt USB-kapcsolat (pl. a PLC újraindult): a Studio nem mutat elavult RUN-t, és magától visszakapcsolódik
+        pg.evaluate('() => { window.__serialDown = true; }'); pg.wait_for_timeout(2500)
+        ok(not pg.evaluate('() => !!window.TaltosStudio.S.link') and pg.evaluate('() => window.TaltosStudio.S.plc') is None, 'írási hiba → a kapcsolat megszakadtnak jelölve, nincs elavult állapot')
+        pg.evaluate('() => { window.__serialDown = false; }'); pg.wait_for_timeout(6000)
+        ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'a port visszatérése után magától visszakapcsolódott')
+        logt = pg.evaluate("() => window.TaltosStudio.S.log.map((l) => l.msg).join(' | ')")
+        ok('Visszakapcsolódva a PLC-hez' in logt and 'Utolsó indulás oka' in logt, 'napló: visszakapcsolódás és az indulás oka')
         b.close()
 finally:
     br.kill()

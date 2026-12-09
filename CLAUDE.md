@@ -96,6 +96,12 @@ statisztika, 9 memória/jel. Sűrű fajták legfeljebb 5/s (`diagRateOk`). `C_DI
 **esp_timer-visszaugrás** (2026-12-09, valódi C6, saját hálózat + HMI): a `micros()` többször is néhány s-ra esett vissza
 (977 s → 4 s) újraindulás NÉLKÜL – a FreeRTOS-ütem és a napló sorszáma folytonos maradt; a monoton óra kiszűrte. Ezért a
 `C_INFO` üzemideje 0.3.6-tól a `monoMs()` (nem a `millis()`), hogy a Studio ne vegye újraindulásnak.
+**Indulás oka a `C_INFO`-ban** (fw 0.3.6, 164 bájt): @148 `esp_reset_reason`, @149 morzsák érvényesek, @150 loop-szakasz,
+@151 hálózati szakasz, @152 HTTP-útvonal, @156/@160 ms – a napló körpufferéből (vagy „Napló ürítése” után) kieshet, ez nem.
+Studio: Diagnosztika „Utolsó indulás oka”, diagnosztikai fájl `inditasOka`. **Megszakadt USB** (Studio 0.4.7): Firefoxban a
+`disconnect` esemény nem mindig jön, ezért a `pollLoop` 4 egymás utáni (vagy írási) hiba után megszakadtnak veszi a kapcsolatot
+(nem mutat elavult RUN-t), és az `autoReconnect` 60 s-ig próbál visszakapcsolódni (csendben, `connectPort(…, silent)`), utána
+naplózza az indulás okát. Teszt: `ui_wifi.py` (`window.__serialDown`).
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.
