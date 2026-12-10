@@ -1170,7 +1170,7 @@
 			)
 		)
 		(point
-			(at 30.24 -16.2)
+			(at 150.54 109.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "d5c70d5e-2478-42cb-bb99-d2528790670b")
@@ -4826,7 +4826,7 @@
 			)
 		)
 		(point
-			(at 326.64 -33.17)
+			(at 157.5 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9de104e7-f86f-4705-86ca-288501915251")
@@ -5923,7 +5923,7 @@
 			)
 		)
 		(point
-			(at 144.155302 -13.445)
+			(at 37.54 26.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "2e949348-f617-4e2b-8616-e64ada8c56a0")
@@ -6539,7 +6539,7 @@
 			)
 		)
 		(point
-			(at 30.24 -22.875)
+			(at 126.54 109.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "b73b897a-ca11-466d-ba95-ef0ffed6088e")
@@ -7845,7 +7845,7 @@
 			)
 		)
 		(point
-			(at -12.52 23.56)
+			(at 160.27 123)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "a89ac46d-44cd-415f-8119-86b13c96a792")
@@ -10617,7 +10617,7 @@
 			)
 		)
 		(point
-			(at 301.65 -69.19)
+			(at 79.81 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "56b0e428-262d-4854-bc8f-c3aa19f2dff4")
@@ -13878,7 +13878,7 @@
 			)
 		)
 		(point
-			(at 177.175302 -23.91)
+			(at 81.81 72.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "404c0d3b-9941-4551-81cf-dfbdcdabd3cd")
@@ -14468,7 +14468,7 @@
 			)
 		)
 		(point
-			(at 30.24 -36.225)
+			(at 78.54 109.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9dea98c9-eefe-437c-a9e3-0d71b29e73e6")
@@ -14725,7 +14725,7 @@
 			)
 		)
 		(point
-			(at 320.75 -38.64)
+			(at 80 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "6623ccfe-f749-4725-be77-0e167f89c5cd")
@@ -14973,7 +14973,7 @@
 			)
 		)
 		(point
-			(at 301.65 -14.17)
+			(at 172.81 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "f1209186-656a-434a-b72f-8eecce6a5fa7")
@@ -15643,7 +15643,7 @@
 			)
 		)
 		(point
-			(at 30.24 -42.9)
+			(at 54.54 109.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "a9cf2dc8-4c6d-47d7-90d1-062fbe937b12")
@@ -16091,7 +16091,7 @@
 			)
 		)
 		(point
-			(at -12.52 7.15)
+			(at 88.27 123)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9c96c63c-f74b-4a94-94b3-9cf6537a749c")
@@ -16806,7 +16806,7 @@
 			)
 		)
 		(point
-			(at 301.65 -23.34)
+			(at 157.31 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "164e32e7-e0ce-4389-8a8e-c1e3c1e80121")
@@ -17092,7 +17092,7 @@
 			)
 		)
 		(point
-			(at 320.75 -22.23)
+			(at 126.5 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "b9fa4956-c93e-42c4-8c01-f2b7ddd53b76")
@@ -18543,7 +18543,7 @@
 			)
 		)
 		(point
-			(at 301.65 -41.68)
+			(at 126.31 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "c2b93397-d670-4e91-8d49-952bafb62ee4")
@@ -21385,7 +21385,7 @@
 			)
 		)
 		(point
-			(at 320.75 -27.7)
+			(at 111 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "e9d072b8-f3fa-4924-81c3-abbe4a344d66")
@@ -22891,7 +22891,7 @@
 			)
 		)
 		(point
-			(at 326.64 -38.64)
+			(at 142 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "716ab720-daeb-4b7d-aa8c-08652dceba46")
@@ -24878,7 +24878,7 @@
 			)
 		)
 		(point
-			(at -12.52 18.09)
+			(at 136.27 123)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "52ee6451-946e-4d7f-83ee-274a25c9a145")
@@ -25124,7 +25124,7 @@
 			)
 		)
 		(point
-			(at 326.64 -27.7)
+			(at 173 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "0e269aad-210e-408d-9e63-60214cc5e418")
@@ -33487,7 +33487,7 @@
 			)
 		)
 		(point
-			(at -12.52 -3.79)
+			(at 40.27 123)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "13057adb-98ea-4e2a-8cb8-012ceb1f5439")
@@ -34037,7 +34037,7 @@
 			)
 		)
 		(point
-			(at 301.65 -50.85)
+			(at 110.81 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "3b3dd924-45f1-45f8-a39a-fd5ef3fcaf4d")
@@ -34325,7 +34325,7 @@
 			)
 		)
 		(point
-			(at 301.65 -32.51)
+			(at 141.81 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "d0f4a9b3-4c57-4699-9878-2f51eff1ae18")
@@ -35041,7 +35041,7 @@
 			)
 		)
 		(point
-			(at 320.75 -33.17)
+			(at 95.5 41.03)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "98b51cb0-db31-49c4-a67f-04dba44275fe")
@@ -36198,7 +36198,7 @@
 			)
 		)
 		(point
-			(at -12.52 12.62)
+			(at 112.27 123)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9e95f732-d350-4856-a6bc-07e4e51b20a2")
@@ -36446,7 +36446,7 @@
 			)
 		)
 		(point
-			(at 30.24 -49.575)
+			(at 30.54 109.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "352bbaa9-9299-420c-8f18-dbd43271dbfd")
@@ -39549,7 +39549,7 @@
 			)
 		)
 		(point
-			(at -12.52 1.68)
+			(at 64.27 123)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "454758ac-edf8-4ca4-8b6d-d1fa47c17b14")
@@ -39797,7 +39797,7 @@
 			)
 		)
 		(point
-			(at 301.65 -60.02)
+			(at 95.31 47.54)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "7e975478-105d-4c72-a6ab-d013f8337708")
@@ -40805,7 +40805,7 @@
 			)
 		)
 		(point
-			(at 30.24 -29.55)
+			(at 102.54 109.85)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "da614ee9-584a-4f29-854d-fe58b3766fd0")
