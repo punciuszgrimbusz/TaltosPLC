@@ -2,7 +2,7 @@
 #include "Arduino.h"
 #include "LittleFS.h"
 uint8_t simGpio[64], simMode[64];
-SerialC Serial; EspC ESP; LittleFSC LittleFS;
+SerialC Serial; HardwareSerial Serial1; EspC ESP; LittleFSC LittleFS;
 #include "Wire.h"
 TwoWire Wire;
 #include "../../firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino"

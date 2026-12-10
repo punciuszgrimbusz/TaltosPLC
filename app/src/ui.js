@@ -2270,6 +2270,11 @@
       h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.pins.splice(i, 1)) }, '✕'))));
     const byGpio = new Map(d.pins.filter((p) => p.kind !== 'AIX').map((p) => [+p.gpio, p]));
     if (hasAix) { byGpio.set(+i2c.sda, { kind: 'I2C', addr: 'I2C SDA' }); byGpio.set(+i2c.scl, { kind: 'I2C', addr: 'I2C SCL' }); }
+    if (d.modbus && d.modbus.enabled) {
+      const m = d.modbus;
+      byGpio.set(+m.tx, { kind: 'I2C', addr: 'RS485 TX' }); byGpio.set(+m.rx, { kind: 'I2C', addr: 'RS485 RX' });
+      if (m.de !== null && m.de !== undefined && +m.de >= 0) byGpio.set(+m.de, { kind: 'I2C', addr: 'RS485 DE' });
+    }
     const board = h('div', { class: 'board' }, h('h4', {}, prof.name + ' – kivezetések'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' } }, prof.gpios.map((g) => {
         const p = byGpio.get(g);
@@ -2317,8 +2322,111 @@
           h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
           hasAix ? h('p', { class: 'hint' }, 'ADS1115 (0–10 V): a jel 47k–10k osztón át megy a modul A0…A3 bemenetére (a modul 3,3 V-ról jár, ADDR → GND = 0x48). 0 V = 0, 10 V = 27648, túlvezérlés 32511-ig; ha a modul nem válaszol vagy túlcsordul: 32767. Kb. 6 ms csatornánként, a ciklustól függetlenül.') : null,
           sysClockSection(d),
-          retainSection(d)),
+          retainSection(d),
+          modbusSection(d, prof)),
         board));
+  }
+  // ---------- Modbus RTU master (RS485) ----------
+  // A tételek a háttérben futnak (mint az ADS1115): olvasás → %IW, írás ← %QW, tételenként állapotbájt (%IB).
+  function iBytesUsed(d, skipItem) {
+    const used = new Set();
+    for (const p of d.pins) {
+      const a = T.parseAddress(p.addr);
+      if (!a || a.area !== T.AREA.I) continue;
+      used.add(a.offset); if (a.width === 2) used.add(a.offset + 1);
+    }
+    const m = d.modbus;
+    if (m) (m.items || []).forEach((it, k) => {
+      if (k === skipItem) return;
+      const a = T.parseAddress(it.addr), q = +it.fc === 6 ? 1 : +it.qty || 1;
+      if (a && a.area === T.AREA.I) for (let b = 0; b < q * 2; b++) used.add(a.offset + b);
+      const sa = T.parseAddress(it.status || '');
+      if (sa && sa.area === T.AREA.I) used.add(sa.offset);
+    });
+    return used;
+  }
+  function freeIWord(used, n, from) { for (let o = from || 20; o + n * 2 <= 64; o += 2) { let ok = true; for (let b = o; b < o + n * 2; b++) if (used.has(b)) { ok = false; break; } if (ok) return o; } return -1; }
+  function freeIByte(used, from) { for (let o = from || 40; o < 64; o++) if (!used.has(o)) return o; for (let o = 0; o < 64; o++) if (!used.has(o)) return o; return -1; }
+  async function toggleModbus(d, prof, on) {
+    if (!on) { mutate(() => { d.modbus.enabled = false; }); return; }
+    const m = d.modbus ? T.cloneTree(d.modbus) : T.modbusDefaults(d.profile);
+    m.enabled = true;
+    const want = [m.tx, m.rx].concat(m.de !== null && m.de !== undefined && +m.de >= 0 ? [m.de] : []).map(Number);
+    const clash = d.pins.filter((p) => p.kind !== 'AIX' && want.indexOf(+p.gpio) >= 0);
+    if (clash.length) {
+      const ok = await confirmBox('Lábak az RS485-höz', `Az RS485 alapértelmezett lábai (TX GPIO${m.tx}, RX GPIO${m.rx}) most foglaltak: ${clash.map((p) => (p.addr || p.kind) + ' = GPIO' + p.gpio).join(', ')}. Törlöm ezeket a sorokat a lábkiosztásból? (Ha nem, a Modbus beállításaiban másik lábat választhatsz.)`, 'Lábak felszabadítása');
+      mutate(() => { if (ok) d.pins = d.pins.filter((p) => clash.indexOf(p) < 0); d.modbus = m; });
+      if (ok) toast(`Felszabadítva: ${clash.map((p) => p.addr || p.kind).join(', ')} – ha a program használta őket, a fordító jelzi.`, 'ok', 6000);
+      return;
+    }
+    mutate(() => { d.modbus = m; });
+  }
+  function addXyMd02(d) {
+    const m = d.modbus;
+    const used = iBytesUsed(d);
+    const slaves = (m.items || []).map((it) => +it.slave);
+    let slave = 1; while (slaves.indexOf(slave) >= 0 && slave < 247) slave++;
+    const off = freeIWord(used, 2, 20);
+    if (off < 0) { toast('Nincs szabad hely az I-területen (64 bájt).', 'err'); return; }
+    for (let b = off; b < off + 4; b++) used.add(b);
+    const st = freeIByte(used, 40);
+    const n = slave;
+    mutate(() => {
+      m.items.push({ slave, fc: 4, reg: 1, qty: 2, addr: '%IW' + off, status: st >= 0 ? '%IB' + st : '', periodMs: 1000, comment: `XY-MD02 #${n}: hőmérséklet, páratartalom (×10)` });
+      const add = (name, type, addr, comment) => { if (!S.project.tags.some((t) => t.name === name || (T.parseAddress(t.addr) || {}).text === addr)) S.project.tags.push({ name, type, addr, comment }); };
+      add(`Homerseklet_${n}`, 'Int', '%IW' + off, `XY-MD02 #${n} (Modbus ${slave}): hőmérséklet ×10 °C, pl. 235 = 23,5 °C`);
+      add(`Paratartalom_${n}`, 'Int', '%IW' + (off + 2), `XY-MD02 #${n} (Modbus ${slave}): relatív páratartalom ×10 %, pl. 452 = 45,2 %`);
+      if (st >= 0) add(`Modbus_Allapot_${n}`, 'Byte', '%IB' + st, `XY-MD02 #${n}: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat`);
+    });
+    toast(`XY-MD02 felvéve (slave ${slave}): %IW${off} hőmérséklet, %IW${off + 2} páratartalom` + (st >= 0 ? `, %IB${st} állapot` : '') + ' – a változók a PLC-változók közé kerültek.', 'ok', 7000);
+  }
+  function modbusSection(d, prof) {
+    const m = d.modbus || T.modbusDefaults(d.profile);
+    const on = !!(d.modbus && d.modbus.enabled);
+    const errs = new Map(), general = [];
+    if (S.compiled && on) S.compiled.errors.concat(S.compiled.warnings).forEach((e) => { if (e.where !== 'modbus') return; if (e.index >= 0) errs.set(e.index, (errs.get(e.index) ? errs.get(e.index) + ' ' : '') + e.msg); else general.push(e.msg); });
+    const setM = (f, v) => mutate(() => { d.modbus[f] = v; });
+    const setIt = (k, f, v) => { S.undo.push(snapUndo()); S.redo = []; d.modbus.items[k][f] = v; afterChange({ render: false }); renderEditor(); };
+    const gpioSel = (cur, f, allowNone) => h('select', { id: 'mb-' + f, onchange: (e) => setM(f, e.target.value === '' ? null : +e.target.value) },
+      (allowNone ? [h('option', { value: '', selected: cur === null || cur === undefined || +cur < 0 }, 'nincs – automatikus irányváltású modul')] : [])
+        .concat(prof.gpios.map((g) => h('option', { value: g, selected: cur !== null && cur !== undefined && +cur === g }, 'GPIO' + g + (d.pins.some((p) => p.kind !== 'AIX' && +p.gpio === g) ? '  (foglalt)' : '')))));
+    const head = h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'mb-on', checked: on, onchange: (e) => toggleModbus(d, prof, e.target.checked) }), h('b', {}, 'Modbus RTU master (RS485)'));
+    if (!on) return h('div', { class: 'syscard', id: 'modbus-card' }, h('h4', {}, 'Ipari kommunikáció'), head,
+      h('p', { class: 'hint' }, 'Modbus RTU-s érzékelők és eszközök (pl. XY-MD02 hőmérséklet/páratartalom) lekérdezése RS485-ön, a ciklustól függetlenül, a háttérben. Kell hozzá egy TTL–RS485 átalakító (pl. automatikus irányváltású „SCM” modul 3,3 V-ról) és firmware 0.3.9.'));
+    const items = m.items || [];
+    const rows = items.map((it, k) => {
+      const wr = +it.fc === 6 || +it.fc === 16;
+      return h('tr', { class: errs.has(k) ? 'bad' : '', title: errs.get(k) || '' },
+        h('td', { class: 'num' }, k + 1),
+        h('td', {}, h('input', { class: 'mb-n', type: 'number', min: 1, max: 247, value: it.slave, onchange: (e) => setIt(k, 'slave', +e.target.value) })),
+        h('td', {}, h('select', { onchange: (e) => setIt(k, 'fc', +e.target.value) }, Object.entries(T.MB_FUNCS).map(([f, t]) => h('option', { value: f, selected: +f === +it.fc }, t)))),
+        h('td', {}, h('input', { class: 'mb-n', value: it.reg, title: 'A protokollban küldött regisztercím (0-tól). Ha az eszköz leírása 30002 / 40002 formában adja meg, vonj le 30001-et / 40001-et.', onchange: (e) => { const t = e.target.value.trim(); setIt(k, 'reg', /^0x/i.test(t) ? parseInt(t, 16) : parseInt(t, 10)); } })),
+        h('td', {}, +it.fc === 6 ? h('span', { class: 'hint' }, '1') : h('input', { class: 'mb-n', type: 'number', min: 1, max: +it.fc === 16 ? 16 : 32, value: it.qty || 1, onchange: (e) => setIt(k, 'qty', +e.target.value) })),
+        h('td', {}, h('input', { class: 'mb-a', value: it.addr || '', placeholder: wr ? '%QW10' : '%IW20', title: wr ? 'Innen küldi (Q-terület, Int/Word big-endian)' : 'Ide olvassa (I-terület, regiszterenként egy szó)', onchange: (e) => setIt(k, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) })),
+        h('td', {}, h('input', { class: 'mb-a', value: it.status || '', placeholder: '%IB40', title: 'Állapotbájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = Modbus-kivétel, 16#FF = még nincs adat', onchange: (e) => setIt(k, 'status', e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : '') })),
+        h('td', {}, h('input', { class: 'mb-p', type: 'number', min: 50, max: 60000, step: 50, value: it.periodMs || 1000, onchange: (e) => setIt(k, 'periodMs', +e.target.value) })),
+        h('td', {}, h('input', { value: it.comment || '', onchange: (e) => { S.undo.push(snapUndo()); d.modbus.items[k].comment = e.target.value; afterChange({ render: false }); } })),
+        h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.modbus.items.splice(k, 1)) }, '✕')));
+    });
+    return h('div', { class: 'syscard', id: 'modbus-card' },
+      h('h4', {}, 'Ipari kommunikáció'), head,
+      h('div', { class: 'devform', style: { marginTop: '8px' } },
+        h('label', {}, 'TX láb (→ modul TXD/DI)'), gpioSel(m.tx, 'tx'),
+        h('label', {}, 'RX láb (← modul RXD/RO)'), gpioSel(m.rx, 'rx'),
+        h('label', { title: 'MAX485-ös modulnál a DE (és RE) láb; az „SCM” típusú modul magától vált, ott nem kell.' }, 'DE láb (adás engedélyezése)'), gpioSel(m.de, 'de', true),
+        h('label', {}, 'Átviteli sebesség'), h('select', { id: 'mb-baud', onchange: (e) => setM('baud', +e.target.value) }, T.MB_BAUDS.map((b) => h('option', { value: b, selected: +m.baud === b }, b + ' baud'))),
+        h('label', {}, 'Keretformátum'), h('select', { onchange: (e) => setM('format', e.target.value) }, T.MB_FORMATS.map((f) => h('option', { value: f, selected: (m.format || '8N1') === f }, f))),
+        h('label', { title: 'Ennyi ideig vár a válaszra (az adás után). Ha az eszköz nem válaszol, a tétel állapota 1 lesz, és a következő tétel jön.' }, 'Válasz időtúllépés (ms)'),
+        h('input', { type: 'number', min: 20, max: 5000, value: m.timeoutMs || 300, onchange: (e) => setM('timeoutMs', Math.max(20, Math.min(5000, Math.round(+e.target.value) || 300))) })),
+      general.length ? h('p', { class: 'cat-warn' }, general.join(' ')) : null,
+      h('table', { class: 'grid', id: 'mb-items', style: { marginTop: '8px' } },
+        h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Slave'), h('th', {}, 'Funkció'), h('th', {}, 'Regiszter'), h('th', {}, 'Db'), h('th', {}, 'PLC-cím'), h('th', {}, 'Állapot'), h('th', {}, 'Időköz (ms)'), h('th', {}, 'Megjegyzés'), h('th', {}))),
+        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 10, class: 'hint' }, 'Nincs tétel. Vegyél fel egyet, vagy egy kész XY-MD02 érzékelőt.')))),
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn', id: 'mb-add', onclick: () => mutate(() => { const used = iBytesUsed(d); const off = freeIWord(used, 1, 20); d.modbus.items.push({ slave: 1, fc: 3, reg: 0, qty: 1, addr: off >= 0 ? '%IW' + off : '', status: '', periodMs: 1000, comment: '' }); }) }, '+ Tétel'),
+        h('button', { class: 'btn', id: 'mb-add-xy', title: 'XY-MD02 / XY-MD01 hőmérséklet- és páratartalom-távadó: 04-es funkció, 1. regiszter = hőmérséklet ×10, 2. = páratartalom ×10', onclick: () => addXyMd02(d) }, '+ XY-MD02 hőmérő/páramérő')),
+      h('p', { class: 'hint' }, 'Olvasás (03/04): a regiszterek a megadott %IW címtől kerülnek az I-területre (regiszterenként egy Int/Word, big-endian), és a ciklus elején frissülnek, mint a bemenetek. Írás (06/16): a %QW tartalmát küldi – időközönként és változáskor azonnal; STOP-ban nem ír. Hibánál az utolsó jó érték marad: a programban mindig figyeld az állapotbájtot (0 = rendben).'),
+      h('p', { class: 'hint' }, 'Bekötés: „SCM” TTL–RS485 modul (automatikus irányváltás): VCC → 3,3 V, TXD/RXD → a fenti TX/RX láb (ha nem válaszol, cseréld fel), A/B → az eszközök A+/B− kapcsa. MAX485 modul: 5 V-ról, a DE+RE lábbal, és az RO → RX ágba 10k/18k osztó kell (a C6 nem bírja az 5 V-ot). Több eszköz egy buszon: mindegyiknek más slave-cím kell.'));
   }
   // ---------- Remanens adatok (TIA: PLC-változók → Retain; DB tulajdonságai → Retain) ----------
   // Alapértelmezett lábkiosztás: ha a címek eltolódnak (pl. a 0.2.8-as 9 DI-s kiosztás), a program címei követhetik a lábakat
@@ -2709,6 +2817,7 @@
         if (e.a === 2) return `Kevés szabad memória: ${e.c.toLocaleString('hu-HU')} B – a HMI-kéréseket a PLC átmenetileg elutasítja`;
         return `Taszkok: hálózati taszk életjele ${e.b} s, szabad verem: loop ${e.c.toLocaleString('hu-HU')} B, hálózat ${e.d.toLocaleString('hu-HU')} B`;
       }
+      case 13: return `Modbus ${e.a + 1}. tétel: ${T.mbStatusText(e.b)}` + (e.c !== 0xFF ? ` (előtte: ${T.mbStatusText(e.c)})` : '') + `, sikeres kérések: ${e.d.toLocaleString('hu-HU')}`;
       case 9: return `Memória: szabad ${e.c.toLocaleString('hu-HU')} B, legkevesebb ${e.d.toLocaleString('hu-HU')} B` + (e.a ? `, jel ${i8(e.a)} dBm` : '') + `, bejelentkezve: ${e.b}`;
       default: return 'esemény ' + e.type;
     }
@@ -2811,6 +2920,11 @@
         ['Óravédő javítások', p.clockFixes === null || p.clockFixes === undefined ? '— (firmware 0.3.7-től)' : String(p.clockFixes)],
         ['Utolsó indulás oka', p.bootReason === null || p.bootReason === undefined ? '— (firmware 0.3.6-tól)' : bootText(p)],
         ['Rendszeróra-ugrás', T.versionLess(p.firmware, '0.3.2') ? '— (firmware 0.3.2-től figyeli és szűri)' : p.clockJumps ? p.clockJumps + ' × – kiszűrve, a ciklusidő-felügyeletet és az időzítőket nem zavarja' : 'nem volt']);
+      if (p.modbus) {
+        const m = p.modbus;
+        rows.push(['Modbus RTU', `${m.items} tétel · sikeres ${m.ok.toLocaleString('hu-HU')} · nem válaszolt ${m.timeouts.toLocaleString('hu-HU')} · hibás keret ${m.bad.toLocaleString('hu-HU')} · kivétel ${m.exc.toLocaleString('hu-HU')}`]);
+        if (m.lastErrItem !== null) rows.push(['Modbus utolsó hiba', `${m.lastErrItem + 1}. tétel: ${T.mbStatusText(m.lastErr)}`]);
+      }
       if (p.fault) rows.push(['Hiba', p.fault]);
     } else rows.push(['Célrendszer', 'ESP32 (USB) – nincs kapcsolat']);
     const kv = h('div', { class: 'kv', style: { maxWidth: '640px' } }, rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))]));
@@ -2932,6 +3046,19 @@
           h('span', { class: 'v', 'data-aiv': a.text }, '0')));
       }
     }
+    const mbc = S.project.device.modbus;
+    if (mbc && mbc.enabled) (mbc.items || []).forEach((it, k) => {
+      if (+it.fc !== 3 && +it.fc !== 4) return;
+      const a = T.parseAddress(it.addr);
+      if (!a || a.area !== T.AREA.I) return;
+      for (let r = 0; r < Math.min(+it.qty || 1, 8); r++) {
+        const at = T.parseAddress('%IW' + (a.offset + r * 2));
+        const nm = nameFor(at.text) || `Modbus ${k + 1}. tétel, ${(+it.reg || 0) + r}. regiszter`;
+        wrap.append(h('div', { class: 'io-row' }, h('span', { class: 'a' }, at.text), h('span', { class: 'n', title: nm }, nm),
+          h('input', { type: 'number', class: 'mb-sim', 'data-mbv': at.text, disabled: !sim, style: { width: '80px' }, title: sim ? 'Szimulált Modbus-érték (Int)' : 'Élő érték',
+            onchange: (e) => simAnalog(at, Math.max(-32768, Math.min(32767, Math.round(+e.target.value) || 0)) & 0xFFFF) })));
+      }
+    });
     void syms;
     return wrap;
   }
@@ -2969,6 +3096,11 @@
       const a = T.parseAddress(e.dataset.ai);
       const v = (mem[0][a.offset] << 8 | mem[0][a.offset + 1]) << 16 >> 16;
       e.value = v; const s = $(`[data-aiv="${a.text}"]`); if (s) s.textContent = v;
+    });
+    $$('[data-mbv]').forEach((e) => {
+      if (!mem || (S.target === 'sim' && document.activeElement === e)) return;
+      const a = T.parseAddress(e.dataset.mbv);
+      e.value = (mem[0][a.offset] << 8 | mem[0][a.offset + 1]) << 16 >> 16;
     });
   }
 

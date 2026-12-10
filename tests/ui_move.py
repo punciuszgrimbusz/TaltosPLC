@@ -120,7 +120,7 @@ with sync_playwright() as p:
     if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     names = [t['name'] for t in pg.evaluate('window.TaltosStudio.S.project.tags')]
     ok('FirstScan' in names and 'Clock_1Hz' in names, 'FirstScan, Clock_1Hz … felvéve a PLC-változók közé')
-    pg.locator('.syscard:not(#retain-card)').screenshot(path=f'{out}/move_03_sysmem.png')
+    pg.locator('.syscard:not(#retain-card):not(#modbus-card)').screenshot(path=f'{out}/move_03_sysmem.png')
 
     # 7. bemeneti szűrés és remanens adatok (0.2.6)
     ok(pg.locator('select.filt').count() >= 1 and pg.locator('select.filt').first.input_value() == '6.4', 'DI szűrés oszlop, alapérték 6,4 ms')

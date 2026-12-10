@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.4.9';
+  const VERSION = '0.5.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -226,6 +226,21 @@
   const AIX_MODES = { 1: '0–10 V' };
   const AIX_DEFAULT_I2C = { 'esp32c6-supermini': { sda: 22, scl: 23 }, 'esp32-devkit': { sda: 21, scl: 22 }, 'esp32s3-devkit': { sda: 8, scl: 9 }, 'esp32c3-supermini': { sda: 8, scl: 9 } };
   function i2cPinsOf(dev) { return dev.i2c && dev.i2c.sda !== undefined ? dev.i2c : AIX_DEFAULT_I2C[dev.profile] || { sda: 22, scl: 23 }; }
+  // Modbus RTU állapotbájt (fw 0.3.9): 0 = rendben, 1 = időtúllépés, 2 = hibás keret, 0x80|kód = kivétel, 0xFF = még nincs adat
+  const MB_STATUS = { 0: 'rendben', 1: 'nem válaszol (időtúllépés)', 2: 'hibás keret (CRC/hossz)', 255: 'még nincs adat' };
+  const MB_EXC = { 1: 'érvénytelen funkció', 2: 'érvénytelen regisztercím', 3: 'érvénytelen adat', 4: 'eszközhiba', 6: 'az eszköz foglalt' };
+  function mbStatusText(v) { v &= 0xFF; if (MB_STATUS[v]) return MB_STATUS[v]; if (v & 0x80) return 'Modbus-kivétel ' + (v & 0x7F) + (MB_EXC[v & 0x7F] ? ' (' + MB_EXC[v & 0x7F] + ')' : ''); return 'ismeretlen (' + v + ')'; }
+  // Modbus RTU master (RS485, fw 0.3.9): a soros port lábai, sebesség, keretformátum, tételek (olvasás → %IW, írás ← %QW)
+  const MB_BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+  const MB_FORMATS = ['8N1', '8E1', '8O1', '8N2'];
+  const MB_FUNCS = { 3: '03 – tartóreg. olvasása', 4: '04 – bemeneti reg. olvasása', 6: '06 – egy reg. írása', 16: '16 – több reg. írása' };
+  // DE = null: automatikus irányváltású átalakító (pl. „SCM” TTL-RS485, nincs DE láb) – ez az alap
+  const MB_DEFAULT_PINS = { 'esp32c6-supermini': { tx: 6, rx: 7, de: null }, 'esp32-devkit': { tx: 17, rx: 16, de: null }, 'esp32s3-devkit': { tx: 17, rx: 18, de: null }, 'esp32c3-supermini': { tx: 6, rx: 7, de: null } };
+  function modbusDefaults(profile) {
+    const p = MB_DEFAULT_PINS[profile] || { tx: 6, rx: 7, de: null };
+    return { enabled: false, tx: p.tx, rx: p.rx, de: p.de, baud: 9600, format: '8N1', timeoutMs: 300, items: [] };
+  }
+  function mbIsWrite(fc) { return +fc === 6 || +fc === 16; }
   // DI bemeneti szűrés (ms), mint az S7-1200 – index a láb flags 2..5. bitjébe; alapérték 6,4 ms
   const INPUT_FILTERS = [0, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 10, 12.8, 20];
   const DEFAULT_FILTER = 6.4;
@@ -1462,6 +1477,67 @@
       if (+i2c.sda === +i2c.scl) errors.push(Object.assign({ msg: 'Az I2C SDA és SCL lába nem lehet ugyanaz.' }, where));
     }
 
+
+    // Modbus RTU master (RS485)
+    let modbus = null;
+    const mbc = dev.modbus;
+    if (mbc && mbc.enabled) {
+      const where = { where: 'modbus', index: -1, block: 'Eszközkonfiguráció' };
+      const hasDe = !(mbc.de === undefined || mbc.de === null || mbc.de === '' || +mbc.de < 0);
+      const seen = new Set();
+      for (const [nm, gv] of [['TX', mbc.tx], ['RX', mbc.rx]].concat(hasDe ? [['DE', mbc.de]] : [])) {
+        const g = parseInt(gv, 10);
+        if (!(g >= 0 && g <= 48) || prof.reserved[g]) errors.push(Object.assign({ msg: `Modbus ${nm}: a GPIO${isNaN(g) ? '?' : g} nem használható${prof.reserved[g] ? ' (' + prof.reserved[g] + ')' : ''}.` }, where));
+        else if (usedGpio.has(g)) errors.push(Object.assign({ msg: `Modbus ${nm}: a GPIO${g} már a lábkiosztás ${usedGpio.get(g) + 1}. sorában szerepel – töröld onnan, vagy válassz másik lábat.` }, where));
+        else if (i2c && (g === +i2c.sda || g === +i2c.scl)) errors.push(Object.assign({ msg: `Modbus ${nm}: a GPIO${g} az I2C lába.` }, where));
+        else if (seen.has(g)) errors.push(Object.assign({ msg: 'Modbus: a TX, RX és DE lába különböző legyen.' }, where));
+        else if (prof.strapping.indexOf(g) >= 0) warnings.push(Object.assign({ msg: `Modbus ${nm}: a GPIO${g} rendszerindító (strapping) láb.` }, where));
+        seen.add(g);
+      }
+      const baudIdx = MB_BAUDS.indexOf(+mbc.baud || 9600);
+      if (baudIdx < 0) errors.push(Object.assign({ msg: `Modbus: nem támogatott sebesség (${mbc.baud}).` }, where));
+      const fmt = Math.max(0, MB_FORMATS.indexOf(mbc.format || '8N1'));
+      const tmo = Math.max(20, Math.min(5000, Math.round(+mbc.timeoutMs) || 300));
+      // az I-terület foglaltsága (DI-bájtok, analóg szavak) – a Modbus-adat nem írhatja felül a lábak értékét
+      const iUse = new Map();
+      for (const pe of pinEntries) { if (pe[0] === PIN_KIND.DI) iUse.set(pe[1], 'DI %I' + pe[1] + '.x'); if (pe[0] === PIN_KIND.AI) { iUse.set(pe[1], 'AI %IW' + pe[1]); iUse.set(pe[1] + 1, 'AI %IW' + pe[1]); } }
+      for (const x of aixList) { iUse.set(x.ibyte, 'ADS1115 %IW' + x.ibyte); iUse.set(x.ibyte + 1, 'ADS1115 %IW' + x.ibyte); }
+      const qUse = new Set(pinEntries.filter((pe) => pe[0] === PIN_KIND.DO).map((pe) => pe[1]));
+      const items = [];
+      const list = Array.isArray(mbc.items) ? mbc.items : [];
+      if (list.length > 16) errors.push(Object.assign({ msg: 'Modbus: legfeljebb 16 tétel lehet.' }, where));
+      if (!list.length) warnings.push(Object.assign({ msg: 'Modbus: nincs egy tétel sem – a soros port nem indul el.' }, where));
+      list.slice(0, 16).forEach((it, k) => {
+        const w = { where: 'modbus', index: k, block: 'Eszközkonfiguráció' };
+        const E = (m) => errors.push(Object.assign({ msg: `Modbus ${k + 1}. tétel: ${m}` }, w));
+        const fc = +it.fc, slave = +it.slave, reg = +it.reg;
+        if (!MB_FUNCS[fc]) return E('ismeretlen funkciókód.');
+        if (!(slave >= 1 && slave <= 247) || slave !== Math.round(slave)) return E('a slave-cím 1 és 247 között lehet.');
+        if (!(reg >= 0 && reg <= 65535) || reg !== Math.round(reg)) return E('a regisztercím 0 és 65535 között lehet.');
+        const qty = fc === 6 ? 1 : Math.round(+it.qty || 1);
+        const maxQ = fc === 16 ? 16 : 32;
+        if (!(qty >= 1 && qty <= maxQ)) return E(`a darabszám 1 és ${maxQ} között lehet.`);
+        const wr = mbIsWrite(fc);
+        const a = parseAddress(it.addr);
+        if (!a || a.area !== (wr ? AREA.Q : AREA.I) || a.width !== 2) return E(`érvénytelen cím (${it.addr || 'üres'}) – ${wr ? 'írásnál a kimeneti területről: pl. %QW10' : 'olvasásnál a bemeneti területre: pl. %IW20'}.`);
+        if (a.offset + qty * 2 > AREA_SIZE[wr ? AREA.Q : AREA.I]) return E(`a(z) ${qty} regiszter (${qty * 2} bájt) nem fér el a(z) ${a.text} címtől.`);
+        let st = 0xFFFF;
+        if (it.status !== undefined && it.status !== null && String(it.status).trim() !== '') {
+          const sa = parseAddress(it.status);
+          if (!sa || sa.area !== AREA.I || sa.width !== 1) return E(`érvénytelen állapotbájt-cím (${it.status}), pl. %IB40.`);
+          st = sa.offset;
+        }
+        if (!wr) for (let b = a.offset; b < a.offset + qty * 2; b++) { if (iUse.has(b)) return E(`a(z) %IB${b} bájtot már használja: ${iUse.get(b)}.`); }
+        if (!wr) for (let b = a.offset; b < a.offset + qty * 2; b++) iUse.set(b, `Modbus ${k + 1}. tétel`);
+        if (st !== 0xFFFF && iUse.has(st)) return E(`az állapotbájt (%IB${st}) már foglalt: ${iUse.get(st)}.`);
+        if (st !== 0xFFFF) iUse.set(st, `Modbus ${k + 1}. tétel állapota`);
+        if (wr) for (let b = a.offset; b < a.offset + qty * 2; b++) if (qUse.has(b)) { warnings.push(Object.assign({ msg: `Modbus ${k + 1}. tétel: a(z) %QB${b} digitális kimenetek bájtja is – a kimenetek állapota megy ki a buszra.` }, w)); break; }
+        const per = Math.max(50, Math.min(60000, Math.round(+it.periodMs) || 1000));
+        items.push({ slave, fc, reg, qty, off: a.offset, st, per });
+      });
+      modbus = { tx: +mbc.tx, rx: +mbc.rx, de: hasDe ? +mbc.de : 0xFF, baudIdx: Math.max(0, baudIdx), fmt, tmo, items };
+    }
+
     // --- Blokkok ---
     normalizeProject(project);
     const allBlocks = project.blocks;
@@ -1939,7 +2015,16 @@
         aixTrailer.set([x.ibyte & 0xFF, x.ibyte >> 8, x.ads, x.ch, x.mode, x.gain & 0xFF, x.gain >> 8, off & 0xFF, off >> 8], o);
       });
     }
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length;
+    // Modbus RTU: 'MBR1' tx rx de(0xFF = nincs) baud-index formátum időtúllépés(u16, ms) db  db×(slave fc reg(u16) db cím(u16) állapot(u16) időköz(u16))
+    let mbTrailer = new Uint8Array(0);
+    if (modbus && modbus.items.length) {
+      mbTrailer = new Uint8Array(12 + modbus.items.length * 11);
+      mbTrailer.set([0x4D, 0x42, 0x52, 0x31, modbus.tx, modbus.rx, modbus.de, modbus.baudIdx, modbus.fmt, modbus.tmo & 0xFF, modbus.tmo >> 8, modbus.items.length], 0);
+      modbus.items.forEach((x, i) => {
+        mbTrailer.set([x.slave, x.fc, x.reg & 0xFF, x.reg >> 8, x.qty, x.off & 0xFF, x.off >> 8, x.st & 0xFF, x.st >> 8, x.per & 0xFF, x.per >> 8], 12 + i * 11);
+      });
+    }
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -1966,7 +2051,8 @@
     img.set(dInit, p); p += dInit.length;
     img.set(e.b, p); p += e.b.length;
     img.set(trailer, p); p += trailer.length;
-    img.set(aixTrailer, p);
+    img.set(aixTrailer, p); p += aixTrailer.length;
+    img.set(mbTrailer, p);
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -1974,8 +2060,8 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
-      aix: aixList, i2c,
+      minFirmware: mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      aix: aixList, i2c, modbus,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
       xSize: st.xTop, maxM, dSize: dInit.length, codeSize: e.b.length,
@@ -2019,6 +2105,11 @@
     if (img.length >= t + 7 && tag('AIX1')) {
       h.i2c = { sda: img[t + 4], scl: img[t + 5] };
       for (let i = 0; i < img[t + 6]; i++) { const o = t + 7 + i * 9; h.aix.push({ ibyte: r16(o), ads: img[o + 2], ch: img[o + 3], mode: img[o + 4], gain: r16(o + 5), off: (r16(o + 7) << 16) >> 16 }); }
+      t += 7 + img[t + 6] * 9;
+    }
+    if (img.length >= t + 12 && tag('MBR1')) {
+      h.modbus = { tx: img[t + 4], rx: img[t + 5], de: img[t + 6], baud: MB_BAUDS[img[t + 7] & 7], format: MB_FORMATS[img[t + 8] & 3], timeoutMs: r16(t + 9), items: [] };
+      for (let i = 0; i < img[t + 11]; i++) { const o = t + 12 + i * 11; h.modbus.items.push({ slave: img[o], fc: img[o + 1], reg: r16(o + 2), qty: img[o + 4], off: r16(o + 5), st: r16(o + 7), per: r16(o + 9) }); }
     }
     return h;
   }
@@ -2774,7 +2865,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, PIN_KIND, AIX_MODES, i2cPinsOf, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

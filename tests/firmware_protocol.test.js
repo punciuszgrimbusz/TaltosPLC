@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.8');
+  assert.strictEqual(info.firmware, '0.3.9');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -361,6 +361,66 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const [iw2] = await f.link.read([{ area: 0, off: 10, len: 2 }]);
     assert.ok(Math.abs(((iw2[0] << 8) | iw2[1]) - 27648) <= 3);
     console.log('  ok  ADS1115 0–10 V: ' + v.join(', ') + ' (10 V, 5 V, 0 V, kalibrált 5 V, hiányzó modul)');
+    await f.link.close(); await sleep(50);
+  })();
+
+  // 0.3.9: Modbus RTU master – XY-MD02-szerű érzékelők a szimulált RS485-buszon (tests/fw_sim/HardwareSerial1.h)
+  for (const echo of ['0', '1']) await (async () => {
+    const pm = T.createProject();
+    pm.device.pins = pm.device.pins.filter((p) => +p.gpio !== 6 && +p.gpio !== 7);
+    pm.device.modbus = Object.assign(T.modbusDefaults(pm.device.profile), { enabled: true, items: [
+      { slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40', periodMs: 100 },
+      { slave: 2, fc: 4, reg: 1, qty: 2, addr: '%IW24', status: '%IB41', periodMs: 100 },
+      { slave: 9, fc: 4, reg: 1, qty: 2, addr: '%IW28', status: '%IB42', periodMs: 100 },        // nincs ilyen eszköz
+      { slave: 1, fc: 4, reg: 7, qty: 1, addr: '%IW32', status: '%IB43', periodMs: 100 },        // nincs ilyen regiszter
+      { slave: 2, fc: 6, reg: 0x0102, addr: '%QW10', status: '%IB44', periodMs: 1000 },          // írás (baud-regiszter)
+      { slave: 2, fc: 3, reg: 0x0102, qty: 1, addr: '%IW34', status: '%IB45', periodMs: 100 },   // visszaolvasás
+    ] });
+    pm.tags = [{ name: 'Baud', type: 'Int', addr: '%QW10' }];
+    pm.blocks[0].networks = [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', pins: { IN: '4800', OUT1: '"Baud"' } }])];
+    const rm = T.compileProject(pm); assert.ok(rm.ok, JSON.stringify(rm.errors));
+    assert.strictEqual(rm.minFirmware, '0.3.9');
+    const hdr = T.readImageHeader(rm.image);
+    assert.strictEqual(hdr.modbus.items.length, 6); assert.strictEqual(hdr.modbus.de, 0xFF); assert.strictEqual(hdr.modbus.baud, 9600);
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MB_SIM: '1:23.5,45.2;2:-20.5,80', TPLC_MB_ECHO: echo });
+    await sleep(100);
+    await f.link.download(rm.image);
+    await sleep(400);
+    // STOP-ban olvas, de nem ír
+    let [ib] = await f.link.read([{ area: 0, off: 20, len: 26 }]);
+    const s16 = (b, o) => ((b[o] << 8) | b[o + 1]) << 16 >> 16;
+    assert.deepStrictEqual([s16(ib, 0), s16(ib, 2), s16(ib, 4), s16(ib, 6)], [235, 452, -205, 800], 'hőmérséklet/pára ×10 (előjeles)');
+    assert.strictEqual(ib[20], 0); assert.strictEqual(ib[21], 0);
+    assert.strictEqual(ib[22], 1, 'nem létező slave → időtúllépés');
+    assert.strictEqual(ib[23], 0x82, 'nem létező regiszter → 02-es kivétel');
+    assert.strictEqual(ib[24], 0xFF, 'STOP-ban nincs írás');
+    assert.strictEqual(s16(ib, 14), 9600);
+    await f.link.run();
+    await sleep(500);
+    [ib] = await f.link.read([{ area: 0, off: 20, len: 26 }]);
+    assert.strictEqual(ib[24], 0, 'írás (06) rendben'); assert.strictEqual(s16(ib, 14), 4800, 'a kiírt érték visszaolvasva');
+    const info = await f.link.info();
+    assert.ok(info.modbus && info.modbus.items === 6 && info.modbus.ok > 8, JSON.stringify(info.modbus));
+    assert.ok(info.modbus.timeouts >= 1 && info.modbus.exc >= 1 && info.modbus.bad === 0, JSON.stringify(info.modbus));
+    // a program futása közben is: ciklusidő nem nő meg (a lekérdezés nem blokkol)
+    // a néma eszköz (slave 9) 3 időtúllépés után ritkábban kerül sorra → a többi tétel gyorsan frissül
+    const ok1 = info.modbus.ok; await sleep(600); const info2 = await f.link.info();
+    assert.ok(info2.modbus.ok - ok1 >= 12, 'a néma eszköz nem fogja vissza a többit: ' + (info2.modbus.ok - ok1) + ' sikeres kérés 600 ms alatt');
+    assert.ok(info2.modbus.timeouts <= 4, 'időtúllépések: ' + info2.modbus.timeouts);
+    assert.ok(info.cycleMaxUs < 50000, 'max. ciklusidő ' + info.cycleMaxUs + ' µs');
+    console.log(`  ok  Modbus RTU (visszhang: ${echo === '1' ? 'van' : 'nincs'}): 23,5 °C / 45,2 %, -20,5 °C / 80 %, időtúllépés, kivétel, írás + visszaolvasás; ${info.modbus.ok} sikeres kérés`);
+    await f.link.close(); await sleep(50);
+  })();
+  await (async () => {   // hibás CRC → 2-es állapot, az utolsó jó érték nem íródik felül hibás adattal
+    const pm = T.createProject();
+    pm.device.pins = pm.device.pins.filter((p) => +p.gpio !== 6 && +p.gpio !== 7);
+    pm.device.modbus = Object.assign(T.modbusDefaults(pm.device.profile), { enabled: true, items: [{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40', periodMs: 100 }] });
+    const rm = T.compileProject(pm); assert.ok(rm.ok, JSON.stringify(rm.errors));
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MB_SIM: '1:23.5,45.2', TPLC_MB_BADCRC: '1' });
+    await sleep(100); await f.link.download(rm.image); await sleep(300);
+    const [ib] = await f.link.read([{ area: 0, off: 20, len: 21 }]);
+    assert.strictEqual(ib[20], 2, 'hibás CRC → 2'); assert.strictEqual(ib[0] | ib[1], 0, 'hibás keretből nincs adat');
+    console.log('  ok  Modbus RTU: hibás CRC → állapot 2, az adat nem frissül');
     await f.link.close(); await sleep(50);
   })();
 

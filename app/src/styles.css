@@ -556,3 +556,11 @@ body.start-mode #app { visibility: hidden; }
 .dg-ev { padding: 2px 0; border-bottom: 1px dashed var(--line); }
 .dg-ev:last-child { border-bottom: 0; }
 .dg-ev.warn { color: #c0392b; }
+/* Modbus RTU tételek (eszközkonfiguráció) */
+#mb-items { table-layout: auto; }
+#mb-items input.mb-n { width: 50px; }
+#mb-items input.mb-p { width: 72px; }
+#mb-items input.mb-a { width: 62px; }
+#mb-items select { width: 168px; }
+#mb-items td:nth-child(9) input { min-width: 110px; }
+#modbus-card { overflow-x: auto; }

@@ -558,4 +558,37 @@ test('HMI: felhasználók és hálózati beállítás kódolása', () => {
   }
   assert.strictEqual(E.wifiModeOf({ wifi: true, apFallback: true, apAlways: false, ssid: '' }), 'ap', '0.3.0-s firmware „csak AP” beállítása');
 });
+test('Modbus RTU: fordítás, ütközések, függelék', () => {
+  const mk = (items, extra) => { const p = E.createProject(); p.device.modbus = Object.assign(E.modbusDefaults(p.device.profile), { enabled: true, items }, extra || {}); return p; };
+  // az alap C6-kiosztásban a GPIO6/7 bemenet → ütközés
+  let r = E.compileProject(mk([{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40' }]));
+  assert.ok(r.errors.some((e) => /Modbus TX: a GPIO6 már/.test(e.msg)), 'TX-ütközés');
+  const free = (p) => { p.device.pins = p.device.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7); return p; };
+  r = E.compileProject(free(mk([{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40' }])));
+  assert.ok(r.ok, JSON.stringify(r.errors)); assert.strictEqual(r.minFirmware, '0.3.9');
+  const h = E.readImageHeader(r.image);
+  assert.deepStrictEqual(h.modbus.items[0], { slave: 1, fc: 4, reg: 1, qty: 2, off: 20, st: 40, per: 1000 });
+  assert.strictEqual(h.modbus.de, 0xFF, 'alapból nincs DE (automatikus irányváltású modul)');
+  // DE láb + ütközés a GPIO21 bemenettel
+  r = E.compileProject(free(mk([{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20' }], { de: 21 })));
+  assert.ok(r.errors.some((e) => /Modbus DE: a GPIO21 már/.test(e.msg)));
+  // I-terület átfedés: a bemenetek bájtja (%IB0), egymás közt, állapotbájt
+  r = E.compileProject(free(mk([{ slave: 1, fc: 4, reg: 1, qty: 1, addr: '%IW0' }])));
+  assert.ok(r.errors.some((e) => /%IB0 bájtot már használja/.test(e.msg)));
+  r = E.compileProject(free(mk([{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20' }, { slave: 2, fc: 3, reg: 0, qty: 1, addr: '%IW22' }])));
+  assert.ok(r.errors.some((e) => e.index === 1 && /%IB22/.test(e.msg)));
+  r = E.compileProject(free(mk([{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB21' }])));
+  assert.ok(r.errors.some((e) => /állapotbájt/.test(e.msg)));
+  // írás: %QW kell, olvasás: %IW kell; határok
+  r = E.compileProject(free(mk([{ slave: 1, fc: 6, reg: 1, addr: '%IW20' }])));
+  assert.ok(r.errors.some((e) => /%QW10/.test(e.msg)));
+  r = E.compileProject(free(mk([{ slave: 0, fc: 4, reg: 1, addr: '%IW20' }])));
+  assert.ok(r.errors.some((e) => /slave-cím/.test(e.msg)));
+  r = E.compileProject(free(mk([{ slave: 1, fc: 4, reg: 1, qty: 30, addr: '%IW20' }])));
+  assert.ok(r.errors.some((e) => /nem fér el/.test(e.msg)));
+  // kikapcsolva: nincs függelék, régi firmware is jó
+  const off = free(mk([{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20' }])); off.device.modbus.enabled = false;
+  r = E.compileProject(off); assert.ok(r.ok); assert.ok(!E.readImageHeader(r.image).modbus); assert.notStrictEqual(r.minFirmware, '0.3.9');
+  assert.strictEqual(E.mbStatusText(0x82), 'Modbus-kivétel 2 (érvénytelen regisztercím)');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

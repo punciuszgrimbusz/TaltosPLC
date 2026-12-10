@@ -151,6 +151,24 @@ Láb-típus `AIX` (kód 6, nem a lábtáblában): `{ addr: '%IWn', ads: 0x48..0x
 háttérben (`aixPoll` minden loop-körben, single-shot 250 SPS, kb. 6 ms/csatorna), S7-skála 0..27648, túlvezérlés 32511-ig,
 hiba/nem válaszol = 32767; STOP-ban is frissül. PC-s teszt: `TPLC_ADS_V="v0,v1,v2,v3"` (0x48 válaszol, más cím NACK).
 
+### Modbus RTU master (Studio 0.5.0, fw 0.3.9)
+`device.modbus = { enabled, tx, rx, de (null = automatikus irányváltású modul, pl. „SCM” TTL-RS485), baud, format ('8N1'…),
+timeoutMs, items: [{ slave, fc 3/4/6/16, reg (protokollcím, 0-tól), qty, addr, status, periodMs, comment }] }` (`modbusDefaults`;
+C6-alap: TX GPIO6, RX GPIO7, DE nincs – ezért a %I0.6/%I0.7 sor kiesik, a felhasználó a PFAIL-t és a GPIO21-et megtartja).
+Olvasás (03/04) → `%IW` (I-terület, mint a bemenetek), írás (06/16) ← `%QW`; állapotbájt (`%IB`): 0 rendben, 1 időtúllépés,
+2 hibás keret, 0x80|kód kivétel, 0xFF még nincs adat (`mbStatusText`); hibánál az utolsó jó érték marad. A fordító az I-bájtok
+átfedését (DI/AI/ADS1115/Modbus/állapot) és a lábütközést ellenőrzi. Programkép-függelék az 'AIX1' után: `'MBR1' tx rx de(0xFF)
+baudIdx formátum időtúllépés(u16) db, db×(slave fc reg u16 db eltolás u16 állapot u16 időköz u16)`; `minFirmware` 0.3.9.
+Firmware: `tplc_modbus.h` (`tmb::Master`, hardver nélküli protokollmag, a portot sablonként kapja), a kupacon; `mbPoll()` a
+loop-ban (nem blokkoló, egyszerre egy kérés, keretek közt ≥ 3,5 karakter/5 ms), `apply()` a `readInputs`-ban; STOP-ban csak
+olvas. DE: `Serial1.setPins(rx, tx, -1, de)` + `setMode(UART_MODE_RS485_HALF_DUPLEX)` (hardveres RTS, a ciklustól független).
+Visszhang (RE → GND) automatikusan felismerve és levágva; a néma eszközt 3 időtúllépés után 5 s-onként kérdezi. Írás változáskor
+azonnal is. `C_INFO` 180 bájt: @145 tételek, @146 utolsó hibás tétel, @147 hibakód, @164/168/172/176 sikeres / időtúllépés /
+hibás keret / kivétel. Napló: `DE_MODBUS` (13) állapotváltáskor. Studio: Eszközkonfiguráció → „Ipari kommunikáció” kártya
+(`modbusSection`, „+ XY-MD02” sablon PLC-változókkal), Diagnosztika, szimulátorban kézzel állítható érték. Példa: „Szoba
+hőmérséklete és páratartalma (Modbus)”. PC-s teszt: `TPLC_MB_SIM="1:23.5,45.2;2:-20.5,80"`, `TPLC_MB_ECHO=1`, `TPLC_MB_BADCRC=1`
+(`tests/fw_sim/HardwareSerial1.h`); UI: `tests/ui_modbus.py`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset), lamp, value, input, bar, slider, text, rect, nav.
@@ -236,7 +254,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.
@@ -276,5 +294,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 8. **HMI-tervező** (mint a TIA WinCC) és **ipari kommunikáció** (Modbus RTU/TCP, MQTT / Home Assistant).
    ✓ 0.3.0 (2026-12-08): PLC által kiszolgált webes HMI WiFin, tervező a Studióban, felhasználók + kihívás–válasz belépés.
    Következő lehet: riasztások, trendek, több képernyőelem; Ethernet (W5500) ugyanezzel az API-val.
+   ✓ 0.5.0 / fw 0.3.9 (2026-12-10): Modbus RTU master (RS485, XY-MD02 hőmérséklet/pára érzékelők) – első éles teszt:
+   szoba hőmérséklet- és páraszabályozása a C6-tal. Következő: MB_MASTER-szerű utasítás, Modbus TCP, MQTT.
    ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy
    projektben, opcionális HMI-eszköz, Eszközök és hálózatok nézet (a hálózati funkciók helye, még nem él).

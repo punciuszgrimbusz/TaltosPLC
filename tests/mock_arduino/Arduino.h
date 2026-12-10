@@ -22,6 +22,22 @@ inline void delay(uint32_t) {}
 inline void rgbLedWrite(uint8_t, uint8_t, uint8_t, uint8_t) {}
 struct SerialC { void begin(unsigned long) {} size_t setRxBufferSize(size_t n) { return n; } int available() { return 0; } int read() { return -1; } size_t write(const uint8_t *, size_t n) { return n; } };
 extern SerialC Serial;
+// Modbus RTU (Serial1, RS485 félduplex mód)
+#define SERIAL_8N1 0x800001c
+#define SERIAL_8E1 0x800001e
+#define SERIAL_8O1 0x800001f
+#define SERIAL_8N2 0x800003c
+enum uart_mode_t { UART_MODE_UART = 0, UART_MODE_RS485_HALF_DUPLEX = 1 };
+struct HardwareSerial {
+  void begin(unsigned long, uint32_t = SERIAL_8N1, int8_t = -1, int8_t = -1) {}
+  void end() {}
+  bool setPins(int8_t, int8_t, int8_t = -1, int8_t = -1) { return true; }
+  bool setMode(uart_mode_t) { return true; }
+  int available() { return 0; }
+  int read() { return -1; }
+  size_t write(const uint8_t *, size_t n) { return n; }
+};
+extern HardwareSerial Serial1;
 struct EspC { const char *getChipModel() { return "ESP32-C6"; } uint16_t getChipRevision() { return 2; } uint32_t getFreeHeap() { return 0; } uint32_t getMinFreeHeap() { return 0; } };
 extern EspC ESP;
 

@@ -69,6 +69,8 @@
         chipRev: r.length >= 164 && r[153] ? r[153] : null,                 // fw 0.3.7 (0 = régebbi firmware)
         clockFixes: r.length >= 164 && r[153] ? r[154] | (r[155] << 8) : null,
         bootCrumbs: r.length >= 164 && r[149] ? { loop: r[150], net: r[151], path: r[152], loopMs: u32(156), netMs: u32(160) } : null,
+        // fw 0.3.9: Modbus RTU master – tételek száma, utolsó hibás tétel és állapota, számlálók
+        modbus: r.length >= 180 && r[145] ? { items: r[145], lastErrItem: r[146] === 0xFF ? null : r[146], lastErr: r[147], ok: u32(164), timeouts: u32(168), bad: u32(172), exc: u32(176) } : null,
       };
     }
     run() { return this.simple(CMD.RUN); }

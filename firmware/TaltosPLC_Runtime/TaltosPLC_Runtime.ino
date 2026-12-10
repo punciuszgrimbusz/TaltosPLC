@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include "tplc_vm.h"
 #include "tplc_net.h"
+#include "tplc_modbus.h"
 // Hálózat (WiFi + webes HMI): a valódi lapon. A PC-s szimulációban (TPLC_SIM) a HTTP-réteg helyett
 // a C_NET_SIM soros parancs hívja ugyanazt a magot (tplc_net.h), így a biztonsági logika is tesztelhető.
 #if !defined(TPLC_SIM) && !defined(TPLC_NO_NET)
@@ -32,7 +33,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.8"
+#define TPLC_FW_VERSION "0.3.9"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -98,6 +99,14 @@ static bool aixBusy = false, wireOn = false;
 static uint8_t wireSda = 0xFF, wireScl = 0xFF;
 static uint32_t aixStartUs = 0;
 static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítás + tartalék
+// --- Modbus RTU master (0.3.9): RS485 a Serial1-en (TX, RX, DE lábak a programképből), a kupacon ---
+struct MbPort {
+  int available() { return Serial1.available(); }
+  int read() { return Serial1.read(); }
+  void write(const uint8_t *b, size_t k) { Serial1.write(b, k); }
+};
+static tmb::Master *mb = nullptr;
+static bool mbUartOn = false;
 
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
@@ -106,7 +115,7 @@ static const uint32_t AIX_CONV_US = 6000;   // 250 SPS → kb. 4 ms átalakítá
 // DRAM-ja szűkös), a Studio C_DIAG_LOG-gal olvassa és fájlba menti. Minden bejegyzés két időalappal: millis() és a
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
-                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12 };
+                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13 };
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
@@ -283,6 +292,7 @@ static void readInputs() {
     const AixCh &c = aix[i];
     if (c.ibyte + 1 < SIZE_I) { vm.I[c.ibyte] = (uint8_t)((uint16_t)c.value >> 8); vm.I[c.ibyte + 1] = (uint8_t)(c.value & 0xFF); }
   }
+  if (mb) mb->apply(vm.I, SIZE_I);   // Modbus-adatok és állapotbájtok (a háttérben beolvasott utolsó értékek)
 }
 
 static void writeOutputs(bool allOff) {
@@ -448,6 +458,34 @@ static void aixPoll() {
   aixCur = (aixCur + 1) % aixCount;
 }
 
+// Modbus RTU: a soros port és a tételek beállítása a programkép 'MBR1' függeléke alapján
+static void mbSetup() {
+  if (mbUartOn) { Serial1.end(); mbUartOn = false; }
+  if (!info.mbCount) { if (mb) { free(mb); mb = nullptr; } return; }
+  if (!mb) mb = (tmb::Master *)malloc(sizeof(tmb::Master));
+  if (!mb) return;
+  mb->init(info.mbTab, info.mbCount, info.mbBaud, info.mbFmt, info.mbTimeout);
+  uint32_t cfg = info.mbFmt == 1 ? SERIAL_8E1 : info.mbFmt == 2 ? SERIAL_8O1 : info.mbFmt == 3 ? SERIAL_8N2 : SERIAL_8N1;
+  Serial1.begin(mb->baud, cfg, info.mbRx, info.mbTx);
+  if (info.mbDe != 0xFF) {
+    // DE (adó engedélyezése) a UART RTS-éről, hardveresen: pontosan az utolsó bit után enged el, a ciklustól függetlenül
+    Serial1.setPins(info.mbRx, info.mbTx, -1, info.mbDe);
+    Serial1.setMode(UART_MODE_RS485_HALF_DUPLEX);
+  }
+  mbUartOn = true;
+}
+static void mbPoll() {
+  if (!mb || !mbUartOn) return;
+  MbPort port;
+  uint64_t u = monoUs();
+  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN);
+  if (mb->evItem != 0xFF) {
+    static DiagRate rm = { 0, 0 };
+    if (diagRateOk(rm)) diagAdd(DE_MODBUS, mb->evItem, mb->evSt, mb->evPrev, mb->cOk);
+    mb->evItem = 0xFF;
+  }
+}
+
 static bool loadImage(const uint8_t *img, uint32_t len) {
   ImageInfo h;
   if (parseImage(img, len, h) != 0) return false;
@@ -460,6 +498,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   maxCycleMs = info.maxCycleMs ? info.maxCycleMs : 150;
   configurePins();
   aixSetup();
+  mbSetup();
   hasProg = true;
   return true;
 }
@@ -822,7 +861,7 @@ static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      const size_t oN = 164; uint8_t *o = rbuf;
+      const size_t oN = 180; uint8_t *o = rbuf;
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
@@ -834,6 +873,10 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       { uint16_t cf = (uint16_t)(clockFixes > 0xFFFF ? 0xFFFF : clockFixes); o[154] = cf & 0xFF; o[155] = cf >> 8; }   // 0.3.7: javított esp_timer-visszaugrások
       o[148] = bootReason; o[149] = bootCrumbsValid;   // 0.3.6: indulás oka + az előző futás utolsó szakaszai
       if (bootCrumbsValid) { o[150] = bootCrumbs.loopSt; o[151] = bootCrumbs.netSt; o[152] = bootCrumbs.path; putU32(o + 156, bootCrumbs.loopMs); putU32(o + 160, bootCrumbs.netMs); }
+      if (mb) {   // 0.3.9: Modbus RTU – tételek, utolsó hiba, számlálók
+        o[145] = mb->n; o[146] = mb->lastErrItem; o[147] = mb->lastErr;
+        putU32(o + 164, mb->cOk); putU32(o + 168, mb->cTimeout); putU32(o + 172, mb->cBad); putU32(o + 176, mb->cExc);
+      }
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
@@ -1199,7 +1242,7 @@ void loop() {
   }
   CRUMB_LOOP(1); pollSerial();
   CRUMB_LOOP(2); serviceMailbox();
-  CRUMB_LOOP(3); if (hasProg) aixPoll();
+  CRUMB_LOOP(3); if (hasProg) { aixPoll(); mbPoll(); }
   CRUMB_LOOP(4);
   uint32_t now = monoMs();   // a PLC ideje (TON, TP, órajel-memória, ciklus): monoton, lásd monoUs
   // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust

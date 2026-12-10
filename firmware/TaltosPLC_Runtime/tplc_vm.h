@@ -70,6 +70,8 @@ struct ImageInfo {
   uint32_t retainSig; uint16_t retainSaveS; uint8_t retainCount; const uint8_t *retainTab;
   // külső analóg bemenetek (ADS1115, I2C) – 'AIX1' függelék: sda scl db, db×9 bájt
   uint8_t aixSda, aixScl, aixCount; const uint8_t *aixTab;
+  // Modbus RTU master (0.3.9) – 'MBR1' függelék: tx rx de baud formátum időtúllépés(u16) db, db×11 bájt
+  uint8_t mbTx, mbRx, mbDe, mbBaud, mbFmt, mbCount; uint16_t mbTimeout; const uint8_t *mbTab;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -119,8 +121,9 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   uint32_t need = 48u + h.pinCount * 5u + h.blockCount * 6u + h.dSize + h.codeLen;
   h.retainSig = 0; h.retainSaveS = 0; h.retainCount = 0; h.retainTab = nullptr;
   h.aixSda = h.aixScl = 0xFF; h.aixCount = 0; h.aixTab = nullptr;
+  h.mbTx = h.mbRx = h.mbDe = 0xFF; h.mbBaud = h.mbFmt = h.mbCount = 0; h.mbTimeout = 0; h.mbTab = nullptr;
   if (len < need) return 3;
-  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg)
+  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU)
   uint32_t pos = need;
   if (len - pos >= 11 && img[pos] == 'R' && img[pos + 1] == 'T' && img[pos + 2] == 'N' && img[pos + 3] == '1') {
     // 'RTN1' sig(u32) mentésiIdő(u16, s) db(u8) db×(terület u8, eltolás u16, hossz u16)
@@ -138,6 +141,14 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     if (h.aixCount > 16 || len - pos < 7u + h.aixCount * 9u) return 3;
     h.aixTab = t + 7;
     pos += 7u + h.aixCount * 9u;
+  }
+  if (len - pos >= 12 && img[pos] == 'M' && img[pos + 1] == 'B' && img[pos + 2] == 'R' && img[pos + 3] == '1') {
+    const uint8_t *t = img + pos;
+    h.mbTx = t[4]; h.mbRx = t[5]; h.mbDe = t[6]; h.mbBaud = t[7]; h.mbFmt = t[8];
+    h.mbTimeout = t[9] | (t[10] << 8); h.mbCount = t[11];
+    if (h.mbCount > 16 || len - pos < 12u + h.mbCount * 11u) return 3;
+    h.mbTab = t + 12;
+    pos += 12u + h.mbCount * 11u;
   }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;

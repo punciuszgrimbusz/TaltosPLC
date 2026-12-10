@@ -128,6 +128,63 @@
         return T.normalizeProject(p);
       },
     },
+    {
+      id: 'szoba-klima', name: 'Szoba hőmérséklete és páratartalma (Modbus)', desc: 'XY-MD02 érzékelő Modbus RTU-n (RS485, GPIO6/7): fűtés és szellőzés kétállású szabályozással, hiszterézissel; érzékelőhiba esetén minden ki.',
+      make: () => {
+        const p = base('Szoba_klima', [
+          ['Homerseklet', 'Int', '%IW20', 'XY-MD02 (Modbus 1): hőmérséklet ×10 °C, pl. 235 = 23,5 °C'],
+          ['Paratartalom', 'Int', '%IW22', 'XY-MD02 (Modbus 1): páratartalom ×10 %, pl. 552 = 55,2 %'],
+          ['Erzekelo_allapot', 'Byte', '%IB40', 'Modbus-állapot: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat'],
+          ['Automatika', 'Bool', '%I0.0', 'Automatika kapcsoló (GPIO18 -> GND = be)'],
+          ['Hiba_LED', 'Bool', '%Q0.0', 'Érzékelőhiba (kék LED a lapon)'],
+          ['Futes', 'Bool', '%Q0.1', 'Fűtés reléje'],
+          ['Szellozes', 'Bool', '%Q0.2', 'Szellőző / páramentesítő reléje'],
+          ['Erzekelo_ok', 'Bool', '%M10.0', 'Az érzékelő válaszol (állapot = 0)'],
+          ['Alapjel_hom', 'Int', '%MW20', 'Hőmérséklet-alapjel ×10 °C (remanens; 0 → 22,0 °C) – a HMI-ről is állítható'],
+          ['Alapjel_para', 'Int', '%MW22', 'Páratartalom felső határa ×10 % (remanens; 0 → 60,0 %)'],
+          ['Hiszterezis_hom', 'Int', '%MW24', 'Hőmérséklet-hiszterézis ×10 (remanens; 0 → 0,5 °C)'],
+          ['Hiszterezis_para', 'Int', '%MW26', 'Pára-hiszterézis ×10 (remanens; 0 → 5,0 %)'],
+          ['Hom_also', 'Int', '%MW30', 'Fűtés be ez alatt'],
+          ['Hom_felso', 'Int', '%MW32', 'Fűtés ki e fölött'],
+          ['Para_felso', 'Int', '%MW34', 'Szellőzés be e fölött'],
+          ['Para_also', 'Int', '%MW36', 'Szellőzés ki ez alatt'],
+        ], [
+          net('Alapértékek', 'Ha a remanens beállítás még üres (0), alapértéket kap. Az alapjeleket a HMI-ről vagy a megfigyelőtáblából lehet átírni, és a tápkimaradást is túlélik.', [
+            PAR([BX('CMP_EQ', { IN1: '"Alapjel_hom"', IN2: '0' }), BX('MOVE', { IN: '220', OUT1: '"Alapjel_hom"' })],
+              [BX('CMP_EQ', { IN1: '"Alapjel_para"', IN2: '0' }), BX('MOVE', { IN: '600', OUT1: '"Alapjel_para"' })],
+              [BX('CMP_EQ', { IN1: '"Hiszterezis_hom"', IN2: '0' }), BX('MOVE', { IN: '5', OUT1: '"Hiszterezis_hom"' })],
+              [BX('CMP_EQ', { IN1: '"Hiszterezis_para"', IN2: '0' }), BX('MOVE', { IN: '50', OUT1: '"Hiszterezis_para"' })]),
+          ]),
+          net('Érzékelő rendben?', 'A Modbus-tétel állapotbájtja 0, ha az utolsó lekérdezés sikerült. Hibánál az utolsó jó érték maradna a %IW20-ban – ezért minden döntés ettől függ.', [
+            BX('CMP_EQ', { IN1: '"Erzekelo_allapot"', IN2: '0' }, { dt: 'Byte' }), CO('=', '"Erzekelo_ok"'),
+          ]),
+          net('Kapcsolási pontok', 'Alapjel ± hiszterézis (tized fokban / tized százalékban).', [
+            BX('SUB', { IN1: '"Alapjel_hom"', IN2: '"Hiszterezis_hom"', OUT: '"Hom_also"' }), BX('ADD', { IN1: '"Alapjel_hom"', IN2: '"Hiszterezis_hom"', OUT: '"Hom_felso"' }),
+            BX('SUB', { IN1: '"Alapjel_para"', IN2: '"Hiszterezis_para"', OUT: '"Para_also"' }), BX('ADD', { IN1: '"Alapjel_para"', IN2: '"Hiszterezis_para"', OUT: '"Para_felso"' }),
+          ]),
+          net('Fűtés be', 'Automatikában, működő érzékelővel, ha hidegebb van az alsó pontnál.', [
+            NO('"Automatika"'), NO('"Erzekelo_ok"'), BX('CMP_LT', { IN1: '"Homerseklet"', IN2: '"Hom_also"' }), CO('S', '"Futes"'),
+          ]),
+          net('Fűtés ki', 'Ha elérte a felső pontot – vagy nincs automatika, vagy az érzékelő nem válaszol (biztonságos állapot: ki).', [
+            PAR([BX('CMP_GT', { IN1: '"Homerseklet"', IN2: '"Hom_felso"' })], [NC('"Automatika"')], [NC('"Erzekelo_ok"')]), CO('R', '"Futes"'),
+          ]),
+          net('Szellőzés be', 'Ha a páratartalom a felső pont fölött van.', [
+            NO('"Automatika"'), NO('"Erzekelo_ok"'), BX('CMP_GT', { IN1: '"Paratartalom"', IN2: '"Para_felso"' }), CO('S', '"Szellozes"'),
+          ]),
+          net('Szellőzés ki', 'Ha a páratartalom az alsó pont alá ment – vagy nincs automatika, vagy érzékelőhiba.', [
+            PAR([BX('CMP_LT', { IN1: '"Paratartalom"', IN2: '"Para_also"' })], [NC('"Automatika"')], [NC('"Erzekelo_ok"')]), CO('R', '"Szellozes"'),
+          ]),
+          net('Hibajelzés', '', [NC('"Erzekelo_ok"'), CO('=', '"Hiba_LED"')]),
+        ], ['"Homerseklet"', '"Paratartalom"', '"Erzekelo_allapot"', '"Alapjel_hom"', '"Alapjel_para"', '"Futes"', '"Szellozes"']);
+        const d = p.device;
+        d.pins = d.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7);   // GPIO6/7: RS485 TX/RX
+        d.retainM = 30;                                                   // MB0..MB29: az alapjelek megmaradnak
+        d.modbus = Object.assign(T.modbusDefaults(d.profile), { enabled: true, items: [
+          { slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40', periodMs: 1000, comment: 'XY-MD02: hőmérséklet, páratartalom (×10)' },
+        ] });
+        return p;
+      },
+    },
   ];
   for (const e of EXAMPLES) {
     const orig = e.make;
