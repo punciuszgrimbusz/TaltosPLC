@@ -18,6 +18,11 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
   (nem az újraszámozottra!) állítja át, hogy a címek jelentése ne változzon. „Alapértelmezett kiosztás” gombnál a
   `pinRemap`/`applyPinRemap` a program, változótábla, megfigyelőtáblák és HMI bit-címeit a lábakhoz igazítja; a megszűnő
   cím kiürül (a fordító jelzi), nem mutathat csendben másik lábra.
+- **Jogi óvatosság (a felhasználóval egyeztetve, 2026-12-10; későbbi árusítás lehetséges):** a TIA/S7 *működését* utánozzuk
+  (funkció, nyelv, fájlformátum nem szerzői jogi védett – EUB C-406/10; LAD/FBD/TON… IEC 61131-3), de **soha** ne vegyünk át
+  Siemens kódot, ikont, képernyőgrafikát vagy kézikönyv-szöveget (súgó, dokumentáció saját szavakkal). A „Siemens”, „SIMATIC”,
+  „TIA Portal”, „S7-1200”, „WinCC” védjegyek: ne kerüljenek terméknévbe, logóba, új felhasználói felirat-szövegbe;
+  belső kódkommentben, fejlesztői leírásban leíró jelleggel maradhatnak. Új UI-szövegben inkább „IEC 61131-3” / „ipari szabvány szerinti”.
 - Célplatform: **Windows**. A fejlesztés és a tesztelés elsősorban a **webes változaton** (GitHub Pages) folyik;
   az Electron exe csak keret ugyanerre.
 
