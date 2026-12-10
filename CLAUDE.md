@@ -59,8 +59,8 @@ kiválasztáskor látszanak), a HMI-nél `hostLimits(profil, katalógustétel)` 
 korlát/kizárás ide kerüljön (és ha kell, a `checkSolution`-be vagy a fordítóba ellenőrzésként). `checkSolution`: egyedi
 eszköznevek és gépnevek. `device.host` = gépnév (`hostNameFor`), a „Hálózat és felhasználók” ablak ezt ajánlja/menti.
 Indításkor **kezdőlap** (portálnézet: megnyitás, új üres projekt → eszköz hozzáadása, legutóbbi munka = autosave, példák);
-„Projekt bezárása” ide tér vissza. Az **Eszközök és hálózatok** nézet (`renderNetView`) egyelőre áttekintés – a hálózati
-beállítások és a PLC–PLC kapcsolatok helye (még nem működik). A Studio és a firmware verziója független.
+„Projekt bezárása” ide tér vissza. Az **Eszközök és hálózatok** nézet (`renderNetView`): PLC-k és Modbus RTU terepi eszközök vászna (lásd lent); a WiFi/PLC–PLC
+kapcsolatok még nem itt állíthatók. A Studio és a firmware verziója független.
 
 ### Blokkok (0.2)
 `project.blocks`: OB1 (Main), OB100 (Startup), FC, FB (`iface`: Input/Output/InOut/Static/Temp, FC-nél `Return`),
@@ -169,6 +169,28 @@ hibás keret / kivétel. Napló: `DE_MODBUS` (13) állapotváltáskor. Studio: E
 hőmérséklete és páratartalma (Modbus)”. PC-s teszt: `TPLC_MB_SIM="1:23.5,45.2;2:-20.5,80"`, `TPLC_MB_ECHO=1`, `TPLC_MB_BADCRC=1`
 (`tests/fw_sim/HardwareSerial1.h`); UI: `tests/ui_modbus.py`.
 
+### Terepi eszközök és eszközleírók (Studio 0.5.0, TIA: GSD + Devices & networks)
+**Eszközleíró** (`.tdd`, saját JSON, nem GSDML): `{ format: 'taltosplc-device', version: 1, id (kisbetűs, egyedi), vendor, model,
+name, category, desc, specs: [[név, érték]], iface: { type: 'modbus-rtu', slave, baud, format, bauds, responseMs, pollMs },
+points: [{ name (PLC-változó-utótag), label, fc 3/4/6, reg (0-tól), type Int/Word/DInt/DWord/Real, scale, unit, comment }],
+config: { slaveReg, baudReg } }` – `validateTdd`, beépített: `BUILTIN_TDD` (XY-MD02). `tddRequests`: a listában egymás utáni,
+azonos funkciójú, folytonos regiszterű olvasási pontok egy kérésbe (≤ 32 reg.), írás (06) pontonként; I-címek az olvasási
+pontok sorrendjében folytonosak, Q-címek az írásiakéban; kérésenként egy állapotbájt. **Terepi eszköz** a projektben:
+`sol.devices` `{ type: 'mbdev', id, name, tdd, master (PLC id | null), slave, periodMs, iAddr, qAddr, statusAddr, pos }`;
+a nem beépített leíró másolata `sol.descriptors`-ban (a projektfájl önálló). `plcContext(sol, plc)` → `{ fieldItems,
+fieldErrors }` (slave-ütközés, a busz sebessége/formátuma vs. leíró) → `compileProject(plc, ctx)`: a soros port akkor is él,
+ha a kézi Modbus ki van kapcsolva, de van bekötött eszköz; a tételek a kézi tételek után, hibáik `device` mezővel.
+`assignFieldAddrs` (adat %IW20-tól, állapot %IB40-től, írás %QW10-től az első szabad helyre), `fieldDeviceTags`,
+`modbusFrameHex` (mintakeret CRC-vel, oktatáshoz). UI: Eszközök és hálózatok = vászon (`renderNetView`): PLC-k és eszközök
+húzhatók (`device.netPos` / `pos`), a katalógusból (`tddCatalog`: beépített + böngészőben telepített `taltosplc.tdd.lib.v1` +
+projekt) behúzás vagy dupla kattintás, port → port vonalhúzás köt (`connectField`, felajánlja a GPIO6/7 felszabadítását,
+címet oszt, PLC-változókat vesz fel), a busz lila vonal; kijelölt kapcsolat Delete-tel bontható; tulajdonságok lent
+(`netProps`: cím, I/Q-címek, adatpontok élő értékkel és szorzóval, mintakeretek, hibák); a PLC RS485-portjára kattintva a busz
+beállításai. **Eszközleíró-szerkesztő** (`renderTddEditor`, fül `'tdd'`): saját Modbus RTU eszköz adatlapból – alapadatok,
+kommunikáció, adatpont-táblázat (a 30001/40001 jelölést átszámolja), élő ellenőrzés, „Így kérdezi le a PLC” mintakeretek,
+mentés `.tdd` fájlba, telepítés a katalógusba. Az „Új eszköz hozzáadása” ablakban is van „Terepi eszközök” csoport.
+A monitorozás a teljes I/Q-területet (64–64 bájt) olvassa. Teszt: `tests/ui_netview.py`, `core.test.js`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset), lamp, value, input, bar, slider, text, rect, nav.
@@ -254,7 +276,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.
@@ -296,5 +318,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    Következő lehet: riasztások, trendek, több képernyőelem; Ethernet (W5500) ugyanezzel az API-val.
    ✓ 0.5.0 / fw 0.3.9 (2026-12-10): Modbus RTU master (RS485, XY-MD02 hőmérséklet/pára érzékelők) – első éles teszt:
    szoba hőmérséklet- és páraszabályozása a C6-tal. Következő: MB_MASTER-szerű utasítás, Modbus TCP, MQTT.
+   ✓ 0.5.0 (2026-12-10): eszközleírók (.tdd, GSD-szerű) + leíró-szerkesztő, terepi eszközök a hálózati nézetben (húzás,
+   bekötés, címkiosztás). Következő: online slave-cím átírása a PLC-n át (a leíró `config.slaveReg`-je), Modbus TCP.
    ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy
    projektben, opcionális HMI-eszköz, Eszközök és hálózatok nézet (a hálózati funkciók helye, még nem él).

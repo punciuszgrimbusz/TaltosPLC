@@ -591,4 +591,57 @@ test('Modbus RTU: fordítás, ütközések, függelék', () => {
   r = E.compileProject(off); assert.ok(r.ok); assert.ok(!E.readImageHeader(r.image).modbus); assert.notStrictEqual(r.minFirmware, '0.3.9');
   assert.strictEqual(E.mbStatusText(0x82), 'Modbus-kivétel 2 (érvénytelen regisztercím)');
 });
+test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
+  const X = E.BUILTIN_TDD[0];
+  assert.ok(E.validateTdd(X).ok, 'a beépített XY-MD02 leíró érvényes');
+  assert.strictEqual(E.modbusFrameHex(1, 4, 1, 2), '01 04 00 01 00 02 20 0B', 'az adatlap mintakerete');
+  assert.strictEqual(E.modbusFrameHex(1, 3, 0x0101, 1), '01 03 01 01 00 01 D4 36');
+  // hibás leírók
+  assert.ok(!E.validateTdd('{').ok); assert.ok(!E.validateTdd({ format: 'x' }).ok);
+  const bad = JSON.parse(JSON.stringify(X)); bad.id = 'Rossz Azon'; bad.points.push({ name: 'Homerseklet', fc: 6, reg: 3, type: 'Real' });
+  const rb = E.validateTdd(bad);
+  assert.ok(rb.errors.some((e) => /Azonosító/.test(e)) && rb.errors.some((e) => /kétszer/.test(e)) && rb.errors.some((e) => /egy regisztert/.test(e)), rb.errors.join(' | '));
+  // kérések csoportosítása: folytonos regiszterek egyben, típushossz szerint; írás külön
+  const t = E.validateTdd({ format: 'taltosplc-device', id: 'teszt.x', model: 'X', points: [
+    { name: 'A', fc: 4, reg: 0, type: 'Int' }, { name: 'B', fc: 4, reg: 1, type: 'Real' }, { name: 'C', fc: 4, reg: 10, type: 'Int' },
+    { name: 'D', fc: 3, reg: 11, type: 'Word' }, { name: 'E', fc: 6, reg: 20, type: 'Int' }] }).tdd;
+  const rq = E.tddRequests(t);
+  assert.deepStrictEqual(rq.map((r) => [r.fc, r.reg, r.qty, r.off, !!r.write]), [[4, 0, 3, 0, false], [4, 10, 1, 6, false], [3, 11, 1, 8, false], [6, 20, 1, 0, true]]);
+  assert.deepStrictEqual(E.tddIoSize(t), { iBytes: 10, qBytes: 2, requests: 4 });
+  // projekt: PLC + két XY-MD02 a buszon
+  const sol = E.createSolution('T'); const plc = E.createPlc('esp32c6-supermini', 'PLC_1'); sol.devices.push(plc);
+  plc.device.pins = plc.device.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7);
+  const d1 = E.createFieldDevice(sol, X); d1.master = plc.id; sol.devices.push(d1); E.assignFieldAddrs(sol, plc, d1);
+  const d2 = E.createFieldDevice(sol, X); d2.master = plc.id; sol.devices.push(d2); E.assignFieldAddrs(sol, plc, d2);
+  assert.deepStrictEqual([d1.iAddr, d1.statusAddr, d2.iAddr, d2.statusAddr], ['%IW20', '%IB40', '%IW24', '%IB41']);
+  assert.ok(d1.name !== d2.name);
+  let ctx = E.plcContext(sol, plc);
+  assert.ok(ctx.fieldErrors.some((e) => /slave-címet már/.test(e.msg)), 'azonos slave-cím');
+  assert.ok(!E.compileProject(plc, ctx).ok);
+  d2.slave = 2; ctx = E.plcContext(sol, plc);
+  let r = E.compileProject(plc, ctx);
+  assert.ok(r.ok, JSON.stringify(r.errors)); assert.strictEqual(r.minFirmware, '0.3.9');
+  assert.deepStrictEqual(E.readImageHeader(r.image).modbus.items.map((x) => [x.slave, x.off, x.st]), [[1, 20, 40], [2, 24, 41]]);
+  // a busz sebessége, amit az eszköz nem tud → hiba
+  plc.device.modbus = Object.assign(E.modbusDefaults(plc.device.profile), { baud: 4800 });
+  assert.ok(E.plcContext(sol, plc).fieldErrors.some((e) => /4800 baudon/.test(e.msg)));
+  plc.device.modbus.baud = 19200; assert.ok(E.compileProject(plc, E.plcContext(sol, plc)).ok, 'az XY-MD02 19200-at is tud');
+  // a lábak ütköznek, ha a GPIO6 bemenet → a fordító jelzi (a kézi Modbus kikapcsolva is, mert van bekötött eszköz)
+  const plc2 = E.createPlc('esp32c6-supermini', 'PLC_2'); sol.devices.push(plc2);
+  const d3 = E.createFieldDevice(sol, X); d3.master = plc2.id; sol.devices.push(d3); E.assignFieldAddrs(sol, plc2, d3);
+  assert.ok(E.compileProject(plc2, E.plcContext(sol, plc2)).errors.some((e) => /Modbus TX: a GPIO6/.test(e.msg)));
+  // I-cím ütközés a kézi tétellel
+  plc.device.modbus.enabled = true; plc.device.modbus.items = [{ slave: 9, fc: 3, reg: 0, qty: 1, addr: '%IW24' }];
+  assert.ok(E.compileProject(plc, E.plcContext(sol, plc)).errors.some((e) => e.device === d2.id && /%IB24/.test(e.msg)));
+  // PLC-változók
+  const tags = E.fieldDeviceTags(sol, d1);
+  assert.deepStrictEqual(tags.map((x) => [x.name, x.type, x.addr]), [['XY_MD02_1_Homerseklet', 'Int', '%IW20'], ['XY_MD02_1_Paratartalom', 'Int', '%IW22'], ['XY_MD02_1_Allapot', 'Byte', '%IB40']]);
+  // mentés–betöltés: a terepi eszköz és a saját leíró megmarad; törölt PLC-re mutató kapcsolat bomlik
+  sol.descriptors = [Object.assign(JSON.parse(JSON.stringify(t)), {})];
+  const back = E.normalizeSolution(JSON.parse(JSON.stringify(sol)));
+  assert.strictEqual(back.devices.filter((x) => x.type === 'mbdev').length, 3); assert.strictEqual(back.descriptors.length, 1);
+  back.devices = back.devices.filter((x) => x.name !== 'PLC_2' && !(x.device && x.device.name === 'PLC_2'));
+  assert.strictEqual(E.normalizeSolution(back).devices.find((x) => x.id === d3.id).master, null);
+  assert.strictEqual(E.checkSolution(back).length, 0);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

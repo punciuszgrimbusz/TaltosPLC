@@ -129,7 +129,7 @@
       },
     },
     {
-      id: 'szoba-klima', name: 'Szoba hőmérséklete és páratartalma (Modbus)', desc: 'XY-MD02 érzékelő Modbus RTU-n (RS485, GPIO6/7): fűtés és szellőzés kétállású szabályozással, hiszterézissel; érzékelőhiba esetén minden ki.',
+      id: 'szoba-klima', name: 'Szoba hőmérséklete és páratartalma (Modbus)', desc: 'XY-MD02 érzékelő Modbus RTU-n (RS485, GPIO6/7) – Eszközök és hálózatok: a PLC buszára kötve; fűtés és szellőzés kétállású szabályozással, hiszterézissel; érzékelőhiba esetén minden ki.',
       make: () => {
         const p = base('Szoba_klima', [
           ['Homerseklet', 'Int', '%IW20', 'XY-MD02 (Modbus 1): hőmérséklet ×10 °C, pl. 235 = 23,5 °C'],
@@ -179,10 +179,15 @@
         const d = p.device;
         d.pins = d.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7);   // GPIO6/7: RS485 TX/RX
         d.retainM = 30;                                                   // MB0..MB29: az alapjelek megmaradnak
-        d.modbus = Object.assign(T.modbusDefaults(d.profile), { enabled: true, items: [
-          { slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40', periodMs: 1000, comment: 'XY-MD02: hőmérséklet, páratartalom (×10)' },
-        ] });
-        return p;
+        d.modbus = T.modbusDefaults(d.profile);                           // RS485-port: TX 6, RX 7, 9600 8N1, DE nélkül
+        // az érzékelő terepi eszközként, a hálózati nézetben a PLC RS485-portjára kötve (mint a TIA-ban a GSD-s eszköz)
+        const sol = T.toSolution(p); delete sol.converted;
+        const plc = sol.devices[0];
+        plc.device.netPos = { x: 30, y: 24 };
+        const fd = T.createFieldDevice(sol, T.BUILTIN_TDD[0], 'Szoba_erzekelo');
+        Object.assign(fd, { master: plc.id, iAddr: '%IW20', statusAddr: '%IB40', pos: { x: 40, y: 300 } });
+        sol.devices.push(fd);
+        return sol;
       },
     },
   ];
@@ -190,9 +195,10 @@
     const orig = e.make;
     e.make = () => {
       const p = orig();
+      const plc = p.devices ? p.devices.find((x) => x.type === 'plc') : p;
       // példánynevek kitöltése, ha üresek
       let n = 0;
-      for (const nw of p.blocks[0].networks) T.walk(nw.root, (el) => { if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && !el.inst) el.inst = T.BOX[el.k].instPrefix + (n++) + (T.BOX[el.k].instPrefix.endsWith('_') ? 'DB' : ''); });
+      for (const nw of plc.blocks[0].networks) T.walk(nw.root, (el) => { if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && !el.inst) el.inst = T.BOX[el.k].instPrefix + (n++) + (T.BOX[el.k].instPrefix.endsWith('_') ? 'DB' : ''); });
       return p;
     };
   }

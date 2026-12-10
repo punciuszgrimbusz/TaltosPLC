@@ -1084,17 +1084,25 @@
   function normalizeSolution(sol) {
     sol = toSolution(sol);
     sol.name = sol.name || 'Projekt1';
-    sol.devices = sol.devices.filter((d) => d && d.type === 'plc');
+    sol.devices = sol.devices.filter((d) => d && (d.type === 'plc' || d.type === 'mbdev'));
+    sol.descriptors = Array.isArray(sol.descriptors) ? sol.descriptors.filter((x) => x && x.format === TDD_FORMAT && x.id) : [];
     const ids = new Set();
     for (const d of sol.devices) {
       if (!d.id || ids.has(d.id)) d.id = newId();
       ids.add(d.id);
+      if (d.type === 'mbdev') {
+        d.name = d.name || 'Eszkoz'; d.slave = +d.slave || 1; d.periodMs = +d.periodMs || 1000;
+        d.iAddr = d.iAddr || ''; d.qAddr = d.qAddr || ''; d.statusAddr = d.statusAddr || ''; d.master = d.master || null; d.pos = d.pos || null;
+        continue;
+      }
       d.format = 'taltosplc-project';
       normalizeProject(d);
       d.watch = d.watch || [];
       d.device.host = d.device.host || hostNameFor(d.device.name);
       if (d.hmi) d.hmi.name = d.hmi.name || 'HMI_' + d.device.name.replace(/^PLC_?/i, '');
     }
+    const plcIds = new Set(plcsOf(sol).map((p) => p.id));
+    for (const d of sol.devices) if (d.type === 'mbdev' && d.master && !plcIds.has(d.master)) d.master = null;
     return sol;
   }
   function hostNameFor(name) {
@@ -1105,6 +1113,7 @@
   function uniqueDeviceName(sol, base) {
     const used = new Set();
     for (const d of plcsOf(sol)) { used.add(d.device.name.toLowerCase()); if (d.hmi) used.add(String(d.hmi.name).toLowerCase()); }
+    for (const d of sol.devices) if (d.type === 'mbdev') used.add(String(d.name).toLowerCase());
     for (let i = 1; ; i++) { const n = base + '_' + i; if (!used.has(n.toLowerCase())) return n; }
   }
   // Projekt szintű ellenőrzés: egyedi nevek és gépnevek (a hálózaton több PLC is lesz)
@@ -1121,6 +1130,11 @@
       const hk = String(d.device.host || '').toLowerCase();
       if (hk && hosts.has(hk)) errors.push({ plc: d.id, msg: `${d.device.name}: a gépnév (${d.device.host}) már foglalt – ${hosts.get(hk)} használja.` });
       hosts.set(hk, d.device.name);
+    }
+    for (const d of sol.devices) if (d.type === 'mbdev') {
+      const k = String(d.name || '').trim().toLowerCase();
+      if (names.has(k)) errors.push({ plc: d.master, msg: `Két eszköz neve azonos: ${d.name}` });
+      names.set(k, d.id);
     }
     return errors;
   }
@@ -1203,6 +1217,206 @@
     ],
   };
   const catalogPlc = (profile) => DEVICE_CATALOG.plc.find((c) => c.key === profile) || null;
+
+  // ------------------------------------------------------------------
+  // Terepi eszközök (Modbus RTU) és eszközleírók (.tdd) – a GSD-fájlok mintájára, saját, egyszerű JSON-formátum.
+  // A leíró megmondja, mit tud az eszköz (adatpontok, regiszterek, alap kommunikáció); a hálózati nézetben a PLC
+  // RS485-portjára kötött eszközből a Studio a fordításkor Modbus-tételeket készít (plcContext → compileProject).
+  // ------------------------------------------------------------------
+  const TDD_FORMAT = 'taltosplc-device';
+  const TDD_TYPES = { Int: 1, Word: 1, DInt: 2, DWord: 2, Real: 2 };   // adattípus → regiszterek száma
+  const TDD_FUNCS = { 3: '03 – tartóregiszter (olvasás)', 4: '04 – bemeneti regiszter (olvasás)', 6: '06 – tartóregiszter (írás)' };
+  const TDD_CATEGORIES = ['Érzékelők', 'Távadók', 'Mérőműszerek', 'Relé- és I/O-modulok', 'Hajtások', 'Egyéb'];
+  const BUILTIN_TDD = [{
+    format: TDD_FORMAT, version: 1, id: 'xy-md02', vendor: 'XY (no-name)', model: 'XY-MD02', name: 'XY-MD02 hőmérséklet- és páratartalom-távadó',
+    category: 'Érzékelők', builtin: true,
+    desc: 'SHT20 alapú hőmérséklet- és páratartalom-távadó RS485-ös (Modbus RTU) kimenettel, DIN-sínre. A mért értékek tizedes pontosságú egész számok (235 = 23,5 °C).',
+    specs: [['Tápfeszültség', '5–30 V DC (24 V-ról is)'], ['Hőmérséklet', '−40…60 °C, ±0,5 °C, 0,1 °C felbontás'], ['Páratartalom', '0…80 %RH, ±3 %RH, 0,1 % felbontás'], ['Busz', 'RS485, A+ / B−'], ['Gyári beállítás', 'cím 1, 9600 baud, 8N1']],
+    iface: { type: 'modbus-rtu', slave: 1, baud: 9600, format: '8N1', bauds: [9600, 19200], responseMs: 100, pollMs: 1000 },
+    points: [
+      { name: 'Homerseklet', label: 'Hőmérséklet', fc: 4, reg: 1, type: 'Int', scale: 0.1, unit: '°C', comment: 'előjeles, pl. 235 = 23,5 °C, −205 = −20,5 °C' },
+      { name: 'Paratartalom', label: 'Páratartalom', fc: 4, reg: 2, type: 'Int', scale: 0.1, unit: '%RH', comment: 'pl. 452 = 45,2 %' },
+    ],
+    config: { slaveReg: 0x0101, baudReg: 0x0102 },
+  }];
+  const TDD_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/;
+  // A leíró ellenőrzése és kiegészítése alapértékekkel. Visszaad: { ok, errors: [szöveg], tdd }
+  function validateTdd(src) {
+    const errors = [];
+    let d;
+    try { d = typeof src === 'string' ? JSON.parse(src) : cloneTree(src); } catch (e) { return { ok: false, errors: ['Nem érvényes JSON: ' + e.message], tdd: null }; }
+    if (!d || d.format !== TDD_FORMAT) return { ok: false, errors: ['Ez nem TaltosPLC eszközleíró (format: "' + TDD_FORMAT + '").'], tdd: null };
+    d.version = d.version || 1;
+    if (d.version > 1) errors.push('Újabb leíróverzió (' + d.version + ') – frissítsd a Studiót.');
+    d.id = String(d.id || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{1,47}$/.test(d.id)) errors.push('Azonosító: kisbetű, szám, pont, kötőjel (2–48 karakter), pl. "sajat.homero-1".');
+    d.vendor = String(d.vendor || '').trim(); d.model = String(d.model || '').trim(); d.name = String(d.name || d.model || '').trim();
+    if (!d.model) errors.push('Hiányzik a típus (model).');
+    d.category = d.category || 'Egyéb'; d.desc = d.desc || ''; d.specs = Array.isArray(d.specs) ? d.specs.filter((x) => Array.isArray(x) && x[0]) : [];
+    const f = d.iface = Object.assign({ type: 'modbus-rtu', slave: 1, baud: 9600, format: '8N1', bauds: null, responseMs: 200, pollMs: 1000 }, d.iface || {});
+    if (f.type !== 'modbus-rtu') errors.push('Csak Modbus RTU interfész támogatott.');
+    if (!(+f.slave >= 1 && +f.slave <= 247)) errors.push('Gyári slave-cím: 1…247.');
+    if (MB_BAUDS.indexOf(+f.baud) < 0) errors.push('Gyári sebesség: ' + MB_BAUDS.join(', ') + ' baud lehet.');
+    if (MB_FORMATS.indexOf(f.format) < 0) errors.push('Keretformátum: ' + MB_FORMATS.join(', ') + '.');
+    f.bauds = Array.isArray(f.bauds) && f.bauds.length ? f.bauds.map(Number).filter((b) => MB_BAUDS.indexOf(b) >= 0) : [+f.baud];
+    f.responseMs = Math.max(20, Math.min(5000, +f.responseMs || 200)); f.pollMs = Math.max(50, Math.min(60000, +f.pollMs || 1000));
+    d.points = Array.isArray(d.points) ? d.points : [];
+    if (!d.points.length) errors.push('Legalább egy adatpont kell.');
+    if (d.points.length > 32) errors.push('Legfeljebb 32 adatpont lehet.');
+    const names = new Set();
+    d.points.forEach((pt, i) => {
+      const pre = `${i + 1}. adatpont (${pt.name || '?'}): `;
+      pt.name = String(pt.name || '').trim(); pt.label = String(pt.label || pt.name).trim();
+      pt.fc = +pt.fc; pt.reg = +pt.reg; pt.type = pt.type || 'Int';
+      pt.scale = pt.scale === undefined || pt.scale === '' || pt.scale === null ? 1 : +pt.scale; pt.unit = pt.unit || ''; pt.comment = pt.comment || '';
+      if (!TDD_NAME_RE.test(pt.name)) errors.push(pre + 'a név betűvel kezdődjön, csak ékezet nélküli betű, szám, aláhúzás (max. 24).');
+      else if (names.has(pt.name.toLowerCase())) errors.push(pre + 'a név kétszer szerepel.');
+      names.add(pt.name.toLowerCase());
+      if (!TDD_FUNCS[pt.fc]) errors.push(pre + 'funkció: 03, 04 (olvasás) vagy 06 (írás).');
+      if (!(pt.reg >= 0 && pt.reg <= 65535) || pt.reg !== Math.round(pt.reg)) errors.push(pre + 'a regisztercím 0…65535.');
+      if (!TDD_TYPES[pt.type]) errors.push(pre + 'adattípus: ' + Object.keys(TDD_TYPES).join(', ') + '.');
+      if (pt.fc === 6 && TDD_TYPES[pt.type] !== 1) errors.push(pre + 'írni (06) csak egy regisztert (Int/Word) lehet.');
+      if (!(pt.scale > 0 || pt.scale < 0)) errors.push(pre + 'a szorzó nem lehet 0.');
+    });
+    if (d.config) {
+      for (const k of ['slaveReg', 'baudReg']) if (d.config[k] !== undefined && d.config[k] !== null && d.config[k] !== '' && !(+d.config[k] >= 0 && +d.config[k] <= 65535)) errors.push('Beállító regiszter (' + k + '): 0…65535.');
+    }
+    // a lekérdezések száma (a PLC legfeljebb 16-ot kezel)
+    if (!errors.length && tddRequests(d).length > 8) errors.push('Túl sok külön lekérdezés (' + tddRequests(d).length + ') – tedd egymás mellé a regisztereket.');
+    return { ok: !errors.length, errors, tdd: d };
+  }
+  // A leíró adatpontjaiból Modbus-kérések: az egymást követő (a listában is egymás utáni), azonos funkciójú, folytonos
+  // regiszterű olvasási pontok egy kérésbe kerülnek (max. 32 regiszter); minden írási pont külön 06-os kérés.
+  // Az I-címek az olvasási pontok listabeli sorrendjében folytonosak, a Q-címek az írási pontokéban.
+  function tddRequests(d) {
+    const reqs = [];
+    let iOff = 0, qOff = 0, cur = null;
+    d.points.forEach((pt, i) => {
+      const n = TDD_TYPES[pt.type] || 1;
+      if (pt.fc === 6) { reqs.push({ fc: 6, reg: pt.reg, qty: 1, write: true, off: qOff, points: [i] }); qOff += 2; cur = null; return; }
+      if (cur && cur.fc === pt.fc && pt.reg === cur.reg + cur.qty && cur.qty + n <= 32) { cur.qty += n; cur.points.push(i); }
+      else { cur = { fc: pt.fc, reg: pt.reg, qty: n, write: false, off: iOff, points: [i] }; reqs.push(cur); }
+      iOff += n * 2;
+    });
+    return reqs;
+  }
+  // Az eszköz I/Q igénye bájtban és a lekérdezések (= állapotbájtok) száma
+  function tddIoSize(d) {
+    const r = tddRequests(d);
+    let i = 0, q = 0;
+    for (const x of r) { if (x.write) q += 2; else i += x.qty * 2; }
+    return { iBytes: i, qBytes: q, requests: r.length };
+  }
+  const tddKey = (d) => d.id;
+  function findTdd(sol, id) {
+    const own = sol && Array.isArray(sol.descriptors) ? sol.descriptors.find((x) => x.id === id) : null;
+    return own || BUILTIN_TDD.find((x) => x.id === id) || null;
+  }
+  const fieldDevicesOf = (sol, plcId) => (sol ? sol.devices.filter((d) => d.type === 'mbdev' && (plcId === undefined || d.master === plcId)) : []);
+  // Egy terepi eszköz adatpontjainak PLC-címe: [{ point, addr ('%IW20' / '%ID20' / '%QW10'), area }]
+  function fieldPointAddrs(dev, tdd) {
+    const out = [];
+    const ia = parseAddress(dev.iAddr || ''), qa = parseAddress(dev.qAddr || '');
+    for (const r of tddRequests(tdd)) {
+      let o = r.off;
+      for (const pi of r.points) {
+        const pt = tdd.points[pi], n = TDD_TYPES[pt.type] || 1;
+        const base = r.write ? qa : ia;
+        out.push({ point: pt, index: pi, area: r.write ? 'Q' : 'I', addr: base ? `%${r.write ? 'Q' : 'I'}${n === 2 ? 'D' : 'W'}${base.offset + o}` : '' });
+        o += n * 2;
+      }
+    }
+    return out;
+  }
+  // Az állapotbájtok címei kérésenként (a statusAddr-tól folytonosan)
+  function fieldStatusAddrs(dev, tdd) {
+    const sa = parseAddress(dev.statusAddr || '');
+    return tddRequests(tdd).map((r, k) => (sa ? '%IB' + (sa.offset + k) : ''));
+  }
+  // A PLC-hez kötött terepi eszközök fordítási környezete: Modbus-tételek + a hálózat szintű hibák
+  function plcContext(sol, plc) {
+    const fieldItems = [], fieldErrors = [];
+    if (!sol || !plc) return { fieldItems, fieldErrors };
+    const devs = fieldDevicesOf(sol, plc.id);
+    const bus = Object.assign(modbusDefaults(plc.device.profile), plc.device.modbus || {});
+    const slaves = new Map();
+    for (const d of devs) {
+      const tdd = findTdd(sol, d.tdd);
+      if (!tdd) { fieldErrors.push({ device: d.id, msg: `${d.name}: hiányzik az eszközleíró (${d.tdd}) – telepítsd újra.` }); continue; }
+      const sl = +d.slave;
+      if (!(sl >= 1 && sl <= 247)) fieldErrors.push({ device: d.id, msg: `${d.name}: a slave-cím 1…247 lehet.` });
+      else if (slaves.has(sl)) fieldErrors.push({ device: d.id, msg: `${d.name}: a(z) ${sl}. slave-címet már ${slaves.get(sl)} használja – egy buszon minden eszköz címe különböző legyen.` });
+      slaves.set(sl, d.name);
+      if (tdd.iface.bauds.indexOf(+bus.baud) < 0) fieldErrors.push({ device: d.id, msg: `${d.name}: ${bus.baud} baudon nem tud kommunikálni (${tdd.iface.bauds.join(' / ')} baud) – állítsd át a busz sebességét a PLC RS485-portján.` });
+      else if (tdd.iface.format !== (bus.format || '8N1')) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: a leíró szerint ${tdd.iface.format} keretformátumot használ, a busz ${bus.format || '8N1'}.` });
+      if (+d.baud && +d.baud !== +bus.baud) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: az eszközön beállított sebesség (${d.baud}) eltér a buszétól (${bus.baud}).` });
+      const st = fieldStatusAddrs(d, tdd);
+      tddRequests(tdd).forEach((r, k) => {
+        const base = parseAddress(r.write ? d.qAddr || '' : d.iAddr || '');
+        if (!base) { if (k === 0 || r.write) fieldErrors.push({ device: d.id, msg: `${d.name}: nincs ${r.write ? 'kimeneti (%QW)' : 'bemeneti (%IW)'} kezdőcím.` }); return; }
+        fieldItems.push({ dev: d.id, devName: d.name, slave: sl, fc: r.fc, reg: r.reg, qty: r.qty, addr: `%${r.write ? 'Q' : 'I'}W${base.offset + r.off}`, status: st[k], periodMs: d.periodMs || tdd.iface.pollMs });
+      });
+    }
+    return { fieldItems, fieldErrors };
+  }
+  // Szabad I/Q-terület a PLC-ben (kezdőcím-javaslat új eszköznek): a lábak, a kézi Modbus-tételek és a többi eszköz foglalása után
+  function usedIoBytes(sol, plc, exceptDev) {
+    const I = new Set(), Q = new Set();
+    for (const p of plc.device.pins) { const a = parseAddress(p.addr); if (!a) continue; const set = a.area === AREA.I ? I : a.area === AREA.Q ? Q : null; if (!set) continue; set.add(a.offset); if (a.width === 2) set.add(a.offset + 1); }
+    const m = plc.device.modbus;
+    if (m && m.enabled) for (const it of m.items || []) {
+      const a = parseAddress(it.addr || ''), q = +it.fc === 6 ? 1 : +it.qty || 1;
+      if (a) for (let b = 0; b < q * 2; b++) (a.area === AREA.Q ? Q : I).add(a.offset + b);
+      const sa = parseAddress(it.status || ''); if (sa) I.add(sa.offset);
+    }
+    for (const d of fieldDevicesOf(sol, plc.id)) {
+      if (d === exceptDev) continue;
+      const tdd = findTdd(sol, d.tdd); if (!tdd) continue;
+      const sz = tddIoSize(tdd), ia = parseAddress(d.iAddr || ''), qa = parseAddress(d.qAddr || ''), sa = parseAddress(d.statusAddr || '');
+      if (ia) for (let b = 0; b < sz.iBytes; b++) I.add(ia.offset + b);
+      if (qa) for (let b = 0; b < sz.qBytes; b++) Q.add(qa.offset + b);
+      if (sa) for (let b = 0; b < sz.requests; b++) I.add(sa.offset + b);
+    }
+    return { I, Q };
+  }
+  function freeRun(set, n, from, step) { for (let o = from; o + n <= 64; o += step) { let ok = true; for (let b = o; b < o + n; b++) if (set.has(b)) { ok = false; break; } if (ok) return o; } return -1; }
+  // Címkiosztás (mint a TIA I/O-címei): adat %IW20-tól, állapot %IB40-től, írás %QW10-től – az első szabad helyre
+  function assignFieldAddrs(sol, plc, dev) {
+    const tdd = findTdd(sol, dev.tdd);
+    if (!tdd) return false;
+    const sz = tddIoSize(tdd), u = usedIoBytes(sol, plc, dev);
+    const i = sz.iBytes ? freeRun(u.I, sz.iBytes, 20, 2) : -1;
+    if (sz.iBytes) { if (i < 0) return false; for (let b = i; b < i + sz.iBytes; b++) u.I.add(b); dev.iAddr = '%IW' + i; } else dev.iAddr = '';
+    let st = freeRun(u.I, sz.requests, 40, 1); if (st < 0) st = freeRun(u.I, sz.requests, 0, 1);
+    dev.statusAddr = st >= 0 ? '%IB' + st : '';
+    const q = sz.qBytes ? freeRun(u.Q, sz.qBytes, 10, 2) : -1;
+    dev.qAddr = sz.qBytes && q >= 0 ? '%QW' + q : '';
+    return true;
+  }
+  function createFieldDevice(sol, tdd, name) {
+    return { type: 'mbdev', id: newId(), name: name || uniqueDeviceName(sol, tdd.model.replace(/[^A-Za-z0-9_]/g, '_')), tdd: tdd.id,
+      master: null, slave: tdd.iface.slave, periodMs: tdd.iface.pollMs, iAddr: '', qAddr: '', statusAddr: '', pos: null };
+  }
+  // A terepi eszköz PLC-változói (név_adatpont), a leíró szorzójával és mértékegységével a megjegyzésben
+  function fieldDeviceTags(sol, dev) {
+    const tdd = findTdd(sol, dev.tdd); if (!tdd) return [];
+    const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_');
+    const tags = fieldPointAddrs(dev, tdd).filter((x) => x.addr).map((x) => {
+      const pt = x.point, n = TDD_TYPES[pt.type];
+      const sc = pt.scale !== 1 ? ` ×${String(pt.scale).replace('.', ',')}` : '';
+      return { name: `${base}_${pt.name}`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit || sc ? ' [' + (sc ? 'érték' + sc + ' ' : '') + (pt.unit || '') + ']' : ''}${pt.comment ? ': ' + pt.comment : ''}`.replace(/\s+\]/, ']'), _n: n };
+    });
+    fieldStatusAddrs(dev, tdd).forEach((a, k, all) => { if (a) tags.push({ name: `${base}_Allapot${all.length > 1 ? '_' + (k + 1) : ''}`, type: 'Byte', addr: a, comment: `${dev.name}: Modbus-állapot – 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat` }); });
+    return tags.map(({ _n, ...t }) => t);
+  }
+  // Mintakeret (oktatáshoz): a kérés bájtjai CRC-vel, hexában
+  function modbusFrameHex(slave, fc, reg, qtyOrVal) {
+    const b = [slave & 0xFF, fc & 0xFF, (reg >> 8) & 0xFF, reg & 0xFF, (qtyOrVal >> 8) & 0xFF, qtyOrVal & 0xFF];
+    let c = 0xFFFF;
+    for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; }
+    b.push(c & 0xFF, c >> 8);
+    return b.map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+  }
 
   // ------------------------------------------------------------------
   // HMI (webes kezelőfelület, mint a WinCC Unified) – projektmodell és fordítás
@@ -1390,7 +1604,8 @@
     }
   }
 
-  function compileProject(project) {
+  // ctx (nem kötelező): { fieldItems, fieldErrors } – a hálózati nézetben a PLC-hez kötött Modbus-eszközök tételei (plcContext)
+  function compileProject(project, ctx) {
     const errors = [];
     const warnings = [];
     const sym = buildSymbols(project.tags);
@@ -1480,8 +1695,12 @@
 
     // Modbus RTU master (RS485)
     let modbus = null;
-    const mbc = dev.modbus;
-    if (mbc && mbc.enabled) {
+    const fieldItems = (ctx && ctx.fieldItems) || [];
+    if (ctx && ctx.fieldErrors) for (const fe of ctx.fieldErrors) (fe.warn ? warnings : errors).push(Object.assign({ where: 'modbus', index: -1, block: 'Hálózat' }, fe));
+    const manualOn = !!(dev.modbus && dev.modbus.enabled);
+    if (manualOn || fieldItems.length) {
+      // a soros port beállítása a PLC-é; a hálózati nézetből kötött eszközök a kézi tételek után jönnek
+      const mbc = Object.assign(modbusDefaults(dev.profile), dev.modbus || {});
       const where = { where: 'modbus', index: -1, block: 'Eszközkonfiguráció' };
       const hasDe = !(mbc.de === undefined || mbc.de === null || mbc.de === '' || +mbc.de < 0);
       const seen = new Set();
@@ -1504,12 +1723,14 @@
       for (const x of aixList) { iUse.set(x.ibyte, 'ADS1115 %IW' + x.ibyte); iUse.set(x.ibyte + 1, 'ADS1115 %IW' + x.ibyte); }
       const qUse = new Set(pinEntries.filter((pe) => pe[0] === PIN_KIND.DO).map((pe) => pe[1]));
       const items = [];
-      const list = Array.isArray(mbc.items) ? mbc.items : [];
-      if (list.length > 16) errors.push(Object.assign({ msg: 'Modbus: legfeljebb 16 tétel lehet.' }, where));
+      const manual = manualOn && Array.isArray(mbc.items) ? mbc.items : [];
+      const list = manual.concat(fieldItems);
+      if (list.length > 16) errors.push(Object.assign({ msg: `Modbus: legfeljebb 16 lekérdezés lehet (most ${list.length}: ${manual.length} kézi tétel + ${fieldItems.length} a hálózati eszközökből).` }, where));
       if (!list.length) warnings.push(Object.assign({ msg: 'Modbus: nincs egy tétel sem – a soros port nem indul el.' }, where));
       list.slice(0, 16).forEach((it, k) => {
-        const w = { where: 'modbus', index: k, block: 'Eszközkonfiguráció' };
-        const E = (m) => errors.push(Object.assign({ msg: `Modbus ${k + 1}. tétel: ${m}` }, w));
+        const fd = it.dev ? it : null;
+        const w = fd ? { where: 'modbus', index: -1, device: fd.dev, block: 'Hálózat' } : { where: 'modbus', index: k, block: 'Eszközkonfiguráció' };
+        const E = (m) => errors.push(Object.assign({ msg: (fd ? `${fd.devName}: ` : `Modbus ${k + 1}. tétel: `) + m }, w));
         const fc = +it.fc, slave = +it.slave, reg = +it.reg;
         if (!MB_FUNCS[fc]) return E('ismeretlen funkciókód.');
         if (!(slave >= 1 && slave <= 247) || slave !== Math.round(slave)) return E('a slave-cím 1 és 247 között lehet.');
@@ -1527,11 +1748,12 @@
           if (!sa || sa.area !== AREA.I || sa.width !== 1) return E(`érvénytelen állapotbájt-cím (${it.status}), pl. %IB40.`);
           st = sa.offset;
         }
+        const who = fd ? fd.devName : `Modbus ${k + 1}. tétel`;
         if (!wr) for (let b = a.offset; b < a.offset + qty * 2; b++) { if (iUse.has(b)) return E(`a(z) %IB${b} bájtot már használja: ${iUse.get(b)}.`); }
-        if (!wr) for (let b = a.offset; b < a.offset + qty * 2; b++) iUse.set(b, `Modbus ${k + 1}. tétel`);
+        if (!wr) for (let b = a.offset; b < a.offset + qty * 2; b++) iUse.set(b, who);
         if (st !== 0xFFFF && iUse.has(st)) return E(`az állapotbájt (%IB${st}) már foglalt: ${iUse.get(st)}.`);
-        if (st !== 0xFFFF) iUse.set(st, `Modbus ${k + 1}. tétel állapota`);
-        if (wr) for (let b = a.offset; b < a.offset + qty * 2; b++) if (qUse.has(b)) { warnings.push(Object.assign({ msg: `Modbus ${k + 1}. tétel: a(z) %QB${b} digitális kimenetek bájtja is – a kimenetek állapota megy ki a buszra.` }, w)); break; }
+        if (st !== 0xFFFF) iUse.set(st, who + ' állapota');
+        if (wr) for (let b = a.offset; b < a.offset + qty * 2; b++) if (qUse.has(b)) { warnings.push(Object.assign({ msg: `${who}: a(z) %QB${b} digitális kimenetek bájtja is – a kimenetek állapota megy ki a buszra.` }, w)); break; }
         const per = Math.max(50, Math.min(60000, Math.round(+it.periodMs) || 1000));
         items.push({ slave, fc, reg, qty, off: a.offset, st, per });
       });
@@ -2865,7 +3087,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

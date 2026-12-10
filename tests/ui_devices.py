@@ -85,8 +85,8 @@ with sync_playwright() as p:
 
     # Eszközök és hálózatok
     pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(300)
-    ok(pg.locator('.nv-dev').count() == 3, 'hálózati nézet: 2 PLC + 1 HMI')
-    ok('taltos-plc-1.local' in pg.locator('.nv').inner_text() and 'Fejlesztés alatt' in pg.locator('.nv-note').inner_text(), 'gépnevek és a jövőbeli hálózati funkciók helye')
+    ok(pg.locator('.nv-plc').count() == 2 and 'HMI_1' in pg.locator('#nv-canvas').inner_text(), 'hálózati nézet: 2 PLC, a HMI a futtató PLC kártyáján')
+    ok('taltos-plc-1.local' in pg.locator('#nv-canvas').inner_text() and pg.locator('[data-port^="plc:"]').count() == 2, 'gépnevek és PLC-nként RS485-port')
     pg.screenshot(path=f'{out}/dev_03_network.png')
 
     # névütközés: PLC átnevezése HMI_1-re → elutasítva
