@@ -639,6 +639,12 @@
           "label": "Sim.Device",
           "name": "Sim.Device",
           "show": false
+        },
+        {
+          "group_by": false,
+          "label": "Hestore",
+          "name": "Hestore",
+          "show": false
         }
       ],
       "filter_string": "",
@@ -689,7 +695,7 @@
         "uuid": "2c8b884b-b0fc-48b7-b799-05914ba97007"
       }
     ],
-    "used_designators": "#PWR1-61,C1-8,D1-49,F1,J1-10,Q1-13,R1-60,U1-13",
+    "used_designators": "#PWR1-61,C1-8,D1-49,F1,J1-10,Q1-13,R1-65,U1-13",
     "variants": []
   },
   "sheets": [
