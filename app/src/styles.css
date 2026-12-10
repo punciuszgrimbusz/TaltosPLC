@@ -625,3 +625,5 @@ body.start-mode #app { visibility: hidden; }
 .tdd-json { max-height: 300px; overflow: auto; font-size: 11px; }
 .nv-pts td, .nv-pts th { white-space: nowrap; }
 .nv-port.none { border-style: dashed; color: var(--muted); cursor: not-allowed; }
+/* görgethető kártyán belüli táblázat: a ragadós fejléc (top: 38px) ott a sorokra csúszna */
+.nv-props table.grid th, .tdd-wrap table.grid th, #modbus-card table.grid th { position: static; }
