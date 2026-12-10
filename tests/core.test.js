@@ -533,7 +533,7 @@ test('Projekt több eszközzel (v2): átalakítás, új PLC, ellenőrzés, katal
   p2.device.host = 'x'; p2.device.name = 'plc_1';
   assert.ok(/azonos/.test(E.checkSolution(sol)[0].msg));
   // katalógus: minden PLC-tételhez van profil, és mindnek vannak korlátai
-  for (const c of E.DEVICE_CATALOG.plc) { assert.ok(E.PROFILES[c.key], c.key); assert.ok(c.limits.length && c.specs.length); }
+  for (const c of E.DEVICE_CATALOG.plc) { assert.ok(E.PROFILES[c.profile], c.key); assert.ok(c.limits.length && c.specs.length); }
   assert.strictEqual(E.hostNameFor('Szivattyú PLC'), 'taltos-szivattyu-plc');
 });
 test('HMI: felhasználók és hálózati beállítás kódolása', () => {
@@ -609,8 +609,8 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   assert.deepStrictEqual(rq.map((r) => [r.fc, r.reg, r.qty, r.off, !!r.write]), [[4, 0, 3, 0, false], [4, 10, 1, 6, false], [3, 11, 1, 8, false], [6, 20, 1, 0, true]]);
   assert.deepStrictEqual(E.tddIoSize(t), { iBytes: 10, qBytes: 2, requests: 4 });
   // projekt: PLC + két XY-MD02 a buszon
-  const sol = E.createSolution('T'); const plc = E.createPlc('esp32c6-supermini', 'PLC_1'); sol.devices.push(plc);
-  plc.device.pins = plc.device.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7);
+  const sol = E.createSolution('T'); const plc = E.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+  assert.ok(!plc.device.pins.some((x) => +x.gpio === 6 || +x.gpio === 7) && plc.device.pins.some((x) => +x.gpio === 21), 'C6C: GPIO6/7 az RS485-é, a GPIO21 bemenet marad');
   const d1 = E.createFieldDevice(sol, X); d1.master = plc.id; sol.devices.push(d1); E.assignFieldAddrs(sol, plc, d1);
   const d2 = E.createFieldDevice(sol, X); d2.master = plc.id; sol.devices.push(d2); E.assignFieldAddrs(sol, plc, d2);
   assert.deepStrictEqual([d1.iAddr, d1.statusAddr, d2.iAddr, d2.statusAddr], ['%IW20', '%IB40', '%IW24', '%IB41']);
@@ -626,10 +626,22 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   plc.device.modbus = Object.assign(E.modbusDefaults(plc.device.profile), { baud: 4800 });
   assert.ok(E.plcContext(sol, plc).fieldErrors.some((e) => /4800 baudon/.test(e.msg)));
   plc.device.modbus.baud = 19200; assert.ok(E.compileProject(plc, E.plcContext(sol, plc)).ok, 'az XY-MD02 19200-at is tud');
-  // a lábak ütköznek, ha a GPIO6 bemenet → a fordító jelzi (a kézi Modbus kikapcsolva is, mert van bekötött eszköz)
+  // RS485 nélküli CPU (Táltos C6) → a fordító jelzi; régi (típus nélküli) C6-on a GPIO6-os bemenet lábütközés
   const plc2 = E.createPlc('esp32c6-supermini', 'PLC_2'); sol.devices.push(plc2);
   const d3 = E.createFieldDevice(sol, X); d3.master = plc2.id; sol.devices.push(d3); E.assignFieldAddrs(sol, plc2, d3);
+  assert.ok(E.compileProject(plc2, E.plcContext(sol, plc2)).errors.some((e) => /Táltos C6 típusnak nincs RS485/.test(e.msg)));
+  delete plc2.device.cpu;
   assert.ok(E.compileProject(plc2, E.plcContext(sol, plc2)).errors.some((e) => /Modbus TX: a GPIO6/.test(e.msg)));
+  // migráció: típus nélküli C6, amelyre eszköz van kötve → Táltos C6C; anélkül Táltos C6
+  const mig = E.normalizeSolution(JSON.parse(JSON.stringify(sol)));
+  assert.strictEqual(E.plcsOf(mig).find((x) => x.id === plc2.id).device.cpu, 'taltos-c6c');
+  const lone = E.toSolution(E.createProject()); E.normalizeSolution(lone);
+  assert.strictEqual(E.plcsOf(lone)[0].device.cpu, 'esp32c6-supermini');
+  assert.strictEqual(E.catalogOf(E.plcsOf(lone)[0].device).name, 'Táltos C6');
+  const s3c = E.createPlc('taltos-s3c', 'S3'); 
+  assert.strictEqual(s3c.device.pins.filter((x) => x.kind === 'DI').length, 12); assert.strictEqual(s3c.device.pins.filter((x) => x.kind === 'DO').length, 10);
+  assert.ok(E.compileProject(s3c).ok, 'az S3C alapkiosztása hibátlan');
+  assert.strictEqual(E.createPlc('taltos-s3').device.pins.filter((x) => x.kind === 'DI').length, 14);
   // I-cím ütközés a kézi tétellel
   plc.device.modbus.enabled = true; plc.device.modbus.items = [{ slave: 9, fc: 3, reg: 0, qty: 1, addr: '%IW24' }];
   assert.ok(E.compileProject(plc, E.plcContext(sol, plc)).errors.some((e) => e.device === d2.id && /%IB24/.test(e.msg)));

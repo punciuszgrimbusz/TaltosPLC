@@ -624,3 +624,4 @@ body.start-mode #app { visibility: hidden; }
 .tdd-bytes { font-size: 11.5px; color: var(--muted); }
 .tdd-json { max-height: 300px; overflow: auto; font-size: 11px; }
 .nv-pts td, .nv-pts th { white-space: nowrap; }
+.nv-port.none { border-style: dashed; color: var(--muted); cursor: not-allowed; }

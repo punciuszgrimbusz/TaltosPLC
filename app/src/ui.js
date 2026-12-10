@@ -394,7 +394,7 @@
     const plcNodes = plcs().map((p) => {
       const act = p === S.project;
       const k = (x) => p.id + ':' + x;
-      const cat = T.catalogPlc(p.device.profile);
+      const cat = T.catalogOf(p.device);
       const prof = T.PROFILES[p.device.profile] || {};
       // a nem aktív PLC elemére kattintva előbb az a PLC lesz aktív
       const go = (tab) => () => { if (!act) activatePlc(p.id); openTab(tab); };
@@ -2301,12 +2301,18 @@
             h('label', {}, 'PLC neve'), h('input', { value: d.name, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } mutate(() => { d.name = n; }); } }),
             h('label', { title: 'A PLC neve a helyi hálózaton: http://<gépnév>.local. A PLC-re a „WiFi (online)” ablakban (USB-n) kerül.' }, 'Gépnév (hálózat)'),
             h('input', { value: d.host || '', maxlength: 32, onchange: (e) => { const v = e.target.value.trim().toLowerCase(); if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(v)) { toast('A gépnév csak kisbetű, szám és kötőjel lehet (pl. ol-plc).', 'err'); renderEditor(); return; } mutate(() => { d.host = v; }); } }),
-            h('label', {}, 'Lap típusa'), h('select', { onchange: async (e) => {
-              const k = e.target.value;
-              const ok = await confirmBox('Lap típusának váltása', 'A lábkiosztás az új lap alapértelmezésére áll vissza. Folytatod?', 'Váltás');
+            h('label', { title: 'CPU-típus (mint a TIA hardverkatalógusában). A „C” változat (pl. Táltos C6C) RS485-ös ipari kommunikációval (Modbus RTU).' }, 'CPU típusa'), h('select', { id: 'cpu-sel', onchange: async (e) => {
+              const k = e.target.value, c = T.catalogPlc(k);
+              if (c.profile === d.profile) {
+                // ugyanaz a lap: csak a típus változik (C6 ↔ C6C) – a C-változatnál felajánlja az RS485-lábak felszabadítását
+                const free = c.comm ? await rs485PinsFree({ device: Object.assign({}, d, { cpu: k }) }) : [];
+                mutate(() => { d.cpu = k; if (free.length) d.pins = d.pins.filter((p) => free.indexOf(p) < 0); if (c.comm && !d.modbus) d.modbus = T.modbusDefaults(d.profile); });
+                return;
+              }
+              const ok = await confirmBox('CPU típusának váltása', `Másik lapra váltasz (${c.name}): a lábkiosztás az új lap alapértelmezésére áll vissza. Folytatod?`, 'Váltás');
               if (!ok) { renderEditor(); return; }
-              mutate(() => { d.profile = k; d.pins = T.cloneTree(T.PROFILES[k].pins); });
-            } }, Object.entries(T.PROFILES).map(([k, v]) => h('option', { value: k, selected: k === d.profile }, (T.catalogPlc(k) || v).name))),
+              mutate(() => { d.cpu = k; d.profile = c.profile; d.pins = T.catalogPins(c); if (c.comm && !d.modbus) d.modbus = T.modbusDefaults(c.profile); });
+            } }, T.DEVICE_CATALOG.plc.map((c) => h('option', { value: c.key, selected: c.key === T.cpuOf(d) }, c.name + (c.status ? ' – ' + c.status : '')))),
             h('label', { title: '0 = szabadon futó ciklus: amint egy ciklus kész, indul a következő (S7-1200 alapértelmezés). 1–100 ms: rögzített minimális ciklusidő.' }, 'Min. ciklusidő (ms, 0 = szabadon futó)'),
             h('input', { type: 'number', min: 0, max: 100, value: d.minCycleMs | 0, onchange: (e) => mutate(() => { d.minCycleMs = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0)); }) }),
             h('label', { title: 'Ciklusidő-felügyelet: ha egy ciklus ennél tovább tart, a CPU HIBA állapotba lép és a kimenetek kikapcsolnak (S7-1200 alapérték: 150 ms).' }, 'Max. ciklusidő (ms, felügyelet)'),
@@ -2356,8 +2362,18 @@
   }
   function freeIWord(used, n, from) { for (let o = from || 20; o + n * 2 <= 64; o += 2) { let ok = true; for (let b = o; b < o + n * 2; b++) if (used.has(b)) { ok = false; break; } if (ok) return o; } return -1; }
   function freeIByte(used, from) { for (let o = from || 40; o < 64; o++) if (!used.has(o)) return o; for (let o = 0; o < 64; o++) if (!used.has(o)) return o; return -1; }
+  // RS485 nélküli CPU (Táltos C6 / S3): felajánlja a „C” (ipari kommunikációs) változatot; true = mehet tovább
+  async function ensureCommCpu(d) {
+    if (T.hasRs485(d)) return true;
+    const c = T.catalogOf(d), pair = T.catalogPlc(T.COMM_PAIR[T.cpuOf(d)]);
+    if (!pair) { toast(`A(z) ${c.name} típusnak nincs RS485-portja.`, 'err'); return false; }
+    if (!(await confirmBox('Ipari kommunikáció', `A(z) ${d.name} ${c.name} típusú – ennek nincs RS485-portja. Átváltsam ${pair.name} típusra (ugyanaz a lap RS485-porttal, Modbus RTU)?`, pair.name + ' lesz'))) return false;
+    mutate(() => { d.cpu = pair.key; });
+    return true;
+  }
   async function toggleModbus(d, prof, on) {
     if (!on) { mutate(() => { d.modbus.enabled = false; }); return; }
+    if (!(await ensureCommCpu(d))) { renderEditor(); return; }
     const m = d.modbus ? T.cloneTree(d.modbus) : T.modbusDefaults(d.profile);
     m.enabled = true;
     const want = [m.tx, m.rx].concat(m.de !== null && m.de !== undefined && +m.de >= 0 ? [m.de] : []).map(Number);
@@ -3649,10 +3665,10 @@
         const want = hostSel.value || (S.project && (sel.tdd || !S.project.hmi) ? S.project.id : '');
         hostSel.innerHTML = '';
         if (sel.tdd) hostSel.append(h('option', { value: '', selected: !want }, 'nincs bekötve (később a vásznon)'));
-        for (const p of hs) hostSel.append(h('option', { value: p.id, selected: p.id === want }, p.device.name + ' – ' + ((T.catalogPlc(p.device.profile) || {}).name || p.device.profile)));
+        for (const p of hs) hostSel.append(h('option', { value: p.id, selected: p.id === want }, p.device.name + ' – ' + ((T.catalogOf(p.device) || {}).name || p.device.profile)));
       }
       const host = hmi ? plcById(hostSel.value) : null;
-      const hostCat = host ? T.catalogPlc(host.device.profile) : null;
+      const hostCat = host ? T.catalogOf(host.device) : null;
       const limits = sel.limits.concat(hmi && sel.hostLimits ? sel.hostLimits(host && T.PROFILES[host.device.profile], hostCat) : []);
       const blocked = hmi && !hs.length;
       info.append(
@@ -3776,6 +3792,7 @@
   }
   async function connectField(dev, plc) {
     if (!plc || dev.master === plc.id) return;
+    if (!(await ensureCommCpu(plc.device))) { renderEditor(); return; }
     const free = await rs485PinsFree(plc);
     mutate(() => {
       if (free.length) plc.device.pins = plc.device.pins.filter((p) => free.indexOf(p) < 0);
@@ -3841,7 +3858,7 @@
     canvas.append(wires);
     const st = (p) => { const sim = S.sims[p.id]; return sim && sim.vm ? sim.state : null; };
     for (const p of ps) {
-      const cat = T.catalogPlc(p.device.profile);
+      const cat = T.catalogOf(p.device);
       const nDev = fds.filter((d) => d.master === p.id).length;
       const s = st(p);
       const card = h('div', { class: 'nv-dev nv-abs nv-plc' + (sel && sel.kind === 'plc' && sel.id === p.id ? ' sel' : '') + (p === S.project ? ' on' : ''), 'data-plc': p.id, style: { left: p.device.netPos.x + 'px', top: p.device.netPos.y + 'px' } },
@@ -3853,7 +3870,8 @@
         p.hmi ? h('div', { class: 'nv-t', title: 'Webes HMI fut rajta' }, '🖥 ' + p.hmi.name) : null,
         h('div', { class: 'nv-ports' },
           h('span', { class: 'nv-port wifi', title: 'WiFi (helyi hálózat) – a HMI és a PLC–PLC kapcsolat helye' }, 'WiFi'),
-          h('span', { class: 'nv-port rs' + (nDev ? ' used' : ''), 'data-port': 'plc:' + p.id, title: 'RS485 (Modbus RTU master) – húzd ide egy eszköz portját' }, h('i'), 'RS485')));
+          T.hasRs485(p.device) ? h('span', { class: 'nv-port rs' + (nDev ? ' used' : ''), 'data-port': 'plc:' + p.id, title: 'RS485 (Modbus RTU master) – húzd ide egy eszköz portját' }, h('i'), 'RS485')
+            : h('span', { class: 'nv-port none', 'data-port': 'plc:' + p.id, title: 'Ennek a CPU-nak nincs RS485-portja – ha ide kötsz egy eszközt, felajánlja a „C” (ipari kommunikációs) változatot.' }, 'RS485 –')));
       canvas.append(card);
     }
     for (const d of fds) {
@@ -4192,7 +4210,7 @@
   function renderHmiDevice(ed) {
     const p = S.project, hm = p.hmi;
     const C = T.DEVICE_CATALOG.hmi[0];
-    const cat = T.catalogPlc(p.device.profile);
+    const cat = T.catalogOf(p.device);
     const limits = C.limits.concat(C.hostLimits ? C.hostLimits(T.PROFILES[p.device.profile], cat) : []);
     ed.append(
       h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, hm.name + ' – HMI-beállítások')),

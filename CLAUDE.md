@@ -23,6 +23,12 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
   Siemens kódot, ikont, képernyőgrafikát vagy kézikönyv-szöveget (súgó, dokumentáció saját szavakkal). A „Siemens”, „SIMATIC”,
   „TIA Portal”, „S7-1200”, „WinCC” védjegyek: ne kerüljenek terméknévbe, logóba, új felhasználói felirat-szövegbe;
   belső kódkommentben, fejlesztői leírásban leíró jelleggel maradhatnak. Új UI-szövegben inkább „IEC 61131-3” / „ipari szabvány szerinti”.
+- **Termékcsalád / CPU-típusok** (a felhasználóval egyeztetve, 2026-12-10): **Táltos C6** (ESP32-C6, 9 DI / 6 DO, RS485 nélkül),
+  **Táltos C6C** (C = communication: + RS485 / Modbus RTU a GPIO6/7-en, ezért 7 DI), **Táltos S3** (ESP32-S3, 14 DI / 10 DO /
+  4 AI, tervezett hordozólap) és **Táltos S3C** (+ RS485 a GPIO8/3-on, 12 DI). Katalógus: `DEVICE_CATALOG.plc` tételenként
+  `profile` (lapprofil: lábak) + `comm` (van-e RS485) + `pins(prof)` (a „C” változat kiosztása); a PLC-n `device.cpu` = a
+  katalógustétel (`cpuOf`/`catalogOf`/`hasRs485`); régi projektben a `normalizeSolution` állítja be (RS485-öt használ → „C”).
+  RS485 nélküli CPU-n a fordító hibát ad, a UI (`ensureCommCpu`) felajánlja a „C” párt (`COMM_PAIR`). Fejlesztőlapokon `comm: true`.
 - Célplatform: **Windows**. A fejlesztés és a tesztelés elsősorban a **webes változaton** (GitHub Pages) folyik;
   az Electron exe csak keret ugyanerre.
 

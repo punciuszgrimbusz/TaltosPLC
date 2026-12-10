@@ -224,7 +224,7 @@
   const PIN_KIND = { DI: 1, DO: 2, AI: 3, STATUS: 4, PFAIL: 5, AIX: 6 };
   // Külső analóg bemenet: ADS1115 (I2C) – csatorna 0..3, cím 0x48..0x4B; mód 1 = 0–10 V (47k/10k osztó, PGA ±2,048 V)
   const AIX_MODES = { 1: '0–10 V' };
-  const AIX_DEFAULT_I2C = { 'esp32c6-supermini': { sda: 22, scl: 23 }, 'esp32-devkit': { sda: 21, scl: 22 }, 'esp32s3-devkit': { sda: 8, scl: 9 }, 'esp32c3-supermini': { sda: 8, scl: 9 } };
+  const AIX_DEFAULT_I2C = { 'esp32c6-supermini': { sda: 22, scl: 23 }, 'esp32-devkit': { sda: 21, scl: 22 }, 'esp32s3-devkit': { sda: 8, scl: 9 }, 'esp32c3-supermini': { sda: 8, scl: 9 }, 'taltos-s3': { sda: 21, scl: 47 } };
   function i2cPinsOf(dev) { return dev.i2c && dev.i2c.sda !== undefined ? dev.i2c : AIX_DEFAULT_I2C[dev.profile] || { sda: 22, scl: 23 }; }
   // Modbus RTU állapotbájt (fw 0.3.9): 0 = rendben, 1 = időtúllépés, 2 = hibás keret, 0x80|kód = kivétel, 0xFF = még nincs adat
   const MB_STATUS = { 0: 'rendben', 1: 'nem válaszol (időtúllépés)', 2: 'hibás keret (CRC/hossz)', 255: 'még nincs adat' };
@@ -235,7 +235,7 @@
   const MB_FORMATS = ['8N1', '8E1', '8O1', '8N2'];
   const MB_FUNCS = { 3: '03 – tartóreg. olvasása', 4: '04 – bemeneti reg. olvasása', 6: '06 – egy reg. írása', 16: '16 – több reg. írása' };
   // DE = null: automatikus irányváltású átalakító (pl. „SCM” TTL-RS485, nincs DE láb) – ez az alap
-  const MB_DEFAULT_PINS = { 'esp32c6-supermini': { tx: 6, rx: 7, de: null }, 'esp32-devkit': { tx: 17, rx: 16, de: null }, 'esp32s3-devkit': { tx: 17, rx: 18, de: null }, 'esp32c3-supermini': { tx: 6, rx: 7, de: null } };
+  const MB_DEFAULT_PINS = { 'esp32c6-supermini': { tx: 6, rx: 7, de: null }, 'esp32-devkit': { tx: 17, rx: 16, de: null }, 'esp32s3-devkit': { tx: 17, rx: 18, de: null }, 'esp32c3-supermini': { tx: 6, rx: 7, de: null }, 'taltos-s3': { tx: 8, rx: 3, de: null } };
   function modbusDefaults(profile) {
     const p = MB_DEFAULT_PINS[profile] || { tx: 6, rx: 7, de: null };
     return { enabled: false, tx: p.tx, rx: p.rx, de: p.de, baud: 9600, format: '8N1', timeoutMs: 300, items: [] };
@@ -347,6 +347,24 @@
         { addr: '%Q0.1', kind: 'DO', gpio: 11, invert: false, pullup: false, comment: '' },
         { addr: '%IW2', kind: 'AI', gpio: 1, invert: false, pullup: false, comment: 'Analóg 0..3,3 V -> 0..27648' },
         { addr: '', kind: 'STATUS', gpio: 48, invert: false, pullup: false, comment: 'RGB LED (lapfüggő: 38 vagy 48)' },
+      ],
+    },
+    // Táltos S3 / S3C hordozólap (tervezett, 2026-12): YD-ESP32-S3 N16R8 (WROOM-1), optocsatolós 24 V-os bemenetek,
+    // high-side kimenetek, ADS1115 (4 AI), tápkimaradás-érzékelő. Natív USB (GPIO19/20) a Studióé; a UART0 (43/44) a CH343-é.
+    'taltos-s3': {
+      name: 'Táltos S3 hordozólap (ESP32-S3)', chip: 'ESP32-S3',
+      gpios: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 45, 46, 47, 48],
+      reserved: { 19: 'USB D-', 20: 'USB D+', 26: 'Flash/PSRAM', 27: 'Flash/PSRAM', 28: 'Flash/PSRAM', 29: 'Flash/PSRAM', 30: 'Flash/PSRAM', 31: 'Flash/PSRAM', 32: 'Flash/PSRAM', 35: 'PSRAM (N16R8)', 36: 'PSRAM (N16R8)', 37: 'PSRAM (N16R8)', 43: 'UART0 TX (CH343, ROM-napló)', 44: 'UART0 RX (a CH343 hajtja)' },
+      adc: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      strapping: [0, 3, 45, 46],
+      safeOut: [45, 46],   // a hordozólapon 47 kΩ-os bázis-lehúzó: kimenetként biztonságos
+      notes: { 1: 'gyors bemenet (H11L1)', 2: 'gyors bemenet (H11L1)', 10: 'gyors bemenet (H11L1)', 11: 'gyors bemenet (H11L1)', 4: 'PTO-képes', 5: 'PTO-képes', 6: 'PTO-képes', 7: 'PTO-képes', 21: 'I2C SDA', 47: 'I2C SCL' },
+      pins: [
+        ...[1, 2, 10, 11, 12, 13, 14, 38, 39, 40, 41, 42, 8, 3].map((g, i) => ({ addr: `%I${i >> 3}.${i & 7}`, kind: 'DI', gpio: g, invert: true, pullup: true, comment: i < 4 ? '24 V-os bemenet – gyors (H11L1)' : '24 V-os bemenet' })),
+        ...[4, 5, 6, 7, 15, 16, 17, 18, 45, 46].map((g, i) => ({ addr: `%Q${i >> 3}.${i & 7}`, kind: 'DO', gpio: g, invert: false, pullup: false, comment: i < 4 ? '24 V-os kimenet (impulzuskimenet-képes)' : '24 V-os kimenet' })),
+        ...[0, 1, 2, 3].map((ch) => ({ addr: '%IW' + (2 + ch * 2), kind: 'AIX', ads: 0x48, ch, gain: 100, offsetMv: 0, comment: `AI${ch} 0–10 V (ADS1115)` })),
+        { addr: '', kind: 'PFAIL', gpio: 9, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő' },
+        { addr: '', kind: 'STATUS', gpio: 48, invert: false, pullup: false, comment: 'RGB LED: RUN zöld, STOP sárga, hiba piros' },
       ],
     },
     'esp32c3-supermini': {
@@ -1055,13 +1073,12 @@
   // A webes HMI a PLC-n fut, ezért a PLC `hmi` mezőjében él (null = nincs HMI); a fában külön eszközként látszik.
   // ------------------------------------------------------------------
   function emptyMain() { return { name: 'Main', type: 'OB', number: 1, lang: 'LAD', comment: 'Főciklus', networks: [newNetwork([])] }; }
-  function createPlc(profileKey, name) {
-    const prof = PROFILES[profileKey] || PROFILES['esp32c6-supermini'];
-    return normalizeProject({
-      format: 'taltosplc-project', version: 1, id: newId(), type: 'plc',
-      device: { profile: PROFILES[profileKey] ? profileKey : 'esp32c6-supermini', name: name || 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: cloneTree(prof.pins) },
-      tags: [], blocks: [emptyMain()], watch: [], hmi: null,
-    });
+  // key: a katalógustétel (CPU-típus, pl. 'taltos-c6c') vagy – régi hívásnál – a lapprofil
+  function createPlc(key, name) {
+    const c = catalogPlc(key) || catalogPlc('esp32c6-supermini');
+    const dev = { profile: c.profile, cpu: c.key, name: name || 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: catalogPins(c) };
+    if (c.comm && c.pins) dev.modbus = modbusDefaults(c.profile);
+    return normalizeProject({ format: 'taltosplc-project', version: 1, id: newId(), type: 'plc', device: dev, tags: [], blocks: [emptyMain()], watch: [], hmi: null });
   }
   function createSolution(name) {
     return { format: 'taltosplc-project', version: 2, name: name || 'Projekt1', created: new Date().toISOString(), devices: [] };
@@ -1103,6 +1120,13 @@
     }
     const plcIds = new Set(plcsOf(sol).map((p) => p.id));
     for (const d of sol.devices) if (d.type === 'mbdev' && d.master && !plcIds.has(d.master)) d.master = null;
+    // CPU-típus (2026-12-10: Táltos C6 / C6C, S3 / S3C): régi projektben a lapprofilból – ha RS485-öt használ, a „C” változat
+    for (const p of plcsOf(sol)) {
+      if (p.device.cpu && catalogPlc(p.device.cpu)) continue;
+      const used = !!(p.device.modbus && p.device.modbus.enabled) || sol.devices.some((d) => d.type === 'mbdev' && d.master === p.id);
+      const base = catalogPlc(p.device.profile) ? p.device.profile : 'esp32c6-supermini';
+      p.device.cpu = used && COMM_PAIR[base] ? COMM_PAIR[base] : base;
+    }
     return sol;
   }
   function hostNameFor(name) {
@@ -1191,19 +1215,34 @@
   // `cores`: egymagos lapon a WiFi ugyanazon a magon fut, mint a PLC-ciklus.
   const DEVICE_CATALOG = {
     plc: [
-      { key: 'esp32c6-supermini', group: 'TaltosPLC', name: 'TaltosPLC SuperMini (ESP32-C6)', order: 'TPLC-C6-SM', status: 'tesztlap',
-        cores: 1, desc: 'Az első TaltosPLC CPU: ESP32-C6 SuperMini modul, előre kiosztott I/O-val. Erre készül az első hordozólap (24 V-os bemenetek, MOSFET-es kimenetek).',
+      // Termékcsalád (2026-12-10): a „C” (communication) változat RS485-ös ipari kommunikációval (Modbus RTU master)
+      { key: 'esp32c6-supermini', profile: 'esp32c6-supermini', comm: false, group: 'Táltos PLC', name: 'Táltos C6', order: 'TPLC-C6', status: 'tesztlap',
+        cores: 1, desc: 'A belépő Táltos CPU: ESP32-C6 SuperMini modul hordozólapon, előre kiosztott I/O-val (24 V-os bemenetek, MOSFET-es kimenetek). Ipari kommunikáció nélkül – RS485-höz / Modbushoz a Táltos C6C kell.',
         specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '9 (%I0.0–%I1.0)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', 'külső ADS1115 modullal (I2C), 0–10 V'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)'], ['Firmware', 'egygombos telepítés a Studióból']],
-        limits: ['A lábak 3,3 V-os logikai szintűek – hordozólap nélkül közvetlenül nem köthető rájuk 24 V.', 'Egymagos: bekapcsolt WiFi (webes HMI) mellett a ciklusidő néhány ms-ot ingadozhat.', 'Saját analóg bemenete nincs kivezetve – analóg jelhez ADS1115 kell.', 'Programletöltés, RUN/STOP csak USB-n (biztonsági okból).'] },
-      { key: 'esp32-devkit', group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
+        limits: ['A lábak 3,3 V-os logikai szintűek – hordozólap nélkül közvetlenül nem köthető rájuk 24 V.', 'Egymagos: bekapcsolt WiFi (webes HMI) mellett a ciklusidő néhány ms-ot ingadozhat.', 'Saját analóg bemenete nincs kivezetve – analóg jelhez ADS1115 kell.', 'Nincs RS485 (Modbus RTU) – ehhez a Táltos C6C kell.', 'Programletöltés, RUN/STOP csak USB-n (biztonsági okból).'] },
+      { key: 'taltos-c6c', profile: 'esp32c6-supermini', comm: true, group: 'Táltos PLC', name: 'Táltos C6C', order: 'TPLC-C6C', status: 'tesztlap',
+        cores: 1, desc: 'Ipari kommunikációs (C = communication) változat: a Táltos C6 RS485-porttal – Modbus RTU master, terepi eszközök (érzékelők, távadók) az Eszközök és hálózatok nézetben. A GPIO6/7 az RS485-é, ezért 7 digitális bemenete van.',
+        pins: (prof) => prof.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7),
+        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '7 (%I0.0–%I0.5, %I1.0)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, I2C)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO6, RX GPIO7), legfeljebb 16 lekérdezés'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO16)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz (webes HMI)'], ['Firmware', '0.3.9 vagy újabb']],
+        limits: ['Egymagos: WiFi és Modbus mellett a ciklusidő néhány ms-ot ingadozhat (a Modbus a háttérben fut, a ciklust nem várakoztatja).', 'Az RS485-höz TTL–RS485 átalakító kell (pl. automatikus irányváltású „SCM” modul 3,3 V-ról).', 'Egy buszon legfeljebb 16 lekérdezés; minden eszköznek más slave-címe legyen.', 'Programletöltés, RUN/STOP csak USB-n.'] },
+      { key: 'taltos-s3', profile: 'taltos-s3', comm: false, group: 'Táltos PLC', name: 'Táltos S3', order: 'TPLC-S3', status: 'tervezett',
+        cores: 2, desc: 'A nagyobb Táltos CPU: ESP32-S3 (2 mag, 16 MB flash, 8 MB PSRAM) hordozólapon, 14 bemenet, 10 kimenet, 4 analóg bemenet, tápkimaradás-érzékelő. Gyors bemenetek és impulzuskimenet (léptetőmotor) a firmware következő lépése.',
+        specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '14 (%I0.0–%I1.5), ebből 4 gyors (H11L1)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1), ebből 4 impulzuskimenet-képes'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, %IW2–%IW8)'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO9)'], ['Kommunikáció', 'natív USB, WiFi 2,4 GHz (webes HMI)']],
+        limits: ['Tervezett hordozólap – a lábkiosztás a végleges kapcsolási rajzzal még változhat.', 'Gyors számláló és impulzuskimenet még nincs a firmware-ben (a bekötésük kész).', 'Nincs RS485 (Modbus RTU) – ehhez a Táltos S3C kell.', 'Programletöltés, RUN/STOP csak USB-n.'] },
+      { key: 'taltos-s3c', profile: 'taltos-s3', comm: true, group: 'Táltos PLC', name: 'Táltos S3C', order: 'TPLC-S3C', status: 'tervezett',
+        cores: 2, desc: 'A Táltos S3 ipari kommunikációs (C) változata RS485-porttal (Modbus RTU master). Az RS485 a GPIO8/3-at kapja, ezért 12 digitális bemenete van.',
+        pins: (prof) => prof.pins.filter((x) => +x.gpio !== 8 && +x.gpio !== 3),
+        specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '12 (%I0.0–%I1.3), ebből 4 gyors (H11L1)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1), ebből 4 impulzuskimenet-képes'], ['Analóg bemenet', '4 × 0–10 V (ADS1115)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO8, RX GPIO3)'], ['Kommunikáció', 'natív USB, WiFi 2,4 GHz (webes HMI)']],
+        limits: ['Tervezett hordozólap – a lábkiosztás még változhat.', 'Az RS485-höz TTL–RS485 átalakító kell.', 'Egy buszon legfeljebb 16 lekérdezés.', 'Programletöltés, RUN/STOP csak USB-n.'] },
+      { key: 'esp32-devkit', profile: 'esp32-devkit', comm: true, group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
         cores: 2, desc: 'Általános ESP32 fejlesztőlap szabad GPIO-kiosztással. Kísérletezéshez; a lábkiosztást neked kell összeállítanod.',
         specs: [['Processzor', 'ESP32, 2 mag, 240 MHz'], ['Alap I/O', '4 DI, 4 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB (soros átalakító), WiFi 2,4 GHz']],
         limits: ['Szabad GPIO-kiosztás – a foglalt és indításkor jelet adó lábakra figyelni kell.', 'Analóg bemenet csak ADC1-es lábon (32–39): az ADC2-t a WiFi lefoglalja.', 'A beépített ADC pontatlan (nemlineáris, ±5 %), 0–3,3 V.', 'Programletöltés, RUN/STOP csak USB-n.'] },
-      { key: 'esp32s3-devkit', group: 'Fejlesztőlapok (haladó)', name: 'ESP32-S3 DevKitC', order: 'DEV-ESP32-S3', status: 'haladó',
+      { key: 'esp32s3-devkit', profile: 'esp32s3-devkit', comm: true, group: 'Fejlesztőlapok (haladó)', name: 'ESP32-S3 DevKitC', order: 'DEV-ESP32-S3', status: 'haladó',
         cores: 2, desc: 'ESP32-S3 fejlesztőlap sok szabad lábbal – a tervezett nagyobb CPU-változat alapja (gyors számláló, impulzuskimenet később).',
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz'], ['Alap I/O', '3 DI, 2 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
         limits: ['Szabad GPIO-kiosztás – haladó beállítás.', 'Analóg bemenet csak ADC1-es lábon (1–10): az ADC2-t a WiFi lefoglalja.', 'N16R8 változaton a GPIO35–37 a PSRAM-é.', 'Gyors számláló és impulzuskimenet még nincs a firmware-ben.'] },
-      { key: 'esp32c3-supermini', group: 'Fejlesztőlapok (haladó)', name: 'ESP32-C3 SuperMini', order: 'DEV-ESP32-C3', status: 'haladó',
+      { key: 'esp32c3-supermini', profile: 'esp32c3-supermini', comm: true, group: 'Fejlesztőlapok (haladó)', name: 'ESP32-C3 SuperMini', order: 'DEV-ESP32-C3', status: 'haladó',
         cores: 1, desc: 'Kis, olcsó ESP32-C3 modul kevés lábbal.',
         specs: [['Processzor', 'ESP32-C3, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '3 DI, 2 DO, 1 AI'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
         limits: ['Kevés szabad láb (13).', 'Egymagos: WiFi mellett a ciklusidő ingadozhat.', 'Analóg bemenet csak ADC1-es lábon (0–4).'] },
@@ -1216,7 +1255,17 @@
         hostLimits: (prof, cat) => (cat && cat.cores === 1 ? ['Ezen a CPU-n (1 mag) a WiFi a PLC-ciklussal osztozik: sok néző mellett nőhet a ciklusidő – a ciklusidő-felügyelet (max. ciklusidő) ezt jelzi.'] : []) },
     ],
   };
-  const catalogPlc = (profile) => DEVICE_CATALOG.plc.find((c) => c.key === profile) || null;
+  const catalogPlc = (key) => DEVICE_CATALOG.plc.find((c) => c.key === key) || null;
+  // a PLC katalógustétele (CPU-típusa): `device.cpu`, régi projektben a lapprofil
+  const cpuOf = (dev) => (dev && dev.cpu && catalogPlc(dev.cpu) ? dev.cpu : dev ? dev.profile : null);
+  const catalogOf = (dev) => catalogPlc(cpuOf(dev)) || catalogPlc(dev && dev.profile);
+  // van-e RS485 (ipari kommunikáció) a CPU-n – a fejlesztőlapokon a szabad lábak miatt igen
+  // (régi, CPU-típus nélküli PLC-nél nem tiltunk – a normalizeSolution beállítja a típust)
+  const hasRs485 = (dev) => { if (!dev || !dev.cpu) return true; const c = catalogOf(dev); return !c || c.comm !== false; };
+  // a „C” (ipari kommunikációs) párja: Táltos C6 → C6C, Táltos S3 → S3C
+  const COMM_PAIR = { 'esp32c6-supermini': 'taltos-c6c', 'taltos-s3': 'taltos-s3c' };
+  // a katalógustétel alapértelmezett lábkiosztása (a „C” változatnál az RS485 lábai nélkül)
+  function catalogPins(c) { const prof = PROFILES[c.profile] || PROFILES['esp32c6-supermini']; return cloneTree(c.pins ? c.pins(prof) : prof.pins); }
 
   // ------------------------------------------------------------------
   // Terepi eszközök (Modbus RTU) és eszközleírók (.tdd) – a GSD-fájlok mintájára, saját, egyszerű JSON-formátum.
@@ -1698,6 +1747,7 @@
     const fieldItems = (ctx && ctx.fieldItems) || [];
     if (ctx && ctx.fieldErrors) for (const fe of ctx.fieldErrors) (fe.warn ? warnings : errors).push(Object.assign({ where: 'modbus', index: -1, block: 'Hálózat' }, fe));
     const manualOn = !!(dev.modbus && dev.modbus.enabled);
+    if ((manualOn || fieldItems.length) && !hasRs485(dev)) errors.push({ where: 'modbus', index: -1, block: 'Eszközkonfiguráció', msg: `A(z) ${(catalogOf(dev) || {}).name || 'CPU'} típusnak nincs RS485-portja (Modbus RTU) – válts az ipari kommunikációs változatra (${(catalogOf(dev) || {}).name || ''}C) az Eszközkonfigurációban.` });
     if (manualOn || fieldItems.length) {
       // a soros port beállítása a PLC-é; a hálózati nézetből kötött eszközök a kézi tételek után jönnek
       const mbc = Object.assign(modbusDefaults(dev.profile), dev.modbus || {});
@@ -3087,7 +3137,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

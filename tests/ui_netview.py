@@ -35,8 +35,11 @@ with sync_playwright() as p:
     ok(S('return S.sol.devices.filter((d) => d.type === "mbdev").length') == 1, 'eszköz a vásznon (bekötetlen)')
     ok(pg.locator('.nv-fd.free').count() == 1, 'bekötetlen eszköz szaggatott kerettel')
     # bekötés: az eszköz portjából a PLC RS485-portjára
+    ok(pg.locator('.nv-port.none').count() == 1, 'a Táltos C6-on nincs RS485-port (szaggatott)')
     drag(pg, pg.locator('.nv-fd [data-port^="dev:"]'), pg.locator('[data-port^="plc:"]'))
     pg.wait_for_timeout(300)
+    ok(pg.locator('.modal').count() == 1 and 'C6C' in pg.locator('.modal').inner_text(), 'C6-ra kötve felajánlja a Táltos C6C-t')
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     ok(pg.locator('.modal').count() == 1 and 'GPIO6' in pg.locator('.modal').inner_text(), 'felajánlja a GPIO6/7 felszabadítását')
     pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
     d = S('return S.sol.devices.find((d) => d.type === "mbdev")')
