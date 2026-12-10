@@ -6,3 +6,8 @@ dist/
 node_modules/
 desktop/out/
 *.exe
+
+# KiCad zárolás- és mentésfájlok
+*.lck
+*-backups/
+_autosave-*
