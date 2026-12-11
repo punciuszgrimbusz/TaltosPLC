@@ -328,7 +328,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    bekötés, címkiosztás). Következő: online slave-cím átírása a PLC-n át (a leíró `config.slaveReg`-je), Modbus TCP.
    ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy
    projektben, opcionális HMI-eszköz, Eszközök és hálózatok nézet (a hálózati funkciók helye, még nem él).
-9. **Folyamatszimulátor** (a felhasználó ötlete, 2026-12-11; a digitális iker / gyár- és pneumatika-szimulátorok mintájára
+9. **Táltos Gyár – folyamatszimulátor** (a felhasználó ötlete és névválasztása, 2026-12-11; a digitális iker / gyár- és pneumatika-szimulátorok mintájára
    – idegen terméknevet a felületre és a terméknévbe ne vigyünk). Gépi folyamatok virtuális modellje a PLC-program
    kipróbálásához: munkahengerek (egy/kétoldali, 5/2 és 5/3 szelepek, véghelyzet-érzékelők), szállítószalagok, darabok,
    adagoló, emelő, érzékelők (induktív, optikai, közelítő), nyomógombok/jelzőlámpák, később analóg (tartály, szint, hőmérséklet).
@@ -341,4 +341,8 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
       később külön **I/O-doboz** (ESP + 24 V-os illesztés), hogy a valódi PLC vezetéken kapja a szimulált jeleket;
    e) **3D** nézet (Three.js + egyszerű merevtest-fizika), kész példafeladatokkal (válogató szalag, raktár, keverőtartály) és
       hibainjektálással (beragadt érzékelő, lassú henger) – oktatásban ez adja a legtöbbet.
-   Nyitott: a Studio része legyen-e vagy külön program; modellfájl-formátum (saját JSON, a projektbe ágyazható).
+   **Döntés (2026-12-11): önálló program** („Táltos Gyár”), de ugyanebben a repóban (`factory/`), a `core.js`-t (VM, protokoll)
+   közösen használva; saját build (`dist/TaltosGyar.html`, Pages alútvonal) és saját Electron-exe. Javasolt első lépés (MVP):
+   2D jelenetszerkesztő (szalag, henger + szelep, érzékelők, darabforrás/-nyelő) + futtatás beágyazott VM-mel (a `.taltos`
+   projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
+   Nyitott: modellfájl-formátum (saját JSON, `.tgyar`), a Studio ↔ Gyár kapcsolat módja (BroadcastChannel / helyi WebSocket).
