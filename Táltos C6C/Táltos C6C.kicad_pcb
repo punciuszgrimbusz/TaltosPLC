@@ -321,7 +321,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "05834a0d-5a66-43f0-a417-2f5e1f85a148")
-		(at 153.42 101)
+		(at 152.42 104.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R40"
@@ -703,11 +703,11 @@
 	(footprint "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "061e0b30-2630-4166-9e59-89f789282667")
-		(at 130.5 41.5 90)
+		(at 125.88 32)
 		(descr "Diode, DO-35_SOD27 series, Axial, Horizontal, pin pitch=7.62mm, length*diameter=4*2mm^2, http://www.diodes.com/_files/packages/DO-35.pdf")
 		(tags "Diode DO-35_SOD27 series Axial Horizontal pin pitch 7.62mm  length 4mm diameter 2mm")
 		(property "Reference" "D4"
-			(at 3.81 -2.12 90)
+			(at 3.81 -2.12 0)
 			(layer "F.SilkS")
 			(uuid "ba817767-9f24-44ab-844e-67d8e575e755")
 			(effects
@@ -718,7 +718,7 @@
 			)
 		)
 		(property "Value" "BAT85"
-			(at 3.81 2.12 90)
+			(at 3.81 2.12 0)
 			(layer "F.Fab")
 			(uuid "7605b038-3dcf-4160-bf9e-9aaaaf8d1d1b")
 			(effects
@@ -729,7 +729,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.vishay.com/docs/88516/1n5400.pdf"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "25bb4d77-bc86-45bb-95b1-33d17414d565")
@@ -740,7 +740,7 @@
 			)
 		)
 		(property "Description" "50V 3A General Purpose Rectifier Diode, DO-201AD"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "632dfdea-d6e0-49df-bd34-09801e5b4230")
@@ -751,7 +751,7 @@
 			)
 		)
 		(property "KiLib_Generator" "diode/THT"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "d52221cf-a81a-4a65-9f98-669291ce592f")
@@ -763,7 +763,7 @@
 			)
 		)
 		(property "Sim.Device" "D"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -776,7 +776,7 @@
 			)
 		)
 		(property "Sim.Pins" "1=K 2=A"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -934,7 +934,7 @@
 			(uuid "1db5406e-f71b-4ca1-bfff-465d0d2d6185")
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.SilkS")
 			(uuid "765b18e4-4be8-498f-8712-a9cb1fdbccb1")
 			(effects
@@ -945,7 +945,7 @@
 			)
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.Fab")
 			(uuid "f991aadd-b5c4-4ac7-8605-8079543d6c9a")
 			(effects
@@ -956,7 +956,7 @@
 			)
 		)
 		(fp_text user "${REFERENCE}"
-			(at 4.11 0 90)
+			(at 4.11 0 0)
 			(layer "F.Fab")
 			(uuid "debf3d54-5b2f-4ee6-90e2-e482113da776")
 			(effects
@@ -967,7 +967,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 90)
+			(at 0 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -979,7 +979,7 @@
 			(uuid "ed5de1f7-1c06-4a36-9419-9924a9c6ae7f")
 		)
 		(pad "2" thru_hole circle
-			(at 7.62 0 90)
+			(at 7.62 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -1005,11 +1005,11 @@
 	(footprint "Package_TO_SOT_THT:TO-220-3_Vertical"
 		(layer "F.Cu")
 		(uuid "07c4e924-4ce7-4904-8a5d-3129e53d6919")
-		(at 155.42 113)
+		(at 153.92 121.5 270)
 		(descr "TO-220-3, Vertical, RM 2.54mm, see https://www.vishay.com/docs/66542/to-220-1.pdf")
 		(tags "TO-220-3 Vertical RM 2.54mm")
 		(property "Reference" "Q13"
-			(at 2.54 -4.1 0)
+			(at 2.54 -4.1 90)
 			(layer "F.SilkS")
 			(uuid "a60b072a-f096-440e-8871-27b67ee933f6")
 			(effects
@@ -1020,7 +1020,7 @@
 			)
 		)
 		(property "Value" "IRF9540N"
-			(at 2.54 2.2 0)
+			(at 2.54 2.2 90)
 			(layer "F.Fab")
 			(uuid "ff0d723c-4521-4587-9151-0d629fe326aa")
 			(effects
@@ -1031,7 +1031,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.irf.com/product-info/datasheets/data/irf9540n.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a751f988-a86e-44fd-98d9-25cd74a9f366")
@@ -1042,7 +1042,7 @@
 			)
 		)
 		(property "Description" "-23A Id, -100V Vds, 117mOhm Rds, P-Channel HEXFET Power MOSFET, TO-220"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "cfd8e1e3-9cdf-4755-b50f-023966cbe831")
@@ -1053,7 +1053,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/TO_SOT/THT"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "37fedf3d-42cd-4e98-a400-1d21dc03f253")
@@ -1199,7 +1199,7 @@
 			(uuid "5e6e0eab-078b-4ae5-8a71-670bc8990720")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 2.54 -0.95 0)
+			(at 2.54 -0.95 90)
 			(layer "F.Fab")
 			(uuid "56ffb3d0-66f9-4b42-85bb-695770462c1a")
 			(effects
@@ -1210,13 +1210,13 @@
 			)
 		)
 		(point
-			(at 157.96 109.85)
+			(at 157.07 124.04)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "d5c70d5e-2478-42cb-bb99-d2528790670b")
 		)
 		(pad "1" thru_hole rect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -1227,7 +1227,7 @@
 			(uuid "400ec7fa-c58d-44da-85c6-6a6f343a468f")
 		)
 		(pad "2" thru_hole oval
-			(at 2.54 0)
+			(at 2.54 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -1238,7 +1238,7 @@
 			(uuid "5849eff5-7130-4403-88d2-4c2dfe38326e")
 		)
 		(pad "3" thru_hole oval
-			(at 5.08 0)
+			(at 5.08 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -1795,7 +1795,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "0a8810da-6472-4196-a26d-c7154d95ac64")
-		(at 90.2 53.3)
+		(at 90.92 53.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R20"
@@ -1940,7 +1940,7 @@
 			(uuid "7db30afc-6c13-42f0-a838-3fe02b39d14f")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 5.3 0 0)
 			(layer "F.Fab")
 			(uuid "cbc20d17-c323-43c4-b475-c681e1bfef53")
 			(effects
@@ -2288,11 +2288,11 @@
 	(footprint "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "140aaceb-a824-4e47-95e0-b635f9c7c5b6")
-		(at 115 41.5 90)
+		(at 110.38 32)
 		(descr "Diode, DO-35_SOD27 series, Axial, Horizontal, pin pitch=7.62mm, length*diameter=4*2mm^2, http://www.diodes.com/_files/packages/DO-35.pdf")
 		(tags "Diode DO-35_SOD27 series Axial Horizontal pin pitch 7.62mm  length 4mm diameter 2mm")
 		(property "Reference" "D5"
-			(at 3.81 -2.12 90)
+			(at 3.81 -2.12 0)
 			(layer "F.SilkS")
 			(uuid "087bcdd8-78ef-4055-9d34-c5b97f07d3d5")
 			(effects
@@ -2303,7 +2303,7 @@
 			)
 		)
 		(property "Value" "BAT85"
-			(at 3.81 2.12 90)
+			(at 3.81 2.12 0)
 			(layer "F.Fab")
 			(uuid "cbe04bc0-dd95-4832-9072-5cfc7a57de06")
 			(effects
@@ -2314,7 +2314,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.vishay.com/docs/88516/1n5400.pdf"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "281b3a84-c18f-492c-b0ce-023b283de164")
@@ -2325,7 +2325,7 @@
 			)
 		)
 		(property "Description" "50V 3A General Purpose Rectifier Diode, DO-201AD"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e1cbbc89-aed0-4417-b3ac-5cb7e2ad2746")
@@ -2336,7 +2336,7 @@
 			)
 		)
 		(property "KiLib_Generator" "diode/THT"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "536f95dc-8e80-44fd-89ed-bbb2e9ba361f")
@@ -2348,7 +2348,7 @@
 			)
 		)
 		(property "Sim.Device" "D"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -2361,7 +2361,7 @@
 			)
 		)
 		(property "Sim.Pins" "1=K 2=A"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -2519,7 +2519,7 @@
 			(uuid "6bbc63a1-3069-40ac-a89b-07e40fd8f90e")
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.SilkS")
 			(uuid "4a00e854-82c3-46b3-9cf4-719b6625978f")
 			(effects
@@ -2530,7 +2530,7 @@
 			)
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.Fab")
 			(uuid "0ddc6067-8578-4e01-873d-7043326c32b9")
 			(effects
@@ -2541,7 +2541,7 @@
 			)
 		)
 		(fp_text user "${REFERENCE}"
-			(at 4.11 0 90)
+			(at 4.11 0 0)
 			(layer "F.Fab")
 			(uuid "0f93dd5a-a3e0-43aa-a10c-80fcc9acaf08")
 			(effects
@@ -2552,7 +2552,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 90)
+			(at 0 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -2564,7 +2564,7 @@
 			(uuid "58c40aa1-cbd3-44b4-9239-aec06f66ed49")
 		)
 		(pad "2" thru_hole circle
-			(at 7.62 0 90)
+			(at 7.62 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -2590,11 +2590,11 @@
 	(footprint "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "183db95a-afd7-419a-bac9-640e5c6aa417")
-		(at 161.5 41.5 90)
+		(at 156.88 32)
 		(descr "Diode, DO-35_SOD27 series, Axial, Horizontal, pin pitch=7.62mm, length*diameter=4*2mm^2, http://www.diodes.com/_files/packages/DO-35.pdf")
 		(tags "Diode DO-35_SOD27 series Axial Horizontal pin pitch 7.62mm  length 4mm diameter 2mm")
 		(property "Reference" "D2"
-			(at 3.81 -2.12 90)
+			(at 3.81 -2.12 0)
 			(layer "F.SilkS")
 			(uuid "f72751ba-21db-4bfd-a077-0380b690396e")
 			(effects
@@ -2605,7 +2605,7 @@
 			)
 		)
 		(property "Value" "BAT85"
-			(at 3.81 2.12 90)
+			(at 3.81 2.12 0)
 			(layer "F.Fab")
 			(uuid "0680dd68-58e7-4633-9585-d59d102ca94c")
 			(effects
@@ -2616,7 +2616,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.vishay.com/docs/88516/1n5400.pdf"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "c565a5f3-7388-47f5-8d25-10ff705b4b1f")
@@ -2627,7 +2627,7 @@
 			)
 		)
 		(property "Description" "50V 3A General Purpose Rectifier Diode, DO-201AD"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "db68bf55-b551-41bf-b0fa-7d13d083aa37")
@@ -2638,7 +2638,7 @@
 			)
 		)
 		(property "KiLib_Generator" "diode/THT"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "fc698851-9824-4e8e-b9eb-3ca3b029f937")
@@ -2650,7 +2650,7 @@
 			)
 		)
 		(property "Sim.Device" "D"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -2663,7 +2663,7 @@
 			)
 		)
 		(property "Sim.Pins" "1=K 2=A"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -2821,7 +2821,7 @@
 			(uuid "f4018917-3194-4116-bf78-8fc2c212e1e2")
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.SilkS")
 			(uuid "d70a1ea2-fea2-4033-a4e0-9f3edf1a0143")
 			(effects
@@ -2832,7 +2832,7 @@
 			)
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.Fab")
 			(uuid "4d57bb16-7695-4ea6-b53a-8ec9963ae04f")
 			(effects
@@ -2843,7 +2843,7 @@
 			)
 		)
 		(fp_text user "${REFERENCE}"
-			(at 4.11 0 90)
+			(at 4.11 0 0)
 			(layer "F.Fab")
 			(uuid "fab9bf8d-4e60-4303-ba8d-96540e53c0c2")
 			(effects
@@ -2854,7 +2854,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 90)
+			(at 0 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -2866,7 +2866,7 @@
 			(uuid "6735bef7-a18e-4b64-9e0b-1d3bf42f16b5")
 		)
 		(pad "2" thru_hole circle
-			(at 7.62 0 90)
+			(at 7.62 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -3597,7 +3597,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "1b1caaac-9db7-4d09-9730-72255ab36016")
-		(at 138 29.6 -90)
+		(at 138 29.6 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R3"
@@ -3788,7 +3788,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "1cfc6806-10a0-4a2a-96cc-92a273fc0534")
-		(at 155.42 127)
+		(at 152.26 113)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R64"
@@ -3979,11 +3979,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "1e610306-b631-47c3-a662-a9b54affb6c4")
-		(at 172.42 100 -90)
+		(at 169.42 110.42 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R52"
-			(at 5.08 -2.37 270)
+			(at 5.08 -9.79 270)
 			(layer "F.SilkS")
 			(uuid "772c4da5-b668-4e47-beb1-e6bc9328b396")
 			(effects
@@ -3994,7 +3994,7 @@
 			)
 		)
 		(property "Value" "4,7K"
-			(at 5.08 2.37 270)
+			(at -1.84 3.45 270)
 			(layer "F.Fab")
 			(uuid "559a8bfb-b127-4e37-8de7-2abcb3b9d359")
 			(effects
@@ -4124,7 +4124,7 @@
 			(uuid "4c194f81-3469-4e6d-9a25-34d71974ba68")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 270)
+			(at -1.84 2.08 270)
 			(layer "F.Fab")
 			(uuid "5da060b4-ccbe-4fbb-92d2-ab9c6f6a3326")
 			(effects
@@ -4472,7 +4472,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "1fe19601-c8b9-4d73-826c-ff37d07227e1")
-		(at 57.42 101)
+		(at 56.42 104.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R36"
@@ -4663,7 +4663,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "208f616c-ef62-43ce-a0ff-9aad1d9e744a")
-		(at 95.5 42.3 90)
+		(at 96 38.54 90)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D13"
@@ -4866,7 +4866,7 @@
 			)
 		)
 		(point
-			(at 95.5 41.03)
+			(at 96 37.27)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9de104e7-f86f-4705-86ca-288501915251")
@@ -4909,7 +4909,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "211fb8ca-517a-4dbc-ac9f-5b33c2a67820")
-		(at 68.42 113)
+		(at 63.42 124)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R54"
@@ -5100,7 +5100,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "23f56dc2-f44c-49e6-8ace-3790aef59364")
-		(at 163.92 117.5)
+		(at 159.26 128.5)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D33"
@@ -5567,11 +5567,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "2665ad64-d11f-4a35-ad8b-d2e63ff81c20")
-		(at 100.42 100 -90)
+		(at 97.42 110.42 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R49"
-			(at 5.08 -2.37 270)
+			(at 5.08 -9.79 270)
 			(layer "F.SilkS")
 			(uuid "b756db4d-d0f3-4622-8424-6064a6a162e9")
 			(effects
@@ -5582,7 +5582,7 @@
 			)
 		)
 		(property "Value" "4,7K"
-			(at 5.08 2.37 270)
+			(at -1.84 3.45 270)
 			(layer "F.Fab")
 			(uuid "c23f4ebb-9e7f-471a-b454-e5f32e172300")
 			(effects
@@ -5712,7 +5712,7 @@
 			(uuid "b4631d8d-b607-4024-b74e-d5b91d46fe7d")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 270)
+			(at -1.84 2.08 270)
 			(layer "F.Fab")
 			(uuid "2f105956-1e99-4a70-8454-694aa9ec0ec2")
 			(effects
@@ -6374,11 +6374,11 @@
 	(footprint "Package_TO_SOT_THT:TO-220-3_Vertical"
 		(layer "F.Cu")
 		(uuid "2dfbdf40-0c30-457d-a584-64142703bf59")
-		(at 131.42 113)
+		(at 129.92 121.5 270)
 		(descr "TO-220-3, Vertical, RM 2.54mm, see https://www.vishay.com/docs/66542/to-220-1.pdf")
 		(tags "TO-220-3 Vertical RM 2.54mm")
 		(property "Reference" "Q12"
-			(at 2.54 -4.1 0)
+			(at 2.54 -4.1 90)
 			(layer "F.SilkS")
 			(uuid "967fa062-6e5b-4227-9bf1-be2d00f45c66")
 			(effects
@@ -6389,7 +6389,7 @@
 			)
 		)
 		(property "Value" "IRF9540N"
-			(at 2.54 2.2 0)
+			(at 2.54 2.2 90)
 			(layer "F.Fab")
 			(uuid "b910600e-3eb2-47cf-95a3-de2d6a90dd05")
 			(effects
@@ -6400,7 +6400,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.irf.com/product-info/datasheets/data/irf9540n.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "097f85b8-d43b-42fc-a61d-b81f75e4cfa6")
@@ -6411,7 +6411,7 @@
 			)
 		)
 		(property "Description" "-23A Id, -100V Vds, 117mOhm Rds, P-Channel HEXFET Power MOSFET, TO-220"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "c64db1e1-a1b8-4cb8-800c-a54811c419ea")
@@ -6422,7 +6422,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/TO_SOT/THT"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "6747f7a1-d453-41f7-84a6-491fc14afa4b")
@@ -6568,7 +6568,7 @@
 			(uuid "4e507528-4d7d-4f7f-8649-6b6f03f31dee")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 2.54 -0.95 0)
+			(at 2.54 -0.95 90)
 			(layer "F.Fab")
 			(uuid "6703328d-c450-466c-8d4d-5202fac731b4")
 			(effects
@@ -6579,13 +6579,13 @@
 			)
 		)
 		(point
-			(at 133.96 109.85)
+			(at 133.07 124.04)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "b73b897a-ca11-466d-ba95-ef0ffed6088e")
 		)
 		(pad "1" thru_hole rect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -6596,7 +6596,7 @@
 			(uuid "32b6aff5-8bfa-4e95-ae22-8029d695258f")
 		)
 		(pad "2" thru_hole oval
-			(at 2.54 0)
+			(at 2.54 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -6607,7 +6607,7 @@
 			(uuid "716e3e31-e805-4bc7-af39-cb1b8cffa9c8")
 		)
 		(pad "3" thru_hole oval
-			(at 5.08 0)
+			(at 5.08 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -7682,7 +7682,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "32225f95-eac1-490b-a6bf-5eb1db13526e")
-		(at 166.42 123)
+		(at 147.88 124.5)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D45"
@@ -7885,7 +7885,7 @@
 			)
 		)
 		(point
-			(at 167.69 123)
+			(at 149.15 124.5)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "a89ac46d-44cd-415f-8119-86b13c96a792")
@@ -7928,7 +7928,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "32a32a6e-9978-41d6-94b5-a9ab5cd856ae")
-		(at 169 29.6 -90)
+		(at 169 29.6 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R1"
@@ -8119,7 +8119,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "32cefe86-65fd-431d-8001-94f77c7c794b")
-		(at 81.42 122.5)
+		(at 80.26 117)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D36"
@@ -8421,11 +8421,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "35659efd-e9f9-4b27-a1c1-aabab68abfb0")
-		(at 57.42 105.5)
+		(at 56.34 109)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R42"
-			(at 5.08 -2.37 0)
+			(at 8.16 -2.37 0)
 			(layer "F.SilkS")
 			(uuid "2f08a4d9-e490-4449-83b4-c84d3b5169c2")
 			(effects
@@ -8566,7 +8566,7 @@
 			(uuid "05f1e91b-bfcb-4ff3-be79-ad8a8ae4ea4c")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 8.16 0 0)
 			(layer "F.Fab")
 			(uuid "dc767c05-8427-4e18-a88c-d89b64dc11e8")
 			(effects
@@ -8612,11 +8612,11 @@
 	(footprint "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "35ea6e76-7f85-4648-8d36-6bcf63e81e14")
-		(at 99.5 41.5 90)
+		(at 94.88 32)
 		(descr "Diode, DO-35_SOD27 series, Axial, Horizontal, pin pitch=7.62mm, length*diameter=4*2mm^2, http://www.diodes.com/_files/packages/DO-35.pdf")
 		(tags "Diode DO-35_SOD27 series Axial Horizontal pin pitch 7.62mm  length 4mm diameter 2mm")
 		(property "Reference" "D6"
-			(at 3.81 -2.12 90)
+			(at 3.81 -2.12 0)
 			(layer "F.SilkS")
 			(uuid "4a6877e1-54ee-4153-9fde-7b2699f107cf")
 			(effects
@@ -8627,7 +8627,7 @@
 			)
 		)
 		(property "Value" "BAT85"
-			(at 3.81 2.12 90)
+			(at 3.81 2.12 0)
 			(layer "F.Fab")
 			(uuid "1879e15c-d208-47e8-a463-6d4f4d2e2192")
 			(effects
@@ -8638,7 +8638,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.vishay.com/docs/88516/1n5400.pdf"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "00be31f2-ec5b-45ad-a19a-880f5e4dd2fb")
@@ -8649,7 +8649,7 @@
 			)
 		)
 		(property "Description" "50V 3A General Purpose Rectifier Diode, DO-201AD"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5653293e-5d81-4883-ba64-181c320d0500")
@@ -8660,7 +8660,7 @@
 			)
 		)
 		(property "KiLib_Generator" "diode/THT"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "dc016bba-565f-443e-936e-86f6518d0dd4")
@@ -8672,7 +8672,7 @@
 			)
 		)
 		(property "Sim.Device" "D"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -8685,7 +8685,7 @@
 			)
 		)
 		(property "Sim.Pins" "1=K 2=A"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -8843,7 +8843,7 @@
 			(uuid "db39b709-9b6e-4fe8-aeac-5e0f3d028abb")
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.SilkS")
 			(uuid "a855783c-55f1-4077-a809-eee0b7037639")
 			(effects
@@ -8854,7 +8854,7 @@
 			)
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.Fab")
 			(uuid "ab4bb527-9f0d-46c5-9a07-3356a4c6fab5")
 			(effects
@@ -8865,7 +8865,7 @@
 			)
 		)
 		(fp_text user "${REFERENCE}"
-			(at 4.11 0 90)
+			(at 4.11 0 0)
 			(layer "F.Fab")
 			(uuid "ac5d72cc-b557-4661-bdef-a482e3fa1462")
 			(effects
@@ -8876,7 +8876,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 90)
+			(at 0 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -8888,7 +8888,7 @@
 			(uuid "07837f9b-9458-44f4-a45f-9a1e0c2dd1b3")
 		)
 		(pad "2" thru_hole circle
-			(at 7.62 0 90)
+			(at 7.62 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -8914,7 +8914,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "36806725-239c-42e7-b75b-9e888bca16fc")
-		(at 81.42 101)
+		(at 80.42 104.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R37"
@@ -9105,7 +9105,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "36db9cfb-84c2-4794-878b-a44ff8661375")
-		(at 164.42 113)
+		(at 159.42 124)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R58"
@@ -9296,11 +9296,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "3827c6c7-957f-4322-8e4c-de3b35d9f775")
-		(at 129.42 105.5)
+		(at 128.34 109)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R45"
-			(at 5.08 -2.37 0)
+			(at 8.16 -2.37 0)
 			(layer "F.SilkS")
 			(uuid "ad24fe47-222e-4643-ba3b-daf2c40829ff")
 			(effects
@@ -9441,7 +9441,7 @@
 			(uuid "ef691aad-e2a5-42df-8e8c-4953fab69655")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 8.16 0 0)
 			(layer "F.Fab")
 			(uuid "35e94b3c-f721-4f0d-8213-482f7ce550b8")
 			(effects
@@ -10452,11 +10452,11 @@
 	(footprint "Package_DIP:DIP-6_W7.62mm"
 		(layer "F.Cu")
 		(uuid "3ebc177d-6fd8-4455-b655-3ca7e70273bb")
-		(at 169 45)
+		(at 174 42.5 270)
 		(descr "6-lead though-hole mounted DIP package, row spacing 7.62mm (300 mils)")
 		(tags "THT DIP DIL PDIP 2.54mm 7.62mm 300mil")
 		(property "Reference" "U2"
-			(at 3.81 -2.33 0)
+			(at 3.81 -2.33 90)
 			(layer "F.SilkS")
 			(uuid "6b12f4bd-45ec-47f9-a12b-57dd68b69a44")
 			(effects
@@ -10467,7 +10467,7 @@
 			)
 		)
 		(property "Value" "4N25"
-			(at 3.81 7.41 0)
+			(at 3.81 7.41 90)
 			(layer "F.Fab")
 			(uuid "338c7836-1e42-4577-a66b-7994781f3962")
 			(effects
@@ -10478,7 +10478,7 @@
 			)
 		)
 		(property "Datasheet" "https://www.vishay.com/docs/83725/4n25.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "441e2f47-6af6-4361-b34a-b39bf10038b4")
@@ -10489,7 +10489,7 @@
 			)
 		)
 		(property "Description" "DC Optocoupler Base Connected, Vce 30V, CTR 20%, Viso 2500V, DIP6"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "84de7337-c197-47bf-9044-c0c764268238")
@@ -10500,7 +10500,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/DIP/legacy"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "72160235-fd73-42bb-876f-be3434adfa34")
@@ -10646,7 +10646,7 @@
 			(uuid "3df6c3ce-1f59-459a-83cb-ebec3fd6e9d5")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 3.81 2.54 90)
+			(at 3.81 2.54 0)
 			(layer "F.Fab")
 			(uuid "b2cc76cf-fd3f-436b-ae19-508c985f5c7c")
 			(effects
@@ -10657,13 +10657,13 @@
 			)
 		)
 		(point
-			(at 172.81 47.54)
+			(at 171.46 46.31)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "56b0e428-262d-4854-bc8f-c3aa19f2dff4")
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -10674,7 +10674,7 @@
 			(uuid "ac765bf5-cc8c-4567-8a61-73f87f08153c")
 		)
 		(pad "2" thru_hole circle
-			(at 0 2.54)
+			(at 0 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -10684,7 +10684,7 @@
 			(uuid "0c66dc5b-1ddc-449e-af16-4950b072b63c")
 		)
 		(pad "3" thru_hole circle
-			(at 0 5.08)
+			(at 0 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -10695,7 +10695,7 @@
 			(uuid "4a9fe732-9d33-458f-bf6c-e74fe20119b6")
 		)
 		(pad "4" thru_hole circle
-			(at 7.62 5.08)
+			(at 7.62 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -10705,7 +10705,7 @@
 			(uuid "bda29a9a-9bd9-4e6f-8bf3-5b262029a048")
 		)
 		(pad "5" thru_hole circle
-			(at 7.62 2.54)
+			(at 7.62 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -10715,7 +10715,7 @@
 			(uuid "e4f69c40-a6f1-4e23-9917-79c670b6ff95")
 		)
 		(pad "6" thru_hole circle
-			(at 7.62 0)
+			(at 7.62 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -12673,7 +12673,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "4b67baab-deac-47b0-99a7-e8dd674970f2")
-		(at 115.92 117.5)
+		(at 111.26 128.5)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D31"
@@ -12949,7 +12949,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "4e8d8a2e-e525-49ed-9879-1aa58e1afd36")
-		(at 118.5 53.5 90)
+		(at 117 50.08 90)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R12"
@@ -13331,7 +13331,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "55e748ca-9293-43e6-9df0-4a74dc35510a")
-		(at 136.7 53.3)
+		(at 137.42 53.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R17"
@@ -13476,7 +13476,7 @@
 			(uuid "14892f56-159d-4f50-871f-c2c2cfb8ec70")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 5.3 0 0)
 			(layer "F.Fab")
 			(uuid "8f08c81f-4639-4a92-bc86-ba0f9d161911")
 			(effects
@@ -13522,11 +13522,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "5605fe0a-e4bb-4a0e-942c-fa876808c074")
-		(at 153.42 105.5)
+		(at 152.34 109)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R46"
-			(at 5.08 -2.37 0)
+			(at 8.16 -2.37 0)
 			(layer "F.SilkS")
 			(uuid "724c459b-bc75-464a-a2aa-e57c900111ab")
 			(effects
@@ -13667,7 +13667,7 @@
 			(uuid "331f425e-d46c-45ae-95b0-ce3fa9067c93")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 8.16 0 0)
 			(layer "F.Fab")
 			(uuid "92b51865-5711-4374-aa43-c9a07ff36bd8")
 			(effects
@@ -14001,7 +14001,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "5c8a4372-d892-4add-ac6f-bfa9a11e72e2")
-		(at 105.42 122.5)
+		(at 104.26 117)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D37"
@@ -14303,11 +14303,11 @@
 	(footprint "Package_TO_SOT_THT:TO-220-3_Vertical"
 		(layer "F.Cu")
 		(uuid "5ee8a5ca-fb27-4347-92e1-9ea93b21b864")
-		(at 83.42 113)
+		(at 81.92 121.5 270)
 		(descr "TO-220-3, Vertical, RM 2.54mm, see https://www.vishay.com/docs/66542/to-220-1.pdf")
 		(tags "TO-220-3 Vertical RM 2.54mm")
 		(property "Reference" "Q10"
-			(at 2.54 -4.1 0)
+			(at 2.54 -4.1 90)
 			(layer "F.SilkS")
 			(uuid "97838b6f-9e95-4a6e-90c0-7607fc3f91fd")
 			(effects
@@ -14318,7 +14318,7 @@
 			)
 		)
 		(property "Value" "IRF9540N"
-			(at 2.54 2.2 0)
+			(at 2.54 2.2 90)
 			(layer "F.Fab")
 			(uuid "229523b9-e8b7-48c3-b4af-c88885cb3184")
 			(effects
@@ -14329,7 +14329,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.irf.com/product-info/datasheets/data/irf9540n.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "c0020d9a-2af9-4ea6-b751-d50b18ce5edb")
@@ -14340,7 +14340,7 @@
 			)
 		)
 		(property "Description" "-23A Id, -100V Vds, 117mOhm Rds, P-Channel HEXFET Power MOSFET, TO-220"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "49acff9b-56f8-4abe-b019-fd8048f83de9")
@@ -14351,7 +14351,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/TO_SOT/THT"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "83681ac9-745b-42e8-b743-d4365a869a84")
@@ -14497,7 +14497,7 @@
 			(uuid "24fca249-280c-4124-a48b-0355224184b5")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 2.54 -0.95 0)
+			(at 2.54 -0.95 90)
 			(layer "F.Fab")
 			(uuid "ae4027d5-9e3f-4ad8-b5d6-736f33efe791")
 			(effects
@@ -14508,13 +14508,13 @@
 			)
 		)
 		(point
-			(at 85.96 109.85)
+			(at 85.07 124.04)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9dea98c9-eefe-437c-a9e3-0d71b29e73e6")
 		)
 		(pad "1" thru_hole rect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -14525,7 +14525,7 @@
 			(uuid "7327700e-23c6-4999-b1a6-929ed81f5f45")
 		)
 		(pad "2" thru_hole oval
-			(at 2.54 0)
+			(at 2.54 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -14536,7 +14536,7 @@
 			(uuid "98fab026-9011-46e9-b9e2-5b18eed721b1")
 		)
 		(pad "3" thru_hole oval
-			(at 5.08 0)
+			(at 5.08 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -14562,7 +14562,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "5ff7bb47-12cb-4447-be8d-db2762709ba3")
-		(at 173 42.3 90)
+		(at 173.5 38.54 90)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D8"
@@ -14765,7 +14765,7 @@
 			)
 		)
 		(point
-			(at 173 41.03)
+			(at 173.5 37.27)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "6623ccfe-f749-4725-be77-0e167f89c5cd")
@@ -15478,11 +15478,11 @@
 	(footprint "Package_TO_SOT_THT:TO-220-3_Vertical"
 		(layer "F.Cu")
 		(uuid "6bde8ca5-c7b9-41a4-869d-8d53c5a4c8f4")
-		(at 59.42 113)
+		(at 57.92 121.5 270)
 		(descr "TO-220-3, Vertical, RM 2.54mm, see https://www.vishay.com/docs/66542/to-220-1.pdf")
 		(tags "TO-220-3 Vertical RM 2.54mm")
 		(property "Reference" "Q9"
-			(at 2.54 -4.1 0)
+			(at 2.54 -4.1 90)
 			(layer "F.SilkS")
 			(uuid "909de64a-e2ab-4900-a954-bbb77934f0b0")
 			(effects
@@ -15493,7 +15493,7 @@
 			)
 		)
 		(property "Value" "IRF9540N"
-			(at 2.54 2.2 0)
+			(at 2.54 2.2 90)
 			(layer "F.Fab")
 			(uuid "c5d93bcc-0cf0-495a-b753-262be5ec7261")
 			(effects
@@ -15504,7 +15504,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.irf.com/product-info/datasheets/data/irf9540n.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "4c619fe3-2fea-4507-8e95-0e58e2df8a3b")
@@ -15515,7 +15515,7 @@
 			)
 		)
 		(property "Description" "-23A Id, -100V Vds, 117mOhm Rds, P-Channel HEXFET Power MOSFET, TO-220"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "9b10cdc8-aaf7-4bb1-a2de-2c45213fc3ca")
@@ -15526,7 +15526,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/TO_SOT/THT"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "bd66e780-9b43-49cd-8c65-12ea11a3a439")
@@ -15672,7 +15672,7 @@
 			(uuid "8241711d-662c-4bfa-a1b0-8d2948ac7fdf")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 2.54 -0.95 0)
+			(at 2.54 -0.95 90)
 			(layer "F.Fab")
 			(uuid "86dcdaa7-2ef3-4b40-8950-3c409ecd9e77")
 			(effects
@@ -15683,13 +15683,13 @@
 			)
 		)
 		(point
-			(at 61.96 109.85)
+			(at 61.07 124.04)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "a9cf2dc8-4c6d-47d7-90d1-062fbe937b12")
 		)
 		(pad "1" thru_hole rect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -15700,7 +15700,7 @@
 			(uuid "5aabf237-501b-4bbf-92a7-a15f59d85b0b")
 		)
 		(pad "2" thru_hole oval
-			(at 2.54 0)
+			(at 2.54 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -15711,7 +15711,7 @@
 			(uuid "f428571d-6027-4581-bc50-a15892c898cd")
 		)
 		(pad "3" thru_hole oval
-			(at 5.08 0)
+			(at 5.08 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -15737,7 +15737,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "6c6cd4d7-9400-470b-ad4f-7a49d1d8e539")
-		(at 152.2 53.3)
+		(at 152.92 53.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R16"
@@ -15882,7 +15882,7 @@
 			(uuid "6bcc9f99-23b7-4d4e-a8ff-71b6e012ea47")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 5.3 0 0)
 			(layer "F.Fab")
 			(uuid "e2a0f1b1-70fd-41ae-921c-3a81c3aab332")
 			(effects
@@ -15928,7 +15928,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "6ee796b4-79ee-44a5-9ec7-0669eb1b6e17")
-		(at 94.42 123)
+		(at 75.88 124.5)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D42"
@@ -16131,7 +16131,7 @@
 			)
 		)
 		(point
-			(at 95.69 123)
+			(at 77.15 124.5)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9c96c63c-f74b-4a94-94b3-9cf6537a749c")
@@ -16174,7 +16174,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "7035486b-f32e-4c45-bf82-45c92c3aa66c")
-		(at 91.5 29.6 -90)
+		(at 91.5 29.6 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R6"
@@ -16641,11 +16641,11 @@
 	(footprint "Package_DIP:DIP-6_W7.62mm"
 		(layer "F.Cu")
 		(uuid "71294aac-5515-4a48-b9b1-34c17dcbd86c")
-		(at 91.5 45)
+		(at 96.5 42.5 270)
 		(descr "6-lead though-hole mounted DIP package, row spacing 7.62mm (300 mils)")
 		(tags "THT DIP DIL PDIP 2.54mm 7.62mm 300mil")
 		(property "Reference" "U7"
-			(at 3.81 -2.33 0)
+			(at 3.81 -2.33 90)
 			(layer "F.SilkS")
 			(uuid "0f2dde6c-f526-4061-9594-9f82c5549de5")
 			(effects
@@ -16656,7 +16656,7 @@
 			)
 		)
 		(property "Value" "4N25"
-			(at 3.81 7.41 0)
+			(at 3.81 7.41 90)
 			(layer "F.Fab")
 			(uuid "e715b4f0-13f6-4ce8-be45-797ab8a99daa")
 			(effects
@@ -16667,7 +16667,7 @@
 			)
 		)
 		(property "Datasheet" "https://www.vishay.com/docs/83725/4n25.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "7d0e6f71-5734-48f6-830b-f4afdfd901bc")
@@ -16678,7 +16678,7 @@
 			)
 		)
 		(property "Description" "DC Optocoupler Base Connected, Vce 30V, CTR 20%, Viso 2500V, DIP6"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "2a44a8be-f463-432f-a9e9-60084b405d1a")
@@ -16689,7 +16689,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/DIP/legacy"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "d8b87cbe-bc13-4418-8128-ada7fda54239")
@@ -16835,7 +16835,7 @@
 			(uuid "81dc9e35-c8d8-43a3-a40f-67c2faa14de3")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 3.81 2.54 90)
+			(at 3.81 2.54 0)
 			(layer "F.Fab")
 			(uuid "0aa5e71d-d116-47b5-b669-2fbe5003afcc")
 			(effects
@@ -16846,13 +16846,13 @@
 			)
 		)
 		(point
-			(at 95.31 47.54)
+			(at 93.96 46.31)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "164e32e7-e0ce-4389-8a8e-c1e3c1e80121")
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -16863,7 +16863,7 @@
 			(uuid "c478744c-5ae9-4a46-8e78-68234cca5efc")
 		)
 		(pad "2" thru_hole circle
-			(at 0 2.54)
+			(at 0 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -16873,7 +16873,7 @@
 			(uuid "6f57f665-6696-4434-b73b-ed5b87dc9719")
 		)
 		(pad "3" thru_hole circle
-			(at 0 5.08)
+			(at 0 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -16884,7 +16884,7 @@
 			(uuid "4becf586-d570-43f8-b9ba-cc756db2f9ca")
 		)
 		(pad "4" thru_hole circle
-			(at 7.62 5.08)
+			(at 7.62 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -16894,7 +16894,7 @@
 			(uuid "8e0f60ae-4c4a-47af-abde-974b601a88c8")
 		)
 		(pad "5" thru_hole circle
-			(at 7.62 2.54)
+			(at 7.62 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -16904,7 +16904,7 @@
 			(uuid "ee9ad1b4-1b65-4295-a6b0-23362e426054")
 		)
 		(pad "6" thru_hole circle
-			(at 7.62 0)
+			(at 7.62 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -16929,7 +16929,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "72688ae9-a145-4058-aec7-420eba9ada23")
-		(at 126.5 42.3 90)
+		(at 127 38.54 90)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D11"
@@ -17132,7 +17132,7 @@
 			)
 		)
 		(point
-			(at 126.5 41.03)
+			(at 127 37.27)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "b9fa4956-c93e-42c4-8c01-f2b7ddd53b76")
@@ -17175,7 +17175,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "73c2ebd6-9114-4902-b4df-397325ab7221")
-		(at 134 53.5 90)
+		(at 132.5 50.08 90)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R11"
@@ -17557,7 +17557,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "74be4886-fbee-460b-931c-d5d28f850e88")
-		(at 105.7 53.3)
+		(at 106.42 53.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R19"
@@ -17702,7 +17702,7 @@
 			(uuid "438cf04d-1372-4a4d-8945-b4e4af786f64")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 5.3 0 0)
 			(layer "F.Fab")
 			(uuid "48ebfe96-1dd3-4f26-8344-359950e7902c")
 			(effects
@@ -18378,11 +18378,11 @@
 	(footprint "Package_DIP:DIP-6_W7.62mm"
 		(layer "F.Cu")
 		(uuid "7738a172-b25f-4e05-b993-91da486545db")
-		(at 122.5 45)
+		(at 127.5 42.5 270)
 		(descr "6-lead though-hole mounted DIP package, row spacing 7.62mm (300 mils)")
 		(tags "THT DIP DIL PDIP 2.54mm 7.62mm 300mil")
 		(property "Reference" "U5"
-			(at 3.81 -2.33 0)
+			(at 3.81 -2.33 90)
 			(layer "F.SilkS")
 			(uuid "118c7431-1d8b-4363-9cf1-6fb13564cb09")
 			(effects
@@ -18393,7 +18393,7 @@
 			)
 		)
 		(property "Value" "4N25"
-			(at 3.81 7.41 0)
+			(at 3.81 7.41 90)
 			(layer "F.Fab")
 			(uuid "df9ecc92-fef6-4ea5-8da0-373940544ff7")
 			(effects
@@ -18404,7 +18404,7 @@
 			)
 		)
 		(property "Datasheet" "https://www.vishay.com/docs/83725/4n25.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "31760b04-a646-4933-8156-9164ee0f8f7c")
@@ -18415,7 +18415,7 @@
 			)
 		)
 		(property "Description" "DC Optocoupler Base Connected, Vce 30V, CTR 20%, Viso 2500V, DIP6"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6b39b6b5-3f7d-4f13-8165-f13446afb97b")
@@ -18426,7 +18426,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/DIP/legacy"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "5068130d-dca8-4060-bfc5-37c0a64c25ed")
@@ -18572,7 +18572,7 @@
 			(uuid "d0b9ab63-6de0-4fab-8061-77774c572f56")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 3.81 2.54 90)
+			(at 3.81 2.54 0)
 			(layer "F.Fab")
 			(uuid "8a8a1b81-e513-4ccc-82c5-b01338802ffb")
 			(effects
@@ -18583,13 +18583,13 @@
 			)
 		)
 		(point
-			(at 126.31 47.54)
+			(at 124.96 46.31)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "c2b93397-d670-4e91-8d49-952bafb62ee4")
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -18600,7 +18600,7 @@
 			(uuid "54a30418-0d46-4ebf-b185-6c1b32c1e343")
 		)
 		(pad "2" thru_hole circle
-			(at 0 2.54)
+			(at 0 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -18610,7 +18610,7 @@
 			(uuid "9f63da59-408f-4f55-8a36-04ffd66ef7bd")
 		)
 		(pad "3" thru_hole circle
-			(at 0 5.08)
+			(at 0 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -18621,7 +18621,7 @@
 			(uuid "22e3db9e-4050-478c-bf1f-0850b6bb7055")
 		)
 		(pad "4" thru_hole circle
-			(at 7.62 5.08)
+			(at 7.62 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -18631,7 +18631,7 @@
 			(uuid "b501bbf9-82a4-4824-97ff-9abffd96dad8")
 		)
 		(pad "5" thru_hole circle
-			(at 7.62 2.54)
+			(at 7.62 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -18641,7 +18641,7 @@
 			(uuid "ca200ba5-f7e2-45bb-a256-29c0c36bc601")
 		)
 		(pad "6" thru_hole circle
-			(at 7.62 0)
+			(at 7.62 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -18857,7 +18857,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "7a876c71-ddba-4376-91a6-c7ca4afe1baf")
-		(at 165 53.5 90)
+		(at 163.5 50.08 90)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R9"
@@ -19626,7 +19626,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "7af376e6-ae01-4fa6-9de7-8cd529fe677d")
-		(at 139.92 117.5)
+		(at 135.26 128.5)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D32"
@@ -19902,7 +19902,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "7d736045-80f3-4a43-b376-3d0fa950ab37")
-		(at 92.42 113)
+		(at 87.42 124)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R55"
@@ -20093,7 +20093,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "7ebd19c0-d281-42d4-8222-35bb70926a10")
-		(at 180.5 53.5 90)
+		(at 179 50.08 90)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R8"
@@ -20284,7 +20284,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "7f707762-e92e-415e-99c1-be605e3c4d00")
-		(at 59.42 127)
+		(at 56.26 113)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R60"
@@ -21031,11 +21031,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "814b00c8-4977-4c0e-8365-b5bde7fc2f2a")
-		(at 81.42 105.5)
+		(at 80.34 109)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R43"
-			(at 5.08 -2.37 0)
+			(at 8.16 -2.37 0)
 			(layer "F.SilkS")
 			(uuid "7083a10e-72ae-4efe-bf05-5799a3e00856")
 			(effects
@@ -21176,7 +21176,7 @@
 			(uuid "258037ad-66f5-45a5-8cc7-e4d8e755d54d")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 8.16 0 0)
 			(layer "F.Fab")
 			(uuid "4a979d0e-c0a1-4581-9ef7-875118ed23af")
 			(effects
@@ -21222,7 +21222,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "815fdb1c-4ca9-4069-9e07-9cf05ee8a46c")
-		(at 142 42.3 90)
+		(at 142.5 38.54 90)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D10"
@@ -21425,7 +21425,7 @@
 			)
 		)
 		(point
-			(at 142 41.03)
+			(at 142.5 37.27)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "e9d072b8-f3fa-4924-81c3-abbe4a344d66")
@@ -21468,7 +21468,7 @@
 	(footprint "Package_TO_SOT_THT:TO-92_Inline"
 		(layer "F.Cu")
 		(uuid "81663c9b-2f86-4861-8245-b0a79174de21")
-		(at 167.92 100.5 -90)
+		(at 165.92 104 270)
 		(descr "TO-92 leads in-line, narrow, oval pads, drill 0.75mm (see NXP sot054_po.pdf)")
 		(tags "to-92 sc-43 sc-43a sot54 PA33 transistor")
 		(property "Reference" "Q7"
@@ -21483,7 +21483,7 @@
 			)
 		)
 		(property "Value" "BC547"
-			(at 1.27 2.79 90)
+			(at 1.27 1.79 90)
 			(layer "F.Fab")
 			(uuid "bc459bf0-6b47-4b1f-824c-cea6fad005b6")
 			(effects
@@ -22728,7 +22728,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "87bb2922-0eef-4798-a2f4-012ef8c392e1")
-		(at 111 42.3 90)
+		(at 111.5 38.54 90)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D12"
@@ -22931,7 +22931,7 @@
 			)
 		)
 		(point
-			(at 111 41.03)
+			(at 111.5 37.27)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "716ab720-daeb-4b7d-aa8c-08652dceba46")
@@ -23418,7 +23418,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "8bf71738-1d1e-447b-9299-6390aaa5c764")
-		(at 57.42 122.5)
+		(at 56.26 117)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D35"
@@ -23920,7 +23920,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "8fe701f4-b4d4-49cd-85b6-d83dedd00f42")
-		(at 149.5 53.5 90)
+		(at 148 50.08 90)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R10"
@@ -24111,11 +24111,11 @@
 	(footprint "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "91558d6e-08ff-433b-bce3-1ac4c0f08d87")
-		(at 146 41.5 90)
+		(at 141.38 32)
 		(descr "Diode, DO-35_SOD27 series, Axial, Horizontal, pin pitch=7.62mm, length*diameter=4*2mm^2, http://www.diodes.com/_files/packages/DO-35.pdf")
 		(tags "Diode DO-35_SOD27 series Axial Horizontal pin pitch 7.62mm  length 4mm diameter 2mm")
 		(property "Reference" "D3"
-			(at 3.81 -2.12 90)
+			(at 3.81 -2.12 0)
 			(layer "F.SilkS")
 			(uuid "2f7b4197-6725-4006-ae74-bb0af72039f5")
 			(effects
@@ -24126,7 +24126,7 @@
 			)
 		)
 		(property "Value" "BAT85"
-			(at 3.81 2.12 90)
+			(at 3.81 2.12 0)
 			(layer "F.Fab")
 			(uuid "e6c1e9b3-22b1-432a-bd8d-869b4f5f00ad")
 			(effects
@@ -24137,7 +24137,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.vishay.com/docs/88516/1n5400.pdf"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5f495873-f2eb-4b90-b0f4-3abd0e0b7b53")
@@ -24148,7 +24148,7 @@
 			)
 		)
 		(property "Description" "50V 3A General Purpose Rectifier Diode, DO-201AD"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "f4158181-c98f-4ab6-87e0-7d08f81af38f")
@@ -24159,7 +24159,7 @@
 			)
 		)
 		(property "KiLib_Generator" "diode/THT"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "c55062ac-63ab-45da-9549-a5712a939db4")
@@ -24171,7 +24171,7 @@
 			)
 		)
 		(property "Sim.Device" "D"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -24184,7 +24184,7 @@
 			)
 		)
 		(property "Sim.Pins" "1=K 2=A"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -24342,7 +24342,7 @@
 			(uuid "a69cb629-ca26-409d-9186-407bf09f32bf")
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.SilkS")
 			(uuid "499555f7-67ef-4847-9a5e-5899d029ecf8")
 			(effects
@@ -24353,7 +24353,7 @@
 			)
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.Fab")
 			(uuid "c579c51d-93b6-4973-a8b8-1d924823238d")
 			(effects
@@ -24364,7 +24364,7 @@
 			)
 		)
 		(fp_text user "${REFERENCE}"
-			(at 4.11 0 90)
+			(at 4.11 0 0)
 			(layer "F.Fab")
 			(uuid "4b89e9ca-ef87-4bf9-a7cb-819d7440dcc8")
 			(effects
@@ -24375,7 +24375,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 90)
+			(at 0 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -24387,7 +24387,7 @@
 			(uuid "5a65f975-af2f-4851-880e-0aa6eb5d0d21")
 		)
 		(pad "2" thru_hole circle
-			(at 7.62 0 90)
+			(at 7.62 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -24715,7 +24715,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "9562b22b-ce70-4108-9e75-7e1b0f6be412")
-		(at 142.42 123)
+		(at 123.88 124.5)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D44"
@@ -24918,7 +24918,7 @@
 			)
 		)
 		(point
-			(at 143.69 123)
+			(at 125.15 124.5)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "52ee6451-946e-4d7f-83ee-274a25c9a145")
@@ -25207,7 +25207,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "977cafca-feb7-4f1f-89e6-eac7ab83f9ef")
-		(at 121.2 53.3)
+		(at 121.92 53.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R18"
@@ -25352,7 +25352,7 @@
 			(uuid "13244bc7-c720-4adc-a966-ccfb40b3a011")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 5.3 0 0)
 			(layer "F.Fab")
 			(uuid "5498f293-9812-46f1-b923-46e9f7d80457")
 			(effects
@@ -25398,11 +25398,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "9954f8cd-9787-4af6-9454-e04c0687b0c4")
-		(at 105.42 105.5)
+		(at 104.34 109)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R44"
-			(at 5.08 -2.37 0)
+			(at 8.16 -2.37 0)
 			(layer "F.SilkS")
 			(uuid "a4b99dad-5330-4be0-8e57-a5d42b8021f7")
 			(effects
@@ -25543,7 +25543,7 @@
 			(uuid "5dbb797a-9073-49be-9b93-68a1d40f2075")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 8.16 0 0)
 			(layer "F.Fab")
 			(uuid "fb96481e-5815-4003-9a22-56070129df34")
 			(effects
@@ -26281,7 +26281,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "9ae8d2b2-73db-476e-906f-b4ae833f8e67")
-		(at 116.42 113)
+		(at 111.42 124)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R56"
@@ -26472,7 +26472,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "9afa5c0b-e193-485c-ba5b-e61014ed7a48")
-		(at 103 53.5 90)
+		(at 101.5 50.08 90)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R13"
@@ -26663,7 +26663,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "9b114c32-271e-444b-b8cf-b5d6dc48eb5f")
-		(at 153.5 29.6 -90)
+		(at 153.5 29.6 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R2"
@@ -26854,7 +26854,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "9b11a1d3-4a85-4e34-9d43-b5e2a2a7b225")
-		(at 107.42 127)
+		(at 104.26 113)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R62"
@@ -27045,7 +27045,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "9daf6117-2259-49e0-bc3a-687c925e6567")
-		(at 140.42 113)
+		(at 135.42 124)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R57"
@@ -27236,11 +27236,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "a208592a-f08c-4656-ba52-bb50a992f7a8")
-		(at 124.42 100 -90)
+		(at 121.42 110.42 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R50"
-			(at 5.08 -2.37 270)
+			(at 5.08 -9.79 270)
 			(layer "F.SilkS")
 			(uuid "68cd52c1-1b81-482b-b0cb-5d68128c01c6")
 			(effects
@@ -27251,7 +27251,7 @@
 			)
 		)
 		(property "Value" "4,7K"
-			(at 5.08 2.37 270)
+			(at -1.84 3.45 270)
 			(layer "F.Fab")
 			(uuid "0877077a-92a4-411d-bc5c-3277a35326b1")
 			(effects
@@ -27381,7 +27381,7 @@
 			(uuid "8e83a80b-bcbe-4a60-9f8c-27efbd3e2ac8")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 270)
+			(at -1.84 2.08 270)
 			(layer "F.Fab")
 			(uuid "269373f0-54e9-4aa6-a1b0-11ab74c8183a")
 			(effects
@@ -31876,7 +31876,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "ac71c311-b5a0-4708-a113-a8cd25d5fc58")
-		(at 83.42 127)
+		(at 80.26 113)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R61"
@@ -32067,7 +32067,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "b096386c-da63-4b1e-9a0e-14956248a9e6")
-		(at 167.7 53.3)
+		(at 168.42 53.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R15"
@@ -32212,7 +32212,7 @@
 			(uuid "c8f1e000-17e2-4225-aac6-b869cebe58ed")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 0)
+			(at 5.3 0 0)
 			(layer "F.Fab")
 			(uuid "a33258f6-05f5-4ea8-9983-048a6a87762b")
 			(effects
@@ -32449,7 +32449,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "b186d5d6-c646-4bb0-82f6-ea7e7e16367b")
-		(at 131.42 127)
+		(at 128.26 113)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R63"
@@ -32640,7 +32640,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "b2b603bf-d135-4dbd-a229-b31b672902e7")
-		(at 122.5 29.6 -90)
+		(at 122.5 29.6 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R4"
@@ -32831,11 +32831,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "b351ce2f-6b06-4f0f-99fc-713e0c364a57")
-		(at 148.42 100 -90)
+		(at 145.42 110.42 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R51"
-			(at 5.08 -2.37 270)
+			(at 5.08 -9.79 270)
 			(layer "F.SilkS")
 			(uuid "565fb9d4-f11f-4d24-a612-a8c514aee716")
 			(effects
@@ -32846,7 +32846,7 @@
 			)
 		)
 		(property "Value" "4,7K"
-			(at 5.08 2.37 270)
+			(at -1.84 3.45 270)
 			(layer "F.Fab")
 			(uuid "9cc34087-80db-41ea-ac98-147066ad84ac")
 			(effects
@@ -32976,7 +32976,7 @@
 			(uuid "2f9492cb-7b41-4163-a987-a77915e398ef")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 270)
+			(at -1.84 2.08 270)
 			(layer "F.Fab")
 			(uuid "441fefc9-511c-4355-8fc7-5755443ef1b0")
 			(effects
@@ -33022,7 +33022,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "b4a5adf4-283f-43b0-ae3a-1eb5d5755b6d")
-		(at 153.42 122.5)
+		(at 152.26 117)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D39"
@@ -33872,11 +33872,11 @@
 	(footprint "Package_DIP:DIP-6_W7.62mm"
 		(layer "F.Cu")
 		(uuid "c03bece5-cbe8-4e5b-9eba-f79aa00a3db8")
-		(at 138 45)
+		(at 143 42.5 270)
 		(descr "6-lead though-hole mounted DIP package, row spacing 7.62mm (300 mils)")
 		(tags "THT DIP DIL PDIP 2.54mm 7.62mm 300mil")
 		(property "Reference" "U4"
-			(at 3.81 -2.33 0)
+			(at 3.81 -2.33 90)
 			(layer "F.SilkS")
 			(uuid "8e9732c2-1bf0-481a-afe5-15fcb9effac6")
 			(effects
@@ -33887,7 +33887,7 @@
 			)
 		)
 		(property "Value" "4N25"
-			(at 3.81 7.41 0)
+			(at 3.81 7.41 90)
 			(layer "F.Fab")
 			(uuid "0c9da141-a30e-4a2a-a282-473d6d78b8af")
 			(effects
@@ -33898,7 +33898,7 @@
 			)
 		)
 		(property "Datasheet" "https://www.vishay.com/docs/83725/4n25.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6f98ae69-5488-4ad4-af7d-edb1881d6699")
@@ -33909,7 +33909,7 @@
 			)
 		)
 		(property "Description" "DC Optocoupler Base Connected, Vce 30V, CTR 20%, Viso 2500V, DIP6"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "08d72b07-8c36-43f8-8191-3366a0ebd342")
@@ -33920,7 +33920,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/DIP/legacy"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "ccb5ca7b-caaa-4f54-af73-87dfc667d7bc")
@@ -34066,7 +34066,7 @@
 			(uuid "b73d16b2-adb7-49c2-8b45-5373033805bb")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 3.81 2.54 90)
+			(at 3.81 2.54 0)
 			(layer "F.Fab")
 			(uuid "94ba8a35-aae3-4983-8942-1e18cb78795c")
 			(effects
@@ -34077,13 +34077,13 @@
 			)
 		)
 		(point
-			(at 141.81 47.54)
+			(at 140.46 46.31)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "3b3dd924-45f1-45f8-a39a-fd5ef3fcaf4d")
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34094,7 +34094,7 @@
 			(uuid "ad33d474-d304-4838-bba4-3c627ca766ec")
 		)
 		(pad "2" thru_hole circle
-			(at 0 2.54)
+			(at 0 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34104,7 +34104,7 @@
 			(uuid "247fbe83-993b-46d1-a40f-dc29b9ad04f9")
 		)
 		(pad "3" thru_hole circle
-			(at 0 5.08)
+			(at 0 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34115,7 +34115,7 @@
 			(uuid "2a9dfd6e-26c5-4021-8312-f0bc2a32973c")
 		)
 		(pad "4" thru_hole circle
-			(at 7.62 5.08)
+			(at 7.62 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34125,7 +34125,7 @@
 			(uuid "0864f08b-4b0e-4ee2-8537-e73b1991de1f")
 		)
 		(pad "5" thru_hole circle
-			(at 7.62 2.54)
+			(at 7.62 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34135,7 +34135,7 @@
 			(uuid "790ee2d6-6fae-4064-b816-2a5621a52278")
 		)
 		(pad "6" thru_hole circle
-			(at 7.62 0)
+			(at 7.62 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34160,11 +34160,11 @@
 	(footprint "Package_DIP:DIP-6_W7.62mm"
 		(layer "F.Cu")
 		(uuid "c095be4e-24d1-4669-9dcf-eefb81537b53")
-		(at 107 45)
+		(at 112 42.5 270)
 		(descr "6-lead though-hole mounted DIP package, row spacing 7.62mm (300 mils)")
 		(tags "THT DIP DIL PDIP 2.54mm 7.62mm 300mil")
 		(property "Reference" "U6"
-			(at 3.81 -2.33 0)
+			(at 3.81 -2.33 90)
 			(layer "F.SilkS")
 			(uuid "ce5548c0-b8cb-48e5-bf9c-3994676616b2")
 			(effects
@@ -34175,7 +34175,7 @@
 			)
 		)
 		(property "Value" "4N25"
-			(at 3.81 7.41 0)
+			(at 3.81 7.41 90)
 			(layer "F.Fab")
 			(uuid "ea4fd59e-097d-4ac7-bcf0-c823583b3e19")
 			(effects
@@ -34186,7 +34186,7 @@
 			)
 		)
 		(property "Datasheet" "https://www.vishay.com/docs/83725/4n25.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "f4adbdb7-4963-46ed-a1cf-68a8964d797a")
@@ -34197,7 +34197,7 @@
 			)
 		)
 		(property "Description" "DC Optocoupler Base Connected, Vce 30V, CTR 20%, Viso 2500V, DIP6"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "becf949d-7d8c-48e2-883b-bd76722e28ab")
@@ -34208,7 +34208,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/DIP/legacy"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "d0b05d5c-0d5a-4349-ba78-3812de1874ec")
@@ -34354,7 +34354,7 @@
 			(uuid "6ae50af0-e2b9-4e05-b7c3-c8469c0b50e3")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 3.81 2.54 90)
+			(at 3.81 2.54 0)
 			(layer "F.Fab")
 			(uuid "105e792d-1bb3-4f34-8dab-0a07fc773ba0")
 			(effects
@@ -34365,13 +34365,13 @@
 			)
 		)
 		(point
-			(at 110.81 47.54)
+			(at 109.46 46.31)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "d0f4a9b3-4c57-4699-9878-2f51eff1ae18")
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34382,7 +34382,7 @@
 			(uuid "77219e72-3058-4018-b7d1-3d454a317b0f")
 		)
 		(pad "2" thru_hole circle
-			(at 0 2.54)
+			(at 0 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34392,7 +34392,7 @@
 			(uuid "5c89d4c1-5347-43cf-ae82-34a936f98bbe")
 		)
 		(pad "3" thru_hole circle
-			(at 0 5.08)
+			(at 0 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34403,7 +34403,7 @@
 			(uuid "eca5f109-ae66-4541-8abe-49e24d6fc5e5")
 		)
 		(pad "4" thru_hole circle
-			(at 7.62 5.08)
+			(at 7.62 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34413,7 +34413,7 @@
 			(uuid "7daa3ef7-da26-4d43-8ef0-d301a98d150e")
 		)
 		(pad "5" thru_hole circle
-			(at 7.62 2.54)
+			(at 7.62 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34423,7 +34423,7 @@
 			(uuid "a3cbc5bd-140c-4337-b541-a19777fe75f8")
 		)
 		(pad "6" thru_hole circle
-			(at 7.62 0)
+			(at 7.62 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -34878,7 +34878,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "c366195d-8238-4985-9983-0674e850bfa5")
-		(at 157.5 42.3 90)
+		(at 158 38.54 90)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D9"
@@ -35081,7 +35081,7 @@
 			)
 		)
 		(point
-			(at 157.5 41.03)
+			(at 158 37.27)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "98b51cb0-db31-49c4-a67f-04dba44275fe")
@@ -35315,7 +35315,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "c4cd91fc-5943-4d63-875d-ee9bbe1f6173")
-		(at 67.92 117.5)
+		(at 63.26 128.5)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D29"
@@ -35591,7 +35591,7 @@
 	(footprint "Package_TO_SOT_THT:TO-92_Inline"
 		(layer "F.Cu")
 		(uuid "c5225612-814a-4242-b110-a1651ec3daca")
-		(at 119.92 100.5 -90)
+		(at 117.92 104 270)
 		(descr "TO-92 leads in-line, narrow, oval pads, drill 0.75mm (see NXP sot054_po.pdf)")
 		(tags "to-92 sc-43 sc-43a sot54 PA33 transistor")
 		(property "Reference" "Q5"
@@ -35606,7 +35606,7 @@
 			)
 		)
 		(property "Value" "BC547"
-			(at 1.27 2.79 90)
+			(at 1.27 1.79 90)
 			(layer "F.Fab")
 			(uuid "f6f9ac12-0907-4021-bc7c-c4e4f0681e7e")
 			(effects
@@ -36035,7 +36035,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "c6bd3499-5908-48fd-8fbf-84dac3b450bc")
-		(at 118.42 123)
+		(at 99.88 124.5)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D43"
@@ -36238,7 +36238,7 @@
 			)
 		)
 		(point
-			(at 119.69 123)
+			(at 101.15 124.5)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "9e95f732-d350-4856-a6bc-07e4e51b20a2")
@@ -36540,7 +36540,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "c8fe6bb1-ceb9-4f5b-8f4d-b9bdbdefaed0")
-		(at 129.42 101)
+		(at 128.42 104.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R39"
@@ -37352,11 +37352,11 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "cf1b0675-f299-4d1c-b6bd-d54c26386709")
-		(at 76.42 100 -90)
+		(at 73.42 110.42 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R48"
-			(at 5.08 -2.37 270)
+			(at 5.08 -9.79 270)
 			(layer "F.SilkS")
 			(uuid "679b81ee-cfe8-42bd-a3e1-185f89cd81cf")
 			(effects
@@ -37367,7 +37367,7 @@
 			)
 		)
 		(property "Value" "4,7K"
-			(at 5.08 2.37 270)
+			(at -1.84 3.45 270)
 			(layer "F.Fab")
 			(uuid "5f9cd464-659f-4799-b231-4cc3fe39a7ed")
 			(effects
@@ -37497,7 +37497,7 @@
 			(uuid "794dc8bd-85b0-4855-a6f0-947c87daa9f6")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 5.08 0 270)
+			(at -1.84 2.08 270)
 			(layer "F.Fab")
 			(uuid "2ee70769-46a3-42e3-9353-4e4303ccc72d")
 			(effects
@@ -37543,7 +37543,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "cf4638da-862f-44ca-9091-6c0d71c3ea90")
-		(at 107 29.6 -90)
+		(at 107 29.6 270)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R5"
@@ -37734,7 +37734,7 @@
 	(footprint "Package_TO_SOT_THT:TO-92_Inline"
 		(layer "F.Cu")
 		(uuid "cf7f2880-53fa-4170-b857-5899cec3e748")
-		(at 95.92 100.5 -90)
+		(at 93.92 104 270)
 		(descr "TO-92 leads in-line, narrow, oval pads, drill 0.75mm (see NXP sot054_po.pdf)")
 		(tags "to-92 sc-43 sc-43a sot54 PA33 transistor")
 		(property "Reference" "Q4"
@@ -37749,7 +37749,7 @@
 			)
 		)
 		(property "Value" "BC547"
-			(at 1.27 2.79 90)
+			(at 1.27 1.79 90)
 			(layer "F.Fab")
 			(uuid "8a5137d3-f914-46f3-81b3-e64ffa2cff23")
 			(effects
@@ -37987,11 +37987,11 @@
 	(footprint "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "d285622b-4675-43c4-8147-a882c8723bc9")
-		(at 177 41.5 90)
+		(at 172.38 32)
 		(descr "Diode, DO-35_SOD27 series, Axial, Horizontal, pin pitch=7.62mm, length*diameter=4*2mm^2, http://www.diodes.com/_files/packages/DO-35.pdf")
 		(tags "Diode DO-35_SOD27 series Axial Horizontal pin pitch 7.62mm  length 4mm diameter 2mm")
 		(property "Reference" "D1"
-			(at 3.81 -2.12 90)
+			(at 3.81 -2.12 0)
 			(layer "F.SilkS")
 			(uuid "91ab089b-dcfb-462c-8aee-49ff72ad9a0b")
 			(effects
@@ -38002,7 +38002,7 @@
 			)
 		)
 		(property "Value" "BAT85"
-			(at 3.81 2.12 90)
+			(at 3.81 2.12 0)
 			(layer "F.Fab")
 			(uuid "306ff920-f8cd-43d8-b520-83abba493b25")
 			(effects
@@ -38013,7 +38013,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.vishay.com/docs/88516/1n5400.pdf"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "ae6c17e6-ede8-43a9-89d7-986aadb4d1ff")
@@ -38024,7 +38024,7 @@
 			)
 		)
 		(property "Description" "50V 3A General Purpose Rectifier Diode, DO-201AD"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "25468dfc-6671-4d2e-be2f-baa518be68fd")
@@ -38035,7 +38035,7 @@
 			)
 		)
 		(property "KiLib_Generator" "diode/THT"
-			(at 0 0 90)
+			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "52e76c9e-b2db-4f24-9a42-f0ebabf70685")
@@ -38047,7 +38047,7 @@
 			)
 		)
 		(property "Sim.Device" "D"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -38060,7 +38060,7 @@
 			)
 		)
 		(property "Sim.Pins" "1=K 2=A"
-			(at 0 0 90)
+			(at 0 0 0)
 			(unlocked yes)
 			(layer "F.Fab")
 			(hide yes)
@@ -38218,7 +38218,7 @@
 			(uuid "86625f82-6655-4c80-9c29-448bae01c795")
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.SilkS")
 			(uuid "f3d111a9-a40a-4cf9-ad0e-1c44efc7888e")
 			(effects
@@ -38229,7 +38229,7 @@
 			)
 		)
 		(fp_text user "K"
-			(at 0 -1.8 90)
+			(at 0 -1.8 0)
 			(layer "F.Fab")
 			(uuid "61fbfb3c-9dfd-47a2-8e1a-f718672aed6b")
 			(effects
@@ -38240,7 +38240,7 @@
 			)
 		)
 		(fp_text user "${REFERENCE}"
-			(at 4.11 0 90)
+			(at 4.11 0 0)
 			(layer "F.Fab")
 			(uuid "c14ef2e9-5bb9-4590-b490-04783c668a43")
 			(effects
@@ -38251,7 +38251,7 @@
 			)
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0 90)
+			(at 0 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -38263,7 +38263,7 @@
 			(uuid "8c925151-ae4d-40cb-a3ab-5a9149ac8a59")
 		)
 		(pad "2" thru_hole circle
-			(at 7.62 0 90)
+			(at 7.62 0)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -38782,7 +38782,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "d890ff57-57b3-43cd-af5e-a73ea7fdce43")
-		(at 129.42 122.5)
+		(at 128.26 117)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D38"
@@ -39386,7 +39386,7 @@
 	(footprint "LED_THT:LED_D3.0mm"
 		(layer "F.Cu")
 		(uuid "dca4084b-3800-4f2b-bb4c-13322312f07b")
-		(at 70.42 123)
+		(at 51.88 124.5)
 		(descr "LED, diameter 3.0mm, 2 pins, generated by kicad-footprint-generator")
 		(tags "LED")
 		(property "Reference" "D41"
@@ -39589,7 +39589,7 @@
 			)
 		)
 		(point
-			(at 71.69 123)
+			(at 53.15 124.5)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "454758ac-edf8-4ca4-8b6d-d1fa47c17b14")
@@ -39632,11 +39632,11 @@
 	(footprint "Package_DIP:DIP-6_W7.62mm"
 		(layer "F.Cu")
 		(uuid "defd9cea-2e91-4ebc-8ab6-2ffb2ca364ba")
-		(at 153.5 45)
+		(at 158.5 42.5 270)
 		(descr "6-lead though-hole mounted DIP package, row spacing 7.62mm (300 mils)")
 		(tags "THT DIP DIL PDIP 2.54mm 7.62mm 300mil")
 		(property "Reference" "U3"
-			(at 3.81 -2.33 0)
+			(at 3.81 -2.33 90)
 			(layer "F.SilkS")
 			(uuid "ae447a2a-6038-4e6c-89a8-6f9eac75f445")
 			(effects
@@ -39647,7 +39647,7 @@
 			)
 		)
 		(property "Value" "4N25"
-			(at 3.81 7.41 0)
+			(at 3.81 7.41 90)
 			(layer "F.Fab")
 			(uuid "78d72471-bdb1-4af7-a362-62f6f66c6d9a")
 			(effects
@@ -39658,7 +39658,7 @@
 			)
 		)
 		(property "Datasheet" "https://www.vishay.com/docs/83725/4n25.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "fec54d49-ec55-46f8-b8cb-2f4166ec53bb")
@@ -39669,7 +39669,7 @@
 			)
 		)
 		(property "Description" "DC Optocoupler Base Connected, Vce 30V, CTR 20%, Viso 2500V, DIP6"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "876b5c44-0748-4732-8b2a-4d3db69020e4")
@@ -39680,7 +39680,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/DIP/legacy"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "0e8a209b-32b9-4ca9-9a0d-413ab94b6aff")
@@ -39826,7 +39826,7 @@
 			(uuid "2da339fc-232b-49c7-a29d-639f775da709")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 3.81 2.54 90)
+			(at 3.81 2.54 0)
 			(layer "F.Fab")
 			(uuid "64b5e785-705d-42c6-9774-c403e19e9eb2")
 			(effects
@@ -39837,13 +39837,13 @@
 			)
 		)
 		(point
-			(at 157.31 47.54)
+			(at 155.96 46.31)
 			(size 1.27)
 			(layer "F.Fab")
 			(uuid "7e975478-105d-4c72-a6ab-d013f8337708")
 		)
 		(pad "1" thru_hole roundrect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -39854,7 +39854,7 @@
 			(uuid "4b3f1cf6-43e1-4ca6-835e-45d6123db36c")
 		)
 		(pad "2" thru_hole circle
-			(at 0 2.54)
+			(at 0 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -39864,7 +39864,7 @@
 			(uuid "a91ed087-635a-48dd-aace-7cc226dcf059")
 		)
 		(pad "3" thru_hole circle
-			(at 0 5.08)
+			(at 0 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -39875,7 +39875,7 @@
 			(uuid "fef3d1f1-1bfe-439a-9c18-6f431f2cccdf")
 		)
 		(pad "4" thru_hole circle
-			(at 7.62 5.08)
+			(at 7.62 5.08 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -39885,7 +39885,7 @@
 			(uuid "b3155c4c-f698-4e16-b31e-edde1d5502ab")
 		)
 		(pad "5" thru_hole circle
-			(at 7.62 2.54)
+			(at 7.62 2.54 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -39895,7 +39895,7 @@
 			(uuid "100b9698-dc4e-49f0-8d53-6d23e29cf193")
 		)
 		(pad "6" thru_hole circle
-			(at 7.62 0)
+			(at 7.62 0 270)
 			(size 1.6 1.6)
 			(drill 0.8)
 			(layers "*.Cu" "*.Mask")
@@ -39920,7 +39920,7 @@
 	(footprint "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "dfcc1eb1-5ae4-4692-994e-cbaf41bea30a")
-		(at 91.92 117.5)
+		(at 87.26 128.5)
 		(descr "Diode, DO-41_SOD81 series, Axial, Horizontal, pin pitch=10.16mm, length*diameter=5.2*2.7mm^2, https://www.diodes.com/assets/Package-Files/DO-41-Plastic.pdf")
 		(tags "Diode DO-41_SOD81 series Axial Horizontal pin pitch 10.16mm  length 5.2mm diameter 2.7mm")
 		(property "Reference" "D30"
@@ -40196,7 +40196,7 @@
 	(footprint "Package_TO_SOT_THT:TO-92_Inline"
 		(layer "F.Cu")
 		(uuid "dfd4affd-d1a0-4f89-bbc1-45a32298dbd2")
-		(at 71.92 100.5 -90)
+		(at 69.92 104 270)
 		(descr "TO-92 leads in-line, narrow, oval pads, drill 0.75mm (see NXP sot054_po.pdf)")
 		(tags "to-92 sc-43 sc-43a sot54 PA33 transistor")
 		(property "Reference" "Q3"
@@ -40211,7 +40211,7 @@
 			)
 		)
 		(property "Value" "BC547"
-			(at 1.27 2.79 90)
+			(at 1.27 1.79 90)
 			(layer "F.Fab")
 			(uuid "2e915407-f604-4efc-aff6-0bd53f8b5279")
 			(effects
@@ -40640,11 +40640,11 @@
 	(footprint "Package_TO_SOT_THT:TO-220-3_Vertical"
 		(layer "F.Cu")
 		(uuid "f14e1692-a7f7-4dbf-ade3-601f13357ca8")
-		(at 107.42 113)
+		(at 105.92 121.5 270)
 		(descr "TO-220-3, Vertical, RM 2.54mm, see https://www.vishay.com/docs/66542/to-220-1.pdf")
 		(tags "TO-220-3 Vertical RM 2.54mm")
 		(property "Reference" "Q11"
-			(at 2.54 -4.1 0)
+			(at 2.54 -4.1 90)
 			(layer "F.SilkS")
 			(uuid "f27c2943-e0d4-4f06-8da1-a7f1006898f8")
 			(effects
@@ -40655,7 +40655,7 @@
 			)
 		)
 		(property "Value" "IRF9540N"
-			(at 2.54 2.2 0)
+			(at 2.54 2.2 90)
 			(layer "F.Fab")
 			(uuid "12ad0267-cfd8-4eb3-bc44-9ce136f19de9")
 			(effects
@@ -40666,7 +40666,7 @@
 			)
 		)
 		(property "Datasheet" "http://www.irf.com/product-info/datasheets/data/irf9540n.pdf"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0c82a78c-8453-42b7-a6df-90c5be6e2211")
@@ -40677,7 +40677,7 @@
 			)
 		)
 		(property "Description" "-23A Id, -100V Vds, 117mOhm Rds, P-Channel HEXFET Power MOSFET, TO-220"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "472eebf1-6960-4c68-93cb-0d72be8eb1f6")
@@ -40688,7 +40688,7 @@
 			)
 		)
 		(property "KiLib_Generator" "package/TO_SOT/THT"
-			(at 0 0 0)
+			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
 			(uuid "952c702c-8b1a-48fc-8288-e7b2dd7584d7")
@@ -40834,7 +40834,7 @@
 			(uuid "e6f3e9ec-58f8-442a-bdf2-226e3f7991d9")
 		)
 		(fp_text user "${REFERENCE}"
-			(at 2.54 -0.95 0)
+			(at 2.54 -0.95 90)
 			(layer "F.Fab")
 			(uuid "cf286611-4043-4c93-9fc2-e9c38eb7e4a4")
 			(effects
@@ -40845,13 +40845,13 @@
 			)
 		)
 		(point
-			(at 109.96 109.85)
+			(at 109.07 124.04)
 			(size 2)
 			(layer "F.Fab")
 			(uuid "da614ee9-584a-4f29-854d-fe58b3766fd0")
 		)
 		(pad "1" thru_hole rect
-			(at 0 0)
+			(at 0 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -40862,7 +40862,7 @@
 			(uuid "43743164-2bba-4773-9803-cccc52cd8e4f")
 		)
 		(pad "2" thru_hole oval
-			(at 2.54 0)
+			(at 2.54 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -40873,7 +40873,7 @@
 			(uuid "b5c940c4-6db5-486f-baee-33891e48aef1")
 		)
 		(pad "3" thru_hole oval
-			(at 5.08 0)
+			(at 5.08 0 270)
 			(size 1.905 2)
 			(drill 1.1)
 			(layers "*.Cu" "*.Mask")
@@ -41201,7 +41201,7 @@
 	(footprint "Package_TO_SOT_THT:TO-92_Inline"
 		(layer "F.Cu")
 		(uuid "f2a1d46e-a120-4945-b495-dfe9574d5627")
-		(at 143.92 100.5 -90)
+		(at 141.92 104 270)
 		(descr "TO-92 leads in-line, narrow, oval pads, drill 0.75mm (see NXP sot054_po.pdf)")
 		(tags "to-92 sc-43 sc-43a sot54 PA33 transistor")
 		(property "Reference" "Q6"
@@ -41216,7 +41216,7 @@
 			)
 		)
 		(property "Value" "BC547"
-			(at 1.27 2.79 90)
+			(at 1.27 1.79 90)
 			(layer "F.Fab")
 			(uuid "731e918b-f999-4ec4-b1f5-7dadea0588b2")
 			(effects
@@ -42054,7 +42054,7 @@
 	(footprint "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 		(layer "F.Cu")
 		(uuid "fecd7344-b1fc-42ec-bcac-ef4101dbe76d")
-		(at 105.42 101)
+		(at 104.42 104.5)
 		(descr "Resistor, Axial_DIN0207 series, Axial, Horizontal, pin pitch=10.16mm, 0.25W = 1/4W, length*diameter=6.3*2.5mm^2, http://cdn-reichelt.de/documents/datenblatt/B400/1_4W%23YAG.pdf")
 		(tags "Resistor Axial_DIN0207 series Axial Horizontal pin pitch 10.16mm 0.25W = 1/4W length 6.3mm diameter 2.5mm")
 		(property "Reference" "R38"
