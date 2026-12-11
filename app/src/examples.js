@@ -135,7 +135,7 @@
           ['Homerseklet', 'Int', '%IW20', 'XY-MD02 (Modbus 1): hőmérséklet ×10 °C, pl. 235 = 23,5 °C'],
           ['Paratartalom', 'Int', '%IW22', 'XY-MD02 (Modbus 1): páratartalom ×10 %, pl. 552 = 55,2 %'],
           ['Erzekelo_allapot', 'Byte', '%IB40', 'Modbus-állapot: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat'],
-          ['Automatika', 'Bool', '%I0.0', 'Automatika kapcsoló (GPIO18 -> GND = be)'],
+          ['Automatika', 'Bool', '%I0.0', 'Automatika kapcsoló (GPIO14 -> GND = be)'],
           ['Hiba_LED', 'Bool', '%Q0.0', 'Érzékelőhiba (kék LED a lapon)'],
           ['Futes', 'Bool', '%Q0.1', 'Fűtés reléje'],
           ['Szellozes', 'Bool', '%Q0.2', 'Szellőző / páramentesítő reléje'],
@@ -177,7 +177,7 @@
           net('Hibajelzés', '', [NC('"Erzekelo_ok"'), CO('=', '"Hiba_LED"')]),
         ], ['"Homerseklet"', '"Paratartalom"', '"Erzekelo_allapot"', '"Alapjel_hom"', '"Alapjel_para"', '"Futes"', '"Szellozes"']);
         const d = p.device;
-        d.pins = d.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7);   // GPIO6/7: RS485 TX/RX
+        d.cpu = 'taltos-c6c'; d.pins = T.catalogPins(T.catalogPlc('taltos-c6c'));   // Táltos C6C: GPIO6/7 az RS485-é
         d.retainM = 30;                                                   // MB0..MB29: az alapjelek megmaradnak
         d.modbus = T.modbusDefaults(d.profile);                           // RS485-port: TX 6, RX 7, 9600 8N1, DE nélkül
         // az érzékelő terepi eszközként, a hálózati nézetben a PLC RS485-portjára kötve (mint a TIA-ban a GSD-s eszköz)

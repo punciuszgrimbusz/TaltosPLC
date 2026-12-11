@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1222,8 +1222,15 @@
         limits: ['A lábak 3,3 V-os logikai szintűek – hordozólap nélkül közvetlenül nem köthető rájuk 24 V.', 'Egymagos: bekapcsolt WiFi (webes HMI) mellett a ciklusidő néhány ms-ot ingadozhat.', 'Saját analóg bemenete nincs kivezetve – analóg jelhez ADS1115 kell.', 'Nincs RS485 (Modbus RTU) – ehhez a Táltos C6C kell.', 'Programletöltés, RUN/STOP csak USB-n (biztonsági okból).'] },
       { key: 'taltos-c6c', profile: 'esp32c6-supermini', comm: true, group: 'Táltos PLC', name: 'Táltos C6C', order: 'TPLC-C6C', status: 'tesztlap',
         cores: 1, desc: 'Ipari kommunikációs (C = communication) változat: a Táltos C6 RS485-porttal – Modbus RTU master, terepi eszközök (érzékelők, távadók) az Eszközök és hálózatok nézetben. A GPIO6/7 az RS485-é, ezért 7 digitális bemenete van.',
-        pins: (prof) => prof.pins.filter((x) => +x.gpio !== 6 && +x.gpio !== 7),
-        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '7 (%I0.0–%I0.5, %I1.0)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, I2C)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO6, RX GPIO7), legfeljebb 16 lekérdezés'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO16)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz (webes HMI)'], ['Firmware', '0.3.9 vagy újabb']],
+        // 2026-12-11: a C6C nyák bemeneti sorához igazított sorrend (a hordozólapon a legkevesebb keresztezés),
+        // folytonos %I0.0–%I0.6: GPIO 14, 18, 19, 20, 21, 0, 17 (a GPIO6/7 az RS485-é)
+        pins: (prof) => {
+          const di = [14, 18, 19, 20, 21, 0, 17];
+          const by = new Map(prof.pins.map((x) => [+x.gpio, x]));
+          return di.map((g, i) => Object.assign({}, by.get(g), { addr: '%I0.' + i, comment: 'GND-re kötve = 1' }))
+            .concat(prof.pins.filter((x) => x.kind !== 'DI'));
+        },
+        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '7 (%I0.0–%I0.6)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, I2C)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO6, RX GPIO7), legfeljebb 16 lekérdezés'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO16)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz (webes HMI)'], ['Firmware', '0.3.9 vagy újabb']],
         limits: ['Egymagos: WiFi és Modbus mellett a ciklusidő néhány ms-ot ingadozhat (a Modbus a háttérben fut, a ciklust nem várakoztatja).', 'Az RS485-höz TTL–RS485 átalakító kell (pl. automatikus irányváltású „SCM” modul 3,3 V-ról).', 'Egy buszon legfeljebb 16 lekérdezés; minden eszköznek más slave-címe legyen.', 'Programletöltés, RUN/STOP csak USB-n.'] },
       { key: 'taltos-s3', profile: 'taltos-s3', comm: false, group: 'Táltos PLC', name: 'Táltos S3', order: 'TPLC-S3', status: 'tervezett',
         cores: 2, desc: 'A nagyobb Táltos CPU: ESP32-S3 (2 mag, 16 MB flash, 8 MB PSRAM) hordozólapon, 14 bemenet, 10 kimenet, 4 analóg bemenet, tápkimaradás-érzékelő. Gyors bemenetek és impulzuskimenet (léptetőmotor) a firmware következő lépése.',

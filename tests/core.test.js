@@ -611,6 +611,9 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   // projekt: PLC + két XY-MD02 a buszon
   const sol = E.createSolution('T'); const plc = E.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
   assert.ok(!plc.device.pins.some((x) => +x.gpio === 6 || +x.gpio === 7) && plc.device.pins.some((x) => +x.gpio === 21), 'C6C: GPIO6/7 az RS485-é, a GPIO21 bemenet marad');
+  assert.deepStrictEqual(plc.device.pins.filter((x) => x.kind === 'DI').map((x) => x.addr + '=' + x.gpio).join(' '),
+    '%I0.0=14 %I0.1=18 %I0.2=19 %I0.3=20 %I0.4=21 %I0.5=0 %I0.6=17', 'C6C: a nyák szerinti bemeneti sorrend');
+  assert.strictEqual(plc.device.pins.filter((x) => x.kind === 'DO').length, 6);
   const d1 = E.createFieldDevice(sol, X); d1.master = plc.id; sol.devices.push(d1); E.assignFieldAddrs(sol, plc, d1);
   const d2 = E.createFieldDevice(sol, X); d2.master = plc.id; sol.devices.push(d2); E.assignFieldAddrs(sol, plc, d2);
   assert.deepStrictEqual([d1.iAddr, d1.statusAddr, d2.iAddr, d2.statusAddr], ['%IW20', '%IB40', '%IW24', '%IB41']);

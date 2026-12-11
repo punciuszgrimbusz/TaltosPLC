@@ -2460,9 +2460,12 @@
   // Alapértelmezett lábkiosztás: ha a címek eltolódnak (pl. a 0.2.8-as 9 DI-s kiosztás), a program címei követhetik a lábakat
   async function resetPins(prof) {
     const p = S.project, d = p.device;
-    const r = T.pinRemap(p, prof.pins);
+    // a CPU-típus alapkiosztása (a „C” változatnál az RS485 lábai nélkül, saját sorrenddel)
+    const cat = T.catalogOf(d);
+    const defPins = cat && cat.profile === d.profile ? T.catalogPins(cat) : T.cloneTree(prof.pins);
+    const r = T.pinRemap(p, defPins);
     if (!r.changes && !r.gone.length) {
-      if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(prof.pins); });
+      if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(defPins); });
       return;
     }
     const pinOf = (a) => (d.pins.find((x) => x.addr === a) || {}).gpio;
@@ -2473,7 +2476,7 @@
       r.used.bytes ? h('p', { class: 'cat-warn' }, 'A program bájt/szó szélességű I/Q címet is használ (pl. %IB0) – ezt nem írom át, ellenőrizd kézzel.') : null);
     const v = await modal('Alapértelmezett kiosztás', body, [{ label: 'Mégse', value: 0 }, { label: 'Csak a kiosztás', value: 1 }, { label: 'Kiosztás + címek átírása', value: 2, cls: 'pri' }], { width: '560px' });
     if (!v) return;
-    mutate(() => { if (v === 2) T.applyPinRemap(p, r.map); d.pins = T.cloneTree(prof.pins); });
+    mutate(() => { if (v === 2) T.applyPinRemap(p, r.map); d.pins = T.cloneTree(defPins); });
     if (v === 2) log('ok', `Lábkiosztás visszaállítva, ${r.changes} cím átírva.`);
   }
   function retainSection(d) {
