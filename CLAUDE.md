@@ -328,3 +328,17 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    bekötés, címkiosztás). Következő: online slave-cím átírása a PLC-n át (a leíró `config.slaveReg`-je), Modbus TCP.
    ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy
    projektben, opcionális HMI-eszköz, Eszközök és hálózatok nézet (a hálózati funkciók helye, még nem él).
+9. **Folyamatszimulátor** (a felhasználó ötlete, 2026-12-11; a digitális iker / gyár- és pneumatika-szimulátorok mintájára
+   – idegen terméknevet a felületre és a terméknévbe ne vigyünk). Gépi folyamatok virtuális modellje a PLC-program
+   kipróbálásához: munkahengerek (egy/kétoldali, 5/2 és 5/3 szelepek, véghelyzet-érzékelők), szállítószalagok, darabok,
+   adagoló, emelő, érzékelők (induktív, optikai, közelítő), nyomógombok/jelzőlámpák, később analóg (tartály, szint, hőmérséklet).
+   Tervezett lépések:
+   a) **2D** (felülnézet / pneumatikus kapcsolási rajz), egyszerű fizikával – a Studióba építve vagy külön lapon, ugyanabban a buildben;
+   b) **I/O-hozzárendelés**: a modell érzékelői → %I, beavatkozói ← %Q (vagy M/DB), a változótáblából választva;
+   c) vezérlés a **beépített szimulátorból** (a VM folyamattükrével, ciklushatáron cserélve – determinisztikus, tanuláshoz ez az alap);
+   d) **fizikai PLC rákapcsolása** USB-n (a Studio a híd): új firmware-mód, amelyben a bemeneteket a PC adja (a lábak helyett),
+      a kimeneteket visszaolvassuk – szándékosan USB-hez kötve, hálózaton nem (a HMI-biztonsági modell érintetlen);
+      később külön **I/O-doboz** (ESP + 24 V-os illesztés), hogy a valódi PLC vezetéken kapja a szimulált jeleket;
+   e) **3D** nézet (Three.js + egyszerű merevtest-fizika), kész példafeladatokkal (válogató szalag, raktár, keverőtartály) és
+      hibainjektálással (beragadt érzékelő, lassú henger) – oktatásban ez adja a legtöbbet.
+   Nyitott: a Studio része legyen-e vagy külön program; modellfájl-formátum (saját JSON, a projektbe ágyazható).
