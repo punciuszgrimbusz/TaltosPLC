@@ -613,6 +613,7 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   assert.ok(!plc.device.pins.some((x) => +x.gpio === 6 || +x.gpio === 7) && plc.device.pins.some((x) => +x.gpio === 21), 'C6C: GPIO6/7 az RS485-é, a GPIO21 bemenet marad');
   assert.deepStrictEqual(plc.device.pins.filter((x) => x.kind === 'DI').map((x) => x.addr + '=' + x.gpio).join(' '),
     '%I0.0=14 %I0.1=18 %I0.2=19 %I0.3=20 %I0.4=21 %I0.5=0 %I0.6=17', 'C6C: a nyák szerinti bemeneti sorrend');
+  { const pf = plc.device.pins.filter((x) => x.kind === 'PFAIL'); assert.ok(pf.length === 1 && +pf[0].gpio === 16 && !pf[0].invert && !pf[0].pullup, 'C6C: PFAIL a GPIO16-on, invertálás és felhúzó nélkül'); }
   assert.strictEqual(plc.device.pins.filter((x) => x.kind === 'DO').length, 6);
   const d1 = E.createFieldDevice(sol, X); d1.master = plc.id; sol.devices.push(d1); E.assignFieldAddrs(sol, plc, d1);
   const d2 = E.createFieldDevice(sol, X); d2.master = plc.id; sol.devices.push(d2); E.assignFieldAddrs(sol, plc, d2);
