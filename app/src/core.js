@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.1';
+  const VERSION = '0.5.2';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1227,8 +1227,10 @@
         pins: (prof) => {
           const di = [14, 18, 19, 20, 21, 0, 17];
           const by = new Map(prof.pins.map((x) => [+x.gpio, x]));
+          // 2026-12-13: a nyákon a GPIO16 a tápkimaradás-érzékelő (4N25, R22 felhúzó a lapon): tápvesztéskor magas → invertálás és belső felhúzó nélkül
           return di.map((g, i) => Object.assign({}, by.get(g), { addr: '%I0.' + i, comment: 'GND-re kötve = 1' }))
-            .concat(prof.pins.filter((x) => x.kind !== 'DI'));
+            .concat(prof.pins.filter((x) => x.kind !== 'DI' && x.kind !== 'PFAIL'))
+            .concat([{ addr: '', kind: 'PFAIL', gpio: 16, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' }]);
         },
         specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '7 (%I0.0–%I0.6)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, I2C)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO6, RX GPIO7), legfeljebb 16 lekérdezés'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO16)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz (webes HMI)'], ['Firmware', '0.3.9 vagy újabb']],
         limits: ['Egymagos: WiFi és Modbus mellett a ciklusidő néhány ms-ot ingadozhat (a Modbus a háttérben fut, a ciklust nem várakoztatja).', 'Az RS485-höz TTL–RS485 átalakító kell (pl. automatikus irányváltású „SCM” modul 3,3 V-ról).', 'Egy buszon legfeljebb 16 lekérdezés; minden eszköznek más slave-címe legyen.', 'Programletöltés, RUN/STOP csak USB-n.'] },
