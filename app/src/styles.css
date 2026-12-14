@@ -648,7 +648,7 @@ table.nv-scale { margin-top: 8px; }
 .type-arr select { width: 74px; min-width: 74px; }
 button.arr-type { font-family: var(--mono, monospace); font-size: 12px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; }
 button.arr-type:hover { border-color: var(--accent); }
-.arr-dd { color: var(--muted); }
+.arr-dd { color: var(--heading); font-size: 15px; line-height: 1; }
 .arr-pop { position: fixed; z-index: 2000; width: 260px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 22px rgba(0,0,0,.25); padding: 8px 10px; font-size: 13px; }
 .arr-pop-h { font-weight: 600; color: var(--heading); margin-bottom: 6px; }
 .arr-pop label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }
@@ -657,7 +657,7 @@ button.arr-type:hover { border-color: var(--accent); }
 .arr-info.err { color: var(--err, #c62828); }
 .arr-pop-f { display: flex; justify-content: flex-end; gap: 6px; }
 td.arr-name { display: flex; align-items: center; gap: 2px; }
-button.arr-tw { border: none; background: none; color: var(--muted); cursor: pointer; width: 18px; padding: 0; font-size: 12px; }
+button.arr-tw { border: none; background: none; color: var(--heading); cursor: pointer; width: 24px; height: 24px; padding: 0; font-size: 18px; line-height: 1; flex: none; }
 button.arr-tw:hover { color: var(--accent); }
 .arr-sum { display: inline-block; padding: 0 6px; color: var(--muted); font-family: var(--mono, monospace); font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 tr.arr-el td { background: var(--panel2); }
