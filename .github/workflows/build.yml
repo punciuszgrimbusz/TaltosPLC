@@ -88,12 +88,14 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.arduino15
-          key: arduino15-esp32-v1
-      - name: ESP32 alaplapcsomag telepítése
+          key: arduino15-esp32-3.3.13-v1
+      # Rögzített változat: a 4.0-s alaplapcsomaggal a C6-os kép ~58 kB-tal nagyobb, és már nem fér a 1,25 MB-os
+      # alkalmazás-partícióba (2026-12-14); a 3.3.13-mal ugyanaz a firmware 95%. A HMI-panel is ezzel fordul.
+      - name: ESP32 alaplapcsomag telepítése (3.3.13)
         run: |
           arduino-cli config init --overwrite --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
-          arduino-cli core install esp32:esp32
+          arduino-cli core install esp32:esp32@3.3.13
       - name: Fordítás
         run: arduino-cli compile --fqbn "${{ matrix.board.fqbn }}" --warnings default --output-dir "build/${{ matrix.board.name }}" firmware/TaltosPLC_Runtime
       - name: Átnevezés
