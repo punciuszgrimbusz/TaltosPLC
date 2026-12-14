@@ -218,6 +218,7 @@
   // Fordítás
   // ==================================================================
   function recompile() {
+    if (S.sol) try { autoAddrsAll(); } catch (e) { console.error(e); }
     S.solErrs = S.sol ? T.checkSolution(S.sol) : [];
     S.errCount = {};
     for (const d of plcs()) {
@@ -2525,16 +2526,6 @@
       (d.retainM | 0 || rdb.length) && !hasPf && !T.pfailPinOf(d) ? h('p', { class: 'hint' }, 'Tipp: tápkimaradás-érzékelő bemenettel (Típus: „Tápkimaradás-érzékelő”, a 24 V-ot figyelő osztóról / optocsatolóról) a PLC a tápfeszültség eltűnésekor azonnal ment, és kikapcsolja a kimeneteket.') : null);
   }
   // ---------- Rendszer- és órajel-memória (TIA: CPU tulajdonságai → System and clock memory) ----------
-  function usedMBytes(except) {
-    const used = new Set();
-    const mark = (o) => { if (o && !o.error && o.kind === 'mem' && o.area === T.AREA.M) for (let i = 0; i < Math.max(1, T.TYPE_SIZE[o.type]); i++) used.add(o.offset + i); };
-    for (const t of S.project.tags) { if (except && except.has(t.name)) continue; const a = T.parseAddress(t.addr); if (a && a.area === T.AREA.M) for (let i = 0; i < Math.max(1, a.width); i++) used.add(a.offset + i); }
-    const ctx = symCtxFor(null);
-    for (const b of S.project.blocks) for (const n of b.networks || []) T.walk(n.root, (el) => {
-      for (const t of [el.op, el.mem].concat(Object.values(el.pins || {}))) if (t && /^%/.test(String(t).trim())) mark(T.parseOperand(t, ctx));
-    });
-    return used;
-  }
   const SYS_TAGS = () => [['System_Byte', 'Byte', null, 'Rendszermemória-bájt']].concat(T.SYS_BITS.map(([n, c], i) => [n, 'Bool', i, c]));
   const CLK_TAGS = () => [['Clock_Byte', 'Byte', null, 'Órajel-memória-bájt']].concat(T.CLOCK_BITS.map((n, i) => [n, 'Bool', i, `Órajel ${n.slice(6)} (${T.CLOCK_PERIODS[i]} ms periódus, 50%)`]));
   function setSysTags(defs, byte) {
@@ -2550,15 +2541,9 @@
     const cfg = kind === 'sys' ? (d.sysMem = d.sysMem || { enabled: false, byte: 1 }) : (d.clockMem = d.clockMem || { enabled: false, byte: 0 });
     const defs = kind === 'sys' ? SYS_TAGS() : CLK_TAGS();
     if (!on) { mutate(() => { cfg.enabled = false; dropSysTags(defs); }); return; }
-    const used = usedMBytes(new Set(defs.map((x) => x[0])));
-    const other = kind === 'sys' ? (d.clockMem && d.clockMem.enabled ? d.clockMem.byte : -1) : (d.sysMem && d.sysMem.enabled ? d.sysMem.byte : -1);
-    let byte = cfg.byte;
-    if (used.has(byte) || byte === other) {
-      let free = 0; while (free < 1024 && (used.has(free) || free === other)) free++;
-      const ok = await confirmBox('Foglalt bájt', `Az MB${byte} már használatban van a programban vagy a változótáblában. Legyen helyette az MB${free}?`, 'MB' + free);
-      if (!ok) return;
-      byte = free;
-    }
+    // automatikusan az első szabad bájt (az alap MB1 / MB0, ha szabad) – a változók és a program M-címei mellé
+    const byte = T.freeSysByte(S.sol, S.project, kind);
+    if (byte < 0) { toast('Nincs szabad bájt az M-területen.', 'err'); renderEditor(); return; }
     mutate(() => { cfg.enabled = true; cfg.byte = byte; setSysTags(defs, byte); });
     toast(kind === 'sys' ? `Rendszermemória: MB${byte} – FirstScan, AlwaysTRUE … felvéve a PLC-változók közé.` : `Órajel-memória: MB${byte} – Clock_10Hz … Clock_0.5Hz felvéve a PLC-változók közé.`, 'ok', 6000);
   }
@@ -3823,27 +3808,27 @@
     const ok = await confirmBox('RS485-lábak', `A(z) ${plc.device.name} RS485-portja a GPIO${m.tx} (TX) és GPIO${m.rx} (RX) lábat használja, de ezek most foglaltak: ${clash.map((p) => (p.addr || p.kind) + ' = GPIO' + p.gpio).join(', ')}. Törlöm ezeket a sorokat a lábkiosztásból? (Ha nem, az eszköz be lesz kötve, de a fordító hibát jelez, amíg az RS485-port beállításaiban másik lábat nem választasz.)`, 'Lábak felszabadítása');
     return ok ? clash : [];
   }
-  // a PLC programjában közvetlen címmel használt M-bájtok (a skálázott értékek helyének kiosztásához)
-  function usedMOf(plc) {
-    const used = new Set();
-    for (const b of plc.blocks) for (const n of b.networks || []) T.walk(n.root, (el) => {
-      for (const t of [el.op, el.mem].concat(Object.values(el.pins || {}))) {
-        const a = t && /^%M/i.test(String(t).trim()) ? T.parseAddress(String(t).trim()) : null;
-        if (a && a.area === T.AREA.M) for (let i = 0; i < Math.max(1, a.width); i++) used.add(a.offset + i);
-      }
-    });
-    return used;
-  }
-  // a skálázás módosítása után: cím (ha még nincs) és a PLC-változók (a skálázott érték kapja a nevet, a nyers „_Nyers” lesz)
+  // a skálázás / címek változása után a PLC-változók (a skálázott érték kapja a nevet, a nyers „_Nyers” lesz)
   function syncFieldScale(dev, plc) {
-    if (!plc) return;
-    const tdd = T.findTdd(S.sol, dev.tdd); if (!tdd) return;
-    if (!dev.scaleAddr && T.fieldScaledPoints(dev, tdd).length) T.assignScaleAddr(S.sol, plc, dev, usedMOf(plc));
+    if (!plc || !T.findTdd(S.sol, dev.tdd)) return;
     const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_');
     const want = new Set(T.fieldDeviceTags(S.sol, dev).map((t) => t.name));
     // a már nem skálázott pontok „_Nyers” változója megszűnik (a fő változó visszakapja a nyers címet)
     plc.tags = plc.tags.filter((t) => !(t.name.indexOf(base + '_') === 0 && /_Nyers$/.test(t.name) && !want.has(t.name)));
     addFieldTags(dev, plc);
+  }
+  // Automatikus címzés (0.5.5, TIA-szerűen): a Studio által kiosztott rendszercímek (rendszer-/órajel-bájt, terepi eszközök
+  // I/Q/állapot-címei és skálázott értékei) ütközéskor vagy hiányukban magától az első szabad helyre kerülnek, a PLC-változóik
+  // követik őket – gombnyomás nélkül (a recompile előtt fut, a visszavonás a módosítással együtt viszi)
+  const AUTO_KIND = { sys: 'Rendszermemória', clk: 'Órajel-memória', io: 'I/O-címek', scale: 'skálázott értékek' };
+  function autoAddrsAll() {
+    let n = 0;
+    for (const p of plcs()) for (const ch of T.autoAddrs(S.sol, p)) {
+      if (ch.dev) syncFieldScale(ch.dev, p);
+      n++;
+      log('info', `${p.device.name}${ch.dev ? ' / ' + ch.dev.name : ''}: ${AUTO_KIND[ch.kind]} ${ch.from ? ch.from + ' → ' : ''}${ch.to || 'nincs szabad hely'}${ch.from ? ' (ütközés miatt automatikusan áthelyezve)' : ' (automatikusan kiosztva)'}.`);
+    }
+    return n;
   }
   async function connectField(dev, plc) {
     if (!plc || dev.master === plc.id) return;
@@ -3855,7 +3840,7 @@
       dev.master = plc.id;
       const tdd = T.findTdd(S.sol, dev.tdd);
       if (tdd) tddToProject(tdd);
-      T.assignFieldAddrs(S.sol, plc, dev, usedMOf(plc));
+      T.assignFieldAddrs(S.sol, plc, dev);
       const added = addFieldTags(dev, plc);
       S.netSel = { kind: 'dev', id: dev.id };
       S.netMsg = `${dev.name} → ${plc.device.name} (RS485): ${dev.iAddr || ''}${dev.qAddr ? ', ' + dev.qAddr : ''}${dev.statusAddr ? ', állapot ' + dev.statusAddr : ''}` + (added ? ` – ${added} PLC-változó felvéve` : '');
@@ -4161,11 +4146,12 @@
             sz && sz.qBytes ? h('label', {}, `Kimeneti kezdőcím (${sz.qBytes} bájt)`) : null,
             sz && sz.qBytes ? addrIn('qAddr', '%QW10') : null,
             h('label', { title: 'Lekérdezésenként egy bájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok (' + sz.requests + ')' : ''}`), addrIn('statusAddr', '%IB40'),
-            nScaled ? h('label', { title: 'A skálázott (valós) értékek Real típusban, pontonként 4 bájton, innen kezdve kerülnek az M-területre. A PLC minden ciklus elején, a program előtt számolja ki őket.' }, `Skálázott értékek (${nScaled * 4} bájt)`) : null,
-            nScaled ? addrIn('scaleAddr', '%MD100') : null),
+            nScaled ? h('label', { title: 'A skálázott (valós) értékek Real típusban, pontonként 4 bájton, innen kezdve kerülnek az M-területre (a cím magától, az első szabad helyre kerül). A PLC minden ciklus elején, a program előtt számolja ki őket.' }, `Skálázott értékek (${nScaled * 4} bájt)`) : null,
+            nScaled ? h('input', { 'data-fdp': 'scaleAddr', value: d.scaleAddr || '', placeholder: 'automatikus', title: 'Magától az első szabad helyre kerül (a PLC-változók, a program M-címei, a remanens terület és a többi eszköz mellé), és ütközéskor áthelyeződik. Kézzel is megadható, ha szabad.',
+              onchange: (e) => mutate(() => { const v = e.target.value.trim(); d.scaleAddr = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) syncFieldScale(d, master); }) }) : null),
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, '✓ Rendben – a fordításkor ' + (sz ? sz.requests : 0) + ' Modbus-lekérdezés lesz belőle.') : null,
           h('div', { class: 'nv-btns' },
-            master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d, usedMOf(master)); }) }, 'Címek automatikus kiosztása') : null,
+            master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Címek automatikus kiosztása') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
             h('button', { class: 'btn warn', onclick: () => deleteField(d) }, 'Törlés'))),
@@ -4663,7 +4649,7 @@
     setInterval(() => { renderStatus(); }, 1000);
     // Korábban engedélyezett port automatikus felajánlása
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', (e) => { if (S.port && e.target === S.port) onLinkLost(); });
-    window.TaltosStudio = { S, T, renderAll, loadProject, activatePlc, addDeviceDialog, newProject, closeProject, connectField, newFieldDevice, openTddEditor, installTdd, tddLibrary };
+    window.TaltosStudio = { S, T, renderAll, mutate, loadProject, activatePlc, addDeviceDialog, newProject, closeProject, connectField, newFieldDevice, openTddEditor, installTdd, tddLibrary };
   }
   document.addEventListener('DOMContentLoaded', init);
 })();

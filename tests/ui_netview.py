@@ -52,8 +52,14 @@ with sync_playwright() as p:
     ok('01 04 00 01 00 02 20 0B' in pg.locator('.nv-frames').inner_text(), 'mintakeret a tulajdonságokban (01 04 00 01 00 02 20 0B)')
     # skálázás (0.5.4): a leíró szorzójával alapból be – a változó a valós értéket adja (Real, %MD), a nyers „_Nyers”
     tg = S('return Object.fromEntries(S.project.tags.map((t) => [t.name, t.type + "@" + t.addr]))')
-    ok(tg.get('XY_MD02_1_Homerseklet') == 'Real@%MD100' and tg.get('XY_MD02_1_Homerseklet_Nyers') == 'Int@%IW20' and tg.get('XY_MD02_1_Paratartalom') == 'Real@%MD104', 'skálázott változók: ' + json.dumps(tg))
-    ok(pg.locator('input[data-fdp="scaleAddr"]').input_value() == '%MD100', 'a skálázott értékek kezdőcíme a tulajdonságokban')
+    ok(tg.get('XY_MD02_1_Homerseklet') == 'Real@%MD0' and tg.get('XY_MD02_1_Homerseklet_Nyers') == 'Int@%IW20' and tg.get('XY_MD02_1_Paratartalom') == 'Real@%MD4', 'skálázott változók: ' + json.dumps(tg))
+    ok(pg.locator('input[data-fdp="scaleAddr"]').input_value() == '%MD0', 'a skálázott értékek kezdőcíme a tulajdonságokban (első szabad hely)')
+    # új PLC-változó a helyére → magától áthelyeződik, a változók követik
+    pg.evaluate('() => { const st = window.TaltosStudio; st.mutate(() => { st.S.project.tags.push({ name: "Sajat", type: "Int", addr: "%MW2", comment: "" }); }); st.renderAll(); }'); pg.wait_for_timeout(300)
+    tg = S('return Object.fromEntries(S.project.tags.map((t) => [t.name, t.type + "@" + t.addr]))')
+    d = S('return S.sol.devices.find((d) => d.type === "mbdev")')
+    ok(d['scaleAddr'] == '%MD4' and tg.get('XY_MD02_1_Homerseklet') == 'Real@%MD4' and tg.get('XY_MD02_1_Paratartalom') == 'Real@%MD8' and tg.get('Sajat') == 'Int@%MW2' and S('return S.compiled.ok'),
+       'új változó (%MW2) a helyén → magától áthelyezve (%MD4), a változók követik ' + json.dumps(tg))
     pg.fill('input[data-fsc="Homerseklet|off"]', '-1,5'); pg.locator('input[data-fsc="Homerseklet|off"]').press('Tab'); pg.wait_for_timeout(300)
     ok(S('return S.sol.devices.find((d) => d.type === "mbdev").scaling.Homerseklet.off') == -1.5 and S('return S.compiled.ok'), 'eltolás beállítva (−1,5), fordítás rendben')
     ok('− 1,5' in S('return S.project.tags.find((t) => t.name === "XY_MD02_1_Homerseklet").comment'), 'a változó megjegyzésében a skálázás')

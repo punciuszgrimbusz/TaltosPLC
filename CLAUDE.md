@@ -204,9 +204,14 @@ A monitorozás a teljes I/Q-területet (64–64 bájt) olvassa. Teszt: `tests/ui
 nyers × szorzó + eltolás, Real a %MD-területen (`dev.scaleAddr` kezdőcím, pontonként 4 bájt; `dev.scaling[pont] = { on, mul, off }`,
 alap: a leíró `scale`-je, bekapcsolva, ha ≠ 1 – `fieldScaleOf`/`fieldScaledPoints`). A `plcContext` → `ctx.fieldScale`, a fordító az
 OB1 elején (SYSB után, a hálózatok előtt) meglévő dobozokkal számolja: `CONV nyers→Real`, `MUL`, `ADD` (a C++ VM is ugyanígy fut).
-A PLC-változó (`név_pont`) a Real-t kapja, a nyers `név_pont_Nyers` lesz; `assignScaleAddr` MD100-tól az első szabad helyre (PLC-változók,
-rendszer-/órajel-bájt, más eszközök, `usedMOf` = a program közvetlen M-címei); régi projektben `scaleAddr` üres → figyelmeztetés.
+A PLC-változó (`név_pont`) a Real-t kapja, a nyers `név_pont_Nyers` lesz; `assignScaleAddr` az első szabad 4 bájtos helyre
+(`scaleUsedBytes`: PLC-változók, `programMBytes` = a program közvetlen M-címei, rendszer-/órajel-bájt, remanens M-terület, más eszközök).
 Tulajdonságok: „Skálázott értékek” cím + „Skálázás” táblázat (`syncFieldScale` frissíti a változókat). Írási pontokra (06) még nincs.
+**Automatikus címzés** (Studio 0.5.5, a felhasználó kérésére: „a rendszerfunkciók címeit rendezze magától, mint a TIA”):
+`autoAddrs(sol, plc)` – a Studio által kiosztott címek (rendszer-/órajel-bájt, terepi eszközök I/Q/állapot-címei és skálázott
+értékei) ütközéskor vagy hiányukban az első szabad helyre kerülnek; a UI `recompile` előtt fut (`autoAddrsAll`), a PLC-változók
+követik (`setSysTagsOf`, `syncFieldScale`), a naplóba bejegyzés kerül. A rendszer-/órajel-bájt bekapcsoláskor `freeSysByte`
+(alap MB1 / MB0, ha szabad); a program saját bitjeinek olvasása nem számít ütközésnek. A lábak és az ADS1115 címei kézi (hardver).
 
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
