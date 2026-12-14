@@ -672,7 +672,7 @@
     } }, opts);
     if (!isArr) return sel;
     const btn = h('button', { class: 'arr-type', title: 'A tömb elemtípusa és határai – kattints a módosításhoz. Hivatkozás: Név[3] vagy Név[#i].',
-      onclick: (e) => { e.stopPropagation(); arrayPopover(btn, cur, onSet); } }, cur, h('span', { class: 'arr-dd' }, ' ▾'));
+      onclick: (e) => { e.stopPropagation(); arrayPopover(btn, cur, onSet); } }, cur, h('span', { class: 'arr-dd', html: triSvg(true) }));
     return h('span', { class: 'type-arr' }, sel, btn);
   }
   let arrPop = null;
@@ -740,13 +740,15 @@
     if (S.arrOpen.has(k)) S.arrOpen.delete(k); else S.arrOpen.add(k);
     renderEditor();
   }
+  // kitöltött háromszög (lenyitás jele) – SVG, így minden betűkészlettel egyformán nagy
+  const triSvg = (down) => `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="${down ? 'M1 3h10L6 10z' : 'M3 1v10l7-5z'}"/></svg>`;
   const arrIsOpen = (b, name) => !!(S.arrOpen && S.arrOpen.has(arrKey(b, name)));
   // a lenyitó háromszög és a név
   function arrNameCell(b, v, nameEl) {
     const pt = T.parseVarType(v.type);
     if (!pt || !pt.arr) return h('td', {}, nameEl);
     const open = arrIsOpen(b, v.name);
-    return h('td', { class: 'arr-name' }, h('button', { class: 'arr-tw', title: open ? 'Elemek elrejtése' : `Elemek megjelenítése (${pt.arr.n})`, onclick: () => arrToggle(b, v.name) }, open ? '▾' : '▸'), nameEl);
+    return h('td', { class: 'arr-name' }, h('button', { class: 'arr-tw', title: open ? 'Elemek elrejtése' : `Elemek megjelenítése (${pt.arr.n})`, 'data-open': open ? '1' : '0', html: triSvg(open), onclick: () => arrToggle(b, v.name) }), nameEl);
   }
   // a tömb értékeinek összefoglalója a fő sorban (az elemeket lenyitva lehet szerkeszteni)
   function arrSummary(b, v, txt) {
@@ -754,6 +756,28 @@
     const parts = T.splitArrayValues(txt, pt.type);
     const shown = parts.slice(0, 6).map((x) => x || '0').join('; ') + (parts.length > 6 ? '; …' : '');
     return h('span', { class: 'arr-sum', title: 'Az elemek értékét a tömb lenyitásával (▸) adhatod meg.', onclick: () => { if (!arrIsOpen(b, v.name)) arrToggle(b, v.name); } }, parts.length ? shown : '0 (elemenként ▸)');
+  }
+  // Tömbelem-érték mezője: a módosítás újrarajzolja a táblát, ezért a mentést a fókuszváltás UTÁN végezzük,
+  // és az újrarajzolás után a fókusz visszakerül oda, ahová a felhasználó kattintott / Tab-bal lépett (data-fk).
+  // Enter: a következő elem mezőjére lép (Shift+Enter: az előzőre).
+  function arrElemInput(fk, value, onSet, k) {
+    return h('input', { value, placeholder: '0', 'data-fk': fk + '|' + k,
+      onchange: (e) => { const v = e.target.value; setTimeout(() => keepFocus(() => onSet(v)), 0); },
+      onkeydown: (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const nk = k + (e.shiftKey ? -1 : 1);
+        const nx = document.querySelector(`input[data-fk="${CSS.escape(fk + '|' + nk)}"]`);
+        if (nx) { nx.focus(); nx.select(); } else e.target.blur();
+      } });
+  }
+  function keepFocus(fn) {
+    const a = document.activeElement;
+    const key = a && a.dataset ? a.dataset.fk : null;
+    fn();
+    if (!key) return;
+    const n = document.querySelector(`input[data-fk="${CSS.escape(key)}"]`);
+    if (n && document.activeElement !== n) { n.focus(); n.select(); }
   }
   // a lenyitott tömb elemsorai; cols(i, k) adja a sor celláit (k = 0-tól számolt sorszám)
   function arrElemRows(b, v, cols) {
@@ -824,7 +848,7 @@
           h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`),
           h('td', { class: 'arr-etype' }, T.TYPE_NAME[pt.type]),
           isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–')
-            : h('input', { value: T.splitArrayValues(v.default, pt.type)[k] || '', placeholder: '0', onchange: (e) => setV(sn, i, 'default', T.setArrayValue(v.default, pt.type, k, e.target.value)) })) : null,
+            : arrElemInput('if|' + b.id + '|' + sn + '|' + v.name, T.splitArrayValues(v.default, pt.type)[k] || '', (val) => setV(sn, i, 'default', T.setArrayValue(v.default, pt.type, k, val)), k)) : null,
           h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '', 'data-ai': ix }),
           h('td', {}, ''), h('td', {}, '')]));
       });
@@ -934,7 +958,7 @@
           h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`),
           h('td', { class: 'arr-etype' }, T.TYPE_NAME[pt.type]),
           h('td', { class: 'num' }, offElem(v.name, ix)),
-          h('td', {}, h('input', { value: T.splitArrayValues(v.start, pt.type)[k] || '', placeholder: '0', onchange: (e) => dbVarSet(db, i, 'start', T.setArrayValue(v.start, pt.type, k, e.target.value)) })),
+          h('td', {}, arrElemInput('db|' + db.id + '|' + v.name, T.splitArrayValues(v.start, pt.type)[k] || '', (val) => dbVarSet(db, i, 'start', T.setArrayValue(db.vars[i].start, pt.type, k, val)), k)),
           h('td', { class: 'val', 'data-dbv': v.name, 'data-ai': ix }),
           h('td', {}, ''), h('td', {}, '')]));
       });
