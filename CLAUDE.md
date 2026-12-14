@@ -175,7 +175,7 @@ olvas. DE: `Serial1.setPins(rx, tx, -1, de)` + `setMode(UART_MODE_RS485_HALF_DUP
 Visszhang (RE → GND) automatikusan felismerve és levágva; a néma eszközt 3 időtúllépés után 5 s-onként kérdezi. Írás változáskor
 azonnal is. `C_INFO` 180 bájt: @145 tételek, @146 utolsó hibás tétel, @147 hibakód, @164/168/172/176 sikeres / időtúllépés /
 hibás keret / kivétel. Napló: `DE_MODBUS` (13) állapotváltáskor. Studio: Eszközkonfiguráció → „Ipari kommunikáció” kártya
-(`modbusSection`, „+ XY-MD02” sablon PLC-változókkal), Diagnosztika, szimulátorban kézzel állítható érték. Példa: „Szoba
+(`modbusSection`, a busz beállításai; eszköz 0.5.6-tól csak a hálózati nézetben), Diagnosztika, szimulátorban kézzel állítható érték. Példa: „Szoba
 hőmérséklete és páratartalma (Modbus)”. PC-s teszt: `TPLC_MB_SIM="1:23.5,45.2;2:-20.5,80"`, `TPLC_MB_ECHO=1`, `TPLC_MB_BADCRC=1`
 (`tests/fw_sim/HardwareSerial1.h`); UI: `tests/ui_modbus.py`.
 
@@ -212,6 +212,15 @@ Tulajdonságok: „Skálázott értékek” cím + „Skálázás” táblázat 
 értékei) ütközéskor vagy hiányukban az első szabad helyre kerülnek; a UI `recompile` előtt fut (`autoAddrsAll`), a PLC-változók
 követik (`setSysTagsOf`, `syncFieldScale`), a naplóba bejegyzés kerül. A rendszer-/órajel-bájt bekapcsoláskor `freeSysByte`
 (alap MB1 / MB0, ha szabad); a program saját bitjeinek olvasása nem számít ütközésnek. A lábak és az ADS1115 címei kézi (hardver).
+**Fix cím és eszközfelvétel** (Studio 0.5.6, a felhasználó kérésére, 2026-12-14): a rendszer-/órajel-bájt címe a UI-ban csak
+„Fix cím” jelölővel írható (`cfg.fixed`, az `autoAddrs` nem mozdítja); a terepi eszköz címei (I/Q/állapot, skálázott terület)
+csak „Fix címek (kézi)” jelölővel (`dev.fixAddr`). Az Eszközkonfiguráció „Ipari kommunikáció” kártyáján a PLC saját RS485-portja
+(be/ki, lábak, sebesség, formátum, időtúllépés) marad; **terepi eszközt (XY-MD02 stb.) csak az Eszközök és hálózatok nézetben**
+lehet felvenni. Régi projekt kézi `modbus.items`-e látszik (szerkeszthető, törölhető, új nem vehető fel); az XY-MD02-szerű
+tételek (04, reg 1, 2 db) „Átalakítás hálózati eszközzé” gombbal (`convertLegacyModbus`) fix címes terepi eszközzé válnak.
+A fordító a kézi tételeket továbbra is kezeli. **Változó definiálása** (ismeretlen név): cél I / Q (cím kézzel, szabad
+javaslattal), M (automatikus első szabad cím, „Fix cím” opcióval), meglévő globális DB (`"DB".név`), FB-ben az FB saját adatai
+(Static, `#név`, ott ez az alap); névütközést jelez. Teszt: `tests/ui_define.py`.
 
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
@@ -298,7 +307,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.
