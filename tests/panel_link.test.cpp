@@ -52,9 +52,11 @@ struct Port {
 static tmb::Master *mb;
 static Port port;
 static Io io;
+static tmb::HmiIO *ios[1] = { &io };   // panelenként a saját változótábla (fw 0.4.3: 'HPT1')
+static uint8_t nIos = 1;
 static void run(uint32_t ms) {
   uint32_t end = nowUs + ms * 1000;
-  while (nowUs < end) { mb->poll(port, nowUs, nowUs / 1000, nullptr, true, &io); nowUs += 500; }
+  while (nowUs < end) { mb->poll(port, nowUs, nowUs / 1000, nullptr, true, ios, nIos); nowUs += 500; }
 }
 static uint8_t status() { uint8_t I[64] = { 0 }; mb->apply(I, 64); return I[10]; }
 
@@ -132,6 +134,13 @@ int main() {
   notPanel = true; run(6000);
   CHECK(status() == 4, "nem HMI-panel: állapot 4");
   notPanel = false;
+
+  // a panel-tételhez nincs változótábla (pl. régi programkép): eltérő konfiguráció, nincs írás
+  pnl.init(4, 5, 0xCAFEBABE); nIos = 0;
+  uint8_t w5[2] = { 0, 1 }; pnl.push(0, 1, w5); M[0] = 0;
+  run(6000);
+  CHECK(status() == 3 && (M[0] & 1) == 0, "változótábla nélkül: állapot 3, nincs írás");
+  nIos = 1;
 
   // TCP keretezés (a panel szerver-oldala)
   thp::Tcp tcp; uint8_t req[12] = { 0, 7, 0, 0, 0, 6, 1, 3, 0, 0, 0, 2 }, out[300]; int r = 0;

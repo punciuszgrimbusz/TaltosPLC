@@ -34,7 +34,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.4.2"
+#define TPLC_FW_VERSION "0.4.3"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -113,22 +113,28 @@ static tmb::Master *mb = nullptr;
 static bool mbUartOn = false;
 // --- HMI-panelek (0.4.2, tplc_hmimap.h + tplc_modbus.h): a PROFINET IO controller mintájára a PLC a vezérlő, a panel az
 // eszköz (Modbus slave RTU-n, Modbus TCP szerver WiFin/Etherneten); a PLC ciklikusan beírja a HMI-változók értékét, és
-// lekéri a kezelő írásait. A változótábla A loop saját példánya a /hmi.tags-ből (a hálózati taszk netCore-jától független, így nincs
-// versenyhelyzet újratöltéskor); csak akkor foglal memóriát (kb. 4 kB, kupacon), ha van HMI-változó.
-struct HmiTab { tnet::Tag t[tnet::MAX_TAGS]; thm::Map m; };
-static HmiTab *hmiTab = nullptr;
+// lekéri a kezelő írásait. Minden panelnek saját HMI-je van (fw 0.4.3): a panel elvárt változótáblája (fehérlista +
+// aláírás) a programkép 'HPT1' függelékéből jön – a webes HMI /hmi.tags-étől független. Csak a loop taszk éri el
+// (letöltés, ciklushatár), a táblák a kupacon vannak, és csak akkor foglalnak memóriát, ha van panel.
+struct PanelTab { thm::Map m; tnet::Tag t[1]; };   // a t[] a tényleges darabszámmal foglalva
+static const uint8_t MAX_PTABS = 20;               // legfeljebb 16 RS485-ös + 4 hálózati panel
+static PanelTab *ptabs[MAX_PTABS];
+static uint8_t ptabN = 0, ptabRtu = 0;             // táblák száma; ebből az RS485-ösök (a hálózatiak utánuk jönnek)
 struct VmMem { uint8_t *area(uint8_t a, uint16_t &size) { return vm.areaPtr(a, size); } };
 struct LoopHmi : tmb::HmiIO {
-  bool ready() override { return hmiTab && hmiTab->m.n; }
-  uint16_t nTags() override { return hmiTab ? hmiTab->m.n : 0; }
-  uint16_t nRegs() override { return hmiTab ? hmiTab->m.regs : 0; }
-  uint32_t sig() override { return hmiTab ? hmiTab->m.sig : 0; }
-  void readVals(uint16_t rel, uint16_t cnt, uint8_t *out) override { VmMem mem; thm::readVals(hmiTab->m, mem, rel, cnt, out); }
-  uint8_t writeTag(uint16_t idx, const uint8_t *v, uint8_t nregs) override { VmMem mem; return thm::writeTagIdx(hmiTab->m, mem, idx, v, nregs); }
+  uint8_t k = 0;
+  PanelTab *tab() { return k < ptabN ? ptabs[k] : nullptr; }
+  bool ready() override { return tab() != nullptr; }
+  uint16_t nTags() override { PanelTab *p = tab(); return p ? p->m.n : 0; }
+  uint16_t nRegs() override { PanelTab *p = tab(); return p ? p->m.regs : 0; }
+  uint32_t sig() override { PanelTab *p = tab(); return p ? p->m.sig : 0; }
+  void readVals(uint16_t rel, uint16_t cnt, uint8_t *out) override { VmMem mem; PanelTab *p = tab(); if (p) thm::readVals(p->m, mem, rel, cnt, out); else memset(out, 0, cnt * 2); }
+  uint8_t writeTag(uint16_t idx, const uint8_t *v, uint8_t nregs) override { VmMem mem; PanelTab *p = tab(); return p ? thm::writeTagIdx(p->m, mem, idx, v, nregs) : thm::EX_ADDR; }
   uint16_t plcState() override { return state; }
   uint16_t beat() override { return (uint16_t)scanCount; }
 };
-static LoopHmi loopHmi;
+static LoopHmi loopHmis[MAX_PTABS];
+static tmb::HmiIO *loopHmiList[MAX_PTABS];
 // HMI-panelek TCP-n ('HMP1' függelék): a hálózati taszk a kliens (502-es port), a PLC-memóriát a postafiókon át,
 // a ciklushatáron éri el. Az állapotbájtot (mint a Modbus-tételeknél) a readInputs másolja az I-területre.
 struct TcpPanel { uint8_t ip[4]; uint16_t port, per, st; char name[27]; };
@@ -513,7 +519,7 @@ static void mbPoll() {
   if (!mb || !mbUartOn) return;
   MbPort port;
   uint64_t u = monoUs();
-  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN, &loopHmi);
+  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN, loopHmiList, ptabRtu < ptabN ? ptabRtu : ptabN);
   if (mb->evItem != 0xFF) {
     static DiagRate rm = { 0, 0 };
     if (diagRateOk(rm)) diagAdd(DE_MODBUS, mb->evItem, mb->evSt, mb->evPrev, mb->cOk);
@@ -521,6 +527,36 @@ static void mbPoll() {
   }
 }
 
+// a programkép 'HPT1' függelékéből panelenként a változótábla (a régi táblák felszabadítása után) – csak a loop taszkból
+static void ptabLoad() {
+  for (uint8_t i = 0; i < ptabN; i++) { free(ptabs[i]); ptabs[i] = nullptr; }
+  ptabN = 0; ptabRtu = 0;
+  for (uint8_t i = 0; i < MAX_PTABS; i++) { loopHmis[i].k = i; loopHmiList[i] = &loopHmis[i]; }
+  for (uint8_t i = 0; i < info.mbCount; i++) if (info.mbTab[i * 11 + 1] == tmb::FC_PANEL) ptabRtu++;
+  const uint8_t *e = info.ptTab;
+  uint8_t n = info.ptCount > MAX_PTABS ? MAX_PTABS : info.ptCount;
+  for (uint8_t i = 0; i < n && e; i++) {
+    uint16_t len = e[0] | (e[1] << 8); const uint8_t *b = e + 2;
+    e += 2 + len;
+    uint16_t c = b[4] | (b[5] << 8);
+    if (c > tnet::MAX_TAGS) c = tnet::MAX_TAGS;
+    PanelTab *p = (PanelTab *)malloc(sizeof(PanelTab) + (c ? c - 1 : 0) * sizeof(tnet::Tag));
+    ptabs[i] = p; ptabN = (uint8_t)(i + 1);
+    if (!p) continue;                               // nincs memória: a panel „eltérő konfiguráció” (3) lesz
+    bool ok = true;
+    for (uint16_t k = 0; k < c; k++) {
+      const uint8_t *q = b + 6 + k * 6;
+      tnet::Tag &t = p->t[k];
+      t.area = q[0]; t.off = q[1] | (q[2] << 8); t.bit = q[3]; t.size = q[4]; t.flags = q[5];
+      bool areaOk = t.area == A_I || t.area == A_Q || t.area == A_M || t.area == A_D;
+      bool sizeOk = t.bit != 0xFF ? t.bit < 8 : (t.size == 1 || t.size == 2 || t.size == 4);
+      if (!areaOk || !sizeOk) ok = false;
+      if ((t.flags & 1) && !(t.area == A_M || t.area == A_D)) t.flags &= ~1;   // írni csak M-et és DB-t
+    }
+    if (!ok) { free(p); ptabs[i] = nullptr; continue; }
+    p->m.build(p->t, c, crc32(b, len));   // aláírás: a HTG1-tábla CRC32-je (a Studio ugyanígy számolja a panelnek)
+  }
+}
 // HMI-panelek TCP-n: a programkép 'HMP1' függeléke (ip[4] port(u16) időköz(u16) állapot(u16) név[26]) – 36 bájt/panel
 static void hpSetup() {
   uint8_t n = info.hpCount > 4 ? 4 : info.hpCount;
@@ -556,6 +592,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   maxCycleMs = info.maxCycleMs ? info.maxCycleMs : 150;
   configurePins();
   aixSetup();
+  ptabLoad();
   mbSetup();
   hpSetup();
   hasProg = true;
@@ -651,25 +688,6 @@ static void netLoadTags() {
   if (!(readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && netCore.loadTags(b, n))) { netCore.tagCount = 0; netCore.hmiLoaded = false; }
   netCore.hmiPage = LittleFS.exists(HMI_FILES[3]);
 }
-// a loop saját HMI-táblája (panel, Modbus TCP) – csak a loop taszkból hívható (indulás, USB-s fájlfeltöltés)
-static void hmiTabLoad() {
-  static uint8_t b[6 + 512 * 6 + 1]; uint32_t n = 0;
-  uint16_t c = 0;
-  if (readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && n >= 6 && !memcmp(b, "HTG1", 4)) c = b[4] | (b[5] << 8);
-  if (!c || c > tnet::MAX_TAGS || n != 6u + c * 6u) { if (hmiTab) hmiTab->m.clear(); return; }
-  if (!hmiTab) hmiTab = (HmiTab *)malloc(sizeof(HmiTab));
-  if (!hmiTab) return;
-  for (uint16_t i = 0; i < c; i++) {
-    const uint8_t *e = b + 6 + i * 6;
-    tnet::Tag &t = hmiTab->t[i];
-    t.area = e[0]; t.off = e[1] | (e[2] << 8); t.bit = e[3]; t.size = e[4]; t.flags = e[5];
-    bool areaOk = t.area == A_I || t.area == A_Q || t.area == A_M || t.area == A_D;
-    bool sizeOk = t.bit != 0xFF ? t.bit < 8 : (t.size == 1 || t.size == 2 || t.size == 4);
-    if (!areaOk || !sizeOk) { hmiTab->m.clear(); return; }
-    if ((t.flags & 1) && !(t.area == A_M || t.area == A_D)) t.flags &= ~1;   // írni csak M-et és DB-t
-  }
-  hmiTab->m.build(hmiTab->t, c, crc32(b, n));   // aláírás: a fájl CRC32-je (a Studio ugyanígy számolja a panelnek)
-}
 static void netLoadCfg() {
   memset(&netCfg, 0, sizeof netCfg);
   strcpy(netCfg.host, "taltosplc");
@@ -741,16 +759,19 @@ static uint16_t hpWd = 1000;   // a soron lévő panel felügyeleti ideje
 static tmb::PanelHdr hpHdr;
 static uint8_t *hpVals = nullptr;   // legfeljebb 1024 regiszter (512 változó), kupacon
 static uint16_t hpRegs = 0;
+static volatile uint8_t hpCur = 0;   // a soron lévő hálózati panel sorszáma (a változótábla: ptabRtu + hpCur)
 static void hpJob() {
   hpRegs = 0;
-  hpRes = tmb::panelCheck(&loopHmi, hpIn, hpHdr);
+  uint16_t k = (uint16_t)ptabRtu + hpCur;
+  tmb::HmiIO *io = k < ptabN ? loopHmiList[k] : nullptr;
+  hpRes = tmb::panelCheck(io, hpIn, hpHdr);
   if (hpRes != tmb::ST_OK) return;
-  tmb::panelHdrRegs(&loopHmi, hpHdr, hpWd, hpHdrRegs);
+  tmb::panelHdrRegs(io, hpHdr, hpWd, hpHdrRegs);
   if (!hpHdr.sigOk) return;
-  uint16_t n = loopHmi.nRegs();
+  uint16_t n = io->nRegs();
   if (!hpVals) hpVals = (uint8_t *)malloc(tnet::MAX_TAGS * 4);
   if (!hpVals) return;
-  loopHmi.readVals(0, n, hpVals);
+  io->readVals(0, n, hpVals);
   hpRegs = n;
 }
 static void serviceMailbox() {
@@ -965,7 +986,7 @@ static uint8_t hpRound(uint8_t i) {
   if (st) return st;
   if (resp[1] != 42) return tmb::ST_BADFRAME;
   memcpy(hpIn, resp + 2, 42);
-  hpWd = tmb::panelWd(p.per);
+  hpWd = tmb::panelWd(p.per); hpCur = i;
   if (!mailboxRun(1)) return tmb::ST_TIMEOUT;
   if (hpRes != tmb::ST_OK) return hpRes;
   // fejléc: nyugta, PLC-állapot, életjel, egyezik-e a tábla, az írás eredménye, felügyeleti idő
@@ -1208,7 +1229,6 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       if (upGot != upSize || getU32(p) != upCrc) { LittleFS.remove("/up.tmp"); reply(cmd, S_CRC); break; }
       LittleFS.remove(HMI_FILES[id]);
       if (!LittleFS.rename("/up.tmp", HMI_FILES[id])) { reply(cmd, S_FLASH); break; }
-      if (id == 2) hmiTabLoad();
 #if TPLC_NET
       netReloadTags = true;
 #else
@@ -1220,7 +1240,6 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     case C_FILE_DEL: {
       if (n < 1 || p[0] < 1 || p[0] > 3) { reply(cmd, S_BADARG); break; }
       LittleFS.remove(HMI_FILES[p[0]]);
-      if (p[0] == 2) hmiTabLoad();
 #if TPLC_NET
       netReloadTags = true;
 #else
@@ -1417,7 +1436,7 @@ void setup() {
   }
   // hálózati HMI: felhasználók, HMI-változók, WiFi-beállítás
   netCore.begin(netNow, netRnd);
-  netLoadCfg(); netLoadUsers(); netLoadTags(); hmiTabLoad();
+  netLoadCfg(); netLoadUsers(); netLoadTags();
 #if TPLC_NET
   mbSem = xSemaphoreCreateBinary();
   netApplyReq = true;

@@ -845,4 +845,32 @@ test('0.5.9 tömbök: típus, elrendezés, kezdőértékek, állandó és válto
   const hc = E.compileHmi(hp, E.compileProject(hp));
   assert.strictEqual(hc.errors.length, 1); assert.ok(/állandó indexű/.test(hc.errors[0].msg));
 });
+test('0.5.13 HMI-panel saját HMI-vel: HPT1 (RTU + TCP sorrend), aláírás, régi projekt átalakítása', () => {
+  const sol = E.createSolution('P'); const plc = E.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+  plc.tags.push({ name: 'A', type: 'Bool', addr: '%M0.0' }, { name: 'B', type: 'Int', addr: '%MW2' }, { name: 'C', type: 'Real', addr: '%MD4' });
+  const p1 = E.createPanel(sol); p1.master = plc.id; p1.slave = 10; sol.devices.push(p1);
+  const p2 = E.createPanel(sol); p2.master = plc.id; p2.conn = 'wifi'; sol.devices.push(p2);
+  assert.ok(p1.hmi && p1.hmi.size === '800x480' && p1.hmi.reflow === false && !plc.hmi, 'a panelnek saját HMI-je van, a PLC-nek nincs');
+  p1.hmi.screens[0].objects.push({ id: 'x', type: 'button', x: 0, y: 0, w: 80, h: 40, tag: '"A"', mode: 'push' });
+  p2.hmi.screens[0].objects.push({ id: 'y', type: 'value', x: 0, y: 0, w: 80, h: 40, tag: '"C"' }, { id: 'z', type: 'input', x: 0, y: 50, w: 80, h: 40, tag: '"B"' });
+  E.normalizeSolution(sol); E.autoAddrs(sol, plc);
+  const c = E.compileProject(plc, E.plcContext(sol, plc));
+  assert.ok(c.ok, JSON.stringify(c.errors)); assert.strictEqual(c.minFirmware, '0.4.3');
+  const hd = E.readImageHeader(c.image);
+  assert.deepStrictEqual(hd.panelTabs.map((t) => t.tags), [1, 2], 'RTU-panel, utána a hálózati');
+  for (const [k, pn] of [[0, p1], [1, p2]]) { const r = E.compilePanel(sol, pn, c); assert.ok(r.ok); assert.strictEqual(r.project.sig, hd.panelTabs[k].sig); }
+  // hibás panel-elem: a PLC-nek figyelmeztetés, a panelnek hiba
+  p2.hmi.screens[0].objects.push({ id: 'w', type: 'lamp', x: 0, y: 100, w: 40, h: 40, tag: '"Nincs"' });
+  const c2 = E.compileProject(plc, E.plcContext(sol, plc));
+  assert.ok(c2.ok && c2.warnings.some((w) => w.where === 'hmi' && w.device === p2.id && w.screen));
+  assert.ok(!E.compilePanel(sol, p2, c2).ok);
+  // régi panel (hmi nélkül): a PLC webes HMI-jének másolata
+  const old = E.createSolution('R'); const q = E.createPlc('taltos-c6c', 'PLC_1'); old.devices.push(q);
+  q.hmi = { size: '1024x600', start: 's2', screens: [{ id: 's1', name: 'Egy', objects: [{ id: 'n', type: 'nav', x: 0, y: 0, w: 9, h: 9, target: 's2' }] }, { id: 's2', name: 'Ketto', objects: [] }] };
+  const op = E.createPanel(old); delete op.hmi; op.master = q.id; old.devices.push(op);
+  E.normalizeSolution(old);
+  const sc = op.hmi.screens;
+  assert.strictEqual(sc.length, 2); assert.ok(sc[0].id !== 's1' && sc[0].objects[0].target === sc[1].id && op.hmi.start === sc[1].id && op.hmi.size === '800x480');
+  assert.strictEqual(q.hmi.screens[0].id, 's1', 'a webes HMI változatlan');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

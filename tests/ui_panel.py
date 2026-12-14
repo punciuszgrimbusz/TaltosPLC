@@ -1,4 +1,4 @@
-# HMI-panel az Eszközök és hálózatok nézetben (Studio 0.5.12): katalógusból behúzás, bekötés RS485-ön (Modbus RTU, a PLC a
+# HMI-panel az Eszközök és hálózatok nézetben (Studio 0.5.12, saját HMI: 0.5.13): katalógusból behúzás, bekötés RS485-ön (Modbus RTU, a PLC a
 # master) és hálózaton (Modbus TCP, a PLC a kliens), állapotbájt + PLC-változó, felügyeleti idő, elvárt konfiguráció,
 # panel-projekt mentése, programkép (MBR1 panel-tétel, HMP1 függelék), kapcsolat bontása, törlés.
 # Futtatás: python3 tests/ui_panel.py [kimeneti_mappa]   (előtte: node tools/build.js)
@@ -60,7 +60,7 @@ with sync_playwright() as p:
       Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port], addEventListener() {} } });
     })()""")
     pg.goto(url); pg.wait_for_timeout(400)
-    # Táltos C6C, két HMI-változóval (a panel a PLC HMI-tervét mutatja)
+    # Táltos C6C, két változóval (a panelnek saját HMI-je van, a PLC-nek nincs webes HMI-je)
     pg.evaluate("""() => {
       const T = window.TPLC; const sol = T.createSolution('Panelteszt'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
       plc.tags.push({ name: 'Start', type: 'Bool', addr: '%M0.0', comment: '' }, { name: 'Homers', type: 'Real', addr: '%MD4', comment: '' });
@@ -79,14 +79,35 @@ with sync_playwright() as p:
     if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)   # GPIO6/7 felszabadítása
     d = S('return S.sol.devices.find((d) => d.type === "hmipanel")')
     ok(d['master'] and d['conn'] == 'rtu' and d['statusAddr'] == '%IB40', 'bekötve RS485-ön, állapotbájt %IB40: ' + json.dumps({k: d[k] for k in ('conn', 'slave', 'statusAddr')}))
-    ok(S('return !!S.project.hmi'), 'a PLC-nek létrejött a HMI-je (a panel ezt mutatja)')
+    ok(S('return !S.project.hmi'), 'a PLC nem kap webes HMI-t – a panelnek saját HMI-je van')
+    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return d.hmi.size === "800x480" && d.hmi.screens.length === 1'), 'a panel HMI-je: egy üres 800×480-as képernyő')
     ok(S('return S.project.tags.some((t) => t.name === "Panel_1_Allapot" && t.addr === "%IB40")'), 'PLC-változó az állapotbájtnak')
-    ok('nincs HMI-képernyője' in pg.locator('.nv-errs').inner_text(), 'üres HMI-nél hibát jelez')
-    # HMI-képernyő a PLC-n
-    pg.evaluate("""() => { const st = window.TaltosStudio; st.mutate(() => { const sc = st.S.project.hmi.screens[0];
+    ok(pg.locator('.nv-errs').count() == 0, 'üres panel-HMI: nincs hiba')
+    # a panel képernyői a fában, a panel alatt
+    pg.click('#tree .ti:has-text("Panel_1 [")'); pg.wait_for_timeout(200)
+    pg.click('#tree .ti:has-text("Képernyők") >> nth=-1'); pg.wait_for_timeout(200)
+    ok(pg.locator('#tree .ti:has-text("Főképernyő")').count() == 1 and pg.locator('#tree .ti:has-text("Panel futtatása")').count() == 1, 'a fában: Panel_1 → Képernyők → Főképernyő, Panel futtatása')
+    pg.click('#tree .ti:has-text("Főképernyő")'); pg.wait_for_timeout(300)
+    ok(S('return S.active.startsWith("hmi:")') and 'Panel_1: Főképernyő' in pg.locator('#tabs').inner_text(), 'a panel képernyője megnyílt (fül: Panel_1: Főképernyő)')
+    ok(pg.locator('#hmi-size-fixed').count() == 1 and pg.locator('#hmi-size').count() == 0 and pg.locator('#hmi-reflow').count() == 0, 'panelnél a képernyőméret rögzített, nincs telefonos átrendezés')
+    pg.evaluate('() => window.TaltosStudio.HE.addObject("lamp")'); pg.wait_for_timeout(200)
+    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return d.hmi.screens[0].objects.length === 1 && !S.project.hmi'), 'új elem a panel képernyőjén (nem a PLC webes HMI-jén)')
+    ok('nincs változó rendelve' in pg.locator('.nv-errs, #insp').first.inner_text() or S('return S.compiled.warnings.some((w) => w.where === "hmi" && /Panel_1/.test(w.msg))'), 'kötetlen panel-elem: a PLC fordításában figyelmeztetés')
+    # a panel képernyőjének tartalma
+    pg.evaluate("""() => { const st = window.TaltosStudio; st.mutate(() => { const sc = st.S.sol.devices.find((d) => d.type === 'hmipanel').hmi.screens[0];
+      sc.objects.length = 0;
       sc.objects.push({ id: 'b1', type: 'button', x: 20, y: 20, w: 140, h: 56, tag: '"Start"', text: 'Start', mode: 'push' }, { id: 'v1', type: 'value', x: 20, y: 100, w: 170, h: 48, tag: '"Homers"', unit: '°C' }); }); }""")
     pg.wait_for_timeout(300)
-    ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.4.2"'), 'fordítás rendben, firmware 0.4.2')
+    pg.screenshot(path=os.path.join(out, 'panel_screen_edit.png'))
+    ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.4.3"'), 'fordítás rendben, firmware 0.4.3')
+    pt = S('return T.readImageHeader(S.compiled.image).panelTabs')
+    ok(pt and len(pt) == 1 and pt[0]['tags'] == 2, 'HPT1: a panel elvárt változótáblája a programképben (2 változó)')
+    # előnézet a szimulátorral
+    pg.evaluate('() => window.TaltosStudio.HE.openPreview()'); pg.wait_for_timeout(300)
+    ok(pg.locator('#hmi-pv').count() == 0 or 'Panel-futtatás' in pg.locator('#hmi-pv').inner_text(), 'előnézet: panel-futtatás')
+    pg.evaluate('() => window.TaltosStudio.HE.closePreview()')
+    pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(200)
+    pg.evaluate("() => { const st = window.TaltosStudio; st.S.netSel = { kind: 'pnl', id: st.S.sol.devices.find((d) => d.type === 'hmipanel').id }; st.renderAll(); }"); pg.wait_for_timeout(200)
     h = S('return T.readImageHeader(S.compiled.image).modbus')
     ok(h and len(h['items']) == 1 and h['items'][0]['fc'] == 80 and h['items'][0]['slave'] == 10 and h['items'][0]['st'] == 40 and h['items'][0]['per'] == 200, 'MBR1: panel-tétel (fc 80, slave 10, IB40, 200 ms)')
     ok(pg.locator('.nv-wires .nv-wire').count() == 1 and pg.locator('.nv-wires .nv-bus2').count() >= 1, 'a panel a PLC RS485-buszán')
@@ -99,7 +120,7 @@ with sync_playwright() as p:
         pg.click('#nv-pn-save')
     pj = json.load(open(dl.value.path()))
     ok(pj['format'] == 'taltos-panel' and pj['conn']['slave'] == 10 and pj['watchdogMs'] == 1500 and len(pj['tags']) == 2 and pj['hmi']['screens'][0]['objects'][0]['tag'] == 0, 'panel-projekt: kapcsolat, felügyelet, változók, képernyők')
-    ok(pj['sig'] == S('return T.crc32(T.compileHmi(S.project, S.compiled).tagsBin)'), 'aláírás = a PLC-re töltött HMI-változótábla CRC32-je')
+    ok(pj['sig'] == S('return T.crc32(T.compileHmi(T.panelHmiProject(S.project, S.sol.devices.find((d) => d.type === "hmipanel")), S.compiled).tagsBin)') and pj['sig'] == pt[0]['sig'], 'aláírás = a panel változótáblájának CRC32-je = a PLC programképében lévő elvárt tábláé')
     pg.screenshot(path=os.path.join(out, 'panel_rtu.png'))
     # hálózatra: kapcsolat → WiFi (Modbus TCP)
     pg.select_option('select[data-pnp="conn"]', 'wifi'); pg.wait_for_timeout(400)
@@ -138,7 +159,17 @@ with sync_playwright() as p:
     # mentés/betöltés: a panel megmarad
     js = S('return JSON.stringify(S.sol)')
     pg.evaluate('(j) => window.TaltosStudio.loadProject(JSON.parse(j), "")', js); pg.wait_for_timeout(300)
-    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return !!d && d.conn === "wifi" && d.ip === "192.168.1.50"'), 'projektfájlban megmarad')
+    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return !!d && d.conn === "wifi" && d.ip === "192.168.1.50" && d.hmi.screens[0].objects.length === 2'), 'projektfájlban megmarad (a panel képernyőivel)')
+    # régi (0.5.12-es) projekt: a panel még a PLC webes HMI-jét mutatta → betöltéskor saját másolatot kap
+    pg.evaluate("""() => {
+      const T = window.TPLC; const sol = T.createSolution('Regi'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+      plc.tags.push({ name: 'Start', type: 'Bool', addr: '%M0.0', comment: '' });
+      plc.hmi = { name: 'HMI_1', size: '800x480', start: 's1', screens: [{ id: 's1', name: 'Fő', objects: [{ id: 'n1', type: 'nav', x: 0, y: 0, w: 100, h: 40, target: 's2' }] }, { id: 's2', name: 'Másik', objects: [{ id: 'l1', type: 'lamp', x: 0, y: 0, w: 40, h: 40, tag: '"Start"' }] }] };
+      const pn = T.createPanel(sol); delete pn.hmi; pn.master = plc.id; sol.devices.push(pn);
+      window.TaltosStudio.loadProject(JSON.parse(JSON.stringify(sol)), '');
+    }"""); pg.wait_for_timeout(300)
+    mig = S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); const s = d.hmi.screens; return { n: s.length, ids: s.map((x) => x.id), nav: s[0].objects[0].target, start: d.hmi.start, web: S.sol.devices[0].hmi.screens.length }')
+    ok(mig['n'] == 2 and 's1' not in mig['ids'] and mig['nav'] == mig['ids'][1] and mig['start'] == mig['ids'][0] and mig['web'] == 2, 'régi projekt: a panel a PLC HMI-jének másolatát kapja (új azonosítók, képernyőváltó és kezdőképernyő átírva): ' + json.dumps(mig))
     # törlés
     pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(200)
     pg.evaluate("() => { const st = window.TaltosStudio; st.S.netSel = { kind: 'pnl', id: st.S.sol.devices.find((d) => d.type === 'hmipanel').id }; st.renderAll(); }"); pg.wait_for_timeout(200)

@@ -226,11 +226,23 @@ javaslattal), M (automatikus első szabad cím, „Fix cím” opcióval), megl�
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
-LVGL 9.2-vel rajzolja a PLC Studióban tervezett HMI-jét (ugyanazok az objektumok és kinézetek, mint a `hmi.js`-ben).
+LVGL 9.2-vel rajzolja a Studióban tervezett HMI-jét (ugyanazok az objektumok és kinézetek, mint a `hmi.js`-ben).
+**A panel önálló HMI-eszköz** (Studio 0.5.13, fw 0.4.3 – a felhasználó kérésére, 2026-12-14: „egy teljesen új HMI felület …
+a HMI és a PLC között csak a változók értékei és diag adatok”): saját képernyők a `panel.hmi`-ben (ugyanaz a modell, mint a webes
+`plc.hmi`, `normalizePanelHmi`: a méret a panel kijelzőjéé, nincs telefonos átrendezés), a fában a panel alatt (Panel-beállítások,
+Képernyők, Panel futtatása); fordítás a kötött PLC változóival (`panelHmiProject(plc, panel)`), szerkesztéskor a PLC lesz az aktív.
+A HMI-tervező a nyitott képernyő azonosítójából tudja, kié (`ownerOfScreen`; a képernyő-azonosítók egyediek), `HE.addScreen(gazda)`,
+`HE.openPreview(képernyő, gazda)`, `HE.compiled(gazda)`. Régi (0.5.12-es) panel betöltéskor a PLC webes HMI-jének másolatát kapja
+(`copyHmi`: új azonosítók, képernyőváltó/kezdőképernyő átírva). A PLC a panel elvárt változótábláját a **programképben** kapja
+(**'HPT1'** függelék a HMP1 után: `db, db × (hossz u16, HTG1-tábla)`, sorrend: RTU-panelek az MBR1 fc 80-as tételeinek sorrendjében,
+utána a HMP1 panelei; `minFirmware` 0.4.3) – ez a fehérlista és az aláírás forrása, a webes HMI `/hmi.tags`-étől független.
+Ezért ha a panel más PLC-változót használ, a PLC-t is le kell tölteni (különben állapot 3). A panel HMI-hibái a PLC fordításában
+figyelmeztetések (`where: 'hmi'`, `device`), a panel letöltését viszont megakadályozzák. Firmware: `ptabLoad()` a `loadImage`-ben
+(panelenként `PanelTab` a kupacon), `tmb::Item.pidx` + `poll(…, HmiIO *const *ios, n)`; TCP: a tábla `ptabRtu + hpCur`.
 **Ipari analógia (a felhasználó kérése: PROFIBUS/PROFINET-elv, oktatási célból):** a PLC a vezérlő (Modbus master, TCP-n kliens),
 a panel az eszköz (slave, TCP-n szerver :502) – a PLC-n nem nyílik Modbus-port. Eszköznév (`host`, mDNS) vagy fix IP;
 frissítési idő (`periodMs`), **felügyeleti idő** = `panelWdMs` = max(1000, min(60000, 3 × per)) mindkét oldalon; **elvárt vs.
-tényleges konfiguráció**: aláírás = a `/hmi.tags` (HTG1) CRC32-je; állapotbájt %IB-ben (0 rendben, 1 időtúllépés, 2 hibás keret,
+tényleges konfiguráció**: aláírás = a panel HTG1-változótáblájának CRC32-je; állapotbájt %IB-ben (0 rendben, 1 időtúllépés, 2 hibás keret,
 3 eltérő konfiguráció, 4 nem panel válaszol, 0xFF még nincs adat; a felügyeleti türelem csak 1/2-re).
 Regiszterek (`thp_slave.h`): 0 'TH', 1 verzió, 2 változók, 3 regiszterek, 4–5 aláírás, 6 a soron lévő írás sorszáma (üresen = nyugta),
 7 index, 8 regszám, 9–10 érték; 20–25 (a PLC írja) nyugta, PLC-állapot, életjel, tábla egyezik, írás eredménye, felügyeleti idő;
@@ -238,7 +250,7 @@ Regiszterek (`thp_slave.h`): 0 'TH', 1 verzió, 2 változók, 3 regiszterek, 4�
 (`panelCheck`, postafiók) a parancs végrehajtása csak írható M/D változóra → FC16 20..25 → FC16 értékek (≤ 120 reg/kérés). A panel
 írásai FIFO-ban (16), egyenként nyugtázva; idempotens (elveszett nyugtánál az újra-végrehajtás nem árt).
 Projekt: `sol.devices` `{ type: 'hmipanel', model: 'tpanel7', conn: 'rtu'|'wifi'|'eth', slave, host, ip, periodMs, statusAddr, master,
-fixAddr, pos }` (`createPanel`, `PANEL_MODELS`, `PANEL_CONNS`); RTU: MBR1-tétel `fc = 80`; TCP: **'HMP1'** függelék az MBR1 után
+fixAddr, pos, hmi }` (`createPanel`, `PANEL_MODELS`, `PANEL_CONNS`); RTU: MBR1-tétel `fc = 80`; TCP: **'HMP1'** függelék az MBR1 után
 (`időtúllépés u16, db, db × 36 bájt: ip[4] port u16 per u16 st u16 név[26]`), legfeljebb 4; `minFirmware` 0.4.2. Firmware: RTU a
 `tmb::Master`-ben (`HmiIO`, `panelResp`), TCP a hálózati taszkban (`hpPoll`/`hpRound`, mDNS `queryHost`, 3 időtúllépés után 5 s-onként).
 `compilePanel(sol, panel)` → `{ format: 'taltos-panel', conn, plc, periodMs, watchdogMs, sig, regs, tags[{type,w,reg,n,name}], hmi }`.

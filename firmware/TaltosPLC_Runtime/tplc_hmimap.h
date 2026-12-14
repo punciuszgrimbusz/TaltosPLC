@@ -3,10 +3,11 @@
 // névvel/IP-címmel), ciklikusan beírja neki a HMI-változók értékét, és lekérdezi tőle a kezelő írásait. A panel csak
 // válaszol (Modbus slave / szerver) – így a PLC-n nincs hálózatról megnyitható Modbus-port.
 //
-// Értékregiszterek (a panelen 100-tól): a HMI-változótábla (/hmi.tags – ugyanaz a fehérlista, mint a webes HMI-nél)
+// Értékregiszterek (a panelen 100-tól): a panel saját HMI-változótáblája (fw 0.4.3: a programkép 'HPT1' függelékéből,
+// HTG1-formátumban – ugyanaz a fehérlista-elv, mint a webes HMI /hmi.tags-énél)
 // sorrendjében. Bool = 1 regiszter (0/1), Byte = 1 (alsó bájt), Word/Int = 1, DWord/DInt/Real/Time = 2 regiszter
 // (felső szó elöl, mint az S7 memóriában). Írni csak az írhatónak jelölt M/DB-változót lehet.
-// Aláírás: a /hmi.tags fájl CRC32-je – ebből látja a PLC, hogy a panel ugyanahhoz a HMI-tervhez tartozik-e
+// Aláírás: a panel HTG1-táblájának CRC32-je – ebből látja a PLC, hogy a panel ugyanahhoz a HMI-tervhez tartozik-e
 // (mint a PROFINET-nél az elvárt és a tényleges modul összevetése).
 // Tiszta logika (PC-n is fordul): a memóriát sablonparaméterként kapja (area(terület, méret&) → mutató).
 // Licenc: MIT

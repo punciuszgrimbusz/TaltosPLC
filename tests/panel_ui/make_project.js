@@ -33,9 +33,10 @@ const sc = (name, look, k) => ({
     o('nav', 650, 400, 140, 56, { text: 'Következő', target: 's' + ((k + 1) % 5), color: '#56606b', look }),
   ],
 });
-plc.hmi = { size: '800x480', look: 'flat', screens: looks.map((l, k) => sc(['Egyszerű', 'Klasszikus 3D', 'Fényes', 'Modern', 'Sötét ipari'][k], l, k)), start: 's0' };
 const pn = T.createPanel(sol, 'tpanel7');
 pn.master = plc.id;
+// a panel saját HMI-je (Studio 0.5.13) – a PLC webes HMI-jétől független
+pn.hmi = { size: '800x480', look: 'flat', screens: looks.map((l, k) => sc(['Egyszerű', 'Klasszikus 3D', 'Fényes', 'Modern', 'Sötét ipari'][k], l, k)), start: 's0' };
 sol.devices.push(pn);
 const r = T.compilePanel(sol, pn);
 if (!r.ok) { console.error(r.errors); process.exit(1); }

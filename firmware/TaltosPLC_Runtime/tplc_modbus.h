@@ -87,6 +87,7 @@ struct Item {
   uint8_t step;                  // HMI-panel: a kör hányadik kerete jön (0 = olvasás, 1 = fejléc, 2 = értékek)
   uint16_t chunk;                // HMI-panel: a következő értékregiszter (relatív)
   uint32_t okMs;                 // HMI-panel: az utolsó sikeres teljes adatcsere ideje (felügyelet)
+  uint8_t pidx;                  // HMI-panel: a panel sorszáma (a 'HPT1' változótáblái közül; fw 0.4.3)
 };
 
 struct Master {
@@ -120,6 +121,7 @@ struct Master {
     timeoutUs = (uint32_t)(timeoutMs ? timeoutMs : 300) * 1000UL;
     echo = -1;
     memset(shadow, 0, sizeof shadow);
+    uint8_t np = 0;
     for (uint8_t i = 0; i < n; i++) {
       const uint8_t *e = tab + i * 11;
       Item &t = it[i];
@@ -128,6 +130,7 @@ struct Master {
       if (t.qty < 1) t.qty = 1;
       if (t.qty > MAX_QTY) t.qty = MAX_QTY;
       t.nextMs = 0; t.sent = 0; t.fails = 0;
+      t.pidx = t.fc == FC_PANEL ? np++ : 0xFF;   // a panelek a tételek sorrendjében kapják a változótáblájukat
       if (t.st < 64) shadow[t.st] = ST_NODATA;
     }
     lastErrItem = 0xFF; evItem = 0xFF; cont = 0xFF;
@@ -187,8 +190,12 @@ struct Master {
     port.write(tx, txLen);
     rxLen = 0; sentUs = us; busy = true; echoPending = echo != 0; cur = i;
   }
-  template <class P> void start(uint8_t i, P &port, const uint8_t *Q, uint32_t us, HmiIO *io) {
+  // a panel-tétel saját változótáblája (ios[pidx]; nullptr = nincs – a panel ekkor „eltérő konfiguráció”)
+  HmiIO *const *ios = nullptr; uint8_t nIos = 0;
+  HmiIO *ioOf(const Item &t) const { return ios && t.pidx < nIos ? ios[t.pidx] : nullptr; }
+  template <class P> void start(uint8_t i, P &port, const uint8_t *Q, uint32_t us) {
     Item &t = it[i];
+    HmiIO *io = ioOf(t);
     if (isPanel(t)) {
       if (t.step == 0) { send(i, port, t.slave, 3, 0, 21, nullptr, us); return; }
       if (t.step == 1) {
@@ -206,8 +213,9 @@ struct Master {
     send(i, port, t.slave, t.fc, t.reg, t.qty, Q + t.off, us);
   }
   // HMI-panel: a kör egy keretének sikeres válasza → következő keret vagy a kör vége
-  void panelResp(uint8_t i, HmiIO *io, uint32_t us, uint32_t ms) {
+  void panelResp(uint8_t i, uint32_t us, uint32_t ms) {
     Item &t = it[i];
+    HmiIO *io = ioOf(t);
     if (t.step == 0) {
       if (panelCheck(io, rx + 3, ph) != ST_OK) { finish(i, ST_NOTPANEL, us, ms); return; }
       t.step = 1;
@@ -223,11 +231,13 @@ struct Master {
   }
 
   // nem blokkoló lépés; run = a CPU RUN-ban van (csak ekkor ír)
-  template <class P> void poll(P &port, uint32_t us, uint32_t ms, const uint8_t *Q, bool run, HmiIO *io = nullptr) {
+  // ioList: panelenként a változótábla (a tételek közül az fc 80-asok sorrendjében), count: a lista hossza
+  template <class P> void poll(P &port, uint32_t us, uint32_t ms, const uint8_t *Q, bool run, HmiIO *const *ioList = nullptr, uint8_t count = 0) {
     if (!n) return;
+    ios = ioList; nIos = count;
     if (!busy) {
       if ((uint32_t)(us - lastEndUs) < gapUs) return;
-      if (cont != 0xFF) { start(cont, port, Q, us, io); return; }
+      if (cont != 0xFF) { start(cont, port, Q, us); return; }
       for (uint8_t k = 0; k < n; k++) {
         uint8_t i = (uint8_t)((cur + k) % n);
         Item &t = it[i];
@@ -236,7 +246,7 @@ struct Master {
           if (!run || t.off + dataBytes(t) > 64) continue;
           if (!t.sent || memcmp(Q + t.off, qLast + t.off, dataBytes(t)) != 0) due = true;   // változás → azonnal
         }
-        if (due) { t.step = 0; start(i, port, Q, us, io); return; }
+        if (due) { t.step = 0; start(i, port, Q, us); return; }
       }
       return;
     }
@@ -267,7 +277,7 @@ struct Master {
       if (ok && (rqFc == 3 || rqFc == 4)) ok = rx[2] == (uint8_t)(rqQty * 2);
       if (ok && rqFc == 6) ok = memcmp(rx, tx, 6) == 0;
       if (ok && rqFc == 16) ok = rx[2] == tx[2] && rx[3] == tx[3] && rx[4] == tx[4] && rx[5] == tx[5];
-      if (ok && isPanel(t)) { panelResp(cur, io, us, ms); return; }
+      if (ok && isPanel(t)) { panelResp(cur, us, ms); return; }
       if (ok && (t.fc == 3 || t.fc == 4) && t.off + t.qty * 2 <= 64) memcpy(shadow + t.off, rx + 3, t.qty * 2);
       finish(cur, ok ? ST_OK : ST_BADFRAME, us, ms);
       return;

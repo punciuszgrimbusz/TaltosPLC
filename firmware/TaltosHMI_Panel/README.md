@@ -1,6 +1,10 @@
 # Táltos HMI-panel – natív kezelőpanel-firmware
 
 A Studióban tervezett HMI-képernyőket egy 7"-os érintőpanelen jeleníti meg, **webes réteg nélkül** (LVGL grafika).
+A panel **önálló HMI-eszköz**: saját képernyői vannak (a Studióban a panel alatt szerkeszthetők, a PLC webes HMI-jétől
+függetlenül), a megjelenítés teljesen a panel dolga. A PLC és a panel között csak a változók értéke és a diagnosztika megy;
+a PLC a programmal együtt megkapja a panel elvárt változótábláját (fehérlista + aláírás), ezért ha a panel képernyői más
+PLC-változót használnak, a PLC-t is le kell tölteni.
 A panel a PLC-vel ipari mintára beszél: a **PLC a vezérlő** (Modbus master, TCP-n kliens), a **panel az eszköz**
 (Modbus slave, TCP-n szerver a 502-es porton) – ugyanúgy, ahogy egy terepi buszon az IO-vezérlő és az IO-eszköz.
 

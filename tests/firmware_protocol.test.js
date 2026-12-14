@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.4.2');
+  assert.strictEqual(info.firmware, '0.4.3');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -455,13 +455,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const sol = T.createSolution('Panel'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
     plc.tags.push({ name: 'Start', type: 'Bool', addr: '%M0.0' }, { name: 'Ertek', type: 'Int', addr: '%MW2' }, { name: 'Masolat', type: 'Int', addr: '%MW4' });
     plc.blocks[0].networks = [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', pins: { IN: '1234', OUT1: '"Ertek"' } }])];
+    // a PLC webes HMI-je mást mutat – a panelnek saját HMI-je van (Studio 0.5.13, fw 0.4.3), a változótábláját a programkép viszi
+    plc.tags.push({ name: 'Mas', type: 'Int', addr: '%MW8' });
     T.normalizeHmi(plc);
-    plc.hmi.screens[0].objects.push({ id: 'a', type: 'button', x: 0, y: 0, w: 100, h: 50, tag: '"Start"', mode: 'push' },
-      { id: 'b', type: 'value', x: 0, y: 60, w: 100, h: 50, tag: '"Ertek"' }, { id: 'c', type: 'input', x: 0, y: 120, w: 100, h: 50, tag: '"Masolat"' });
+    plc.hmi.screens[0].objects.push({ id: 'w', type: 'input', x: 0, y: 0, w: 100, h: 50, tag: '"Mas"' });
     const pn = T.createPanel(sol); pn.master = plc.id; pn.slave = 10; pn.periodMs = 100; sol.devices.push(pn);
+    pn.hmi.screens[0].objects.push({ id: 'a', type: 'button', x: 0, y: 0, w: 100, h: 50, tag: '"Start"', mode: 'push' },
+      { id: 'b', type: 'value', x: 0, y: 60, w: 100, h: 50, tag: '"Ertek"' }, { id: 'c', type: 'input', x: 0, y: 120, w: 100, h: 50, tag: '"Masolat"' });
     T.normalizeSolution(sol); T.autoAddrs(sol, plc);
     const rc = T.compileProject(plc, T.plcContext(sol, plc)); assert.ok(rc.ok, JSON.stringify(rc.errors));
-    assert.strictEqual(rc.minFirmware, '0.4.2');
+    assert.strictEqual(rc.minFirmware, '0.4.3');
+    assert.strictEqual(T.readImageHeader(rc.image).panelTabs.length, 1);
     const pc = T.compilePanel(sol, pn, rc); assert.ok(pc.ok, JSON.stringify(pc.errors));
     assert.deepStrictEqual(pc.project.tags.map((t) => [t.reg, t.n, t.w]), [[0, 1, true], [1, 1, false], [2, 1, true]]);
     const sig = mode === 'ok' ? pc.project.sig : (pc.project.sig ^ 1) >>> 0;
@@ -469,7 +473,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_PANEL_SIM: `10:3:${pc.project.regs}:${sig.toString(16)}`, TPLC_PANEL_CMD: '0:1:0001', TPLC_PANEL_LOOP: '1:1:2' });
     await sleep(100);
     await f.link.download(rc.image);
-    await f.link.uploadFile(T.HMI_FILE.TAGS, pc.tagsBin);
+    // a webes HMI változótáblája (más változók) nem zavarja a panelt
+    await f.link.uploadFile(T.HMI_FILE.TAGS, T.compileHmi(plc, rc).tagsBin);
     await f.link.run();
     await sleep(900);
     const [ib, mb] = await f.link.read([{ area: 0, off: 40, len: 1 }, { area: 2, off: 0, len: 6 }]);
