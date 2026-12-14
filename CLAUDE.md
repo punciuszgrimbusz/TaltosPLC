@@ -306,6 +306,29 @@ Del üres ág kijelölt pontján; a kiürülő nyitott leágazás magától megs
 M_BIT) – TIA-tól eltérően nem kötelező: üresen rejtett bit, a rajzon halvány „auto” (`memText`); FC-ben figyelmeztetés.
 Kimenet utáni érintkező / sorba kötött tekercsek: nincs figyelmeztetés (S7-1200 is engedi).
 
+### Az alapkészlet többi létra-utasítása (Studio 0.5.8, fw 0.4.0 – a felhasználó kérésére, 2026-12-14, a V20 alapkészlete szerint)
+Új dobozok (`BOX`, id 90–141): **EXP, LN, SIN, COS, TAN, ASIN, ACOS, ATAN, FRAC** (Real, nem véges eredménynél ENO 0), **EXPT**
+(`dt2` = kitevő típusa, `dt2sep: ' ** '`), **CALCULATE** (`el.expr`, `parseCalc` → RPN; operandusok: OUT, IN1..INn, a képlet
+állandói; az operandusok után u8 hossz + kódok: < 0x40 operandus-sorszám, 0x80.. `CALC_OPS`/`CALC_FUNCS`; egész típusnál
+műveletenként túlcsordulás-ellenőrzés → ENO 0), **OK / NOT_OK** (inline, egy lábú összehasonlító: véges-e a Real),
+**SWAP**, **MOVE_BLK / UMOVE_BLK / FILL_BLK / UFILL_BLK** (`blk`: tömb helyett a megadott címtől folytonos terület, COUNT elem;
+memmove; kilógó terület → nem másol, ENO 0), **SEL, MUX, DEMUX** (ELSE opcionális), **DECO, ENCO**, **RE_TRIGR** (VM `onRetrig`
+→ a ciklusidő-felügyelet onnan számol: firmware `wdStartUs`, szimulátor `wd0`), **STP** (`vm.stopReq` → a ciklus végén STOP,
+firmware: `goStop` + autorun ki, napló `DE_STATE` b = 1), **JMP_LIST / SWITCH** (`jump`: a meglévő opkódokra fordul –
+célonként `DUP, CMP, JMP, DROP` –, ezekhez nem kell új firmware; a DEST lábak típusa `Label`, a rajz címkeként írja ki).
+**Változó lábszám** (`varPins`: CALCULATE, MUX, DEMUX, JMP_LIST, SWITCH): a lábak száma `el.n`, a SWITCH összehasonlításai
+`el.cmps` (`SWITCH_CMPS`); a kibontott definíciót mindenhol a `boxDefOf(el)` adja (gyorsítótárazva) – `T.BOX[el.k]` helyett
+ezt kell használni, ha a lábak kellenek. Láb-felirat: `pin.label` (SWITCH: `==`, `>=` …).
+**Időzítő-tekercsek** `-(TP)- -(TON)- -(TOF)- -(TONR)-` (`COILS[k].timer`, `el.inst` = példány, `el.pt` = idő): `DUP, BOX időzítő,
+DROP` – az RLO továbbmegy; **-(RT)-** (`timerRef`, belső `RT` doboz, id 132) nullázza a példányt. **Példány-tagok** (csak
+olvasható, `instMember`): `"Példány".Q / .ET / .IN` (időzítő), `.CV / .Q / .QU / .QD / .CU / .CD` (számláló – a QU/QD jelzőbitet
+fw 0.4.0-tól a VM is tárolja: [4] bit2/bit3), `.Q / .CLK` (R_TRIG/F_TRIG); FB-ben `#Példány.Q` is. A példányokat a fordító
+előre lefoglalja (`preallocInstances`), így a hivatkozás a doboz előtt is állhat; a UI a `ifaces[b].insts`-ből oldja fel.
+`minFirmware` = 0.4.0, ha új doboz-id (≥ 90) vagy számláló Q/QU/QD tag szerepel; a firmware dobozonként legfeljebb 32 operandust
+fogad (`MAX_BOX_OPS`, a dekódolás a nem beágyazott `runBox`-ban, hogy ne a rekurzív `execBlock` keretét növelje). A NaN-t
+mindkét VM 0x7FC00000 bitmintával írja (`wrReal`). Nincs: RUNTIME (nincs LReal), GET_ERROR, -(PT)- (a példány nem tárolja a PT-t).
+Teszt: `core.test.js`, `cross_check.js` (az új utasítások véletlen programokban is), `firmware_protocol.test.js`, `tests/ui_instr.py`.
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
@@ -323,7 +346,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.

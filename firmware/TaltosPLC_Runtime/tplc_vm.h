@@ -49,7 +49,14 @@ enum Box : uint8_t {
   B_MOVE = 60,
   B_CONV = 70, B_ROUND = 71, B_TRUNC = 72, B_CEIL = 73, B_FLOOR = 74, B_NORM_X = 75, B_SCALE_X = 76,
   B_AND_W = 80, B_OR_W = 81, B_XOR_W = 82, B_INV = 83, B_SHR = 85, B_SHL = 86, B_ROR = 87, B_ROL = 88,
+  // fw 0.4.0 (Studio 0.5.8)
+  B_EXP = 90, B_LN = 91, B_SIN = 92, B_COS = 93, B_TAN = 94, B_ASIN = 95, B_ACOS = 96, B_ATAN = 97, B_FRAC = 98, B_EXPT = 99,
+  B_CALCULATE = 100, B_OK = 101, B_NOT_OK = 102,
+  B_SWAP = 110, B_MOVE_BLK = 111, B_UMOVE_BLK = 112, B_FILL_BLK = 113, B_UFILL_BLK = 114,
+  B_SEL = 120, B_MUX = 121, B_DEMUX = 122, B_DECO = 123, B_ENCO = 124,
+  B_RE_TRIGR = 130, B_STP = 131, B_RT = 132,
 };
+static const uint8_t MAX_BOX_OPS = 32;
 
 enum PinKind : uint8_t { PK_DI = 1, PK_DO = 2, PK_AI = 3, PK_STATUS = 4, PK_PFAIL = 5 };
 // DI bemeneti szűrés (flags 2..5. bit = index), ms – mint az S7-1200 (alap 6,4 ms); 0 = nincs szűrés
@@ -231,6 +238,9 @@ class VM {
   ImageInfo img;
   bool hasImg = false;
   char fault[64];
+  bool stopReq = false;              // STP utasítás: a ciklus végén STOP
+  bool retrig = false;               // RE_TRIGR: a ciklusidő-felügyelet újraindult ebben a ciklusban
+  void (*onRetrig)() = nullptr;      // a firmware itt indítja újra a felügyeleti időt
 
   VM() { clearAll(); }
 
@@ -269,6 +279,7 @@ class VM {
     if (!code || !hasImg) return false;
     applyForce(0);
     sp = 0; sbase = 0; depth = 0; steps = 0; diBase = 0;
+    stopReq = false; retrig = false;
     firstScan = first;
     if (first && img.startupIdx != 0xFFFF) { if (!runOB(img.startupIdx, now)) return false; }
     if (!runOB(img.mainIdx, now)) return false;
@@ -365,17 +376,7 @@ class VM {
           break;
         }
         case OP_RET: if (sp <= sbase) return die("Ures verem"); if (st[sp - 1]) return true; break;
-        case OP_BOX: {
-          uint8_t id = code[pc], dt = code[pc + 1], dt2 = code[pc + 2];
-          uint16_t inst = code[pc + 3] | (code[pc + 4] << 8);
-          uint8_t n = code[pc + 5];
-          pc += 6;
-          if (n > 8) return die("Tul sok operandus");
-          Operand ops[8];
-          for (uint8_t i = 0; i < n; i++) { ops[i] = dec(pc); pc += 5; }
-          if (!execBox(id, dt, dt2, inst, ops, n, now)) return false;
-          break;
-        }
+        case OP_BOX: if (!runBox(pc, now)) return false; break;
         case OP_SYSB: {
           uint16_t so = code[pc] | (code[pc + 1] << 8), co = code[pc + 2] | (code[pc + 3] << 8);
           pc += 4;
@@ -557,8 +558,97 @@ class VM {
   uint8_t xrb(uint16_t o) { uint32_t e; uint8_t a = instArea(o, e); return (uint8_t)readRaw(a, e, 1); }
   void xwb(uint16_t o, uint8_t v) { uint32_t e; uint8_t a = instArea(o, e); writeRaw(a, e, 1, v); }
 
-  bool execBox(uint8_t id, uint8_t dt, uint8_t dt2, uint16_t inst, Operand *ops, uint8_t n, uint32_t now) {
+  // Doboz dekódolása és végrehajtása – külön (nem beágyazott) függvényben, hogy az operandus-tömb ne a rekurzív
+  // execBlock keretét növelje (blokkhívásonként)
+  __attribute__((noinline)) bool runBox(uint32_t &pc, uint32_t now) {
+    if (pc + 6 > codeLen) return die("Hibas doboz");
+    uint8_t id = code[pc], dt = code[pc + 1], dt2 = code[pc + 2];
+    uint16_t inst = code[pc + 3] | (code[pc + 4] << 8);
+    uint8_t n = code[pc + 5];
+    pc += 6;
+    if (n > MAX_BOX_OPS) return die("Tul sok operandus");
+    if (pc + (uint32_t)n * 5 > codeLen) return die("Hibas doboz");
+    Operand ops[MAX_BOX_OPS];
+    for (uint8_t i = 0; i < n; i++) { ops[i] = dec(pc); pc += 5; }
+    const uint8_t *rpn = nullptr; uint8_t rlen = 0;
+    if (id == B_CALCULATE) {
+      if (pc >= codeLen) return die("Hibas doboz");
+      rlen = code[pc]; rpn = code + pc + 1; pc += 1u + rlen;
+      if (pc > codeLen) return die("Hibas doboz");
+    }
+    return execBox(id, dt, dt2, inst, ops, n, now, rpn, rlen);
+  }
+  // Real érték írása; a NaN mindig 0x7FC00000 (mint a JS VM-ben), hogy a két gép bitre egyezzen
+  void wrReal(const Operand &o, double r) {
+    if (!isMem(o.area)) return;
+    if (r != r && o.type == T_REAL) writeRaw(o.area, o.off, 4, 0x7FC00000u);
+    else wrVal(o, r, T_REAL);
+  }
+  static double realFn(uint8_t f, double a) {
+    switch (f) {
+      case B_EXP: return exp(a); case B_LN: return log(a);
+      case B_SIN: return sin(a); case B_COS: return cos(a); case B_TAN: return tan(a);
+      case B_ASIN: return asin(a); case B_ACOS: return acos(a); case B_ATAN: return atan(a);
+      case B_FRAC: return a - trunc(a);
+    }
+    return NAN;
+  }
+  // CALCULATE: RPN kiértékelése (lásd core.js CALC_OPS / CALC_FUNCS) – ops[0] = OUT, 1.. = bemenetek és állandók
+  bool calc(uint8_t dt, Operand *ops, uint8_t n, const uint8_t *rpn, uint8_t rlen, uint8_t &eno) {
+    double stk[34]; uint8_t sn = 0;
+    bool isReal = dt == T_REAL, bad = false;
+    double lo = 0, hi = 0; rangeOf(dt, lo, hi);
+    auto fit = [&](double v) -> double {
+      if (isReal) return fr(v);
+      if (!isfinite(v) || v < lo || v > hi) bad = true;
+      return wrapT(dt, isfinite(v) ? v : 0);
+    };
+    for (uint8_t i = 0; i < rlen; i++) {
+      uint8_t t = rpn[i];
+      if (t < 0x40) { if (t < 1 || t >= n || sn >= 32) return die("Hibas keplet"); stk[sn++] = rdVal(ops[t], dt); continue; }
+      uint8_t ar = (t <= 0x84 || t == 0x86 || t == 0x9D || t == 0x9E) ? 2 : 1;
+      if (t < 0x80 || (t > 0x86 && t < 0x90) || t > 0x9E || sn < ar) return die("Hibas keplet");
+      double b = ar == 2 ? stk[--sn] : 0, a = stk[--sn], r;
+      switch (t) {
+        case 0x80: r = fit(a + b); break;
+        case 0x81: r = fit(a - b); break;
+        case 0x82: case 0x91: {
+          double y = t == 0x91 ? a : b, ex = a * y;
+          if (isReal || dt == T_INT) r = fit(ex);
+          else if (ex < lo || ex > hi) { bad = true; r = (double)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)y); }
+          else r = ex;
+          break;
+        }
+        case 0x83: if (isReal) r = fr(a / b); else if (b == 0) { bad = true; r = 0; } else r = fit(trunc(a / b)); break;
+        case 0x84: if (b == 0) { bad = true; r = 0; } else r = isReal ? fr(fmod(a, b)) : wrapT(dt, (double)((int64_t)a % (int64_t)b)); break;
+        case 0x85: r = fit(-a); break;
+        case 0x86: r = fr(pow(a, b)); break;
+        case 0x90: r = fit(fabs(a)); break;
+        case 0x92: r = fr(sqrt(a)); break;
+        case 0x9C: r = fr(trunc(a)); break;
+        case 0x9D: r = a < b ? a : b; break;
+        case 0x9E: r = a > b ? a : b; break;
+        default:
+          if (t >= 0x93 && t <= 0x9B) r = fr(realFn((uint8_t)(t - 0x93 + B_EXP), a));   // EXP, LN, SIN … ATAN, FRAC
+          else return die("Hibas keplet");
+      }
+      stk[sn++] = r;
+    }
+    if (sn != 1) return die("Hibas keplet");
+    double out = stk[0];
+    if (bad || (isReal && !isfinite(out))) eno = 0;
+    if (isReal) wrReal(ops[0], out); else wrVal(ops[0], out, dt);
+    return true;
+  }
+
+  bool execBox(uint8_t id, uint8_t dt, uint8_t dt2, uint16_t inst, Operand *ops, uint8_t n, uint32_t now, const uint8_t *rpn = nullptr, uint8_t rlen = 0) {
     if (sp <= sbase) return die("Ures verem");
+    if (id == B_OK || id == B_NOT_OK) {
+      if (n < 1) return die("Hibas operandusszam");
+      bool v = isfinite(rdVal(ops[0], T_REAL));
+      st[sp - 1] = st[sp - 1] && (id == B_OK ? v : !v);
+      return true;
+    }
     // Összehasonlítók: áramút ÉS feltétel
     if (id >= B_CMP_EQ && id <= B_CMP_LT) {
       if (n < 2) return die("Hibas operandusszam");
@@ -656,17 +746,17 @@ class VM {
         if (id == B_CTU) {
           uint8_t rs = rdBool(ops[0]); double pv = rdVal(ops[1], dt);
           if (rs) cv = 0; else if (en && !(fl & 1) && cv < hi) cv++;
-          fl = (fl & ~1) | (en ? 1 : 0);
+          out = cv >= pv;
+          fl = (fl & ~5) | (en ? 1 : 0) | (out ? 4 : 0);
           xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
           wrVal(ops[2], (double)cv, dt);
-          out = cv >= pv;
         } else if (id == B_CTD) {
           uint8_t ld = rdBool(ops[0]); double pv = rdVal(ops[1], dt);
           if (ld) cv = (int64_t)pv; else if (en && !(fl & 2) && cv > lo) cv--;
-          fl = (fl & ~2) | (en ? 2 : 0);
+          out = cv <= 0;
+          fl = (fl & ~10) | (en ? 2 : 0) | (out ? 8 : 0);
           xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
           wrVal(ops[2], (double)cv, dt);
-          out = cv <= 0;
         } else {
           uint8_t cd = rdBool(ops[0]), rs = rdBool(ops[1]), ld = rdBool(ops[2]);
           double pv = rdVal(ops[3], dt);
@@ -676,13 +766,17 @@ class VM {
             if (en && !(fl & 1) && cv < hi) cv++;
             if (cd && !(fl & 2) && cv > lo) cv--;
           }
-          fl = (en ? 1 : 0) | (cd ? 2 : 0);
+          out = cv >= pv;
+          fl = (en ? 1 : 0) | (cd ? 2 : 0) | (out ? 4 : 0) | (cv <= 0 ? 8 : 0);
           xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
           wrBool(ops[4], cv <= 0);
           wrVal(ops[5], (double)cv, dt);
-          out = cv >= pv;
         }
         return push(out);
+      }
+      case B_RT: {
+        if (en) for (uint8_t i = 0; i < 16; i++) xwb(inst + i, 0);
+        return push(en);
       }
     }
     // EN/ENO dobozok
@@ -787,6 +881,68 @@ class VM {
         }
         wrVal(ops[2], wrapT(dt, (double)r), dt); break;
       }
+      case B_EXP: case B_LN: case B_SIN: case B_COS: case B_TAN: case B_ASIN: case B_ACOS: case B_ATAN: case B_FRAC: {
+        double r = fr(realFn(id, rdVal(ops[0], T_REAL)));
+        if (!isfinite(r)) eno = 0;
+        wrReal(ops[1], r); break;
+      }
+      case B_EXPT: {
+        double a = rdVal(ops[0], T_REAL), x = rdVal(ops[1], dt2);
+        double r = fr(pow(a, x));
+        if (!isfinite(r)) eno = 0;
+        wrReal(ops[2], r); break;
+      }
+      case B_CALCULATE: if (!rpn || n < 1) return die("Hibas keplet"); if (!calc(dt, ops, n, rpn, rlen, eno)) return false; break;
+      case B_SWAP: {
+        uint32_t a = toU32(rdVal(ops[0], dt)), r;
+        if (dt == T_WORD) r = ((a & 0xFF) << 8) | ((a >> 8) & 0xFF);
+        else r = ((a & 0xFF) << 24) | ((a & 0xFF00) << 8) | ((a >> 8) & 0xFF00) | (a >> 24);
+        wrVal(ops[1], (double)r, dt); break;
+      }
+      case B_MOVE_BLK: case B_UMOVE_BLK: case B_FILL_BLK: case B_UFILL_BLK: {
+        uint8_t sz = typeSize(dt);
+        double cnt = rdVal(ops[1], T_INT);
+        if (cnt <= 0 || sz == 0) { if (cnt < 0) eno = 0; break; }
+        uint32_t nb = (uint32_t)cnt * sz;
+        const Operand &src = ops[0], &dst = ops[2];
+        uint32_t deo = 0; uint8_t *dm = isMem(dst.area) ? res(dst.area, dst.off, deo) : nullptr;
+        if (!dm || deo + nb > resLimit(dst.area)) { eno = 0; break; }
+        if (id == B_MOVE_BLK || id == B_UMOVE_BLK) {
+          uint32_t seo = 0; uint8_t *sm = isMem(src.area) ? res(src.area, src.off, seo) : nullptr;
+          if (!sm || seo + nb > resLimit(src.area)) { eno = 0; break; }
+          memmove(dm + deo, sm + seo, nb);
+        } else {
+          double v = rdVal(src, dt);
+          for (uint32_t i = 0; i < (uint32_t)cnt; i++) { Operand o = dst; o.type = dt; o.bit = 0; o.off = (uint16_t)(dst.off + i * sz); wrVal(o, v, dt); }
+        }
+        break;
+      }
+      case B_SEL: { uint8_t g = rdBool(ops[0]); wrVal(ops[3], rdVal(ops[g ? 2 : 1], dt), dt); break; }
+      case B_MUX: {
+        if (n < 4) return die("Hibas operandusszam");
+        int32_t m = n - 3; double kk = rdVal(ops[0], T_INT);
+        if (kk >= 0 && kk < m) wrVal(ops[m + 2], rdVal(ops[1 + (int32_t)kk], dt), dt);
+        else { eno = 0; if (ops[m + 1].area != A_NONE) wrVal(ops[m + 2], rdVal(ops[m + 1], dt), dt); }
+        break;
+      }
+      case B_DEMUX: {
+        if (n < 4) return die("Hibas operandusszam");
+        int32_t m = n - 3; double kk = rdVal(ops[0], T_INT), v = rdVal(ops[1], dt);
+        if (kk >= 0 && kk < m) wrVal(ops[2 + (int32_t)kk], v, dt);
+        else { eno = 0; wrVal(ops[m + 2], v, dt); }
+        break;
+      }
+      case B_DECO: {
+        uint32_t bits = typeSize(dt) * 8, sh = toU32(rdVal(ops[0], T_INT)) & (bits - 1);
+        wrVal(ops[1], (double)(1u << sh), dt); break;
+      }
+      case B_ENCO: {
+        uint32_t a = toU32(rdVal(ops[0], dt)), r = 0;
+        if (a == 0) eno = 0; else while (!((a >> r) & 1)) r++;
+        wrVal(ops[1], (double)r, T_INT); break;
+      }
+      case B_RE_TRIGR: retrig = true; if (onRetrig) onRetrig(); break;
+      case B_STP: stopReq = true; break;
       default: return die("Nem tamogatott utasitas");
     }
     return push(eno);

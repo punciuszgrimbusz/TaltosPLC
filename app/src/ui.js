@@ -159,7 +159,8 @@
     const c = S.compiled;
     const base = c && c.symCtx ? c.symCtx : { map: T.buildSymbols(S.project.tags).map, dbs: new Map(), dbByNum: new Map() };
     const ifc = c && b && c.ifaces && c.ifaces[b.id];
-    return Object.assign({}, base, { locals: ifc ? ifc.locals : new Map() });
+    // időzítő/számláló példányok ("Példány".Q, .ET …): FB-ben a saját, egyébként a globális példányok
+    return Object.assign({}, base, { locals: ifc ? ifc.locals : new Map(), insts: (ifc && ifc.insts) || base.insts });
   }
   function log(type, msg) {
     const d = new Date();
@@ -598,7 +599,9 @@
     if (cb.type === 'FC' && ifc.Return && ifc.Return !== 'Void') outs.unshift({ n: 'Ret_Val', t: ifc.Return });
     return { key: 'CALL', title: cb.name, sub: cb.type + cb.number, flowIn: 'EN', flowOut: 'ENO', in: ins, out: outs, inst: cb.type === 'FB' ? 1 : 0, isCall: true, block: cb };
   }
-  const boxDefOf = (el) => (el.k === 'CALL' ? callDef(el) : T.BOX[el.k]);
+  const boxDefOf = (el) => (el.k === 'CALL' ? callDef(el) : T.boxDefOf(el));
+  // példányos elem (időzítő/számláló/él doboz vagy időzítő-tekercs): másoláskor új példánynevet kap
+  const hasOwnInst = (x) => (x.t === 'B' && T.BOX[x.k] && T.BOX[x.k].inst) || (x.t === 'O' && T.COILS[x.k] && T.COILS[x.k].timer);
   const boxPins = (el) => { const b = boxDefOf(el); return b.isCall ? b.in.concat(b.out) : T.boxOperandPins(b); };
 
   function renderBlockEditor(ed) {
@@ -1127,7 +1130,8 @@
   // ---------- jobb klikkes (helyi) menü ----------
   const FAMILIES = [['TP', 'TON', 'TOF', 'TONR'], ['CTU', 'CTD', 'CTUD'], ['CMP_EQ', 'CMP_NE', 'CMP_GE', 'CMP_LE', 'CMP_GT', 'CMP_LT'], ['IN_RANGE', 'OUT_RANGE'],
     ['ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'MIN', 'MAX'], ['NEG', 'ABS'], ['INC', 'DEC'], ['SQR', 'SQRT'], ['ROUND', 'TRUNC', 'CEIL', 'FLOOR'], ['NORM_X', 'SCALE_X'],
-    ['AND_W', 'OR_W', 'XOR_W'], ['SHL', 'SHR', 'ROL', 'ROR'], ['SR', 'RS'], ['R_TRIG', 'F_TRIG'], ['P_TRIG', 'N_TRIG']];
+    ['AND_W', 'OR_W', 'XOR_W'], ['SHL', 'SHR', 'ROL', 'ROR'], ['SR', 'RS'], ['R_TRIG', 'F_TRIG'], ['P_TRIG', 'N_TRIG'],
+    ['EXP', 'LN', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'FRAC'], ['OK', 'NOT_OK'], ['MOVE_BLK', 'UMOVE_BLK'], ['FILL_BLK', 'UFILL_BLK'], ['DECO', 'ENCO'], ['RE_TRIGR', 'STP']];
   function closeCtxMenu() { $$('.ctxmenu').forEach((m) => m.remove()); }
   function ctxMenu(x, y, items) {
     closeCtxMenu();
@@ -1286,6 +1290,8 @@
     if (key === 'mem') return el.mem || '';
     if (key === 'n') return el.n === undefined ? '' : String(el.n);
     if (key === 'inst') return el.inst || '';
+    if (key === 'pt') return el.pt || '';
+    if (key === 'expr') return el.expr || '';
     if (key.startsWith('pin:')) return (el.pins || {})[key.slice(4)] || '';
     return '';
   }
@@ -1294,9 +1300,14 @@
     else if (key === 'mem') el.mem = v;
     else if (key === 'n') el.n = parseInt(v, 10) || 1;
     else if (key === 'inst') el.inst = v.replace(/^"|"$/g, '');
+    else if (key === 'pt') el.pt = v;
+    else if (key === 'expr') el.expr = v;
     else if (key.startsWith('pin:')) { el.pins = el.pins || {}; el.pins[key.slice(4)] = v; }
   }
+  // nem operandus mezők: nincs változó-javaslat, nincs „Változó definiálása”
+  const plainField = (key) => key === 'n' || key === 'inst' || key === 'expr';
   function expectedType(el, key) {
+    if (key === 'pt') return 'Time';
     if (key === 'op' || key === 'mem') return el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].label ? null : 'Bool';
     if (key.startsWith('pin:') && el.t === 'B') {
       const b = boxDefOf(el);
@@ -1304,6 +1315,7 @@
       if (!pin) return null;
       if (pin.t === 'dt') return el.dt || b.dt;
       if (pin.t === 'dt2') return el.dt2 || b.dt2;
+      if (pin.t === 'Label') return null;
       return pin.t;
     }
     return null;
@@ -1409,7 +1421,7 @@
   // ha a doboz ezt a típust is ismeri. Visszaad: üzenet vagy null.
   function adaptBoxType(el, key, v) {
     if (!el || el.t !== 'B' || !key.startsWith('pin:') || !v) return null;
-    const b = T.BOX[el.k];
+    const b = T.boxDefOf(el);
     if (!b) return null;
     const pin = b.in.concat(b.out).find((p) => p.n === key.slice(4));
     if (!pin || (pin.t !== 'dt' && pin.t !== 'dt2')) return null;
@@ -1425,7 +1437,7 @@
   }
   function normalizeOperand(s, key) {
     s = String(s || '').trim();
-    if (!s || key === 'n' || key === 'inst') return s;
+    if (!s || plainField(key)) return s;
     // "DB".Változó (vagy "DB"."Változó") – érintetlenül hagyjuk
     if (/^"[^"]+"\.\S/.test(s)) return s;
     if (s.startsWith('"')) return s.endsWith('"') && s.length > 1 ? s : s + '"';
@@ -1482,7 +1494,7 @@
         if (nk) { const nEl = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nk)}"]`); if (nEl) startOpEdit(ni, nk, nEl); }
       }
     };
-    if (field !== 'n' && field !== 'inst') {
+    if (!plainField(field) && expectedType(el, field) !== null || field === 'op') {
       attachSuggest(input, { want: expectedType(el, field), openNow: !input.value, onPick: (text, move) => { input.value = text; commit(move); } });
     }
     input.addEventListener('keydown', (e) => {
@@ -1497,7 +1509,8 @@
 
   // Ismeretlen változónév -> felajánljuk a létrehozását (mint a TIA "Változó definiálása")
   function maybeDefineTag(ni, id, field, v) {
-    if (!v || field === 'n' || field === 'inst') return;
+    if (!v || plainField(field)) return;
+    if (field.startsWith('pin:')) { const net0 = block().networks[ni]; const el0 = net0 && T.findNode(net0.root, id); if (el0 && el0.t === 'B' && expectedType(el0, field) === null && el0.k !== 'CALL') return; }
     const o = T.parseOperand(v, symCtxFor(block()));
     if (o.unknownLocal) { defineLocalDialog(ni, id, field, o.unknownLocal); return; }
     if (!o.unknownTag) return;
@@ -1642,7 +1655,7 @@
   // ---------- beszúrás ----------
   function nextInstanceName(b) {
     const used = new Set();
-    for (const bl of S.project.blocks) for (const net of (bl.networks || [])) T.walk(net.root, (x) => { if (x.t === 'B' && x.inst) used.add(x.inst.toLowerCase()); });
+    for (const bl of S.project.blocks) for (const net of (bl.networks || [])) T.walk(net.root, (x) => { if ((x.t === 'B' || x.t === 'O') && x.inst) used.add(String(x.inst).toLowerCase()); });
     for (let n = 0; n < 1000; n++) {
       const nm = b.instPrefix.endsWith('_') ? b.instPrefix + n + '_DB' : b.instPrefix + (n ? '_' + n : '');
       if (!used.has(nm.toLowerCase())) return nm;
@@ -1652,12 +1665,13 @@
   function prepareNew(el) {
     T.ensureIds(el);
     if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && !el.inst) el.inst = nextInstanceName(T.BOX[el.k]);
+    if (el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].timer && !el.inst) el.inst = nextInstanceName(T.BOX[el.k]);
     if (el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].count && !el.n) el.n = 1;
     return el;
   }
   function firstEditKey(el) {
     if (el.t === 'C') return el.k === 'NOT' ? null : 'op';
-    if (el.t === 'O') return el.k === 'RET' ? null : 'op';
+    if (el.t === 'O') return el.k === 'RET' ? null : T.COILS[el.k] && T.COILS[el.k].timer ? 'pt' : T.COILS[el.k] && T.COILS[el.k].timerRef ? 'inst' : 'op';
     if (el.t === 'B') {
       const b = boxDefOf(el);
       if (b.isCall) { const p = b.in[0] || b.out[0]; return p ? 'pin:' + p.n : null; }
@@ -1859,7 +1873,7 @@
     if (S.clipboard.kind === 'net') {
       const n = T.cloneTree(S.clipboard.data);
       n.id = T.newId(); reId(n.root);
-      T.walk(n.root, (el) => { if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst) el.inst = ''; });
+      T.walk(n.root, (el) => { if (hasOwnInst(el)) el.inst = ''; });
       const at = S.sel.net >= 0 ? S.sel.net + 1 : block().networks.length;
       mutate(() => { T.walk(n.root, (el) => prepareNew(el)); block().networks.splice(at, 0, n); });
       S.sel = { net: at, ids: [] };
@@ -1869,7 +1883,7 @@
     const pick = S.selSlot && block().networks[S.selSlot.net] ? S.selSlot : null;
     const ni = pick ? pick.net : targetNet();
     const els = T.cloneTree(S.clipboard.data).map((e) => reId(e));
-    els.forEach((e) => T.walk({ t: 'S', items: [e] }, (x) => { if (x.t === 'B' && T.BOX[x.k] && T.BOX[x.k].inst) x.inst = ''; }));
+    els.forEach((e) => T.walk({ t: 'S', items: [e] }, (x) => { if (hasOwnInst(x)) x.inst = ''; }));
     if (pick) {
       // célzott beillesztés a kijelölt csomópontra
       let ok = true;
@@ -2107,7 +2121,7 @@
       if (t.slot) {
         res = T.moveItems(src, d.ids, dst, t.slot[0], +t.slot[1], copy);
         if (!res) { err = d.ids.length > 1 ? 'Együtt csak egy soron belüli, egymás melletti elemek húzhatók (önmagába sem).' : 'Ide nem húzható (önmagába nem lehet).'; return; }
-        if (copy) res.forEach((x) => T.walk({ t: 'S', items: [x] }, (q) => { if (q.t === 'B' && T.BOX[q.k] && T.BOX[q.k].inst) q.inst = ''; prepareNew(q); }));
+        if (copy) res.forEach((x) => T.walk({ t: 'S', items: [x] }, (q) => { if (hasOwnInst(q)) q.inst = ''; prepareNew(q); }));
         return;
       }
       // doboz Bool bemenetére: egyetlen érintkező / összehasonlító
@@ -2834,9 +2848,14 @@
       if (el.k !== 'NOT') field('Operandus', 'op', 'pl. "Start" vagy %I0.0');
       if (T.CONTACTS[el.k].mem) field('Élbit (memória)', 'mem', 'üres = automatikus');
     } else if (el.t === 'O') {
-      rows.push(h('label', {}, 'Utasítás'), h('select', { onchange: (e) => mutate(() => { el.k = e.target.value; }) }, Object.entries(T.COILS).map(([k, d]) => h('option', { value: k, selected: k === el.k }, d.sym + '  ' + d.desc))));
+      rows.push(h('label', {}, 'Utasítás'), h('select', { onchange: (e) => mutate(() => {
+        el.k = e.target.value;
+        if (T.COILS[el.k].timer) { if (!el.inst) el.inst = nextInstanceName(T.BOX[el.k]); if (!el.pt) el.pt = 'T#1s'; }
+      }) }, Object.entries(T.COILS).map(([k, d]) => h('option', { value: k, selected: k === el.k }, d.sym + '  ' + d.desc))));
       const d = T.COILS[el.k];
       if (d.label) field('Ugrási címke', 'op', 'pl. L1');
+      else if (d.timer) { field('Időzítő példánya', 'inst'); field('Idő (PT)', 'pt', 'pl. T#5s'); }
+      else if (d.timerRef) field('Nullázandó időzítő példánya', 'inst', 'pl. IEC_Timer_0_DB');
       else if (!d.noOp) field('Operandus', 'op', 'pl. "Motor" vagy %Q0.0');
       if (d.mem) field('Élbit (memória)', 'mem', 'üres = automatikus');
       if (d.count) field('Bitek száma (N)', 'n');
@@ -2847,17 +2866,38 @@
       for (const p of d.in) field(p.n + ' (' + p.t + ', bemenet)', 'pin:' + p.n);
       for (const p of d.out) field(p.n + ' (' + p.t + ', kimenet)', 'pin:' + p.n);
     } else if (el.t === 'B') {
-      const b = T.BOX[el.k];
+      const b = boxDefOf(el);
       rows.push(h('label', {}, 'Utasítás'), h('b', {}, b.title + '  –  ' + b.desc));
+      if (b.varPins) rows.push(h('label', {}, b.varPins.what), h('input', { type: 'number', min: b.varPins.min, max: b.varPins.max, value: b.n, 'data-varpins': '1',
+        onchange: (e) => mutate(() => { el.n = Math.max(b.varPins.min, Math.min(b.varPins.max, parseInt(e.target.value, 10) || b.varPins.def)); }) }));
+      if (el.k === 'CALCULATE') {
+        const chk = T.parseCalc(el.expr, b.n, (el.dt || b.dt) === 'Real');
+        rows.push(h('label', {}, 'Képlet (OUT :=)'), h('input', { value: el.expr || '', 'data-expr': '1', spellcheck: 'false', placeholder: 'pl. (IN1 + IN2) * 2',
+          onchange: (e) => mutate(() => { el.expr = e.target.value.trim(); }) }));
+        if (chk.error) rows.push(h('label', {}, ''), h('span', { class: 'err' }, chk.error));
+      }
+      if (el.k === 'SWITCH') for (let i = 0; i < b.n; i++) {
+        rows.push(h('label', {}, `${i}. összehasonlítás (K … IN${i})`), h('select', { 'data-swcmp': i, onchange: (e) => mutate(() => {
+          const c = Array.from({ length: b.n }, (_, j) => (Array.isArray(el.cmps) && el.cmps[j]) || '==');
+          c[i] = e.target.value; el.cmps = c;
+        }) }, T.SWITCH_CMPS.map((c) => h('option', { selected: c === ((Array.isArray(el.cmps) && el.cmps[i]) || '==') }, c))));
+      }
       if (b.dtypes) rows.push(h('label', {}, b.dt2types ? 'Forrás típusa' : 'Adattípus'), h('select', { onchange: (e) => mutate(() => { el.dt = e.target.value; }) }, b.dtypes.map((t) => h('option', { selected: t === (el.dt || b.dt) }, t))));
       if (b.dt2types) rows.push(h('label', {}, 'Cél típusa'), h('select', { onchange: (e) => mutate(() => { el.dt2 = e.target.value; }) }, b.dt2types.map((t) => h('option', { selected: t === (el.dt2 || b.dt2) }, t))));
       if (b.inst) field('Példány (instance)', 'inst');
-      for (const p of T.boxOperandPins(b)) field(p.n + (p.opt ? ' (opcionális)' : ''), 'pin:' + p.n);
+      for (const p of T.boxOperandPins(b)) field((p.label ? p.n + ' ' + p.label : p.n) + (p.t === 'Label' ? ' (ugrási címke)' : '') + (p.opt ? ' (opcionális)' : ''), 'pin:' + p.n);
     }
     const key = el.t === 'B' ? el.k : null;
-    const help = key ? BOX_HELP[key] : null;
+    const help = key ? BOX_HELP[key] : el.t === 'O' && T.COILS[el.k] && (T.COILS[el.k].timer || T.COILS[el.k].timerRef) ? COIL_HELP[el.k] : null;
     return h('div', { class: 'props' }, rows, help ? h('div', { class: 'desc' }, help) : null);
   }
+  const COIL_HELP = {
+    TON: 'Időzítő tekercsként: az áramút (RLO) a TON bemenete, a példány a fölötte megadott név. Az eredményt érintkezővel olvasd: "Példány".Q, az eltelt időt "Példány".ET-vel.',
+    TOF: 'Kikapcsolás-késleltetés tekercsként. Az eredmény: "Példány".Q, az eltelt idő: "Példány".ET.',
+    TP: 'Impulzus tekercsként. Az eredmény: "Példány".Q, az eltelt idő: "Példány".ET.',
+    TONR: 'Tároló bekapcsolás-késleltetés tekercsként; nullázni a -(RT)- tekerccsel lehet. Az eredmény: "Példány".Q.',
+    RT: 'Ha az áramút 1, a megadott időzítő példányát nullázza (ET = 0, Q = 0).',
+  };
   const BOX_HELP = {
     TON: 'Ha IN felfut, az időzítő elindul; Q akkor lesz 1, ha IN folyamatosan 1 legalább PT ideig. ET az eltelt idő.',
     TOF: 'IN=1 esetén Q azonnal 1. IN lefutása után Q még PT ideig 1 marad.',
@@ -2870,6 +2910,27 @@
     SCALE_X: 'OUT = VALUE × (MAX − MIN) + MIN – a 0,0..1,0 értéket a kívánt tartományba skálázza.',
     MOVE: 'EN=1 esetén IN értékét OUT1-be másolja.',
     SR: 'Flip-flop: S beállít, R1 töröl – törlés az erősebb.',
+    CALCULATE: 'A képletben IN1..INn a bemenetek; műveletek: + − * / MOD ** és zárójel; függvények: ABS, SQR, SQRT, EXP, LN, SIN, COS, TAN, ASIN, ACOS, ATAN, FRAC, TRUNC, MIN(a, b), MAX(a, b). Egész típusnál túlcsorduláskor vagy nullával osztáskor ENO = 0. A bemenetek száma fent állítható.',
+    EXPT: 'OUT = IN1 az IN2-edik hatványon (Real). Érvénytelen eredménynél (pl. negatív alap tört kitevővel) ENO = 0.',
+    OK: 'Akkor vezet, ha az IN érvényes, véges Real-szám (nem NaN és nem végtelen).',
+    NOT_OK: 'Akkor vezet, ha az IN érvénytelen Real-érték (NaN vagy végtelen) – pl. egy hibás osztás eredménye.',
+    MOVE_BLK: 'COUNT darab elemet másol az IN címtől kezdve az OUT címtől kezdve (tömbök helyett folytonos memóriaterület, pl. IN = %MW10, OUT = "Adat".Puffer). Ha a terület kilógna a memóriából, nem másol, ENO = 0.',
+    UMOVE_BLK: 'Mint a MOVE_BLK; itt nincs megszakítás, így a kettő azonosan működik.',
+    FILL_BLK: 'Az IN értéket COUNT-szor egymás után beírja az OUT címtől kezdve (pl. puffer nullázása).',
+    UFILL_BLK: 'Mint a FILL_BLK; itt nincs megszakítás, így a kettő azonosan működik.',
+    SWAP: 'Megfordítja a bájtok sorrendjét (Word: 16#1234 → 16#3412) – pl. más bájtsorrendű eszközök adataihoz.',
+    SEL: 'G = 0 esetén IN0, G = 1 esetén IN1 kerül az OUT-ra.',
+    MUX: 'A K-adik bemenet (IN0, IN1, …) kerül az OUT-ra. Ha K kívül esik, az ELSE (ha be van kötve) és ENO = 0. A bemenetek száma fent állítható.',
+    DEMUX: 'Az IN értéke a K-adik kimenetre kerül, a többi kimenet nem változik. Ha K kívül esik, az ELSE kapja, és ENO = 0.',
+    DECO: 'Az OUT-ban csak az IN-edik bit lesz 1 (Byte-nál 0..7, Word-nél 0..15, DWord-nél 0..31).',
+    ENCO: 'Az IN legalacsonyabb 1-es bitjének sorszáma kerül az OUT-ra; ha IN = 0, akkor OUT = 0 és ENO = 0.',
+    JMP_LIST: 'EN = 1 esetén a K-adik DEST lábon megadott címkéjű hálózatra ugrik. Ha K-hoz nincs cél, a következő hálózattal folytatja.',
+    SWITCH: 'K-t sorban összeveti az IN0, IN1, … értékekkel (az összehasonlítás fajtája fent állítható), és az első teljesülő DEST címkéjére ugrik; ha egyik sem, az ELSE címkére.',
+    RE_TRIGR: 'Újraindítja a ciklusidő-felügyeletet: a hosszú programrész után ettől számít újra a beállított legnagyobb ciklusidő.',
+    STP: 'EN = 1 esetén a CPU a ciklus végén STOP állapotba vált (a kimenetek kikapcsolnak), mintha a Studióból állítottad volna le.',
+    EXP: 'OUT = e az IN-ediken.', LN: 'OUT = ln(IN); IN ≤ 0 esetén ENO = 0.', FRAC: 'Az IN törtrésze (pl. 2,75 → 0,75; −1,5 → −0,5).',
+    SIN: 'A szög radiánban: fok × 3,14159 / 180.', COS: 'A szög radiánban: fok × 3,14159 / 180.', TAN: 'A szög radiánban: fok × 3,14159 / 180.',
+    ASIN: 'Eredmény radiánban; |IN| > 1 esetén ENO = 0.', ACOS: 'Eredmény radiánban; |IN| > 1 esetén ENO = 0.', ATAN: 'Eredmény radiánban.',
     RS: 'Flip-flop: R töröl, S1 beállít – beállítás az erősebb.',
   };
   // ---------- Diagnosztikai napló (tesztüzem, fw 0.3.4) ----------
@@ -2882,7 +2943,7 @@
   function dgText(e) {
     switch (e.type) {
       case 1: return 'Indulás – oka: ' + (RESET_REASONS[e.a] || e.a);
-      case 2: return 'CPU-állapot: ' + (['STOP', 'RUN', 'HIBA'][e.a] || e.a);
+      case 2: return 'CPU-állapot: ' + (['STOP', 'RUN', 'HIBA'][e.a] || e.a) + (e.b === 1 ? ' (STP utasítás)' : '');
       case 3: { const dl = (e.d - e.c) | 0;
         if (e.a === 1) return `Rendszeróra-ugrás (esp_timer): vissza ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms – az óravédő visszaállította`;
         return `Rendszeróra-ugrás: ${dl < 0 ? 'vissza' : 'előre'} ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms (micros ${e.c} → ${e.d}) – kiszűrve`; }
@@ -3237,14 +3298,28 @@
     const maxUs = (p.device.maxCycleMs || 150) * 1000;
     const slice = now + (sim.free ? share : 0);
     let ok = true;
+    let wd0 = 0;
+    vm.onRetrig = () => { wd0 = performance.now(); };   // RE_TRIGR: a ciklusidő-felügyelet innen számol újra
     do {
       const t0 = performance.now();
+      wd0 = t0;
       ok = vm.scan(Math.floor(performance.now()) >>> 0, !!sim.first);
       sim.first = false;
-      sim.cycleUs = Math.round((performance.now() - t0) * 1000);
+      const t1 = performance.now();
+      sim.cycleUs = Math.round((t1 - t0) * 1000);
       sim.scans++;
-      if (ok && sim.cycleUs > maxUs) { ok = false; vm.fault = `Ciklusidő-túllépés: ${Math.round(sim.cycleUs / 1000)} ms > ${maxUs / 1000} ms`; }
+      const wdUs = Math.round((t1 - wd0) * 1000);
+      if (ok && wdUs > maxUs) { ok = false; vm.fault = `Ciklusidő-túllépés: ${Math.round(wdUs / 1000)} ms > ${maxUs / 1000} ms`; }
+      if (ok && vm.stopReq) break;
     } while (ok && sim.free && performance.now() < slice);
+    if (ok && vm.stopReq) {
+      // STP utasítás: a ciklus végén STOP (a kimenetek kikapcsolnak)
+      sim.state = 'STOP'; vm.mem[1].fill(0);
+      log('warn', `Szimulátor (${p.device.name}): az STP utasítás STOP állapotba kapcsolta a CPU-t.`);
+      toast(`${p.device.name}: STP utasítás – a CPU STOP állapotba váltott.`, 'ok', 5000);
+      renderToolbar(); renderStatus();
+      return;
+    }
     if (!ok) {
       sim.state = 'HIBA'; sim.fault = vm.fault;
       vm.mem[1].fill(0);
