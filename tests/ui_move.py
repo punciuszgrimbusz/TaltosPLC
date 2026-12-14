@@ -121,6 +121,11 @@ with sync_playwright() as p:
     names = [t['name'] for t in pg.evaluate('window.TaltosStudio.S.project.tags')]
     ok('FirstScan' in names and 'Clock_1Hz' in names, 'FirstScan, Clock_1Hz … felvéve a PLC-változók közé')
     pg.locator('.syscard:not(#retain-card):not(#modbus-card)').screenshot(path=f'{out}/move_03_sysmem.png')
+    # 0.5.5: automatikus címzés – saját változó az órajel-bájtra → az órajel-memória magától szabad bájtra kerül, a változói követik
+    cb = pg.evaluate('window.TaltosStudio.S.project.device.clockMem.byte')
+    pg.evaluate('(b) => { const st = window.TaltosStudio; st.mutate(() => { st.S.project.tags.push({ name: "Sajat_bajt", type: "Byte", addr: "%MB" + b, comment: "" }); }); st.renderAll(); }', cb); pg.wait_for_timeout(300)
+    r = pg.evaluate('(() => { const p = window.TaltosStudio.S.project; return [p.device.clockMem.byte, p.device.sysMem.byte, p.tags.find((t) => t.name === "Clock_1Hz").addr, window.TaltosStudio.S.compiled.errors.filter((e) => e.where === "device").length]; })()')
+    ok(r[0] != cb and r[0] != r[1] and r[2] == '%%M%d.5' % r[0] and r[3] == 0, 'ütköző változó → órajel-memória automatikusan áthelyezve, a Clock_1Hz követi ' + str(r) + ' (volt MB%d)' % cb)
 
     # 7. bemeneti szűrés és remanens adatok (0.2.6)
     ok(pg.locator('select.filt').count() >= 1 and pg.locator('select.filt').first.input_value() == '6.4', 'DI szűrés oszlop, alapérték 6,4 ms')

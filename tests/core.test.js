@@ -622,11 +622,11 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   // Skálázás (0.5.4): a leíró szorzójával alapból be, a valós érték Real a %MD-ben, a nyers „_Nyers” néven
   {
     const s2 = E.createSolution('S'); const p2 = E.createPlc('taltos-c6c', 'P'); s2.devices.push(p2);
-    p2.tags.push({ name: 'Foglalt', type: 'DInt', addr: '%MD100' });
+    p2.tags.push({ name: 'Foglalt', type: 'DInt', addr: '%MD0' });
     const f = E.createFieldDevice(s2, X); f.master = p2.id; s2.devices.push(f); E.assignFieldAddrs(s2, p2, f);
-    assert.strictEqual(f.scaleAddr, '%MD104', 'a foglalt MD100 után');
+    assert.strictEqual(f.scaleAddr, '%MD4', 'az első szabad hely: a foglalt MD0 után');
     const tg = E.fieldDeviceTags(s2, f);
-    assert.deepStrictEqual(tg.map((t) => t.name + ':' + t.type + '@' + t.addr).slice(0, 4), ['XY_MD02_1_Homerseklet:Real@%MD104', 'XY_MD02_1_Homerseklet_Nyers:Int@%IW20', 'XY_MD02_1_Paratartalom:Real@%MD108', 'XY_MD02_1_Paratartalom_Nyers:Int@%IW22']);
+    assert.deepStrictEqual(tg.map((t) => t.name + ':' + t.type + '@' + t.addr).slice(0, 4), ['XY_MD02_1_Homerseklet:Real@%MD4', 'XY_MD02_1_Homerseklet_Nyers:Int@%IW20', 'XY_MD02_1_Paratartalom:Real@%MD8', 'XY_MD02_1_Paratartalom_Nyers:Int@%IW22']);
     p2.tags.push(...tg, { name: 'Masolat', type: 'Real', addr: '%MD200' });
     p2.blocks[0].networks = [E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Real', pins: { IN: '"XY_MD02_1_Homerseklet"', OUT1: '"Masolat"' } }])];
     const r2 = E.compileProject(p2, E.plcContext(s2, p2)); assert.ok(r2.ok, JSON.stringify(r2.errors));
@@ -636,9 +636,29 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
     assert.strictEqual(get('"XY_MD02_1_Homerseklet"'), Math.fround(Math.fround(-205) * Math.fround(0.1)));
     assert.ok(Math.abs(get('"Masolat"') + 20.5) < 1e-5 && Math.abs(get('"XY_MD02_1_Paratartalom"') - 45.2) < 1e-5, 'a program már a valós értéket kapja (ugyanabban a ciklusban)');
     f.scaling = { Homerseklet: { on: true, mul: 0.5, off: -10 }, Paratartalom: { on: false } };
-    const c3 = E.plcContext(s2, p2); assert.deepStrictEqual(c3.fieldScale.map((x) => [x.raw, x.out, x.mul, x.off]), [['%IW20', '%MD104', 0.5, -10]]);
+    const c3 = E.plcContext(s2, p2); assert.deepStrictEqual(c3.fieldScale.map((x) => [x.raw, x.out, x.mul, x.off]), [['%IW20', '%MD4', 0.5, -10]]);
+    // automatikus címzés (0.5.5): ütközéskor (új változó, program, remanens terület) magától új helyre kerül
+    assert.ok(E.scaleAreaFree(s2, p2, f) && !E.autoScaleAddrs(s2, p2).length, 'szabad helyen marad');
+    p2.tags.push({ name: 'Uj', type: 'Int', addr: '%MW4' });
+    assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => /"Uj"/.test(e.msg)), 'ütközés jelezve');
+    let ch = E.autoScaleAddrs(s2, p2); assert.deepStrictEqual(ch.map((c) => [c.from, c.to]), [['%MD4', '%MD8']]);
+    p2.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', pins: { IN: '5', OUT1: '%MW8' } }]));
+    assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => /%MB8/.test(e.msg)), 'program általi ütközés jelezve');
+    ch = E.autoScaleAddrs(s2, p2); assert.strictEqual(f.scaleAddr, '%MD12', 'a program %MW8-a után');
+    p2.device.retainM = 20; E.autoScaleAddrs(s2, p2); assert.strictEqual(f.scaleAddr, '%MD20', 'a remanens terület (MB0–MB19) után');
+    p2.device.clockMem = { enabled: true, byte: 21 }; E.autoScaleAddrs(s2, p2); assert.strictEqual(f.scaleAddr, '%MD24', 'az órajel-bájt kikerülve');
+    // általános automatikus címzés: I/O-cím ütközés (kézi Modbus-tétel) és rendszerbájt-ütközés (saját változó)
+    p2.device.modbus.enabled = true; p2.device.modbus.items = [{ slave: 9, fc: 3, reg: 0, qty: 2, addr: '%IW20', status: '%IB40' }];
+    p2.device.sysMem = { enabled: true, byte: 1 }; E.setSysTagsOf(p2, 'sys', 1);
+    p2.tags.push({ name: 'Ütköző', type: 'Byte', addr: '%MB1' });
+    const aa = E.autoAddrs(s2, p2);
+    assert.deepStrictEqual(aa.map((c) => c.kind).sort(), ['io', 'sys'], JSON.stringify(aa.map((c) => [c.kind, c.from, c.to])));
+    assert.ok(f.iAddr === '%IW24' && f.statusAddr === '%IB41', 'a terepi eszköz a kézi tétel mögé került: ' + f.iAddr + ' ' + f.statusAddr);
+    assert.ok(p2.device.sysMem.byte !== 1 && p2.tags.find((t) => t.name === 'FirstScan').addr === `%M${p2.device.sysMem.byte}.0`, 'a rendszerbájt és a FirstScan együtt mozdult');
+    assert.ok(!E.autoAddrs(s2, p2).length, 'második futásra nincs több változás');
+    p2.device.modbus.enabled = false; p2.device.sysMem.enabled = false;
     f.scaleAddr = '%MW50'; assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => /%MD-cím/.test(e.msg)));
-    f.scaleAddr = ''; assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => e.warn && /nincs címe/.test(e.msg)), 'régi projekt: figyelmeztetés, nem hiba');
+    f.scaleAddr = ''; assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => e.warn && /nincs címe/.test(e.msg)), 'cím nélkül: figyelmeztetés, nem hiba'); E.autoScaleAddrs(s2, p2); assert.strictEqual(f.scaleAddr, '%MD24', 'régi projekt: magától kap címet');
     f.scaling = { Homerseklet: { on: false }, Paratartalom: { on: false } }; assert.ok(!E.plcContext(s2, p2).fieldErrors.length && !E.plcContext(s2, p2).fieldScale.length);
   }
   const d1 = E.createFieldDevice(sol, X); d1.master = plc.id; sol.devices.push(d1); E.assignFieldAddrs(sol, plc, d1);
@@ -677,7 +697,7 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   assert.ok(E.compileProject(plc, E.plcContext(sol, plc)).errors.some((e) => e.device === d2.id && /%IB24/.test(e.msg)));
   // PLC-változók
   const tags = E.fieldDeviceTags(sol, d1);
-  assert.deepStrictEqual(tags.map((x) => [x.name, x.type, x.addr]), [['XY_MD02_1_Homerseklet', 'Real', '%MD100'], ['XY_MD02_1_Homerseklet_Nyers', 'Int', '%IW20'], ['XY_MD02_1_Paratartalom', 'Real', '%MD104'], ['XY_MD02_1_Paratartalom_Nyers', 'Int', '%IW22'], ['XY_MD02_1_Allapot', 'Byte', '%IB40']]);
+  assert.deepStrictEqual(tags.map((x) => [x.name, x.type, x.addr]), [['XY_MD02_1_Homerseklet', 'Real', '%MD0'], ['XY_MD02_1_Homerseklet_Nyers', 'Int', '%IW20'], ['XY_MD02_1_Paratartalom', 'Real', '%MD4'], ['XY_MD02_1_Paratartalom_Nyers', 'Int', '%IW22'], ['XY_MD02_1_Allapot', 'Byte', '%IB40']]);
   // mentés–betöltés: a terepi eszköz és a saját leíró megmarad; törölt PLC-re mutató kapcsolat bomlik
   sol.descriptors = [Object.assign(JSON.parse(JSON.stringify(t)), {})];
   const back = E.normalizeSolution(JSON.parse(JSON.stringify(sol)));
