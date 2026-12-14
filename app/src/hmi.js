@@ -92,10 +92,12 @@
   // ------------------------------------------------------------------ objektum-katalógus
   // tag: 'bool' | 'num' | 'any' | false   ·   writes: a HMI ír a változóba
   const TYPES = {
-    button: { label: 'Nyomógomb', w: 140, h: 56, tag: 'bool', writes: true, defaults: { tag: '', text: 'Start', mode: 'push', color: '#2f6fde', onColor: '#1f9d55' } },
-    lamp: { label: 'Jelzőlámpa', w: 64, h: 64, tag: 'bool', defaults: { tag: '', text: '', on: '#2ecc71', off: '#56606b', shape: 'circle' } },
-    value: { label: 'Kijelző', w: 170, h: 48, tag: 'any', defaults: { tag: '', label: '', unit: '', dec: '', size: 22, onText: 'BE', offText: 'KI' } },
-    input: { label: 'Beviteli mező', w: 180, h: 48, tag: 'num', writes: true, defaults: { tag: '', label: '', unit: '', dec: '', min: '', max: '' } },
+    // button.fb (0.5.7): visszajelző változó (Bool) – ha meg van adva, ez váltja a gomb 1/0 kinézetét (szín, felirat), nem a parancsbit
+    button: { label: 'Nyomógomb', w: 140, h: 56, tag: 'bool', writes: true, defaults: { tag: '', fb: '', text: 'Start', onText: '', mode: 'push', color: '#2f6fde', onColor: '#1f9d55' } },
+    // lamp.blink (0.5.7): villogás Hz-ben, amíg a változó 1 – a böngésző villogtatja, ezért WiFin is egyenletes
+    lamp: { label: 'Jelzőlámpa', w: 64, h: 64, tag: 'bool', defaults: { tag: '', text: '', on: '#2ecc71', off: '#56606b', shape: 'circle', blink: '' } },
+    value: { label: 'Kijelző', w: 170, h: 48, tag: 'any', defaults: { tag: '', label: '', unit: '', dec: '', size: 22, onText: 'BE', offText: 'KI', align: 'right' } },
+    input: { label: 'Beviteli mező', w: 180, h: 48, tag: 'num', writes: true, defaults: { tag: '', label: '', unit: '', dec: '', min: '', max: '', align: 'right' } },
     bar: { label: 'Sávkijelző', w: 220, h: 36, tag: 'num', defaults: { tag: '', min: 0, max: 100, color: '#2f6fde', vertical: false, showValue: true, unit: '', dec: 0 } },
     slider: { label: 'Csúszka', w: 220, h: 44, tag: 'num', writes: true, defaults: { tag: '', min: 0, max: 100, step: 1 } },
     text: { label: 'Szöveg', w: 180, h: 32, tag: false, defaults: { text: 'Szöveg', size: 18, color: '#1d2733', bold: false, align: 'left' } },
@@ -103,6 +105,11 @@
     nav: { label: 'Képernyőváltó', w: 150, h: 48, tag: false, defaults: { text: 'Tovább', target: '', color: '#56606b' } },
   };
   const MODES = { push: 'Nyomva tartás (nyomógomb)', toggle: 'Váltó (be/ki)', set: 'Beállítás (1)', reset: 'Törlés (0)' };
+  // Kinézetek (0.5.7): a HMI alapja (model.look), objektumonként felülírható (o.look)
+  const LOOKS = { flat: 'Egyszerű', classic: 'Klasszikus 3D', glossy: 'Fényes', modern: 'Modern', dark: 'Sötét ipari' };
+  const BLINKS = { '': 'Nem villog', '0.5': 'Lassan (0,5 Hz)', '1': '1 Hz', '2': 'Gyorsan (2 Hz)', '4': 'Nagyon gyorsan (4 Hz)' };
+  const ALIGNS = { left: 'Balra', center: 'Középre', right: 'Jobbra' };
+  const LOOKED = { button: 1, lamp: 1, value: 1, input: 1, bar: 1, slider: 1, nav: 1 };
   const SIZES = { '800x480': 'Panel 7" (800×480)', '1024x600': 'Panel 10" (1024×600)', '1280x800': 'Laptop (1280×800)', '390x780': 'Telefon, álló (390×780)', '780x390': 'Telefon, fekvő (780×390)' };
 
   const CSS = `
@@ -127,7 +134,33 @@
 .hmi-slider input{width:100%;margin:0 6px}
 .hmi-nav{border-radius:10px;color:#fff;font-weight:600;font-size:16px;cursor:pointer}
 .hmi-text{justify-content:flex-start;white-space:pre-wrap;line-height:1.2}
-.hmi-err{outline:2px dashed #d33}`;
+.hmi-err{outline:2px dashed #d33}
+.hmi-lamp.blink{animation:hmiblink var(--bp,1s) steps(1,end) infinite}
+@keyframes hmiblink{0%{background-color:var(--on)}50%{background-color:var(--off)}}
+.hmi-reflow{overflow-y:auto!important;-webkit-overflow-scrolling:touch}
+.hmi-o.lk-classic.hmi-button,.hmi-o.lk-classic.hmi-nav{border-radius:2px;box-shadow:none;border:3px solid;border-color:rgba(255,255,255,.75) rgba(0,0,0,.5) rgba(0,0,0,.5) rgba(255,255,255,.75)}
+.hmi-o.lk-classic.hmi-button.pressed{transform:none;border-color:rgba(0,0,0,.5) rgba(255,255,255,.75) rgba(255,255,255,.75) rgba(0,0,0,.5)}
+.hmi-o.lk-classic.hmi-value,.hmi-o.lk-classic.hmi-input,.hmi-o.lk-classic.hmi-bar{border-radius:0;border:2px solid;border-color:#7a7a7a #f0f0f0 #f0f0f0 #7a7a7a}
+.hmi-o.lk-classic.hmi-lamp{border:3px solid #5d5d5d;background-image:radial-gradient(circle at 35% 30%,rgba(255,255,255,.75),rgba(255,255,255,0) 45%);box-shadow:none}
+.hmi-o.lk-glossy.hmi-button,.hmi-o.lk-glossy.hmi-nav{border-radius:8px;border:1px solid rgba(0,0,0,.4);background-image:linear-gradient(to bottom,rgba(255,255,255,.6) 0%,rgba(255,255,255,.2) 48%,rgba(255,255,255,0) 52%,rgba(0,0,0,.15) 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 1px 3px rgba(0,0,0,.35);text-shadow:0 1px 1px rgba(0,0,0,.45)}
+.hmi-o.lk-glossy.hmi-value,.hmi-o.lk-glossy.hmi-input{border-radius:3px;border:1px solid #7f9db9;background:linear-gradient(#fff,#eaf0f8)}
+.hmi-o.lk-glossy.hmi-bar{border-radius:3px;border:1px solid #7f9db9}
+.hmi-o.lk-glossy.hmi-bar>.f{background-image:linear-gradient(to bottom,rgba(255,255,255,.55),rgba(255,255,255,0) 50%,rgba(0,0,0,.12))}
+.hmi-o.lk-glossy.hmi-lamp{border:2px solid rgba(0,0,0,.35);background-image:radial-gradient(circle at 40% 28%,rgba(255,255,255,.95),rgba(255,255,255,.2) 30%,rgba(255,255,255,0) 55%)}
+.hmi-o.lk-modern.hmi-button,.hmi-o.lk-modern.hmi-nav{border-radius:16px;box-shadow:0 4px 14px rgba(0,0,0,.2);letter-spacing:.02em}
+.hmi-o.lk-modern.hmi-button.pressed{box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.hmi-o.lk-modern.hmi-value,.hmi-o.lk-modern.hmi-input{border:0;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+.hmi-o.lk-modern.hmi-input{box-shadow:0 0 0 2px #2f6fde,0 2px 10px rgba(0,0,0,.12)}
+.hmi-o.lk-modern.hmi-bar,.hmi-o.lk-modern.hmi-bar>.f{border:0;border-radius:999px}
+.hmi-o.lk-modern.hmi-lamp{box-shadow:0 0 0 4px rgba(0,0,0,.06)}
+.hmi-o.lk-modern.hmi-lamp.on{box-shadow:0 0 0 4px rgba(0,0,0,.06),0 0 18px var(--on)}
+.hmi-o.lk-dark.hmi-button,.hmi-o.lk-dark.hmi-nav{border-radius:6px;border:1px solid rgba(255,255,255,.2);box-shadow:inset 0 -3px 0 rgba(0,0,0,.35)}
+.hmi-o.lk-dark.hmi-value,.hmi-o.lk-dark.hmi-input{background:#10161d;border:1px solid #3a4756;color:#e8edf3}
+.hmi-o.lk-dark .hmi-lbl{color:#93a1b0}
+.hmi-o.lk-dark.hmi-input input{color:#e8edf3}
+.hmi-o.lk-dark.hmi-bar{background:#10161d;border:1px solid #3a4756;color:#e8edf3}
+.hmi-o.lk-dark.hmi-lamp{border:3px solid #2a333d;box-shadow:inset 0 -3px 6px rgba(0,0,0,.35)}
+.hmi-o.lk-dark.hmi-lamp.on{box-shadow:0 0 14px var(--on)}`;
   function injectCss(doc) {
     doc = doc || document;
     if (doc.getElementById('tplc-hmi-css')) return;
@@ -150,11 +183,78 @@
     let screen = null, objs = [], timer = null, dead = false, busy = false;
     const editing = new Set();
 
+    // Automatikus átrendezés (0.5.7): ha a képernyő sokkal keskenyebb, mint a tervezett (pl. álló telefon egy 800×480-as
+    // panelképhez), az egész kép kicsinyítése helyett az objektumok sorokba rendeződnek (olvasási sorrendben, a tervezett
+    // sorokat megtartva), olvasható méretben, függőlegesen görgethetően. A keret (téglalap), amely objektumokat foglal magába,
+    // csoportként viselkedik: a tartalma vele együtt, benne rendeződik.
+    let reflowed = false, sizer = null;
+    const REFLOW_BELOW = 0.7;
+    function flowLayout(list, availW) {
+      const inside = (a, c) => a !== c && a.x >= c.x && a.y >= c.y && a.x + a.w <= c.x + c.w && a.y + a.h <= c.y + c.h;
+      const parent = new Map();
+      for (const o of list) {
+        let best = null;
+        for (const c of list) if (c.type === 'rect' && inside(o, c) && (!best || c.w * c.h < best.w * best.h)) best = c;
+        parent.set(o, best);
+      }
+      const kids = (p) => list.filter((o) => parent.get(o) === p);
+      const pos = new Map(), GAP = 10, PAD = 10;
+      function flow(items, x0, y0, width) {
+        const sorted = items.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+        const rows = [];
+        for (const o of sorted) {
+          const r = rows[rows.length - 1];
+          if (r && o.y < r.bottom - Math.min(o.h, r.minH) / 2) { r.items.push(o); r.bottom = Math.max(r.bottom, o.y + o.h); r.minH = Math.min(r.minH, o.h); }
+          else rows.push({ items: [o], bottom: o.y + o.h, minH: o.h });
+        }
+        let y = y0;
+        for (const r of rows) {
+          r.items.sort((a, b) => a.x - b.x);
+          let x = x0, lineH = 0;
+          for (const o of r.items) {
+            const ks = o.type === 'rect' ? kids(o) : [];
+            let w = ks.length ? width : Math.min(o.w, width), hh = o.h;
+            if (x > x0 && x + w > x0 + width) { y += lineH + GAP; x = x0; lineH = 0; }
+            if (ks.length) hh = flow(ks, x + PAD, y + PAD, w - 2 * PAD) + 2 * PAD;
+            pos.set(o.id, { x, y, w, h: hh });
+            x += w + GAP; lineH = Math.max(lineH, hh);
+          }
+          y += lineH + GAP;
+        }
+        return Math.max(0, y - y0 - GAP);
+      }
+      const height = flow(list.filter((o) => !parent.get(o)), 12, 12, availW - 24);
+      return { pos, height: height + 24 };
+    }
+    function place(e, r) { Object.assign(e.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' }); }
     function fit() {
       if (opts.scale) { stage.style.transform = `scale(${opts.scale})`; return; }
       if (!opts.fit) return;
       const r = rootEl.getBoundingClientRect();
       const s = Math.min(r.width / W, r.height / H) || 1;
+      const want = !opts.design && model.reflow !== false && s < REFLOW_BELOW && objs.length > 0;
+      if (want) {
+        // logikai szélesség: a legszélesebb (nem csoport) objektum + margó, legalább 320 px; ebből a nagyítás
+        const widest = Math.max(0, ...objs.filter(({ o }) => o.type !== 'rect').map(({ o }) => o.w));
+        const lw = Math.max(320, Math.min(W, widest + 24));
+        const k = Math.min(1.5, r.width / lw);
+        const L = flowLayout(objs.map(({ o }) => o), r.width / k);
+        for (const { o, e } of objs) { const p = L.pos.get(o.id); if (p) place(e, p); }
+        stage.style.width = (r.width / k) + 'px'; stage.style.height = Math.max(L.height, r.height / k) + 'px';
+        stage.style.transform = `scale(${k})`; stage.style.left = '0px'; stage.style.top = '0px';
+        rootEl.classList.add('hmi-reflow');
+        if (!sizer) { sizer = document.createElement('div'); sizer.style.cssText = 'position:absolute;left:0;top:0;width:1px;pointer-events:none'; rootEl.appendChild(sizer); }
+        sizer.style.height = L.height * k + 'px';
+        reflowed = true;
+        return;
+      }
+      if (reflowed) {
+        for (const { o, e } of objs) place(e, o);
+        stage.style.width = W + 'px'; stage.style.height = H + 'px';
+        rootEl.classList.remove('hmi-reflow'); rootEl.scrollTop = 0;
+        if (sizer) { sizer.remove(); sizer = null; }
+        reflowed = false;
+      }
       stage.style.transform = `scale(${s})`;
       stage.style.left = Math.max(0, (r.width - W * s) / 2) + 'px';
       stage.style.top = Math.max(0, (r.height - H * s) / 2) + 'px';
@@ -162,7 +262,9 @@
     const onResize = () => fit();
     if (opts.fit && typeof window !== 'undefined') window.addEventListener('resize', onResize);
 
+    const lookOf = (o) => (LOOKS[o.look] ? o.look : LOOKS[model.look] ? model.look : 'flat');
     const tagOf = (o) => (typeof o.tag === 'number' && o.tag >= 0 && model.tags[o.tag] ? model.tags[o.tag] : null);
+    const hasFb = (o) => typeof o.fb === 'number' && o.fb >= 0 && !!model.tags[o.fb];
     const canWrite = (o) => { const t = tagOf(o); return !opts.design && backend && backend.canWrite !== false && !!t && !!t.w; };
     // Írások (0.4.6, 0.4.7): nincs korlátlan sor. Egyszerre egy kérés megy a PLC-re; a még el nem küldött írások közül
     // ugyanarra a változóra csak a legutolsó marad (pl. csúszka), a nyomógomb impulzusa (1 → 0) viszont mindig egészben megy ki.
@@ -226,6 +328,7 @@
     function build(o) {
       const e = el('div', 'hmi-o hmi-' + o.type, stage);
       e.dataset.oid = o.id;
+      if (LOOKED[o.type]) e.classList.add('lk-' + lookOf(o));
       Object.assign(e.style, { left: o.x + 'px', top: o.y + 'px', width: o.w + 'px', height: o.h + 'px' });
       const t = tagOf(o);
       if (TYPES[o.type] && TYPES[o.type].tag && !t && !opts.design) e.classList.add('hmi-err');
@@ -260,8 +363,11 @@
         }
         case 'lamp': if (o.shape === 'rect') e.classList.add('sq'); e.textContent = o.text || ''; break;
         case 'value': case 'input': {
+          const al = ALIGNS[o.align] ? o.align : 'right';
           if (o.label) el('div', 'hmi-lbl', e).textContent = o.label;
           const v = el('div', 'hmi-val', e); v.style.fontSize = (o.size || 20) + 'px';
+          v.style.textAlign = al; if (e.firstChild !== v) e.firstChild.style.textAlign = al;
+          e.dataset.align = al;
           if (o.type === 'input') {
             if (!opts.design && !canWrite(o)) e.classList.add('ro');
             if (!opts.design) e.addEventListener('click', () => startInput(o, e, v));
@@ -269,7 +375,7 @@
           break;
         }
         case 'bar': {
-          el('div', 'f', e).style.background = o.color || '#2f6fde';
+          el('div', 'f', e).style.backgroundColor = o.color || '#2f6fde';
           if (o.showValue) el('div', 't', e);
           break;
         }
@@ -290,7 +396,7 @@
           break;
         case 'nav':
           e.textContent = o.text || '';
-          e.style.background = o.color || '#56606b';
+          e.style.backgroundColor = o.color || '#56606b';
           if (!opts.design) e.addEventListener('click', () => { if (o.target) setScreen(o.target); });
           break;
       }
@@ -301,6 +407,7 @@
       const t = tagOf(o);
       const inp = document.createElement('input');
       inp.inputMode = 'decimal';
+      inp.style.textAlign = e.dataset.align || 'right';
       const cur = val(o);
       inp.value = cur === null ? '' : String(t.type === 'Real' ? +(+cur).toPrecision(7) : cur).replace('.', ',');
       v.textContent = ''; v.appendChild(inp); inp.focus(); inp.select();
@@ -330,11 +437,24 @@
         const v = val(o);
         switch (o.type) {
           case 'button': {
-            const on = !!v;
-            e.style.background = on && o.onColor ? o.onColor : (o.color || '#2f6fde');
+            // visszajelzés: ha van visszajelző változó, az dönt az 1/0 kinézetről, különben a gomb saját változója
+            const on = !!(hasFb(o) ? (opts.design ? 0 : values.get(o.fb)) : v);
+            e.style.backgroundColor = on && o.onColor ? o.onColor : (o.color || '#2f6fde');
+            const tx = on && o.onText ? o.onText : (o.text || '');
+            if (e.textContent !== tx) e.textContent = tx;
+            e.classList.toggle('on', on);
             break;
           }
-          case 'lamp': e.style.background = v ? (o.on || '#2ecc71') : (o.off || '#56606b'); break;
+          case 'lamp': {
+            const on = !!v, cOn = o.on || '#2ecc71', cOff = o.off || '#56606b';
+            e.style.setProperty('--on', cOn); e.style.setProperty('--off', cOff);
+            const bl = on && +o.blink > 0 && !opts.design;
+            if (bl) e.style.setProperty('--bp', (1 / +o.blink) + 's');
+            e.classList.toggle('blink', bl);
+            e.classList.toggle('on', on);
+            e.style.backgroundColor = on ? cOn : cOff;
+            break;
+          }
           case 'value': case 'input': {
             if (editing.has(o.id)) break;
             const box = e.querySelector('.hmi-val');
@@ -364,7 +484,7 @@
         if (typeof document !== 'undefined' && document.hidden) return;
         if (Date.now() < nextPollAt) return;
       }
-      const idx = Array.from(new Set(objs.map(({ o }) => o.tag).filter((t) => typeof t === 'number' && t >= 0)));
+      const idx = Array.from(new Set(objs.flatMap(({ o }) => [o.tag, o.fb]).filter((t) => typeof t === 'number' && t >= 0)));
       if (!idx.length) return;
       busy = true;
       try {
@@ -385,21 +505,31 @@
       stage.innerHTML = '';
       stage.style.background = sc.bg || '#f4f6f8';
       objs = (sc.objects || []).map((o) => ({ o, e: build(o) }));
+      fit();
       update();
       if (opts.onScreen) opts.onScreen(sc.id, sc);
       poll(true);
     }
-    fit();
     setScreen(opts.screen || model.start || (model.screens[0] && model.screens[0].id));
-    if (!opts.design && backend) timer = setInterval(() => poll(false), opts.interval || 250);
+    // Lekérdezés ütemezése (0.5.7): nem setInterval – a következő kérés az előző indítása után „interval” ms-mal indul
+    // (ha az előző tovább tartott, azonnal), így egy lassú WiFi-válasz nem ejt ki egy egész mintát (a villogás egyenletesebb).
+    const IV = opts.interval || 250;
+    async function pollLoop() {
+      while (!dead) {
+        const t0 = Date.now();
+        await poll(false);
+        await sleep(Math.max(15, IV - (Date.now() - t0)));
+      }
+    }
+    if (!opts.design && backend) { timer = 1; pollLoop(); }
     // ha a lap háttérbe kerül (telefon zárolása, másik alkalmazás) lenyomott gombbal, az elengedés akkor is menjen ki
     const releaseAll = () => { objs.forEach(({ e }) => { if (e._up && e.classList.contains('pressed')) e._up(); }); };
     const onVis = () => { if (typeof document === 'undefined') return; if (document.hidden) releaseAll(); else { nextPollAt = 0; poll(false); } };
     if (!opts.design && typeof window !== 'undefined') { document.addEventListener('visibilitychange', onVis); window.addEventListener('blur', releaseAll); }
     return {
-      stage, get screen() { return screen; }, setScreen, update, poll, fit,
+      stage, get screen() { return screen; }, get reflowed() { return reflowed; }, setScreen, update, poll, fit,
       elementOf: (id) => { const x = objs.find(({ o }) => o.id === id); return x ? x.e : null; },
-      destroy() { releaseAll(); if (typeof window !== 'undefined') { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('blur', releaseAll); } dead = true; if (timer) clearInterval(timer); if (typeof window !== 'undefined') window.removeEventListener('resize', onResize); stage.remove(); },
+      destroy() { releaseAll(); if (typeof window !== 'undefined') { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('blur', releaseAll); } dead = true; timer = null; if (typeof window !== 'undefined') window.removeEventListener('resize', onResize); stage.remove(); },
     };
   }
 
@@ -420,5 +550,5 @@
     };
   }
 
-  return { TYPES, MODES, SIZES, SIZE, createView, httpBackend, injectCss, decode, encode, fmtNum, sha256, sha256Hex, hex, unhex, passHash, loginResponse };
+  return { TYPES, MODES, SIZES, LOOKS, BLINKS, ALIGNS, SIZE, createView, httpBackend, injectCss, decode, encode, fmtNum, sha256, sha256Hex, hex, unhex, passHash, loginResponse };
 });
