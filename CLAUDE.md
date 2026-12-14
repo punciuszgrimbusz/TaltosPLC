@@ -329,6 +329,26 @@ fogad (`MAX_BOX_OPS`, a dekódolás a nem beágyazott `runBox`-ban, hogy ne a re
 mindkét VM 0x7FC00000 bitmintával írja (`wrReal`). Nincs: RUNTIME (nincs LReal), GET_ERROR, -(PT)- (a példány nem tárolja a PT-t).
 Teszt: `core.test.js`, `cross_check.js` (az új utasítások véletlen programokban is), `firmware_protocol.test.js`, `tests/ui_instr.py`.
 
+### Tömbök (Studio 0.5.9, fw 0.4.1 – a felhasználó kérésére, 2026-12-14)
+Egydimenziós tömb: típusszöveg `Array[alsó..felső] of Elemtípus` (`parseVarType` → `{ type: elem, arr: { lo, hi, n } }`, -32768..32767,
+legfeljebb `ARRAY_MAX` = 4096 elem, elem: Bool…Time). Globális és példány-DB-ben, FB Static-ban és Temp-ben (OB/FC Temp is);
+paraméterként (Input/Output/InOut) még nem. Elrendezés (`layoutVars`): páros címen kezdődik, Bool-tömb bitenként, utána páros
+címre igazít. Kezdő-/alapérték elemenként `;`-vel (nem Real-nél `,` is), a hiányzók 0. Operandus (`parseOperand` = indexelő
+burok a `parseOperandRaw` körül): `"DB".A[3]` / `#A[3]` → az elem statikus címe (új firmware nem kell; `elemOf`, `index`);
+`"DB".A[#i]` / `["Idx"]` / `[%MW10]` → `dyn: true`, `index` = egész típusú operandus (beágyazott tömbindex nincs); index nélküli
+tömb: hiba. **OP_IDX** (0x71): `rés u8, terület u8, eltolás u16, bit u8, lépés (bit) u8, lo i16, hi i16, index (5 bájt)` – az
+utasítás előtt (`prepIdx`: érintkező, tekercs, SET_BF, doboz, CALL-kötések), utasításonként legfeljebb 4 rés (`IDX_SLOTS`);
+az operandus területe 9+rés, a VM a `decOp`/`dec`-ben a résből oldja fel (`lim` = hátralévő elemek). A CALL a réseket menti/
+visszaállítja (a C++ a kimeneti kötéseket a hívás után dekódolja). **Tartományon kívüli index** (S7-1200-szerűen): a CPU RUN-ban
+marad; a résnek nincs címe (olvasás 0, írás elmarad), a közvetlenül következő doboz nem hajtódik végre (RLO/ENO 0 – `idxPrev`),
+`vm.idxErrs` + `idxLast`; firmware-napló `DE_ARRAY` (14, első + legfeljebb 10 s-onként: b = lo, c = index, d = hi<<16 | darab),
+szimulátor: figyelmeztetés a naplóba + egyszer felugró üzenet. **MOVE_BLK / FILL_BLK** tömbelemmel (TIA-szerű): az elemtípus = a
+doboz típusa; állandó index + állandó COUNT → fordításkor ellenőrzött, különben `forceIdx` és a VM a `lim`-mel (kilógna → nem
+másol, ENO 0). HMI-hoz csak állandó indexű elem köthető. UI: `typeSelect` (elemi típusok + „Array[…] (tömb)”, szerkeszthető
+típusszöveg, `.type-arr`), megfigyelt érték elemlistával (`arrayValueText`, buborékban indexszel), operandus-ajánló `X[lo]`-t ad,
+átnevezés a tömbindexekben is. `minFirmware` 0.4.1, ha OP_IDX van. Teszt: `core.test.js`, `cross_check.js` (DB/Static/Temp-tömbök,
+változó index, határ, hibás index), `firmware_protocol.test.js`, `tests/ui_arrays.py`.
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
@@ -346,7 +366,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.

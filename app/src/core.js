@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.8';
+  const VERSION = '0.5.9';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -53,7 +53,12 @@
     JMP: 0x50, JMPN: 0x51, RET: 0x52,
     CALL: 0x60,
     SYSB: 0x70,   // rendszer- és órajel-memória frissítése (OB1/OB100 elején): sysBájt u16, órajelBájt u16 (0xFFFF = nincs)
+    // tömbelem változó indexszel (0.5.9, fw 0.4.1): rés u8, terület u8, eltolás u16, bit u8, lépés (bit) u8, lo i16, hi i16, index (5 bájt)
+    // → a következő utasítás 9+rés területű operandusa erre a címre mutat. Tartományon kívüli index (S7-1200-szerűen a CPU
+    // RUN-ban marad): az elem olvasása 0, írása elmarad, a doboz ENO-ja 0; számláló + utolsó index (diagnosztika)
+    IDX: 0x71,
   };
+  const IDX_SLOTS = 4;
   // Órajel-memória bitjei (TIA): 10 Hz, 5 Hz, 2,5 Hz, 2 Hz, 1,25 Hz, 1 Hz, 0,625 Hz, 0,5 Hz – periódus ms-ban, 50% kitöltés
   const CLOCK_PERIODS = [100, 200, 400, 500, 800, 1000, 1600, 2000];
   const SYS_BITS = [['FirstScan', 'Első ciklus (OB1 első lefutása után 0)'], ['DiagStatusUpdate', 'Diagnosztikai állapot változott (első ciklusban 1)'], ['AlwaysTRUE', 'Mindig 1'], ['AlwaysFALSE', 'Mindig 0']];
@@ -563,7 +568,44 @@
   }
 
   // Operandus szöveg -> {kind:'mem'|'const', type, area, offset, bit, value} vagy {error}
+  // Tömbelem (0.5.9): "DB".A[3] / #A[3] → az elem statikus címe; "DB".A[#i] → dyn: true, index: operandus (OP_IDX)
   function parseOperand(text, symbols) {
+    const s = String(text == null ? '' : text).trim();
+    let br = -1, inQ = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '"') inQ = !inQ;
+      else if (ch === '[' && !inQ) { br = i; break; }
+    }
+    if (br <= 0) {
+      const o = parseOperandRaw(s, symbols);
+      if (o.arr) return { error: `${o.sym} tömb – adj meg indexet, pl. ${o.sym}[${o.arr.lo}]` };
+      return o;
+    }
+    if (s[s.length - 1] !== ']') return { error: `Nem értelmezhető operandus: ${s}` };
+    const base = parseOperandRaw(s.slice(0, br).trim(), symbols);
+    if (base.error) return base;
+    if (!base.arr) return { error: `${base.sym || base.tag || s.slice(0, br)} nem tömb – nem indexelhető.` };
+    const it = s.slice(br + 1, -1).trim();
+    if (!it) return { error: `Hiányzó tömbindex: ${s}` };
+    if (/[[\]]/.test(it)) return { error: 'Tömbindexben nem lehet újabb tömbelem.' };
+    const a = base.arr;
+    const elemOf = { area: base.area, offset: base.offset, bit: base.bit, type: base.type, arr: a };
+    const common = { kind: 'mem', type: base.type, area: base.area, local: base.local, section: base.section, db: base.db, elemOf };
+    if (/^[+-]?\d+$/.test(it)) {
+      const i = parseInt(it, 10);
+      if (i < a.lo || i > a.hi) return { error: `Az index (${i}) kívül esik a tömb tartományán: ${base.sym}[${a.lo}..${a.hi}]` };
+      const ea = arrayElemAddr(base.offset, base.bit, base.type, a, i);
+      const addr = base.db !== undefined && base.rel !== undefined ? (() => { const r = arrayElemAddr(base.rel, base.bit, base.type, a, i); return dbAddrText(base.db, r.off, r.bit, base.type); })() : '';
+      return Object.assign(common, { offset: ea.off, bit: ea.bit, sym: `${base.sym}[${i}]`, addr, index: i });
+    }
+    const ix = parseOperandRaw(it, symbols);
+    if (ix.error) return { error: `Tömbindex: ${ix.error}`, unknownTag: ix.unknownTag, unknownLocal: ix.unknownLocal };
+    if (ix.arr) return { error: 'Tömbindexben nem lehet tömb.' };
+    if (ix.kind !== 'mem' || [T.BYTE, T.WORD, T.DWORD, T.INT, T.DINT].indexOf(ix.type) < 0) return { error: `A tömbindex egész típusú változó legyen (Int, DInt, Byte, Word, DWord): ${it}` };
+    return Object.assign(common, { offset: base.offset, bit: base.bit, sym: `${base.sym}[${ix.sym || ix.tag || ix.addr}]`, addr: '', dyn: true, index: ix });
+  }
+  function parseOperandRaw(text, symbols) {
     let s = String(text == null ? '' : text).trim();
     if (!s) return { error: 'Hiányzó operandus' };
     // Lokális változó (#Név)
@@ -577,7 +619,7 @@
     if (lm) {
       const loc = symbols && symbols.locals && symbols.locals.get(lm[1].toLowerCase());
       if (!loc) return { error: `Ismeretlen lokális változó: #${lm[1]}`, unknownLocal: lm[1] };
-      return { kind: 'mem', type: loc.type, area: loc.area, offset: loc.offset, bit: loc.bit, sym: '#' + loc.name, addr: '', local: true, section: loc.section };
+      return { kind: 'mem', type: loc.type, area: loc.area, offset: loc.offset, bit: loc.bit, sym: '#' + loc.name, addr: '', local: true, section: loc.section, arr: loc.arr };
     }
     // DB változó: "DB".Valtozo
     let dm = /^"([^"]+)"\.(?:"([^"]+)"|([A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*))$/.exec(s);
@@ -587,7 +629,7 @@
       if (!db) return instMember(symbols, dm[1], vn) || { error: `Ismeretlen adatblokk vagy példány: "${dm[1]}"` };
       const v = db.vars.get(vn.toLowerCase());
       if (!v) return { error: `A(z) "${db.name}" DB-ben nincs ilyen változó: ${vn}` };
-      return { kind: 'mem', type: v.type, area: AREA.D, offset: v.abs, bit: v.bit, sym: `"${db.name}".${v.name}`, addr: dbAddrText(db.num, v.rel, v.bit, v.type), db: db.num };
+      return { kind: 'mem', type: v.type, area: AREA.D, offset: v.abs, bit: v.bit, sym: `"${db.name}".${v.name}`, addr: v.arr ? '' : dbAddrText(db.num, v.rel, v.bit, v.type), db: db.num, rel: v.rel, arr: v.arr };
     }
     // Változó idézőjelben
     let q = /^"(.+)"$/.exec(s);
@@ -682,13 +724,43 @@
     return `%DB${num}.DB${{ 1: 'B', 2: 'W', 4: 'D' }[sz]}${off}`;
   }
 
-  // Változólista elrendezése (S7 "standard" elrendezés: Bool bitenként, a többi páros címre)
+  // Változó típusa: elemi típus vagy egydimenziós tömb – "Array[0..9] of Int" (Studio 0.5.9)
+  // → { type: elemtípus, arr: { lo, hi, n } } vagy null
+  const ARRAY_RE = /^\s*Array\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]\s*of\s+([A-Za-z]+)\s*$/i;
+  const ARRAY_MAX = 4096;
+  function parseVarType(s) {
+    const t = TYPE_BY_NAME[s];
+    if (t) return { type: t };
+    const m = ARRAY_RE.exec(String(s == null ? '' : s));
+    if (!m) return null;
+    const lo = parseInt(m[1], 10), hi = parseInt(m[2], 10);
+    const en = ELEM_TYPES.find((x) => x.toLowerCase() === m[3].toLowerCase());
+    if (!en || hi < lo || lo < -32768 || hi > 32767 || hi - lo + 1 > ARRAY_MAX) return null;
+    return { type: TYPE_BY_NAME[en], arr: { lo, hi, n: hi - lo + 1 } };
+  }
+  const arrayTypeText = (lo, hi, elem) => `Array[${lo}..${hi}] of ${elem}`;
+  const arrayStrideBits = (type) => (type === T.BOOL ? 1 : TYPE_SIZE[type] * 8);
+  // Tömbelem címe: a tömb kezdőcíméhez képest (bájt, bit)
+  function arrayElemAddr(off, bit, type, arr, i) {
+    const bp = off * 8 + (bit || 0) + (i - arr.lo) * arrayStrideBits(type);
+    return { off: bp >> 3, bit: bp & 7 };
+  }
+  // Változólista elrendezése (S7 "standard" elrendezés: Bool bitenként, a többi páros címre; a tömb páros címen kezdődik)
   function layoutVars(list, start) {
     let byte = start || 0, bit = 0, inBits = false;
     const out = [];
     for (const v of list) {
-      const t = TYPE_BY_NAME[v.type];
-      if (!t) { out.push(null); continue; }
+      const pt = parseVarType(v.type);
+      if (!pt) { out.push(null); continue; }
+      const t = pt.type;
+      if (pt.arr) {
+        if (inBits) { byte++; bit = 0; inBits = false; }
+        if (byte & 1) byte++;
+        out.push({ off: byte, bit: 0, type: t, arr: pt.arr });
+        byte += t === T.BOOL ? Math.ceil(pt.arr.n / 8) : pt.arr.n * TYPE_SIZE[t];
+        if (byte & 1) byte++;
+        continue;
+      }
       if (t === T.BOOL) {
         if (!inBits) { inBits = true; bit = 0; }
         out.push({ off: byte, bit, type: t });
@@ -723,13 +795,16 @@
       if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm)) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: érvénytelen változónév az interfészben: "${nm}".` });
       if (seen.has(nm.toLowerCase())) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: a(z) "${nm}" név többször szerepel az interfészben.` });
       seen.add(nm.toLowerCase());
-      if (!TYPE_BY_NAME[v.type]) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – ismeretlen adattípus (${v.type}).` });
+      const pt = parseVarType(v.type);
+      if (!pt) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – ismeretlen adattípus (${v.type}).` });
+      else if (pt.arr && section !== 'Static' && section !== 'Temp') errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – tömb csak Static vagy Temp változó lehet (paraméterként még nem adható át).` });
     };
     const add = (list, layout, area, section) => {
       list.forEach((v, i) => {
         const e = layout.entries[i];
         if (!e) return;
         const ent = { name: String(v.name).trim(), type: e.type, area, offset: e.off, bit: e.bit, section, def: v.default };
+        if (e.arr) ent.arr = e.arr;
         locals.set(ent.name.toLowerCase(), ent);
         if (section === 'Input') params.push(Object.assign({ dir: 1 }, ent));
         else if (section === 'Output' || section === 'Return') params.push(Object.assign({ dir: 2 }, ent));
@@ -1821,6 +1896,7 @@
           const op = parseOperand(txt, syms);
           if (op.error || op.kind !== 'mem') { errors.push(Object.assign({ msg: `${sc.name}: ${op.error || 'állandó nem köthető HMI-objektumhoz'} (${txt})` }, where)); return null; }
           if (op.local) { errors.push(Object.assign({ msg: `${sc.name}: lokális változó (#) nem köthető HMI-hoz: ${txt}` }, where)); return null; }
+          if (op.dyn) { errors.push(Object.assign({ msg: `${sc.name}: HMI-hoz csak állandó indexű tömbelem köthető (pl. "DB".Tömb[3]): ${txt}` }, where)); return null; }
           if ([AREA.I, AREA.Q, AREA.M, AREA.D].indexOf(op.area) < 0) { errors.push(Object.assign({ msg: `${sc.name}: ez a memóriaterület nem érhető el a HMI-ből: ${txt}` }, where)); return null; }
           const isBool = op.type === T.BOOL;
           if (want === 'bool' && !isBool) { errors.push(Object.assign({ msg: `${sc.name}: ${what} Bool változót kér (${txt}: ${TYPE_NAME[op.type]}).` }, where)); return null; }
@@ -1954,6 +2030,7 @@
     patch16(at, v) { this.b[at] = v & 0xFF; this.b[at + 1] = (v >> 8) & 0xFF; }
     operand(o) {
       if (!o) { this.u8(AREA.NONE << 4); this.u8(0); this.u8(0); this.u8(0); this.u8(0); return; }
+      if (o.slot !== undefined) { this.u8(((9 + o.slot) << 4) | o.type); this.u8(0); this.u16(0); this.u8(0); return; }
       if (o.kind === 'const') {
         this.u8((AREA.K << 4) | o.type);
         if (o.type === T.REAL) {
@@ -2242,7 +2319,22 @@
         const key = String(name || '').trim().toLowerCase();
         return (isFB && fb.instances.get(key)) || st.instances.get(key) || null;
       }
-      function emitBox(id, dt, dt2, inst, ops, tail) {
+      // Változó indexű tömbelemek (és a határt ellenőrző blokkmásolás elemei): OP_IDX az utasítás előtt, résenként
+      function prepIdx(ni, el, list) {
+        let k = 0;
+        for (const o of list) {
+          if (!o || o.kind !== 'mem' || !o.elemOf || !(o.dyn || o.forceIdx)) continue;
+          if (k >= IDX_SLOTS) { err(ni, el, `Egy utasításban legfeljebb ${IDX_SLOTS} változó indexű tömbelem lehet.`); continue; }
+          const a = o.elemOf;
+          e.u8(OP.IDX); e.u8(k); e.u8(a.area); e.u16(a.offset); e.u8(a.bit || 0); e.u8(arrayStrideBits(a.type));
+          e.u16(a.arr.lo & 0xFFFF); e.u16(a.arr.hi & 0xFFFF);
+          e.operand(o.dyn ? o.index : { kind: 'const', type: T.DINT, value: o.index });
+          o.slot = k++;
+          st.fw041 = true;
+        }
+      }
+      function emitBox(id, dt, dt2, inst, ops, tail, ni, el) {
+        prepIdx(ni, el, ops);
         if (id >= 90) st.fw040 = true;
         e.u8(OP.BOX); e.u8(id); e.u8(dt); e.u8(dt2); e.u16(inst); e.u8(ops.length);
         ops.forEach((o) => e.operand(o));
@@ -2274,7 +2366,7 @@
           if (!L) continue;
           any = true;
           e.u8(OP.DUP);
-          emitBox(BOX[cmpKey].id, kt, 0, 0xFFFF, [kOp, v]);
+          emitBox(BOX[cmpKey].id, kt, 0, 0xFFFF, [kOp, v], null, ni, el);
           jmp(L);
           e.u8(OP.DROP);
         }
@@ -2405,6 +2497,7 @@
           const a = operandFor(ni, el, txt, p.type, p.name, { writable: !!(p.dir & 2) });
           binds.push({ dir: p.dir, p: { kind: 'mem', area: p.area, offset: p.offset, bit: p.bit, type: p.type }, a });
         }
+        prepIdx(ni, el, binds.map((b) => b.a));
         e.u8(OP.CALL); e.u8(Math.max(0, codeBlocks.indexOf(callee))); e.u16(instBase); e.u8(binds.length);
         for (const b of binds) { e.u8(b.dir); e.operand(b.p); e.operand(b.a); }
         trace(el);
@@ -2440,9 +2533,11 @@
           if (el.k === 'NOT') { e.u8(OP.NOT); trace(el); return; }
           const o = operandFor(ni, el, el.op, T.BOOL, 'Operandus');
           if (el.k === 'NO' || el.k === 'NC') {
+            prepIdx(ni, el, [o]);
             e.u8(el.k === 'NO' ? OP.CT_NO : OP.CT_NC); e.operand(o);
           } else if (el.k === 'P' || el.k === 'N') {
             const m = edgeMem(ni, el, el.mem);
+            prepIdx(ni, el, [o, m]);
             e.u8(el.k === 'P' ? OP.CT_P : OP.CT_N); e.operand(o); e.operand(m);
           } else err(ni, el, 'Ismeretlen érintkező.');
           trace(el);
@@ -2457,7 +2552,7 @@
             const inst = instanceFor(ni, el, el.k, BOX[el.k].inst, el.inst);
             const pt = String(el.pt || '').trim() ? operandFor(ni, el, el.pt, T.TIME, 'PT') : (err(ni, el, `-(${el.k})-: hiányzik az idő (PT).`, 'pt'), null);
             e.u8(OP.DUP);
-            emitBox(BOX[el.k].id, 0, 0, inst, el.k === 'TONR' ? [null, pt, null] : [pt, null]);
+            emitBox(BOX[el.k].id, 0, 0, inst, el.k === 'TONR' ? [null, pt, null] : [pt, null], null, ni, el);
             e.u8(OP.DROP);
             trace(el);
             return;
@@ -2488,13 +2583,16 @@
             if (o && o.kind === 'mem' && o.type !== T.BOOL) err(ni, el, 'Bitcím kell.');
             const n = parseInt(el.n, 10);
             if (!(n >= 1 && n <= 1024)) err(ni, el, 'A bitek száma (N) 1..1024 lehet.');
+            prepIdx(ni, el, [o]);
             e.u8(el.k === 'SET_BF' ? OP.SET_BF : OP.RESET_BF); e.operand(o); e.u16(n || 1);
             trace(el);
             return;
           }
           const map = { '=': OP.COIL, '/': OP.COILN, S: OP.SET, R: OP.RST, P: OP.PCOIL, N: OP.NCOIL };
+          const m = def.mem ? edgeMem(ni, el, el.mem) : null;
+          prepIdx(ni, el, [o, m]);
           e.u8(map[el.k]); e.operand(o);
-          if (def.mem) e.operand(edgeMem(ni, el, el.mem));
+          if (def.mem) e.operand(m);
           trace(el);
           return;
         }
@@ -2532,6 +2630,17 @@
             const chk = (o, pn) => { if (o && o.kind !== 'mem') err(ni, el, `${b.title}: a(z) ${pn} lábra memóriacím kell (nem állandó).`, pn); };
             if (b.key === 'MOVE_BLK' || b.key === 'UMOVE_BLK') chk(ops[0], 'IN');
             chk(ops[2], 'OUT');
+            // tömbelem (TIA: IN/OUT = tömb eleme): a másolás nem lóghat ki a tömbből – állandó indexnél és COUNT-nál
+            // fordításkor ellenőrizzük, különben a VM (OP_IDX → hátralévő elemek száma; túllépéskor nem másol, ENO = 0)
+            const cnt = ops[1] && ops[1].kind === 'const' ? ops[1].value : null;
+            [[ops[0], 'IN'], [ops[2], 'OUT']].forEach(([o, pn]) => {
+              if (!o || !o.elemOf || (pn === 'IN' && !(b.key === 'MOVE_BLK' || b.key === 'UMOVE_BLK'))) return;
+              if (o.elemOf.type !== dt) err(ni, el, `${b.title}: a(z) ${pn} tömb elemtípusa (${TYPE_NAME[o.elemOf.type]}) eltér a doboz típusától (${dtName}).`, pn);
+              if (!o.dyn && cnt !== null) {
+                const left = o.elemOf.arr.hi - o.index + 1;
+                if (cnt > left) err(ni, el, `${b.title}: COUNT (${cnt}) több, mint a(z) ${pn} tömb hátralévő elemei (${o.sym}-tól ${left} elem).`, 'COUNT');
+              } else o.forceIdx = true;
+            });
           }
           let tail = null;
           if (el.k === 'CALCULATE') {
@@ -2557,7 +2666,7 @@
             }
             ops.length = 0; ops.push(...list);
           }
-          emitBox(b.id, dt, dt2, inst, ops, tail);
+          emitBox(b.id, dt, dt2, inst, ops, tail, ni, el);
           trace(el);
           return;
         }
@@ -2618,7 +2727,7 @@
         const fbb = byName.get(String(db.instanceOf).toLowerCase());
         if (!fbb || fbb.type !== 'FB') { errors.push({ block: db.name, blockId: db.id, msg: `${db.name}: a(z) "${db.instanceOf}" FB nem létezik.` }); continue; }
         const lay = ifl.get(fbb.id);
-        for (const v of lay.locals.values()) if (v.area === AREA.DI) vars.push({ name: v.name, type: v.type, rel: v.offset, bit: v.bit, def: v.def, section: v.section });
+        for (const v of lay.locals.values()) if (v.area === AREA.DI) vars.push({ name: v.name, type: v.type, rel: v.offset, bit: v.bit, def: v.def, section: v.section, arr: v.arr });
         size = Math.max(lay.instSize, fbSize.get(fbb.name.toLowerCase()) || 0);
       } else {
         const list = (db.vars || []).filter((v) => v && String(v.name || '').trim());
@@ -2628,16 +2737,16 @@
           if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm)) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}: érvénytelen változónév: "${nm}".` });
           if (seen.has(nm.toLowerCase())) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}: a(z) "${nm}" többször szerepel.` });
           seen.add(nm.toLowerCase());
-          if (!TYPE_BY_NAME[v.type]) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}.${nm}: ismeretlen adattípus (${v.type}).` });
+          if (!parseVarType(v.type)) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}.${nm}: ismeretlen adattípus (${v.type}).` });
         });
         const lay = layoutVars(list, 0);
-        list.forEach((v, i) => { const en = lay.entries[i]; if (en) vars.push({ name: String(v.name).trim(), type: en.type, rel: en.off, bit: en.bit, def: v.start }); });
+        list.forEach((v, i) => { const en = lay.entries[i]; if (en) vars.push({ name: String(v.name).trim(), type: en.type, rel: en.off, bit: en.bit, def: v.start, arr: en.arr }); });
         size = lay.size;
       }
       dTop = (dTop + 3) & ~3;
       const base = dTop;
       dTop += Math.max(size, 2);
-      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, layoutSig: vars.map((v) => v.name + ':' + v.type + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
+      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, layoutSig: vars.map((v) => v.name + ':' + v.type + (v.arr ? `[${v.arr.lo}..${v.arr.hi}]` : '') + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
       for (const v of vars) { v.abs = base + v.rel; info.vars.set(v.name.toLowerCase(), v); }
       dbs.set(db.name.toLowerCase(), info);
       dbByNum.set(db.number, info);
@@ -2649,6 +2758,21 @@
       for (const v of info.vars.values()) {
         const txt = v.def === undefined || v.def === null ? '' : String(v.def).trim();
         if (!txt) continue;
+        if (v.arr) {
+          // tömb kezdőértékei sorban, pontosvesszővel (nem Real elemeknél vesszővel is) elválasztva; a hiányzók 0-k
+          const parts = txt.split(v.type === T.REAL ? /\s*;\s*/ : /\s*[;,]\s*/);
+          if (parts.length > v.arr.n) { errors.push({ block: info.name, blockId: info.block.id, where: 'db', msg: `${info.name}.${v.name}: több kezdőérték, mint ahány eleme van a tömbnek (${v.arr.n}).` }); continue; }
+          parts.forEach((pt, k) => {
+            if (!pt) return;
+            const val = parseValueFor(pt, v.type);
+            if (val === null) { errors.push({ block: info.name, blockId: info.block.id, where: 'db', msg: `${info.name}.${v.name}[${v.arr.lo + k}]: érvénytelen kezdőérték (${pt}).` }); return; }
+            const a = arrayElemAddr(v.abs, 0, v.type, v.arr, v.arr.lo + k);
+            if (a.off >= dInit.length) return;
+            if (v.type === T.BOOL) { if (val) dInit[a.off] |= 1 << a.bit; }
+            else encodeValue(v.type, val).forEach((bt, q) => { if (a.off + q < dInit.length) dInit[a.off + q] = bt; });
+          });
+          continue;
+        }
         const val = parseValueFor(txt, v.type);
         if (val === null) { errors.push({ block: info.name, blockId: info.block.id, where: 'db', msg: `${info.name}.${v.name}: érvénytelen kezdőérték (${txt}).` }); continue; }
         if (v.abs >= dInit.length) continue;
@@ -2786,7 +2910,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       aix: aixList, i2c, modbus,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
@@ -2953,6 +3077,9 @@
       this.mem = { 0: new Uint8Array(64), 1: new Uint8Array(64), 2: new Uint8Array(1024), 3: new Uint8Array(2048), 6: new Uint8Array(8192), 7: new Uint8Array(2048) };
       this.trace = new Uint8Array(MAX_TRACE / 8);
       this.stack = new Uint8Array(64);
+      this.slots = [];   // OP_IDX: tömbelem-rések (terület, eltolás, bit, hátralévő elemek)
+      this.clearSlots();
+      this.idxErrs = 0; this.idxLast = null;   // tartományon kívüli tömbindexek száma, az utolsó { ix, lo, hi }
       this.sp = 0; this.sbase = 0;
       this.lBase = 0; this.lTop = 0; this.diBase = 0; this.depth = 0; this.steps = 0;
       this.code = null;
@@ -3030,11 +3157,13 @@
       else { m[o] = (v >>> 24) & 0xFF; m[o + 1] = (v >>> 16) & 0xFF; m[o + 2] = (v >>> 8) & 0xFF; m[o + 3] = v & 0xFF; }
     }
     isMem(area) { return area <= 3 || area === 6 || area === 7 || area === 8; }
+    clearSlots() { for (let i = 0; i < IDX_SLOTS; i++) this.slots[i] = { area: AREA.NONE, off: 0, bit: 0, lim: 0 }; }
     // operandus dekódolás a kódból
     decOp(pc) {
       const c = this.code;
       const at = c[pc];
       const area = at >> 4, type = at & 15;
+      if (area >= 9 && area < 9 + IDX_SLOTS) { const r = this.slots[area - 9]; return { area: r.area, type, bit: r.bit, off: r.off, lim: r.lim }; }
       if (area === AREA.K) {
         const raw = (c[pc + 1] | (c[pc + 2] << 8) | (c[pc + 3] << 16) | (c[pc + 4] << 24)) >>> 0;
         return { area, type, raw };
@@ -3105,6 +3234,7 @@
       this.applyForce(0);
       this.sp = 0; this.sbase = 0; this.depth = 0; this.steps = 0; this.diBase = 0;
       this.stopReq = false; this.retrig = false;   // STP / RE_TRIGR (0.5.8): a ciklus után olvassa a szimulátor / firmware
+      this.clearSlots(); this.idxBad = false; this.idxPrev = false;
       this.firstScan = !!first;
       try {
         const h = this.header;
@@ -3133,6 +3263,8 @@
         if (++this.steps > 200000) throw new Error('Ciklusidő-túllépés (végtelen ciklus?)');
         if (pc >= c.length) throw new Error('Programszámláló a kódon kívül');
         const op = c[pc++];
+        // hibás tömbindex az utasítás előtti OP_IDX-ekben → a doboz ENO-ja 0 (csak a közvetlenül következő utasításra hat)
+        if (op !== OP.IDX) { this.idxPrev = this.idxBad; this.idxBad = false; }
         switch (op) {
           case OP.END: return;
           case OP.PUSH1: this.push(1); break;
@@ -3216,6 +3348,22 @@
             }
             break;
           }
+          case OP.IDX: {
+            const k = c[pc], area = c[pc + 1], off = c[pc + 2] | (c[pc + 3] << 8), bit = c[pc + 4], stride = c[pc + 5];
+            const lo = ((c[pc + 6] | (c[pc + 7] << 8)) << 16) >> 16, hi = ((c[pc + 8] | (c[pc + 9] << 8)) << 16) >> 16;
+            const ix = this.rdVal(this.decOp(pc + 10), T.DINT);
+            pc += 15;
+            if (k >= IDX_SLOTS) throw new Error('Hibás tömbindex-rés');
+            if (k === 0) this.idxBad = false;
+            if (ix < lo || ix > hi) {
+              this.slots[k] = { area: AREA.NONE, off: 0, bit: 0, lim: 0 };
+              this.idxBad = true; this.idxErrs = (this.idxErrs + 1) >>> 0; this.idxLast = { ix, lo, hi };
+              break;
+            }
+            const bp = off * 8 + bit + (ix - lo) * stride;
+            this.slots[k] = { area, off: bp >> 3, bit: bp & 7, lim: hi - ix + 1 };
+            break;
+          }
           case OP.CALL: {
             const idx = c[pc], inst = c[pc + 1] | (c[pc + 2] << 8), nb = c[pc + 3];
             pc += 4;
@@ -3259,6 +3407,8 @@
       const b = BOX_BY_ID[id];
       if (!b) throw new Error('Ismeretlen doboz: ' + id);
       const k = b.key;
+      // hibás tömbindex (OP_IDX): a doboz nem hajtódik végre – összehasonlítónál az RLO, egyébként az ENO/kimenet 0
+      if (this.idxPrev) { this.setTop(0); return; }
       if (k === 'OK' || k === 'NOT_OK') {
         const v = isFinite(this.rdVal(ops[0], T.REAL));
         this.setTop(this.top() && (k === 'OK' ? v : !v));
@@ -3553,6 +3703,8 @@
           const src = ops[0], dst = ops[2];
           if (cnt <= 0) { if (cnt < 0) eno = 0; break; }
           const nb = cnt * sz;
+          // tömbelem: a másolás nem lóghat ki a tömbből (OP_IDX hátralévő elemszáma)
+          if ((dst.lim !== undefined && cnt > dst.lim) || ((k === 'MOVE_BLK' || k === 'UMOVE_BLK') && src.lim !== undefined && cnt > src.lim)) { eno = 0; break; }
           const [dm, deo] = this.isMem(dst.area) ? this.res(dst.area, dst.off) : [null, 0];
           if (!dm || deo + nb > dm.length) { eno = 0; break; }
           if (k === 'MOVE_BLK' || k === 'UMOVE_BLK') {
@@ -3703,6 +3855,14 @@
   // Operandus értékének kiolvasása megfigyeléshez (memóriatükörből)
   function readOperandValue(mem, o, diBase) {
     if (!o || o.kind !== 'mem') return o && o.kind === 'const' ? o.value : null;
+    if (o.dyn && o.elemOf) {
+      // változó indexű tömbelem: az index pillanatnyi értéke szerinti elem (tartományon kívül: nincs érték)
+      const ix = readOperandValue(mem, o.index, diBase);
+      const a = o.elemOf;
+      if (ix === null || ix < a.arr.lo || ix > a.arr.hi) return null;
+      const ea = arrayElemAddr(a.offset, a.bit, a.type, a.arr, ix);
+      o = Object.assign({}, o, { dyn: false, offset: ea.off, bit: ea.bit });
+    }
     let m = mem[o.area];
     let off0 = o.offset;
     if (o.area === AREA.DI) { if (diBase === undefined || diBase === null) return null; m = mem[AREA.D]; off0 = diBase + o.offset; }
@@ -3793,7 +3953,7 @@
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
-    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
+    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,

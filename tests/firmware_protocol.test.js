@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.4.0');
+  assert.strictEqual(info.firmware, '0.4.1');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -447,6 +447,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await f.link.writeBit(0, 0, 2, 1); await sleep(100);
     assert.strictEqual((await f.link.info()).state, 'STOP', 'STP utasítás → STOP');
     console.log('  ok  fw 0.4.0: CALCULATE, 13 operandusú MUX, SIN, RE_TRIGR; STP → STOP');
+    await f.link.close(); await sleep(50);
+  })();
+
+  // fw 0.4.1: tömbök változó indexszel (OP_IDX) a valódi (C++) VM-en; MOVE_BLK tömbhatár; tartományon kívüli index → HIBA
+  await (async () => {
+    const p3 = T.createProject(); p3.device.pins = []; p3.tags = [{ name: 'Ix', type: 'Int', addr: '%MW20' }];
+    p3.blocks.push({ name: 'Adat', type: 'DB', number: 1, vars: [{ name: 'A', type: 'Array[1..5] of Int', start: '10; 20; 30; 40; 50' }, { name: 'B', type: 'Array[0..7] of Int' }] });
+    const B = (k, pins, x) => Object.assign({ t: 'B', k, dt: 'Int', dt2: '', inst: '', pins }, x || {});
+    p3.blocks[0].networks = [
+      T.newNetwork([B('MOVE', { IN: '"Adat".A["Ix"]', OUT1: '%MW0' })]),
+      T.newNetwork([B('MOVE_BLK', { IN: '"Adat".A["Ix"]', COUNT: '3', OUT: '"Adat".B[1]' }), { t: 'O', k: '=', op: '%M4.0' }]),
+    ];
+    const r3 = T.compileProject(p3); assert.ok(r3.ok, JSON.stringify(r3.errors)); assert.strictEqual(r3.minFirmware, '0.4.1');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')) });
+    await sleep(100); await f.link.write(T.AREA.M, 20, [0, 2]); await f.link.download(r3.image); await f.link.write(T.AREA.M, 20, [0, 2]); await f.link.run(); await sleep(100);
+    let [m] = await f.link.read([{ area: T.AREA.M, off: 0, len: 6 }]);
+    assert.strictEqual((m[0] << 8) | m[1], 20, 'A[2] = 20');
+    assert.strictEqual(m[4] & 1, 1, 'MOVE_BLK A[2..4] → B[1..3]: ENO 1');
+    let [d] = await f.link.read([{ area: T.AREA.D, off: 10, len: 8 }]);
+    assert.deepStrictEqual(Array.from(d), [0, 0, 0, 20, 0, 30, 0, 40], 'B[0..3]');
+    await f.link.write(T.AREA.M, 20, [0, 4]); await sleep(80);
+    [m] = await f.link.read([{ area: T.AREA.M, off: 0, len: 6 }]);
+    assert.strictEqual((m[0] << 8) | m[1], 40, 'A[4] = 40');
+    assert.strictEqual(m[4] & 1, 0, 'MOVE_BLK A[4..6] kilógna → ENO 0');
+    await f.link.write(T.AREA.M, 20, [0, 6]); await sleep(80);
+    const inf = await f.link.info();
+    assert.strictEqual(inf.state, 'RUN', 'A[6]: a CPU RUN-ban marad');
+    [m] = await f.link.read([{ area: T.AREA.M, off: 0, len: 6 }]);
+    assert.strictEqual((m[0] << 8) | m[1], 40, 'A[6]: a MOVE nem hajtódott végre');
+    const log = await f.link.diagLog(0);
+    assert.ok(log.recs.some((e) => e.type === 14 && (e.c | 0) === 6 && ((e.b << 16) >> 16) === 1 && (e.d >> 16) === 5), 'napló: tömbindex-hiba (6, 1..5)');
+    console.log('  ok  fw 0.4.1: tömbelem változó indexszel, MOVE_BLK tömbhatár; tartományon kívüli index: RUN marad, napló');
     await f.link.close(); await sleep(50);
   })();
 

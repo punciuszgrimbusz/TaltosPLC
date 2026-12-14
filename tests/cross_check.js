@@ -15,9 +15,11 @@ const pick = (arr) => arr[ri(0, arr.length - 1)];
 // Hatókör: az aktuálisan fordított blokkban elérhető lokális operandusok (#...), és a DB-változók
 let SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
 let useDB = false;
-const DBB0 = ['"Adat".b0', '"Adat".b1', '"Adat".b2'], DBI0 = ['"Adat".i0', '"Adat".i1', '"Adat".i2', '%DB1.DBW8'];
+// tömbök (0.5.9): állandó index, mindig érvényes változó index (%MB22: 0..255), ritkán tartományon kívüli is (CPU-hiba)
+const DBB0 = ['"Adat".b0', '"Adat".b1', '"Adat".b2', { toString: () => `"Adat".Ab[${ri(0, 255)}]` }, '"Adat".Ab[%MB22]', '"Adat".Ab["Adat".Ai]'];
+const DBI0 = ['"Adat".i0', '"Adat".i1', '"Adat".i2', '%DB1.DBW8', { toString: () => `"Adat".A[${ri(-2, 5)}]` }, '"Adat".A["Adat".Ai]', { toString: () => `"Adat".W[${ri(0, 255)}]` }, '"Adat".W[%MB22]'];
 const DBB = { get length() { return 1; } };
-const withSc = (base, extra) => (extra.length && rnd() < 0.45 ? pick(extra) : base());
+const withSc = (base, extra) => String(extra.length && rnd() < 0.45 ? pick(extra) : base());
 const bitIn = () => withSc(() => pick(['%I0.' + ri(0, 7), '%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 3), (useDB ? pick(DBB0) : '%M3.' + ri(0, 7))]), SC.bits);
 const bitOut = () => withSc(() => pick(['%M0.' + ri(0, 7), '%M1.' + ri(0, 7), '%Q0.' + ri(0, 7), '%M2.' + ri(0, 7), (useDB ? pick(DBB0) : '%M3.' + ri(0, 7))]), SC.bitsOut);
 const intOp = () => withSc(() => pick(['%MW' + (20 + 2 * ri(0, 8)), String(ri(-40000, 40000) % 32768), String(ri(-5, 5)), (useDB ? pick(DBI0) : '%MW' + (20 + 2 * ri(0, 8)))]), SC.ints);
@@ -29,7 +31,7 @@ const realOut = () => '%MD' + (64 + 4 * ri(0, 4));
 const wordOp = () => pick(['%MW' + (90 + 2 * ri(0, 4)), '16#' + ri(0, 65535).toString(16)]);
 const wordOut = () => '%MW' + (90 + 2 * ri(0, 4));
 
-let instN = 0;
+let instN = 0, AI = 0;
 function randBox() {
   const kind = pick(['TON', 'TOF', 'TP', 'TONR', 'CTU', 'CTD', 'CTUD', 'SR', 'RS', 'R_TRIG', 'F_TRIG', 'P_TRIG', 'N_TRIG',
     'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'ABS', 'INC', 'DEC', 'MIN', 'MAX', 'LIMIT', 'MOVE', 'ADDR', 'MULR', 'DIVR', 'SQRT', 'SQR',
@@ -78,8 +80,13 @@ function randBox() {
     }
     case 'SWAP': return b(kind, { IN: wordOp(), OUT: wordOut() });
     case 'SWAPD': return b('SWAP', { IN: '%MD' + (80 + 4 * ri(0, 1)), OUT: '%MD' + (80 + 4 * ri(0, 1)) }, { dt: 'DWord' });
-    case 'MOVE_BLK': return b(pick(['MOVE_BLK', 'UMOVE_BLK']), { IN: '%MW' + (20 + 2 * ri(0, 20)), COUNT: pick([String(ri(-1, 6)), '600', intOp()]), OUT: pick(['%MW' + (20 + 2 * ri(0, 20)), '%MW1022']) }, { dt: pick(['Int', 'Word', 'Byte']) });
-    case 'FILL_BLK': return b(pick(['FILL_BLK', 'UFILL_BLK']), { IN: intOp(), COUNT: pick([String(ri(-1, 6)), '2000']), OUT: '%MW' + (20 + 2 * ri(0, 20)) });
+    case 'MOVE_BLK': if (useDB && rnd() < 0.5) {
+      const el = () => pick([`"Adat".W[${ri(0, 240)}]`, '"Adat".W[%MB22]', '"Adat".W[%MB23]', `"Adat".A[${ri(-2, 5)}]`, '"Adat".A["Adat".Ai]']);
+      return b(pick(['MOVE_BLK', 'UMOVE_BLK']), { IN: el(), COUNT: pick([String(ri(-1, 9)), '"Adat".i0', '%MW20', '"Adat".A["Adat".Ai]']), OUT: el() }, { dt: 'Int' });
+    } { const dt = pick(['Int', 'Word', 'Byte']), w = dt === 'Byte' ? '%MB' : '%MW';
+      return b(pick(['MOVE_BLK', 'UMOVE_BLK']), { IN: w + (20 + 2 * ri(0, 20)), COUNT: pick([String(ri(-1, 6)), '600', intOp()]), OUT: pick([w + (20 + 2 * ri(0, 20)), w + '1022']) }, { dt }); }
+    case 'FILL_BLK': if (useDB && rnd() < 0.5) return b(pick(['FILL_BLK', 'UFILL_BLK']), { IN: intOp(), COUNT: pick([String(ri(-1, 9)), '"Adat".i0', '%MW20', '"Adat".A["Adat".Ai]']), OUT: pick([`"Adat".W[${ri(0, 240)}]`, '"Adat".W[%MB22]', '"Adat".A["Adat".Ai]']) }, { dt: 'Int' });
+    return b(pick(['FILL_BLK', 'UFILL_BLK']), { IN: intOp(), COUNT: pick([String(ri(-1, 6)), '2000']), OUT: '%MW' + (20 + 2 * ri(0, 20)) });
     case 'SEL': return b(kind, { G: bitIn(), IN0: intOp(), IN1: intOp(), OUT: intOut() });
     case 'MUX': { const n = ri(2, 5); const pins = { K: pick([String(ri(-1, 6)), intOp()]), OUT: intOut() }; for (let i = 0; i < n; i++) pins['IN' + i] = intOp(); if (rnd() < 0.6) pins.ELSE = intOp(); return b(kind, pins, { n }); }
     case 'DEMUX': { const n = ri(2, 5); const pins = { K: pick([String(ri(-1, 6)), intOp()]), IN: intOp() }; for (let i = 0; i < n; i++) if (rnd() < 0.8) pins['OUT' + i] = intOut(); if (rnd() < 0.6) pins.ELSE = intOut(); return b(kind, pins, { n }); }
@@ -169,23 +176,24 @@ function randNetwork(calls) {
 
 const V = (name, type, extra) => Object.assign({ name, type }, extra || {});
 function scopeFC() {
-  return { bits: ['#X', '#Z'], bitsOut: ['#Z', '#Tb'], ints: ['#A', '#T1', '#IO', '#Ret_Val'], intsOut: ['#T1', '#IO', '#Y', '#Ret_Val'] };
+  return { bits: ['#X', '#Z'], bitsOut: ['#Z', '#Tb'], ints: ['#A', '#T1', '#IO', '#Ret_Val', '#TA[2]', '#TA["Adat".Ti]'], intsOut: ['#T1', '#IO', '#Y', '#Ret_Val', '#TA[4]'] };
 }
 function scopeFB() {
-  return { bits: ['#En', '#Q', '#S1', '#Tb'], bitsOut: ['#Q', '#S1', '#Tb'], ints: ['#N', '#Cnt', '#O', '#T1'], intsOut: ['#Cnt', '#O', '#T1'] };
+  return { bits: ['#En', '#Q', '#S1', '#Tb', '#SB[%MB23]'], bitsOut: ['#Q', '#S1', '#Tb', '#SB[%MB22]'], ints: ['#N', '#Cnt', '#O', '#T1', '#SA[1]', '#SA[%MB22]'], intsOut: ['#Cnt', '#O', '#T1', '#SA[%MB23]', '#SA[0]'] };
 }
 function genBlocks() {
   const blocks = [];
   SC = scopeFC();
   blocks.push({ name: 'Fv', type: 'FC', number: 1, lang: 'LAD',
-    iface: { Input: [V('A', 'Int'), V('X', 'Bool')], Output: [V('Y', 'Int'), V('Z', 'Bool')], InOut: [V('IO', 'Int')], Temp: [V('T1', 'Int'), V('Tb', 'Bool')], Return: 'Int' },
+    iface: { Input: [V('A', 'Int'), V('X', 'Bool')], Output: [V('Y', 'Int'), V('Z', 'Bool')], InOut: [V('IO', 'Int')], Temp: [V('T1', 'Int'), V('Tb', 'Bool'), V('TA', 'Array[1..4] of Int')], Return: 'Int' },
     networks: Array.from({ length: ri(1, 4) }, () => T.newNetwork(randNetwork(false))) });
   SC = scopeFB();
   blocks.push({ name: 'Blk', type: 'FB', number: 1, lang: 'LAD',
-    iface: { Input: [V('En', 'Bool'), V('N', 'Int', { default: String(ri(-5, 5)) })], Output: [V('Q', 'Bool'), V('O', 'Int')], InOut: [], Static: [V('Cnt', 'Int', { default: String(ri(0, 3)) }), V('S1', 'Bool')], Temp: [V('T1', 'Int'), V('Tb', 'Bool')] },
+    iface: { Input: [V('En', 'Bool'), V('N', 'Int', { default: String(ri(-5, 5)) })], Output: [V('Q', 'Bool'), V('O', 'Int')], InOut: [], Static: [V('Cnt', 'Int', { default: String(ri(0, 3)) }), V('S1', 'Bool'), V('SA', 'Array[0..255] of Int', { default: '1;2;3' }), V('SB', 'Array[0..255] of Bool', { default: 'TRUE;FALSE;TRUE' })], Temp: [V('T1', 'Int'), V('Tb', 'Bool')] },
     networks: Array.from({ length: ri(1, 4) }, () => T.newNetwork(randNetwork(false))) });
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
-  blocks.push({ name: 'Adat', type: 'DB', number: 1, vars: [V('b0', 'Bool', { start: pick(['TRUE', 'FALSE']) }), V('b1', 'Bool'), V('b2', 'Bool'), V('i0', 'Int', { start: String(ri(-100, 100)) }), V('i1', 'Int'), V('i2', 'Int'), V('i3', 'Int')] });
+  blocks.push({ name: 'Adat', type: 'DB', number: 1, vars: [V('b0', 'Bool', { start: pick(['TRUE', 'FALSE']) }), V('b1', 'Bool'), V('b2', 'Bool'), V('i0', 'Int', { start: String(ri(-100, 100)) }), V('i1', 'Int'), V('i2', 'Int'), V('i3', 'Int'),
+    V('Ti', 'Int', { start: String(ri(1, 4)) }), V('Ai', 'Int', { start: String(AI = pick([ri(-2, 5), ri(-2, 5), ri(-2, 5), 9])) }), V('A', 'Array[-2..5] of Int', { start: '7;-3;12' }), V('Ab', 'Array[0..255] of Bool', { start: 'TRUE;TRUE;FALSE;TRUE' }), V('W', 'Array[0..255] of Int')] });
   blocks.push({ name: 'Blk_DB1', type: 'DB', number: 2, instanceOf: 'Blk' }, { name: 'Blk_DB2', type: 'DB', number: 3, instanceOf: 'Blk' });
   if (rnd() < 0.5) blocks.push({ name: 'Startup', type: 'OB', number: 100, lang: 'LAD', networks: [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: String(ri(-9, 9)), OUT1: '"Adat".i1' } }])] });
   return blocks;
@@ -206,7 +214,7 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0, newInstr = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0;
 const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
@@ -228,12 +236,15 @@ for (let k = 0; k < N; k++) {
   if (TIMERS.length || COUNTERS.length || TRIGS.length) p.blocks[0].networks.unshift(E.newNetwork([{ t: 'C', k: 'NO', op: memberBit() }, { t: 'O', k: '=', op: bitOut() }]));
   if (COUNTERS.length && rnd() < 0.5) { const c = pick(COUNTERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: '"' + c[0] + '".CV', OUT1: intOut() } }])); }
   if (TIMERS.length && rnd() < 0.5) { const t = pick(TIMERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Time', dt2: '', inst: '', pins: { IN: '"' + (typeof t === 'string' ? t : t[0]) + '".ET', OUT1: '%MD' + (100 + 4 * ri(0, 3)) } }])); }
+  // tömbhatár: blokkmásolás pont a tömb végéig / egy elemmel túl (ENO 0)
+  if (withBlocks) { const bk = pick(['MOVE_BLK', 'FILL_BLK']); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: bk, dt: 'Int', dt2: '', inst: '', pins: { IN: pick(['"Adat".A["Adat".Ai]', '"Adat".A[%MB21]', bk === 'FILL_BLK' ? '7' : '"Adat".A[-2]']), COUNT: pick([String(ri(0, 9)), '"Adat".i0', String(5 - AI + ri(0, 1)), String(5 - AI + ri(0, 1))]), OUT: pick(['"Adat".W[%MB23]', '"Adat".A["Adat".Ai]', '"Adat".W[%MB21]']) } }, { t: 'O', k: '=', op: '%M4.' + ri(0, 7) }])); }
   // bemenet-logika forrása néha a fő sor egy korábbi pontja (megcsapolás)
   for (const net of p.blocks[0].networks) net.root.items.forEach((it, k) => { for (const [, ps] of E.pinSeriesList(it)) if (rnd() < 0.5) ps.tap = { s: net.root.id, i: ri(0, k) }; });
   const r = E.compileProject(p);
   if (!r.ok) { skipped++; if (skipped < 6 || process.env.SHOWALL) console.log('kihagyva:', r.errors[0].msg); continue; }
   if (withBlocks) withCalls++;
-  if (r.minFirmware === '0.4.0') newInstr++;
+  if (r.minFirmware >= '0.4.0') newInstr++;
+  if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
   for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
   const vm = new E.VM(); vm.load(r.image);
@@ -248,7 +259,7 @@ for (let k = 0; k < N; k++) {
     now = (now + ri(0, 300)) >>> 0;
     lines.push(`${s === 0 ? 'R' : 'S'} ${now}`);
     const good = vm.scan(now, s === 0);
-    expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 256)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1} S:${vm.stopReq ? 1 : 0}${vm.retrig ? 1 : 0}`);
+    expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 2048)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1} S:${vm.stopReq ? 1 : 0}${vm.retrig ? 1 : 0}`);
     if (!good) break;
   }
   const imgF = path.join(tmp, 'p.bin'), scF = path.join(tmp, 's.txt');
@@ -264,5 +275,5 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel (${skipped} kihagyva fordítási hiba miatt).`);
 if (process.env.SHOWALL) console.log(seen);

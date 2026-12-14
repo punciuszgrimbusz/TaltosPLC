@@ -643,3 +643,7 @@ table.nv-scale { margin-top: 8px; }
 .nv-port.none { border-style: dashed; color: var(--muted); cursor: not-allowed; }
 /* görgethető kártyán belüli táblázat: a ragadós fejléc (top: 38px) ott a sorokra csúszna */
 .nv-props table.grid th, .tdd-wrap table.grid th, #modbus-card table.grid th { position: static; }
+/* tömbtípus (0.5.9): választó + szerkeszthető típusszöveg */
+.type-arr { display: inline-flex; align-items: center; gap: 4px; }
+.type-arr select { width: auto; max-width: 110px; }
+.type-arr input.arr-type { width: 170px; font-family: var(--mono, monospace); }

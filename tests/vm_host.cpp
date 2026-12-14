@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
     else if (cmd[0] == 'S' || cmd[0] == 'R') {
       unsigned long now; if (fscanf(s, "%lu", &now) != 1) return 6;
       bool ok = vm.scan((uint32_t)now, cmd[0] == 'R');
-      printf("Q:"); hex(vm.Q, 8); printf(" M:"); hex(vm.M, 128); printf(" X:"); hex(vm.X, 256); printf(" D:"); hex(vm.D, 256); printf(" T:"); hex(vm.trace, 32);
+      printf("Q:"); hex(vm.Q, 8); printf(" M:"); hex(vm.M, 128); printf(" X:"); hex(vm.X, 256); printf(" D:"); hex(vm.D, 2048); printf(" T:"); hex(vm.trace, 32);
       printf(" F:%d S:%d%d\n", ok ? 0 : 1, vm.stopReq ? 1 : 0, vm.retrig ? 1 : 0);
       if (!ok) break;
     }

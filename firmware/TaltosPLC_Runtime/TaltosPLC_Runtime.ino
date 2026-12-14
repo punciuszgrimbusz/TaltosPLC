@@ -33,7 +33,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.4.0"
+#define TPLC_FW_VERSION "0.4.1"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -118,7 +118,7 @@ static bool mbUartOn = false;
 // DRAM-ja szűkös), a Studio C_DIAG_LOG-gal olvassa és fájlba menti. Minden bejegyzés két időalappal: millis() és a
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
-                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13 };
+                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14 };
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
@@ -1288,6 +1288,13 @@ void loop() {
       else { state = ST_FAULT; writeOutputs(true); }
       // STP utasítás (fw 0.4.0): a ciklus végén STOP, mintha a Studióból állították volna le (újraindulás után is STOP)
       if (ok && vm.stopReq) { stateWhy = 1; goStop(); saveAutorun(false); }
+      // tartományon kívüli tömbindex (fw 0.4.1): a CPU RUN-ban marad (ENO = 0); a naplóba az első, utána legfeljebb 10 s-onként
+      // b = alsó határ, c = index, d = felső határ (felső 16 bit) | eddigi darabszám (alsó 16 bit)
+      static uint32_t idxSeen = 0, idxLogMs = 0; static bool idxLogged = false;
+      if (vm.idxErrs != idxSeen && (!idxLogged || millis() - idxLogMs > 10000)) {
+        idxSeen = vm.idxErrs; idxLogged = true; idxLogMs = millis();
+        diagAdd(DE_ARRAY, 0, (uint16_t)vm.idxLastLo, (uint32_t)vm.idxLastIx, ((uint32_t)(uint16_t)vm.idxLastHi << 16) | (vm.idxErrs > 0xFFFF ? 0xFFFF : vm.idxErrs));
+      }
       if (cycleLastUs > cycleMaxUs) { cycleMaxUs = cycleLastUs; cycleMaxAtMs = millis(); cycleMaxNet = netBusy; }
       if (cycleLastUs > diagWinMaxUs) diagWinMaxUs = cycleLastUs;
       // 20 ms fölötti ciklus a naplóba (legfeljebb 5/s): a = WiFi-átkapcsolás közben, b = hálózati állapot

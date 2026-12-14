@@ -34,7 +34,9 @@ enum Op : uint8_t {
   OP_JMP = 0x50, OP_JMPN = 0x51, OP_RET = 0x52,
   OP_CALL = 0x60,
   OP_SYSB = 0x70,   // rendszer- és órajel-memória (OB1/OB100 elején)
+  OP_IDX = 0x71,    // tömbelem változó indexszel (fw 0.4.1): a következő utasítás 9+rés területű operandusa
 };
+static const uint8_t IDX_SLOTS = 4;
 // Órajel-memória periódusai ms-ban (10, 5, 2.5, 2, 1.25, 1, 0.625, 0.5 Hz) – a core.js CLOCK_PERIODS-szal azonos
 static const uint16_t CLOCK_PERIODS[8] = { 100, 200, 400, 500, 800, 1000, 1600, 2000 };
 
@@ -66,7 +68,8 @@ struct RetainRange { uint8_t area; uint16_t off, len; };
 static const uint8_t MAX_RETAIN_RANGES = 64;
 struct PinMap { uint8_t kind, byte, bit, gpio, flags; };
 
-struct Operand { uint8_t area, type, bit; uint16_t off; uint32_t raw; };
+struct Operand { uint8_t area, type, bit; uint16_t off; uint32_t raw; uint16_t lim; };   // lim: tömbelemnél a hátralévő elemek (0xFFFF = nincs)
+struct IdxSlot { uint8_t area, bit; uint16_t off, lim; };
 
 // A programkép fejléce (v2, lásd core.js compileProject)
 struct BlockEntry { uint16_t entry, frame, flags; };
@@ -241,6 +244,8 @@ class VM {
   bool stopReq = false;              // STP utasítás: a ciklus végén STOP
   bool retrig = false;               // RE_TRIGR: a ciklusidő-felügyelet újraindult ebben a ciklusban
   void (*onRetrig)() = nullptr;      // a firmware itt indítja újra a felügyeleti időt
+  uint32_t idxErrs = 0;              // tartományon kívüli tömbindexek száma (fw 0.4.1; a CPU RUN-ban marad, ENO = 0)
+  int32_t idxLastIx = 0; int16_t idxLastLo = 0, idxLastHi = 0;
 
   VM() { clearAll(); }
 
@@ -280,6 +285,7 @@ class VM {
     applyForce(0);
     sp = 0; sbase = 0; depth = 0; steps = 0; diBase = 0;
     stopReq = false; retrig = false;
+    clearSlots(); idxBad = false; idxPrev = false;
     firstScan = first;
     if (first && img.startupIdx != 0xFFFF) { if (!runOB(img.startupIdx, now)) return false; }
     if (!runOB(img.mainIdx, now)) return false;
@@ -308,6 +314,7 @@ class VM {
       if (++steps > MAX_STEPS) return die("Ciklusido-tullepes (vegtelen ciklus?)");
       if (pc >= codeLen) return die("Programszamlalo a kodon kivul");
       uint8_t op = code[pc++];
+      if (op != OP_IDX) { idxPrev = idxBad; idxBad = false; }   // hibás tömbindex → a következő doboz ENO-ja 0
       switch (op) {
         case OP_END: return true;
         case OP_PUSH1: if (!push(1)) return false; break;
@@ -388,6 +395,25 @@ class VM {
           }
           break;
         }
+        case OP_IDX: {
+          if (pc + 15 > codeLen) return die("Hibas tombindex");
+          uint8_t k = code[pc], area = code[pc + 1], bit = code[pc + 4], stride = code[pc + 5];
+          uint16_t off = code[pc + 2] | (code[pc + 3] << 8);
+          int32_t lo = (int16_t)(code[pc + 6] | (code[pc + 7] << 8)), hi = (int16_t)(code[pc + 8] | (code[pc + 9] << 8));
+          double ix = rdVal(dec(pc + 10), T_DINT);
+          pc += 15;
+          if (k >= IDX_SLOTS) return die("Hibas tombindex-res");
+          if (k == 0) idxBad = false;
+          if (ix < lo || ix > hi) {
+            slots[k].area = A_NONE; slots[k].off = 0; slots[k].bit = 0; slots[k].lim = 0;
+            idxBad = true; idxErrs++; idxLastIx = (int32_t)ix; idxLastLo = (int16_t)lo; idxLastHi = (int16_t)hi;
+            break;
+          }
+          int32_t i = (int32_t)ix;
+          uint32_t bp = (uint32_t)off * 8 + bit + (uint32_t)(i - lo) * stride;
+          slots[k].area = area; slots[k].off = (uint16_t)(bp >> 3); slots[k].bit = bp & 7; slots[k].lim = (uint16_t)(hi - i + 1);
+          break;
+        }
         case OP_CALL: {
           uint8_t idx = code[pc];
           uint16_t inst = code[pc + 1] | (code[pc + 2] << 8);
@@ -419,7 +445,9 @@ class VM {
             lBase = svL; diBase = svDi;
           }
           lBase = newL; diBase = newDi; lTop = newL + cb.frame; sbase = sp;
+          IdxSlot svSlots[IDX_SLOTS]; memcpy(svSlots, slots, sizeof slots);   // a kimeneti paraméterek a hívó réseit használják
           if (!execBlock(cb.entry, now)) return false;
+          memcpy(slots, svSlots, sizeof slots);
           // kimenetek: a hívott környezetéből olvasunk
           double outv[32]; uint8_t no = 0;
           for (uint8_t i = 0; i < nb && no < 32; i++) {
@@ -495,6 +523,9 @@ class VM {
   uint8_t sp = 0, sbase = 0, depth = 0;
   uint16_t lBase = 0, lTop = 0, diBase = 0;
   uint32_t steps = 0;
+  IdxSlot slots[IDX_SLOTS];
+  bool idxBad = false, idxPrev = false;
+  void clearSlots() { for (uint8_t i = 0; i < IDX_SLOTS; i++) { slots[i].area = A_NONE; slots[i].off = 0; slots[i].bit = 0; slots[i].lim = 0; } }
 
   bool die(const char *msg) { strncpy(fault, msg, sizeof fault - 1); fault[sizeof fault - 1] = 0; return false; }
   bool push(uint8_t v) { if (sp >= STACK_SIZE) return die("Veremtulcsordulas"); st[sp++] = v ? 1 : 0; return true; }
@@ -507,7 +538,8 @@ class VM {
   Operand dec(uint32_t pc) {
     Operand o;
     uint8_t at = code[pc];
-    o.area = at >> 4; o.type = at & 15;
+    o.area = at >> 4; o.type = at & 15; o.lim = 0xFFFF;
+    if (o.area >= 9 && o.area < 9 + IDX_SLOTS) { const IdxSlot &r = slots[o.area - 9]; o.area = r.area; o.bit = r.bit; o.off = r.off; o.lim = r.lim; o.raw = 0; return o; }
     if (o.area == A_K) { o.raw = (uint32_t)code[pc + 1] | ((uint32_t)code[pc + 2] << 8) | ((uint32_t)code[pc + 3] << 16) | ((uint32_t)code[pc + 4] << 24); o.bit = 0; o.off = 0; }
     else { o.bit = code[pc + 1]; o.off = code[pc + 2] | (code[pc + 3] << 8); o.raw = 0; }
     return o;
@@ -643,6 +675,8 @@ class VM {
 
   bool execBox(uint8_t id, uint8_t dt, uint8_t dt2, uint16_t inst, Operand *ops, uint8_t n, uint32_t now, const uint8_t *rpn = nullptr, uint8_t rlen = 0) {
     if (sp <= sbase) return die("Ures verem");
+    // hibás tömbindex (OP_IDX): a doboz nem hajtódik végre – összehasonlítónál az RLO, egyébként az ENO/kimenet 0
+    if (idxPrev) { st[sp - 1] = 0; return true; }
     if (id == B_OK || id == B_NOT_OK) {
       if (n < 1) return die("Hibas operandusszam");
       bool v = isfinite(rdVal(ops[0], T_REAL));
@@ -905,6 +939,8 @@ class VM {
         if (cnt <= 0 || sz == 0) { if (cnt < 0) eno = 0; break; }
         uint32_t nb = (uint32_t)cnt * sz;
         const Operand &src = ops[0], &dst = ops[2];
+        // tömbelem: a másolás nem lóghat ki a tömbből (OP_IDX hátralévő elemszáma)
+        if ((dst.lim != 0xFFFF && cnt > dst.lim) || ((id == B_MOVE_BLK || id == B_UMOVE_BLK) && src.lim != 0xFFFF && cnt > src.lim)) { eno = 0; break; }
         uint32_t deo = 0; uint8_t *dm = isMem(dst.area) ? res(dst.area, dst.off, deo) : nullptr;
         if (!dm || deo + nb > resLimit(dst.area)) { eno = 0; break; }
         if (id == B_MOVE_BLK || id == B_UMOVE_BLK) {
