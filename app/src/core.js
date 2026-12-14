@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.5';
+  const VERSION = '0.5.6';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1544,7 +1544,7 @@
   function autoScaleAddrs(sol, plc) {
     const changed = [];
     for (const d of fieldDevicesOf(sol, plc.id)) {
-      if (scaleAreaFree(sol, plc, d)) continue;
+      if ((d.fixAddr && d.scaleAddr) || scaleAreaFree(sol, plc, d)) continue;
       const from = d.scaleAddr || '';
       assignScaleAddr(sol, plc, d);
       if ((d.scaleAddr || '') !== from) changed.push({ dev: d, from, to: d.scaleAddr });
@@ -1599,7 +1599,7 @@
     const out = [], dv = plc.device || {};
     for (const kind of ['sys', 'clk']) {
       const cfg = kind === 'sys' ? dv.sysMem : dv.clockMem;
-      if (!cfg || !cfg.enabled) continue;
+      if (!cfg || !cfg.enabled || cfg.fixed) continue;   // „Fix cím”: a felhasználó adta, nem mozdítjuk
       const b = cfg.byte | 0;
       if (b >= 0 && b < AREA_SIZE[AREA.M] && !sysUsedBytes(sol, plc, kind).has(b)) continue;
       const nb = freeSysByte(sol, plc, kind);
@@ -1608,7 +1608,7 @@
       out.push({ kind, from: '%MB' + b, to: '%MB' + nb });
     }
     for (const d of fieldDevicesOf(sol, plc.id)) {
-      if (fieldIoFree(sol, plc, d)) continue;
+      if (d.fixAddr || fieldIoFree(sol, plc, d)) continue;
       const from = [d.iAddr, d.qAddr, d.statusAddr].filter(Boolean).join(', ');
       assignFieldAddrs(sol, plc, d);
       const to = [d.iAddr, d.qAddr, d.statusAddr].filter(Boolean).join(', ');

@@ -114,9 +114,9 @@ with sync_playwright() as p:
 
     # 6. rendszer- és órajel-memória
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
-    pg.locator('.sysmem input[type=checkbox]').nth(0).check(); pg.wait_for_timeout(300)
+    pg.locator('[data-sysen="sys"]').check(); pg.wait_for_timeout(300)
     if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
-    pg.locator('.sysmem input[type=checkbox]').nth(1).check(); pg.wait_for_timeout(300)
+    pg.locator('[data-sysen="clk"]').check(); pg.wait_for_timeout(300)
     if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     names = [t['name'] for t in pg.evaluate('window.TaltosStudio.S.project.tags')]
     ok('FirstScan' in names and 'Clock_1Hz' in names, 'FirstScan, Clock_1Hz … felvéve a PLC-változók közé')

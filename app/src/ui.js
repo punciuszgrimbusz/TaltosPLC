@@ -1503,12 +1503,16 @@
     const net = block().networks[ni];
     const el = T.findNode(net.root, id);
     const want = (el && expectedType(el, field)) || 'Bool';
-    defineTagDialog(o.unknownTag, want).then((tag) => {
-      if (!tag) return;
+    const b = block();
+    defineTagDialog(o.unknownTag, want).then((r) => {
+      if (!r) return;
       mutate(() => {
-        S.project.tags.push(tag);
-        const el2 = T.findNode(block().networks[ni].root, id);
-        if (el2) fieldSet(el2, field, '"' + tag.name + '"');
+        let op;
+        if (r.kind === 'db') { r.db.vars = r.db.vars || []; r.db.vars.push(r.v); op = `"${r.db.name}".${r.v.name}`; }
+        else if (r.kind === 'static') { b.iface.Static = b.iface.Static || []; b.iface.Static.push(r.v); op = '#' + r.v.name; }
+        else { S.project.tags.push(r.tag); op = '"' + r.tag.name + '"'; }
+        const el2 = T.findNode(b.networks[ni].root, id);
+        if (el2) fieldSet(el2, field, op);
       });
     });
   }
@@ -1553,25 +1557,68 @@
     }
     return '';
   }
+  // „Változó definiálása” (0.5.6): hová kerüljön – PLC-változó a bemenetekre / kimenetekre (cím kézzel, szabad javaslattal)
+  // vagy a belső memóriába (M, automatikus cím, „Fix cím” opcióval), egy meglévő globális DB-be, FB-ben a saját
+  // (példány-)adatai közé (Static). Visszaad: { kind: 'tag', tag } | { kind: 'db', db, v } | { kind: 'static', v } | null
   function defineTagDialog(name, type) {
-    let area = 2;
+    const b = block();
+    const inFb = b && b.type === 'FB';
+    const gdbs = S.project.blocks.filter((x) => x.type === 'DB' && !x.instanceOf);
+    let dest = inFb ? 'static' : 'M';
     const nameI = h('input', { value: name });
     const typeS = h('select', {}, Object.keys(T.TYPE_BY_NAME).map((t) => h('option', { value: t, selected: t === type }, t)));
-    const addrI = h('input', { value: freeAddress(area, type) });
+    const addrI = h('input', { id: 'def-addr', value: '' });
+    const fixC = h('input', { type: 'checkbox', id: 'def-fix' });
+    const fixL = h('label', { class: 'chk', title: 'Alapból a Studio adja az első szabad belső memóriacímet; bejelölve kézzel adhatod meg.' }, fixC, ' Fix cím');
+    const dbS = h('select', { id: 'def-db' }, gdbs.map((d) => h('option', { value: d.name }, `${d.name} [DB${d.number}]`)));
     const cmtI = h('input', { value: '' });
-    const areaBtns = h('div', { style: { display: 'flex', gap: '6px' } }, [['Bemenet (I)', 0], ['Kimenet (Q)', 1], ['Memória (M)', 2]].map(([l, a]) =>
-      h('button', { class: 'btn' + (a === area ? ' pri' : ''), onclick: (e) => { area = a; addrI.value = freeAddress(a, typeS.value); $$('button', areaBtns).forEach((b) => b.classList.remove('pri')); e.target.classList.add('pri'); } }, l)));
-    typeS.addEventListener('change', () => { addrI.value = freeAddress(area, typeS.value); });
+    const areaOf = { I: 0, Q: 1, M: 2 };
+    const addrRow = h('div', { class: 'row' }, h('label', {}, 'Cím'), h('span', { style: { display: 'flex', gap: '8px', alignItems: 'center', flex: 1 } }, addrI, fixL));
+    const dbRow = h('div', { class: 'row' }, h('label', {}, 'Adatblokk'), dbS);
+    const hint = h('p', { class: 'hint', style: { margin: '4px 0 0' } });
+    const upd = () => {
+      const isTag = dest in areaOf;
+      addrRow.style.display = isTag ? '' : 'none';
+      dbRow.style.display = dest === 'db' ? '' : 'none';
+      fixL.style.display = dest === 'M' ? '' : 'none';
+      if (isTag && (dest !== 'M' || !fixC.checked)) addrI.value = freeAddress(areaOf[dest], typeS.value);
+      addrI.disabled = dest === 'M' && !fixC.checked;
+      hint.textContent = dest === 'M' ? (fixC.checked ? 'Kézi cím a belső memóriában.' : 'A cím automatikus: az első szabad belső memóriacím.')
+        : dest === 'I' || dest === 'Q' ? 'Be- és kimeneti cím: add meg a bekötésnek megfelelően (a javaslat az első szabad cím).'
+        : dest === 'db' ? `A változó a kiválasztott globális adatblokkba kerül („DB”.${nameI.value.trim() || name}).`
+        : `A változó az FB saját adatai közé kerül (Static, a példány-DB-ben marad meg): #${nameI.value.trim() || name}.`;
+    };
+    const dests = [['Bemenet (I)', 'I'], ['Kimenet (Q)', 'Q'], ['Memória (M)', 'M']].concat(gdbs.length ? [['Globális DB', 'db']] : []).concat(inFb ? [['FB saját adatai (Static)', 'static']] : []);
+    const areaBtns = h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, dests.map(([l, k]) =>
+      h('button', { class: 'btn' + (k === dest ? ' pri' : ''), 'data-dest': k, onclick: (e) => { dest = k; $$('button', areaBtns).forEach((x) => x.classList.remove('pri')); e.target.classList.add('pri'); upd(); } }, l)));
+    typeS.addEventListener('change', upd); fixC.addEventListener('change', upd); nameI.addEventListener('input', upd);
     const body = h('div', {},
       h('p', { style: { marginTop: 0 } }, `A(z) „${name}” nevű változó még nem létezik. Létrehozod?`),
       h('div', { class: 'row' }, h('label', {}, 'Név'), nameI),
       h('div', { class: 'row' }, h('label', {}, 'Adattípus'), typeS),
-      h('div', { class: 'row' }, h('label', {}, 'Terület'), areaBtns),
-      h('div', { class: 'row' }, h('label', {}, 'Cím'), addrI),
-      h('div', { class: 'row' }, h('label', {}, 'Megjegyzés'), cmtI));
-    return modal('Változó definiálása', body, [{ label: 'Mégse', value: false }, { label: 'Létrehozás', value: true, cls: 'pri' }], { enter: true }).then((ok) => {
+      h('div', { class: 'row' }, h('label', {}, 'Hová'), areaBtns),
+      addrRow, dbRow,
+      h('div', { class: 'row' }, h('label', {}, 'Megjegyzés'), cmtI), hint);
+    upd();
+    return modal('Változó definiálása', body, [{ label: 'Mégse', value: false }, { label: 'Létrehozás', value: true, cls: 'pri' }], { enter: true, width: '560px' }).then((ok) => {
       if (!ok) return null;
-      return { name: nameI.value.trim(), type: typeS.value, addr: (T.parseAddress(addrI.value) || { text: addrI.value }).text, comment: cmtI.value };
+      const nm = nameI.value.trim();
+      if (!nm) return null;
+      const v = { name: nm, type: typeS.value, comment: cmtI.value };
+      const taken = (list) => (list || []).some((x) => String(x.name).toLowerCase() === nm.toLowerCase());
+      if (dest === 'db') {
+        const db = gdbs.find((d) => d.name === dbS.value);
+        if (!db) return null;
+        if (taken(db.vars)) { toast(`A(z) ${db.name} adatblokkban már van „${nm}” nevű változó.`, 'err'); return null; }
+        return { kind: 'db', db, v: Object.assign(v, { start: '' }) };
+      }
+      if (dest === 'static') {
+        if (Object.values(b.iface || {}).some(taken)) { toast(`A(z) ${b.name} interfészében már van „${nm}” nevű változó.`, 'err'); return null; }
+        return { kind: 'static', v: Object.assign(v, { default: '' }) };
+      }
+      if (taken(S.project.tags)) { toast(`Már van „${nm}” nevű PLC-változó.`, 'err'); return null; }
+      const addr = dest === 'M' && !fixC.checked ? freeAddress(2, typeS.value) : addrI.value;
+      return { kind: 'tag', tag: { name: nm, type: typeS.value, addr: (T.parseAddress(addr) || { text: addr }).text, comment: cmtI.value } };
     });
   }
 
@@ -2344,25 +2391,6 @@
   }
   // ---------- Modbus RTU master (RS485) ----------
   // A tételek a háttérben futnak (mint az ADS1115): olvasás → %IW, írás ← %QW, tételenként állapotbájt (%IB).
-  function iBytesUsed(d, skipItem) {
-    const used = new Set();
-    for (const p of d.pins) {
-      const a = T.parseAddress(p.addr);
-      if (!a || a.area !== T.AREA.I) continue;
-      used.add(a.offset); if (a.width === 2) used.add(a.offset + 1);
-    }
-    const m = d.modbus;
-    if (m) (m.items || []).forEach((it, k) => {
-      if (k === skipItem) return;
-      const a = T.parseAddress(it.addr), q = +it.fc === 6 ? 1 : +it.qty || 1;
-      if (a && a.area === T.AREA.I) for (let b = 0; b < q * 2; b++) used.add(a.offset + b);
-      const sa = T.parseAddress(it.status || '');
-      if (sa && sa.area === T.AREA.I) used.add(sa.offset);
-    });
-    return used;
-  }
-  function freeIWord(used, n, from) { for (let o = from || 20; o + n * 2 <= 64; o += 2) { let ok = true; for (let b = o; b < o + n * 2; b++) if (used.has(b)) { ok = false; break; } if (ok) return o; } return -1; }
-  function freeIByte(used, from) { for (let o = from || 40; o < 64; o++) if (!used.has(o)) return o; for (let o = 0; o < 64; o++) if (!used.has(o)) return o; return -1; }
   // RS485 nélküli CPU (Táltos C6 / S3): felajánlja a „C” (ipari kommunikációs) változatot; true = mehet tovább
   async function ensureCommCpu(d) {
     if (T.hasRs485(d)) return true;
@@ -2371,6 +2399,26 @@
     if (!(await confirmBox('Ipari kommunikáció', `A(z) ${d.name} ${c.name} típusú – ennek nincs RS485-portja. Átváltsam ${pair.name} típusra (ugyanaz a lap RS485-porttal, Modbus RTU)?`, pair.name + ' lesz'))) return false;
     mutate(() => { d.cpu = pair.key; });
     return true;
+  }
+  // régi kézi XY-MD02-tételek (04, reg 1, 2 db) → hálózati eszköz (beépített leíró), a címük és a változóik maradnak
+  function convertLegacyModbus(d) {
+    const plc = S.project;
+    const tdd = T.BUILTIN_TDD.find((x) => x.id === 'xy-md02');
+    let n = 0;
+    mutate(() => {
+      const keep = [];
+      for (const it of d.modbus.items || []) {
+        if (!(+it.fc === 4 && +it.reg === 1 && +it.qty === 2)) { keep.push(it); continue; }
+        const fd = T.createFieldDevice(S.sol, tdd);
+        Object.assign(fd, { master: plc.id, slave: +it.slave || 1, periodMs: +it.periodMs || 1000, iAddr: it.addr || '', statusAddr: it.status || '', fixAddr: true, pos: { x: 40 + 220 * n, y: 300 } });
+        S.sol.devices.push(fd);
+        syncFieldScale(fd, plc);
+        n++;
+      }
+      d.modbus.items = keep;
+      if (!keep.length) d.modbus.enabled = false;
+    });
+    toast(`${n} XY-MD02 hálózati eszközzé alakítva (Eszközök és hálózatok) – a régi címek és PLC-változók megmaradtak.`, 'ok', 6000);
   }
   async function toggleModbus(d, prof, on) {
     if (!on) { mutate(() => { d.modbus.enabled = false; }); return; }
@@ -2387,42 +2435,33 @@
     }
     mutate(() => { d.modbus = m; });
   }
-  function addXyMd02(d) {
-    const m = d.modbus;
-    const used = iBytesUsed(d);
-    const slaves = (m.items || []).map((it) => +it.slave);
-    let slave = 1; while (slaves.indexOf(slave) >= 0 && slave < 247) slave++;
-    const off = freeIWord(used, 2, 20);
-    if (off < 0) { toast('Nincs szabad hely az I-területen (64 bájt).', 'err'); return; }
-    for (let b = off; b < off + 4; b++) used.add(b);
-    const st = freeIByte(used, 40);
-    const n = slave;
-    mutate(() => {
-      m.items.push({ slave, fc: 4, reg: 1, qty: 2, addr: '%IW' + off, status: st >= 0 ? '%IB' + st : '', periodMs: 1000, comment: `XY-MD02 #${n}: hőmérséklet, páratartalom (×10)` });
-      const add = (name, type, addr, comment) => { if (!S.project.tags.some((t) => t.name === name || (T.parseAddress(t.addr) || {}).text === addr)) S.project.tags.push({ name, type, addr, comment }); };
-      add(`Homerseklet_${n}`, 'Int', '%IW' + off, `XY-MD02 #${n} (Modbus ${slave}): hőmérséklet ×10 °C, pl. 235 = 23,5 °C`);
-      add(`Paratartalom_${n}`, 'Int', '%IW' + (off + 2), `XY-MD02 #${n} (Modbus ${slave}): relatív páratartalom ×10 %, pl. 452 = 45,2 %`);
-      if (st >= 0) add(`Modbus_Allapot_${n}`, 'Byte', '%IB' + st, `XY-MD02 #${n}: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat`);
-    });
-    toast(`XY-MD02 felvéve (slave ${slave}): %IW${off} hőmérséklet, %IW${off + 2} páratartalom` + (st >= 0 ? `, %IB${st} állapot` : '') + ' – a változók a PLC-változók közé kerültek.', 'ok', 7000);
-  }
   function modbusSection(d, prof) {
     const m = d.modbus || T.modbusDefaults(d.profile);
     const on = !!(d.modbus && d.modbus.enabled);
     const errs = new Map(), general = [];
     if (S.compiled && on) S.compiled.errors.concat(S.compiled.warnings).forEach((e) => { if (e.where !== 'modbus') return; if (e.index >= 0) errs.set(e.index, (errs.get(e.index) ? errs.get(e.index) + ' ' : '') + e.msg); else general.push(e.msg); });
-    const setM = (f, v) => mutate(() => { d.modbus[f] = v; });
+    const setM = (f, v) => mutate(() => { if (!d.modbus) d.modbus = Object.assign(T.modbusDefaults(d.profile), { enabled: false }); d.modbus[f] = v; });
     const setIt = (k, f, v) => { S.undo.push(snapUndo()); S.redo = []; d.modbus.items[k][f] = v; afterChange({ render: false }); renderEditor(); };
     const gpioSel = (cur, f, allowNone) => h('select', { id: 'mb-' + f, onchange: (e) => setM(f, e.target.value === '' ? null : +e.target.value) },
       (allowNone ? [h('option', { value: '', selected: cur === null || cur === undefined || +cur < 0 }, 'nincs – automatikus irányváltású modul')] : [])
         .concat(prof.gpios.map((g) => h('option', { value: g, selected: cur !== null && cur !== undefined && +cur === g }, 'GPIO' + g + (d.pins.some((p) => p.kind !== 'AIX' && +p.gpio === g) ? '  (foglalt)' : '')))));
-    const head = h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'mb-on', checked: on, onchange: (e) => toggleModbus(d, prof, e.target.checked) }), h('b', {}, 'Modbus RTU master (RS485)'));
     const fds = fieldDevs().filter((x) => x.master === S.project.id);
-    const fdNote = fds.length ? h('p', { class: 'ok-line', id: 'mb-fieldnote' }, `Az „Eszközök és hálózatok” nézetben ${fds.length} eszköz van erre a portra kötve (${fds.map((x) => x.name + ' – cím ' + x.slave).join(', ')}): a soros port ezért be van kapcsolva. A port beállításai (lábak, sebesség) ott is, itt is állíthatók.`, ' ', h('button', { class: 'btn', onclick: () => { S.netSel = { kind: 'plc', id: S.project.id }; openTab('net'); } }, 'Megnyitás')) : null;
-    if (!on && fds.length) return h('div', { class: 'syscard', id: 'modbus-card' }, h('h4', {}, 'Ipari kommunikáció'), fdNote, head, h('span', { class: 'hint' }, ' – kézi tételek (haladó: leíró nélküli eszközökhöz)'));
-    if (!on) return h('div', { class: 'syscard', id: 'modbus-card' }, h('h4', {}, 'Ipari kommunikáció'), head,
-      h('p', { class: 'hint' }, 'Modbus RTU-s érzékelők és eszközök (pl. XY-MD02 hőmérséklet/páratartalom) lekérdezése RS485-ön, a ciklustól függetlenül, a háttérben. Kell hozzá egy TTL–RS485 átalakító (pl. automatikus irányváltású „SCM” modul 3,3 V-ról) és firmware 0.3.9.'));
+    // bekötött terepi eszköz mellett a port mindenképp él – a jelölő ilyenkor bekapcsolva, nem kapcsolható ki
+    const head = h('label', { class: 'chk', title: fds.length && !on ? 'Bekötött terepi eszközök miatt a port be van kapcsolva – kikapcsoláshoz bontsd a kapcsolatukat az Eszközök és hálózatok nézetben.' : '' },
+      h('input', { type: 'checkbox', id: 'mb-on', checked: on || fds.length > 0, disabled: fds.length > 0 && !on, onchange: (e) => toggleModbus(d, prof, e.target.checked) }), h('b', {}, 'Modbus RTU master (RS485)'));
+    const fdNote = fds.length ? h('p', { class: 'ok-line', id: 'mb-fieldnote' }, `Az „Eszközök és hálózatok” nézetben ${fds.length} eszköz van erre a portra kötve (${fds.map((x) => x.name + ' – cím ' + x.slave).join(', ')}): a soros port ezért be van kapcsolva. A port beállításai (lábak, sebesség) itt és a PLC RS485-portjára kattintva is állíthatók.`, ' ', h('button', { class: 'btn', onclick: () => { S.netSel = { kind: 'plc', id: S.project.id }; openTab('net'); } }, 'Megnyitás')) : null;
+    // 0.5.6 (a felhasználó kérésére): a PLC saját RS485-portjának beállításai itt maradnak, de terepi eszközt
+    // (pl. XY-MD02) csak az Eszközök és hálózatok nézetben lehet felvenni. A régi projektek kézi tételei itt
+    // még látszanak (szerkeszthetők, hálózati eszközzé alakíthatók, törölhetők), új tétel nem vehető fel.
     const items = m.items || [];
+    const legacy = items.length > 0;
+    const openNet = () => { S.netSel = { kind: 'plc', id: S.project.id }; openTab('net'); };
+    const devHint = h('p', { class: 'hint', id: 'mb-devhint' }, 'A buszra kötött eszközöket (pl. XY-MD02 hőmérséklet/páratartalom-távadó) az „Eszközök és hálózatok” nézetben veheted fel: húzd be a hardverkatalógusból, és kösd a PLC RS485-portjára. Saját eszközhöz az Eszközleíró-szerkesztővel készíthetsz leírót.', ' ',
+      h('button', { class: 'btn', id: 'mb-open-net', onclick: openNet }, 'Eszközök és hálózatok megnyitása'));
+    const xyLike = (it) => +it.fc === 4 && +it.reg === 1 && +it.qty === 2;
+    const nXy = items.filter(xyLike).length;
+    const legacyNote = legacy ? h('p', { class: 'cat-warn', id: 'mb-legacy' }, `Régi, kézi Modbus-tételek (${items.length} db). Új eszközt az „Eszközök és hálózatok” nézetben vegyél fel.` + (nXy ? ` Az XY-MD02-szerű tételeket (${nXy} db) egy gombnyomással hálózati eszközzé alakíthatod – a címük és a PLC-változóik megmaradnak.` : '')) : null;
+    const convertBtn = nXy ? h('button', { class: 'btn pri', id: 'mb-convert', onclick: () => convertLegacyModbus(d) }, `Átalakítás hálózati eszközzé (${nXy} db XY-MD02)`) : null;
     const rows = items.map((it, k) => {
       const wr = +it.fc === 6 || +it.fc === 16;
       return h('tr', { class: errs.has(k) ? 'bad' : '', title: errs.get(k) || '' },
@@ -2437,24 +2476,23 @@
         h('td', {}, h('input', { value: it.comment || '', onchange: (e) => { S.undo.push(snapUndo()); d.modbus.items[k].comment = e.target.value; afterChange({ render: false }); } })),
         h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.modbus.items.splice(k, 1)) }, '✕')));
     });
+    const busForm = h('div', { class: 'devform', style: { marginTop: '8px' } },
+      h('label', {}, 'TX láb (→ modul TXD/DI)'), gpioSel(m.tx, 'tx'),
+      h('label', {}, 'RX láb (← modul RXD/RO)'), gpioSel(m.rx, 'rx'),
+      h('label', { title: 'MAX485-ös modulnál a DE (és RE) láb; az „SCM” típusú modul magától vált, ott nem kell.' }, 'DE láb (adás engedélyezése)'), gpioSel(m.de, 'de', true),
+      h('label', {}, 'Átviteli sebesség'), h('select', { id: 'mb-baud', onchange: (e) => setM('baud', +e.target.value) }, T.MB_BAUDS.map((b) => h('option', { value: b, selected: +m.baud === b }, b + ' baud'))),
+      h('label', {}, 'Keretformátum'), h('select', { onchange: (e) => setM('format', e.target.value) }, T.MB_FORMATS.map((f) => h('option', { value: f, selected: (m.format || '8N1') === f }, f))),
+      h('label', { title: 'Ennyi ideig vár a válaszra (az adás után). Ha az eszköz nem válaszol, a kérés állapota 1 lesz, és a következő jön.' }, 'Válasz időtúllépés (ms)'),
+      h('input', { type: 'number', min: 20, max: 5000, value: m.timeoutMs || 300, onchange: (e) => setM('timeoutMs', Math.max(20, Math.min(5000, Math.round(+e.target.value) || 300))) }));
     return h('div', { class: 'syscard', id: 'modbus-card' },
-      h('h4', {}, 'Ipari kommunikáció'), fdNote, head,
-      h('div', { class: 'devform', style: { marginTop: '8px' } },
-        h('label', {}, 'TX láb (→ modul TXD/DI)'), gpioSel(m.tx, 'tx'),
-        h('label', {}, 'RX láb (← modul RXD/RO)'), gpioSel(m.rx, 'rx'),
-        h('label', { title: 'MAX485-ös modulnál a DE (és RE) láb; az „SCM” típusú modul magától vált, ott nem kell.' }, 'DE láb (adás engedélyezése)'), gpioSel(m.de, 'de', true),
-        h('label', {}, 'Átviteli sebesség'), h('select', { id: 'mb-baud', onchange: (e) => setM('baud', +e.target.value) }, T.MB_BAUDS.map((b) => h('option', { value: b, selected: +m.baud === b }, b + ' baud'))),
-        h('label', {}, 'Keretformátum'), h('select', { onchange: (e) => setM('format', e.target.value) }, T.MB_FORMATS.map((f) => h('option', { value: f, selected: (m.format || '8N1') === f }, f))),
-        h('label', { title: 'Ennyi ideig vár a válaszra (az adás után). Ha az eszköz nem válaszol, a tétel állapota 1 lesz, és a következő tétel jön.' }, 'Válasz időtúllépés (ms)'),
-        h('input', { type: 'number', min: 20, max: 5000, value: m.timeoutMs || 300, onchange: (e) => setM('timeoutMs', Math.max(20, Math.min(5000, Math.round(+e.target.value) || 300))) })),
+      h('h4', {}, 'Ipari kommunikáció'), legacyNote, fdNote, head,
+      on || fds.length ? busForm : h('p', { class: 'hint' }, 'A PLC RS485-portja (Modbus RTU master) kikapcsolva. Ha bekapcsolod, itt állíthatod a lábait, a sebességét és a keretformátumát; ha az „Eszközök és hálózatok” nézetben eszközt kötsz rá, magától bekapcsol.'),
       general.length ? h('p', { class: 'cat-warn' }, general.join(' ')) : null,
-      h('table', { class: 'grid', id: 'mb-items', style: { marginTop: '8px' } },
+      devHint,
+      legacy ? h('table', { class: 'grid', id: 'mb-items', style: { marginTop: '8px' } },
         h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Slave'), h('th', {}, 'Funkció'), h('th', {}, 'Regiszter'), h('th', {}, 'Db'), h('th', {}, 'PLC-cím'), h('th', {}, 'Állapot'), h('th', {}, 'Időköz (ms)'), h('th', {}, 'Megjegyzés'), h('th', {}))),
-        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 10, class: 'hint' }, 'Nincs tétel. Vegyél fel egyet, vagy egy kész XY-MD02 érzékelőt.')))),
-      h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
-        h('button', { class: 'btn', id: 'mb-add', onclick: () => mutate(() => { const used = iBytesUsed(d); const off = freeIWord(used, 1, 20); d.modbus.items.push({ slave: 1, fc: 3, reg: 0, qty: 1, addr: off >= 0 ? '%IW' + off : '', status: '', periodMs: 1000, comment: '' }); }) }, '+ Tétel'),
-        h('button', { class: 'btn', id: 'mb-add-xy', title: 'XY-MD02 / XY-MD01 hőmérséklet- és páratartalom-távadó: 04-es funkció, 1. regiszter = hőmérséklet ×10, 2. = páratartalom ×10', onclick: () => addXyMd02(d) }, '+ XY-MD02 hőmérő/páramérő')),
-      h('p', { class: 'hint' }, 'Olvasás (03/04): a regiszterek a megadott %IW címtől kerülnek az I-területre (regiszterenként egy Int/Word, big-endian), és a ciklus elején frissülnek, mint a bemenetek. Írás (06/16): a %QW tartalmát küldi – időközönként és változáskor azonnal; STOP-ban nem ír. Hibánál az utolsó jó érték marad: a programban mindig figyeld az állapotbájtot (0 = rendben).'),
+        h('tbody', {}, rows)) : null,
+      convertBtn ? h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } }, convertBtn) : null,
       h('p', { class: 'hint' }, 'Bekötés: „SCM” TTL–RS485 modul (automatikus irányváltás): VCC → 3,3 V, TXD/RXD → a fenti TX/RX láb (ha nem válaszol, cseréld fel), A/B → az eszközök A+/B− kapcsa. MAX485 modul: 5 V-ról, a DE+RE lábbal, és az RO → RX ágba 10k/18k osztó kell (a C6 nem bírja az 5 V-ot). Több eszköz egy buszon: mindegyiknek más slave-cím kell.'));
   }
   // ---------- Remanens adatok (TIA: PLC-változók → Retain; DB tulajdonságai → Retain) ----------
@@ -2557,12 +2595,13 @@
   function sysClockSection(d) {
     const sm = d.sysMem || { enabled: false, byte: 1 }, cm = d.clockMem || { enabled: false, byte: 0 };
     const row = (kind, cfg, title, bits) => h('div', { class: 'sysmem' },
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!cfg.enabled, onchange: (e) => toggleSysMem(kind, e.target.checked) }), h('b', {}, title)),
-      h('span', {}, 'Cím: %MB'), h('input', { type: 'number', min: 0, max: 1023, value: cfg.byte, disabled: !cfg.enabled, style: { width: '70px' }, onchange: (e) => setSysByte(kind, e.target.value) }),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-sysen': kind, checked: !!cfg.enabled, onchange: (e) => toggleSysMem(kind, e.target.checked) }), h('b', {}, title)),
+      h('span', {}, 'Cím: %MB'), h('input', { type: 'number', min: 0, max: 1023, value: cfg.byte, 'data-sysbyte': kind, disabled: !cfg.enabled || !cfg.fixed, style: { width: '70px' }, title: cfg.fixed ? 'Fix cím: a Studio nem mozdítja el.' : 'Automatikus: az első szabad bájt, ütközéskor magától áthelyeződik. Kézi címhez jelöld be a „Fix cím”-et.', onchange: (e) => setSysByte(kind, e.target.value) }),
+      h('label', { class: 'chk', title: 'Bejelölve a címet te adod meg, és a Studio nem mozdítja el.' }, h('input', { type: 'checkbox', 'data-sysfix': kind, checked: !!cfg.fixed, disabled: !cfg.enabled, onchange: (e) => mutate(() => { if (e.target.checked) cfg.fixed = true; else delete cfg.fixed; }) }), ' Fix cím'),
       cfg.enabled ? h('div', { class: 'sysbits' }, bits.map((n, i) => h('span', {}, h('code', {}, `%M${cfg.byte}.${i}`), ' ', n))) : null);
     return h('div', { class: 'syscard' },
       h('h4', {}, 'Rendszer- és órajel-memória'),
-      h('p', { class: 'hint', style: { marginTop: 0 } }, 'Mint a TIA-ban (CPU tulajdonságai → System and clock memory). Engedélyezéskor a bitek névvel bekerülnek a PLC-változók közé.'),
+      h('p', { class: 'hint', style: { marginTop: 0 } }, 'Engedélyezéskor a bitek névvel bekerülnek a PLC-változók közé. A cím automatikus (az első szabad bájt, ütközéskor magától áthelyeződik, a változók követik); kézi címhez jelöld be a „Fix cím”-et.'),
       row('sys', sm, 'Rendszermemória-bájt', T.SYS_BITS.map((x) => x[0])),
       row('clk', cm, 'Órajel-memória-bájt', T.CLOCK_BITS));
   }
@@ -4129,7 +4168,7 @@
     });
     const numIn = (pt, f, cur, title) => h('input', { class: 'nv-sc', 'data-fsc': pt.name + '|' + f, value: String(cur).replace('.', ','), title,
       onchange: (e) => { const v = +String(e.target.value).trim().replace(',', '.'); if (!isFinite(v) || (f === 'mul' && v === 0)) { toast(f === 'mul' ? 'A szorzó szám legyen, és nem lehet 0.' : 'Az eltolás szám legyen.', 'err'); renderEditor(); return; } setScale(pt, f, v); } });
-    const addrIn = (f, ph, title) => h('input', { 'data-fdp': f, value: d[f] || '', placeholder: ph, title, onchange: (e) => set(f, e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : '') });
+    const addrIn = (f, ph, title) => h('input', { 'data-fdp': f, value: d[f] || '', placeholder: ph, title: title || (d.fixAddr ? 'Fix cím' : 'Automatikus cím – kézi címhez jelöld be a „Fix címek”-et.'), disabled: !d.fixAddr, onchange: (e) => mutate(() => { d[f] = e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : ''; if (master) syncFieldScale(d, master); }) });
     box.append(h('h4', {}, `${d.name} – ${tdd ? tdd.name : 'ismeretlen eszköz'}`),
       h('div', { class: 'nv-pcols' },
         h('div', {},
@@ -4147,8 +4186,10 @@
             sz && sz.qBytes ? addrIn('qAddr', '%QW10') : null,
             h('label', { title: 'Lekérdezésenként egy bájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok (' + sz.requests + ')' : ''}`), addrIn('statusAddr', '%IB40'),
             nScaled ? h('label', { title: 'A skálázott (valós) értékek Real típusban, pontonként 4 bájton, innen kezdve kerülnek az M-területre (a cím magától, az első szabad helyre kerül). A PLC minden ciklus elején, a program előtt számolja ki őket.' }, `Skálázott értékek (${nScaled * 4} bájt)`) : null,
-            nScaled ? h('input', { 'data-fdp': 'scaleAddr', value: d.scaleAddr || '', placeholder: 'automatikus', title: 'Magától az első szabad helyre kerül (a PLC-változók, a program M-címei, a remanens terület és a többi eszköz mellé), és ütközéskor áthelyeződik. Kézzel is megadható, ha szabad.',
-              onchange: (e) => mutate(() => { const v = e.target.value.trim(); d.scaleAddr = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) syncFieldScale(d, master); }) }) : null),
+            nScaled ? h('input', { 'data-fdp': 'scaleAddr', value: d.scaleAddr || '', placeholder: 'automatikus', disabled: !d.fixAddr, title: 'Magától az első szabad helyre kerül (a PLC-változók, a program M-címei, a remanens terület és a többi eszköz mellé), és ütközéskor áthelyeződik. Kézi címhez jelöld be a „Fix címek”-et.',
+              onchange: (e) => mutate(() => { const v = e.target.value.trim(); d.scaleAddr = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) syncFieldScale(d, master); }) }) : null,
+            master ? h('label', { title: 'Alapból a Studio osztja ki a címeket (az első szabad helyre, ütközéskor áthelyezi, a PLC-változók követik). Bejelölve kézzel adhatod meg őket, és nem mozdulnak.' }, 'Címzés') : null,
+            master ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-fdp': 'fixAddr', checked: !!d.fixAddr, onchange: (e) => mutate(() => { if (e.target.checked) d.fixAddr = true; else delete d.fixAddr; }) }), ' Fix címek (kézi)') : null),
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, '✓ Rendben – a fordításkor ' + (sz ? sz.requests : 0) + ' Modbus-lekérdezés lesz belőle.') : null,
           h('div', { class: 'nv-btns' },
             master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Címek automatikus kiosztása') : null,

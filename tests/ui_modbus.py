@@ -1,5 +1,5 @@
-# Modbus RTU master az eszközkonfigurációban: bekapcsolás (lábak felszabadítása), XY-MD02 sablon (tétel + PLC-változók),
-# hibás tétel jelölése, szimulátor (kézzel állítható Modbus-érték), mentés/visszatöltés.
+# Modbus RTU master az eszközkonfigurációban: bekapcsolás (lábak felszabadítása), busz-beállítások, nincs eszköz-felvétel
+# (az a hálózati nézetben van), régi kézi tételek átalakítása hálózati eszközzé, szimulátor (kézzel állítható Modbus-érték), mentés/visszatöltés.
 # Futtatás: python3 tests/ui_modbus.py [kimeneti_mappa]   (előtte: node tools/build.js)
 import sys, os
 from playwright.sync_api import sync_playwright
@@ -31,21 +31,29 @@ with sync_playwright() as p:
     ok(S('return S.project.device.modbus.enabled') and S('return S.project.device.pins.length') == n0 - 2, 'a %I0.6 / %I0.7 sor törölve, Modbus bekapcsolva')
     ok(S('return S.project.device.pins.some((p) => +p.gpio === 21 && p.kind === "DI")'), 'a GPIO21 bemenet megmaradt (nincs DE láb)')
     ok(pg.locator('#mb-de').input_value() == '', 'DE: nincs – automatikus irányváltású modul')
-    pg.click('#mb-add-xy'); pg.wait_for_timeout(300)
-    it = S('return S.project.device.modbus.items[0]')
-    ok(it['fc'] == 4 and it['reg'] == 1 and it['qty'] == 2 and it['addr'] == '%IW20' and it['status'] == '%IB40', 'XY-MD02 tétel: 04, reg 1, 2 db → %IW20, állapot %IB40')
-    ok(S('return ["Homerseklet_1", "Paratartalom_1", "Modbus_Allapot_1"].every((n) => S.project.tags.some((t) => t.name === n))'), 'PLC-változók felvéve')
-    pg.click('#mb-add-xy'); pg.wait_for_timeout(300)
-    it2 = S('return S.project.device.modbus.items[1]')
-    ok(it2['slave'] == 2 and it2['addr'] == '%IW24' and it2['status'] == '%IB41', 'második érzékelő: slave 2, %IW24, %IB41')
+    # 0.5.6: a busz beállításai a PLC-nél maradnak, terepi eszközt csak az Eszközök és hálózatok nézetben lehet felvenni
+    ok(pg.locator('#mb-add-xy').count() == 0 and pg.locator('#mb-add').count() == 0, 'az eszközkonfigurációban nincs eszköz-felvétel gomb')
+    ok(pg.locator('#mb-baud').count() == 1 and pg.locator('#mb-tx').count() == 1, 'a busz beállításai (lábak, sebesség) itt maradtak')
+    ok(pg.locator('#mb-open-net').count() == 1 and pg.locator('#mb-items').count() == 0, 'útmutató az Eszközök és hálózatok nézethez, nincs tételtáblázat')
+    pg.select_option('#mb-baud', '19200'); pg.wait_for_timeout(250)
+    ok(S('return S.project.device.modbus.baud') == 19200, 'sebesség állítható')
+    pg.select_option('#mb-baud', '9600'); pg.wait_for_timeout(250)
+    # régi projekt kézi XY-MD02 tételekkel → átalakítás hálózati eszközzé
+    S("""const d = S.project.device;
+      d.modbus.items = [{ slave: 1, fc: 4, reg: 1, qty: 2, addr: '%IW20', status: '%IB40', periodMs: 1000, comment: '' },
+                        { slave: 2, fc: 4, reg: 1, qty: 2, addr: '%IW24', status: '%IB41', periodMs: 1000, comment: '' }];
+      S.project.tags.push({ name: 'Homerseklet_1', type: 'Int', addr: '%IW20', comment: '' });
+      window.TaltosStudio.renderAll();""")
+    pg.wait_for_timeout(300)
+    ok(pg.locator('#mb-legacy').count() == 1 and pg.locator('#mb-items tbody tr').count() == 2, 'régi kézi tételek látszanak, figyelmeztetéssel')
+    pg.locator('#modbus-card').scroll_into_view_if_needed()
+    pg.screenshot(path=f'{out}/mb_00_legacy.png', full_page=True)
+    pg.click('#mb-convert'); pg.wait_for_timeout(400)
+    devs = S('return S.sol.devices.filter((x) => x.type === "mbdev").map((x) => ({ m: x.master === S.project.id, s: x.slave, i: x.iAddr, st: x.statusAddr, f: x.fixAddr }))')
+    ok(len(devs) == 2 and devs[0]['m'] and devs[0]['i'] == '%IW20' and devs[0]['st'] == '%IB40' and devs[1]['s'] == 2 and devs[1]['i'] == '%IW24' and devs[0]['f'], 'két XY-MD02 hálózati eszköz, a régi címekkel (fix)')
+    ok(S('return S.project.device.modbus.items.length') == 0 and pg.locator('#mb-items').count() == 0, 'a kézi tételek eltűntek')
+    ok(S('return S.project.tags.some((t) => t.name === "Homerseklet_1")'), 'a régi PLC-változó megmaradt')
     ok(S('return S.compiled.ok') and S('return S.compiled.minFirmware') == '0.3.9', 'fordítás rendben, firmware 0.3.9 kell')
-    # hibás tétel: átfedés
-    pg.click('#mb-add'); pg.wait_for_timeout(250)
-    S('S.project.device.modbus.items[2].addr = "%IW22"; window.TaltosStudio.recompile && window.TaltosStudio.recompile();')
-    pg.locator('#mb-items tbody tr').nth(2).locator('input').nth(3).fill('%IW22'); pg.locator('#mb-items tbody tr').nth(2).locator('input').nth(3).press('Tab'); pg.wait_for_timeout(300)
-    ok('bad' in (pg.locator('#mb-items tbody tr').nth(2).get_attribute('class') or ''), 'átfedő tétel pirossal jelölve')
-    pg.locator('#mb-items tbody tr').nth(2).locator('button.del').click(); pg.wait_for_timeout(250)
-    ok(S('return S.compiled.ok'), 'törlés után újra rendben')
     pg.locator('#modbus-card').scroll_into_view_if_needed()
     pg.screenshot(path=f'{out}/mb_01_config.png', full_page=True)
     # szimulátor: letöltés, kézzel állított érték
@@ -63,7 +71,7 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{out}/mb_02_sim.png')
     # mentés / visszatöltés
     txt = pg.evaluate('() => window.TaltosStudio.serialize ? window.TaltosStudio.serialize() : JSON.stringify(window.TaltosStudio.S.sol)')
-    ok('"modbus"' in txt and '"Homerseklet_1"' in txt, 'a projektfájlban benne van a Modbus-beállítás')
+    ok('"modbus"' in txt and '"mbdev"' in txt, 'a projektfájlban benne van a busz és a terepi eszközök')
     b.close()
 ok(not errors, 'nincs JS-hiba: ' + '; '.join(errors[:3]))
 print('\nModbus UI: ' + ('minden rendben.' if not fails else '%d HIBA' % len(fails)))
