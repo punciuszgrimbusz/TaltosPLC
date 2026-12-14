@@ -52,7 +52,7 @@ jobs:
         with:
           path: ~/.arduino15
           key: arduino15-esp32-3.3.13-v1
-      - name: ESP32 alaplapcsomag (rögzített változat: az RGB-kijelző meghajtója ehhez készült) és könyvtárak
+      - name: ESP32 alaplapcsomag (rögzített változat, az RGB-kijelző meghajtója ehhez készült) és könyvtárak
         run: |
           arduino-cli config init --overwrite --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
