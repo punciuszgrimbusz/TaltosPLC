@@ -344,9 +344,12 @@ marad; a résnek nincs címe (olvasás 0, írás elmarad), a közvetlenül köve
 `vm.idxErrs` + `idxLast`; firmware-napló `DE_ARRAY` (14, első + legfeljebb 10 s-onként: b = lo, c = index, d = hi<<16 | darab),
 szimulátor: figyelmeztetés a naplóba + egyszer felugró üzenet. **MOVE_BLK / FILL_BLK** tömbelemmel (TIA-szerű): az elemtípus = a
 doboz típusa; állandó index + állandó COUNT → fordításkor ellenőrzött, különben `forceIdx` és a VM a `lim`-mel (kilógna → nem
-másol, ENO 0). HMI-hoz csak állandó indexű elem köthető. UI: `typeSelect` (elemi típusok + „Array[…] (tömb)”, szerkeszthető
-típusszöveg, `.type-arr`), megfigyelt érték elemlistával (`arrayValueText`, buborékban indexszel), operandus-ajánló `X[lo]`-t ad,
-átnevezés a tömbindexekben is. `minFirmware` 0.4.1, ha OP_IDX van. Teszt: `core.test.js`, `cross_check.js` (DB/Static/Temp-tömbök,
+másol, ENO 0). HMI-hoz csak állandó indexű elem köthető. UI (Studio 0.5.10, a felhasználó kérésére): `typeSelect` – az „Array (tömb)”
+választásakor kis lenyíló ablak (`arrayPopover`: elemtípus, alsó/felső határ, élő ellenőrzés, Enter/Esc), kész tömbnél a
+típusgomb (`button.arr-type`) nyitja újra; a tömbsor ▸-tel lenyitható (`S.arrOpen`, `arrElemRows`, legfeljebb 256 sor):
+elemenként név (`A[i]`), eltolás, kezdő-/alapérték (`setArrayValue`/`splitArrayValues` – a tárolt szöveg továbbra is `;`-s
+lista) és megfigyelt érték (`data-ai`); a fő sorban összefoglaló (`arrSummary`) + elemlista (`arrayValueText`). DB, példány-DB
+(csak olvasható) és FB-interfész (Static alapérték, Temp). Operandus-ajánló `X[lo]`-t ad, átnevezés a tömbindexekben is. `minFirmware` 0.4.1, ha OP_IDX van. Teszt: `core.test.js`, `cross_check.js` (DB/Static/Temp-tömbök,
 változó index, határ, hibás index), `firmware_protocol.test.js`, `tests/ui_arrays.py`.
 
 ### Invariánsok – ezeket ne törd el
