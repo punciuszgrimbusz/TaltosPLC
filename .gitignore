@@ -11,3 +11,5 @@ desktop/out/
 *.lck
 *-backups/
 _autosave-*
+tests/panel_link
+firmware/*/build/

@@ -3,6 +3,10 @@
 //   2 = páratartalom ×10; 03-as funkció: 0x0101 = slave-cím, 0x0102 = baud; 06/16: tartóregiszterek írása (0x0101 új cím).
 //   Más regiszter → 02-es kivétel. Nem létező cím → nincs válasz (időtúllépés).
 // TPLC_MB_ECHO=1: a saját adás is visszajön (a MAX485 vevője végig engedélyezett, RE → GND).
+// TPLC_PANEL_SIM="cím:változók:regiszterek:aláírás(hex)" – Táltos HMI-panel (thp_slave.h) a buszon, slave-ként (fw 0.4.2).
+// TPLC_PANEL_CMD="index:regiszterszám:hex" – a panel indításkor ezt az írást teszi a sorba (mintha a kezelő nyomta volna).
+// TPLC_PANEL_LOOP="forrásreg:db:célindex" – amint a PLC értéket írt a panelre (≠ 0), a panel visszaírja a célváltozóba
+//   (így a teszt a PLC → panel és a panel → PLC irányt is látja a PLC memóriájában).
 // TPLC_MB_BADCRC=1: minden válasz CRC-je hibás. A naplót (kérések) a mbLog tartja – a teszt nem látja, csak a viselkedést.
 #pragma once
 #include <stdint.h>
@@ -10,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include "../../firmware/TaltosHMI_Panel/thp_slave.h"
 #define SERIAL_8N1 0x800001c
 #define SERIAL_8E1 0x800001e
 #define SERIAL_8O1 0x800001f
@@ -18,6 +23,7 @@ enum uart_mode_t { UART_MODE_UART = 0, UART_MODE_RS485_HALF_DUPLEX = 1 };
 struct HardwareSerial {
   struct Dev { int addr; double t, h; uint16_t baud; } dev[8]; int nd = 0;
   uint8_t q[512]; int qn = 0, qr = 0; bool echo = false, badCrc = false, inited = false;
+  thp::Slave *panel = nullptr; thp::Rtu prtu; int loopFrom = -1, loopN = 0, loopTo = -1; bool loopDone = false; uint32_t fakeUs = 0;
   unsigned long baud = 0; uint32_t cfg = 0; int rx = -1, tx = -1, rts = -1; int mode = 0;
   static uint16_t crc(const uint8_t *d, int n) { uint16_t c = 0xFFFF; for (int i = 0; i < n; i++) { c ^= d[i]; for (int k = 0; k < 8; k++) c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; } return c; }
   void init() {
@@ -26,6 +32,15 @@ struct HardwareSerial {
     while (e && *e && nd < 8) { int a; double t, h; int used = 0; if (sscanf(e, "%d:%lf,%lf%n", &a, &t, &h, &used) == 3) { dev[nd++] = { a, t, h, 9600 }; e += used; if (*e == ';') e++; } else break; }
     echo = getenv("TPLC_MB_ECHO") && atoi(getenv("TPLC_MB_ECHO"));
     badCrc = getenv("TPLC_MB_BADCRC") && atoi(getenv("TPLC_MB_BADCRC"));
+    const char *ps = getenv("TPLC_PANEL_SIM");
+    unsigned pa, pt, pr; unsigned long sig;
+    if (ps && sscanf(ps, "%u:%u:%u:%lx", &pa, &pt, &pr, &sig) == 4) {
+      panel = new thp::Slave(); panel->init((uint16_t)pt, (uint16_t)pr, (uint32_t)sig); prtu.addr = (uint8_t)pa;
+      const char *pc = getenv("TPLC_PANEL_CMD"); unsigned ci, cn; char hx[16] = { 0 };
+      if (pc && sscanf(pc, "%u:%u:%15s", &ci, &cn, hx) == 3) { uint8_t v[4] = { 0 }; for (unsigned k = 0; k < cn * 2 && k < 4; k++) { unsigned b; sscanf(hx + k * 2, "%2x", &b); v[k] = (uint8_t)b; } panel->push((uint16_t)ci, (uint8_t)cn, v); }
+      const char *pl = getenv("TPLC_PANEL_LOOP");
+      if (pl) sscanf(pl, "%d:%d:%d", &loopFrom, &loopN, &loopTo);
+    }
   }
   void begin(unsigned long b, uint32_t c = SERIAL_8N1, int8_t r = -1, int8_t t = -1) { init(); baud = b; cfg = c; rx = r; tx = t; qn = qr = 0; }
   void end() { qn = qr = 0; }
@@ -37,6 +52,19 @@ struct HardwareSerial {
   void reply(uint8_t *r, int n) { uint16_t c = crc(r, n); if (badCrc) c ^= 0x5555; r[n] = c & 0xFF; r[n + 1] = c >> 8; push(r, n + 2); }
   size_t write(const uint8_t *b, size_t n) {
     if (echo) push(b, (int)n);
+    if (panel && n >= 4 && b[0] == prtu.addr) {
+      // a panel: a keret végét a csend jelzi (itt: a következő hívás „később” jön)
+      fakeUs += 100000;
+      for (size_t i = 0; i < n; i++) prtu.feed(b[i], fakeUs);
+      uint8_t out[300]; fakeUs += 10000;
+      uint16_t r = prtu.poll(*panel, fakeUs, fakeUs / 1000, out);
+      if (r) { if (badCrc) { out[r - 2] ^= 0x55; } push(out, r); }
+      if (loopFrom >= 0 && !loopDone && panel->tableOk()) {
+        uint8_t v[4] = { 0 }; panel->tagRegs((uint16_t)loopFrom, (uint8_t)loopN, v);
+        if (v[0] | v[1] | v[2] | v[3]) { panel->push((uint16_t)loopTo, (uint8_t)loopN, v); loopDone = true; }
+      }
+      return n;
+    }
     if (n < 8 || crc(b, (int)n - 2) != (b[n - 2] | (b[n - 1] << 8))) return n;
     Dev *d = nullptr; for (int i = 0; i < nd; i++) if (dev[i].addr == b[0]) d = &dev[i];
     if (!d) return n;

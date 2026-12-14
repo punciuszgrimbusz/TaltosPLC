@@ -13,6 +13,11 @@ const BOARDS = {
   esp32: { chip: 'ESP32', profiles: ['esp32-devkit'] },
 };
 
+// Nem PLC-firmware, hanem a hozzá tartozó eszközök (opcionális: ha a CI nem fordította le, kimarad)
+const EXTRA = {
+  tpanel7: { chip: 'ESP32-S3', profiles: [], src: 'TaltosHMI-panel7.merged.bin', file: 'TaltosHMI-panel7.bin', name: 'Táltos HMI-panel 7"', sketch: 'TaltosHMI_Panel', ver: 'THP_FW_VERSION', panel: true },
+};
+
 function trimImage(buf) {
   let end = buf.length;
   while (end > 0 && buf[end - 1] === 0xFF) end--;
@@ -37,9 +42,19 @@ function main(inDir, outDir) {
     manifest.boards[key] = { chip: b.chip, profiles: b.profiles, file, offset: 0, size: img.length, md5: crypto.createHash('md5').update(img).digest('hex') };
     console.log(`${key}: ${img.length} bájt (${b.chip})`);
   }
+  for (const [key, b] of Object.entries(EXTRA)) {
+    const src = path.join(inDir, b.src);
+    if (!fs.existsSync(src)) { console.log(`${key}: nincs (${b.src}) – kimarad`); continue; }
+    const img = trimImage(fs.readFileSync(src));
+    const ino = fs.readFileSync(path.join(__dirname, '..', 'firmware', b.sketch, b.sketch + '.ino'), 'utf8');
+    const ver = (ino.match(new RegExp(b.ver + '\\s+"([^"]+)"')) || [])[1] || '?';
+    fs.writeFileSync(path.join(outDir, b.file), img);
+    manifest.boards[key] = { chip: b.chip, profiles: b.profiles, file: b.file, offset: 0, size: img.length, md5: crypto.createHash('md5').update(img).digest('hex'), name: b.name, version: ver, panel: !!b.panel };
+    console.log(`${key}: ${img.length} bájt (${b.name} ${ver})`);
+  }
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   console.log('manifest.json kész, firmware ' + version);
 }
 
 if (require.main === module) main(process.argv[2] || 'firmware-bin', process.argv[3] || 'site/firmware');
-module.exports = { trimImage, BOARDS };
+module.exports = { trimImage, BOARDS, EXTRA };

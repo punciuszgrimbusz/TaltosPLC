@@ -600,6 +600,17 @@ body.start-mode #app { visibility: hidden; }
 .nv-port.rs i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid #8a4fd8; background: #fff; display: inline-block; }
 .nv-port.rs.used i { background: #8a4fd8; }
 .nv-port.rs:hover { background: rgba(138,79,216,.12); }
+/* HMI-panel (0.5.12) és a hálózati (Modbus TCP) kapcsolat */
+.nv-pn { width: 190px; }
+.nv-pn.free { border-style: dashed; }
+.nv-pn .nv-ic { color: #1c8a8a; }
+.nv-port.net { border-color: #1c8a8a; color: #1c8a8a; cursor: crosshair; }
+.nv-port.net i { width: 9px; height: 9px; border-radius: 2px; border: 2px solid #1c8a8a; background: #fff; display: inline-block; }
+.nv-port.net.used i { background: #1c8a8a; }
+.nv-port.net:hover { background: rgba(28,138,138,.12); }
+.nv-eth { stroke: #1c8a8a; stroke-width: 3; fill: none; stroke-dasharray: 8 4; }
+.nv-eth.sel { stroke: #e0a020; stroke-width: 5; }
+.nv-eth-l { font-size: 11px; fill: #1c8a8a; font-weight: 600; }
 .fd-st { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #b8c0c8; margin-left: 6px; vertical-align: middle; }
 .fd-st.ok { background: #1f9d55; } .fd-st.bad { background: #d33; } .fd-st.sim { background: #2f6fde; }
 .nv-side { width: 250px; flex: 0 0 250px; border-left: 1px solid var(--line); padding: 10px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }

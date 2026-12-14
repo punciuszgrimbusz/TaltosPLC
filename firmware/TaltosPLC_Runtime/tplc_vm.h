@@ -82,6 +82,8 @@ struct ImageInfo {
   uint8_t aixSda, aixScl, aixCount; const uint8_t *aixTab;
   // Modbus RTU master (0.3.9) – 'MBR1' függelék: tx rx de baud formátum időtúllépés(u16) db, db×11 bájt
   uint8_t mbTx, mbRx, mbDe, mbBaud, mbFmt, mbCount; uint16_t mbTimeout; const uint8_t *mbTab;
+  // HMI-panelek TCP-n (0.4.2) – 'HMP1' függelék: időtúllépés(u16) db, db×36 bájt (lásd TaltosPLC_Runtime.ino, tcpPanels)
+  uint8_t hpCount; uint16_t hpTimeout; const uint8_t *hpTab;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -132,8 +134,9 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.retainSig = 0; h.retainSaveS = 0; h.retainCount = 0; h.retainTab = nullptr;
   h.aixSda = h.aixScl = 0xFF; h.aixCount = 0; h.aixTab = nullptr;
   h.mbTx = h.mbRx = h.mbDe = 0xFF; h.mbBaud = h.mbFmt = h.mbCount = 0; h.mbTimeout = 0; h.mbTab = nullptr;
+  h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
   if (len < need) return 3;
-  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU)
+  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n)
   uint32_t pos = need;
   if (len - pos >= 11 && img[pos] == 'R' && img[pos + 1] == 'T' && img[pos + 2] == 'N' && img[pos + 3] == '1') {
     // 'RTN1' sig(u32) mentésiIdő(u16, s) db(u8) db×(terület u8, eltolás u16, hossz u16)
@@ -159,6 +162,14 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     if (h.mbCount > 16 || len - pos < 12u + h.mbCount * 11u) return 3;
     h.mbTab = t + 12;
     pos += 12u + h.mbCount * 11u;
+  }
+  if (len - pos >= 7 && img[pos] == 'H' && img[pos + 1] == 'M' && img[pos + 2] == 'P' && img[pos + 3] == '1') {
+    // 'HMP1' időtúllépés(u16, ms) db(u8) db×(ip[4] port(u16) időköz(u16) állapot(u16) név[26])
+    const uint8_t *t = img + pos;
+    h.hpTimeout = t[4] | (t[5] << 8); h.hpCount = t[6];
+    if (h.hpCount > 4 || len - pos < 7u + h.hpCount * 36u) return 3;
+    h.hpTab = t + 7;
+    pos += 7u + h.hpCount * 36u;
   }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;

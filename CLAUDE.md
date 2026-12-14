@@ -51,6 +51,8 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `firmware/TaltosPLC_Runtime/tplc_net.h` | hálózati mag: felhasználók, munkamenetek, kihívás–válasz, HTTP API, írási fehérlista – PC-n is tesztelhető |
 | `firmware/TaltosPLC_Runtime/tplc_vm.h` | a VM C++-ban – **bitre azonos** a `core.js` VM-mel |
 | `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino` | ESP32 runtime: lábak, soros protokoll, LittleFS |
+| `firmware/TaltosPLC_Runtime/tplc_hmimap.h` | a HMI-változótábla regisztertérképe (a PLC oldalán a panelhez) |
+| `firmware/TaltosHMI_Panel/` | **natív HMI-panel firmware** (ESP32-S3, 7", LVGL): `thp_slave.h` protokollmag, `thp_ui.h` képernyők, `thp_board.h` kijelző/érintés |
 | `desktop/` | Electron keret (`select-serial-port` kezelés) |
 | `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
 | `tools/fw_manifest.js` | CI: `merged.bin` → végéről levágott kép + `firmware/manifest.json` a Pages-re és az exe-be (a levágás miatt a LittleFS-en tárolt PLC-program megmarad) |
@@ -222,6 +224,35 @@ A fordító a kézi tételeket továbbra is kezeli. **Változó definiálása** 
 javaslattal), M (automatikus első szabad cím, „Fix cím” opcióval), meglévő globális DB (`"DB".név`), FB-ben az FB saját adatai
 (Static, `#név`, ott ez az alap); névütközést jelez. Teszt: `tests/ui_define.py`.
 
+### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
+Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
+LVGL 9.2-vel rajzolja a PLC Studióban tervezett HMI-jét (ugyanazok az objektumok és kinézetek, mint a `hmi.js`-ben).
+**Ipari analógia (a felhasználó kérése: PROFIBUS/PROFINET-elv, oktatási célból):** a PLC a vezérlő (Modbus master, TCP-n kliens),
+a panel az eszköz (slave, TCP-n szerver :502) – a PLC-n nem nyílik Modbus-port. Eszköznév (`host`, mDNS) vagy fix IP;
+frissítési idő (`periodMs`), **felügyeleti idő** = `panelWdMs` = max(1000, min(60000, 3 × per)) mindkét oldalon; **elvárt vs.
+tényleges konfiguráció**: aláírás = a `/hmi.tags` (HTG1) CRC32-je; állapotbájt %IB-ben (0 rendben, 1 időtúllépés, 2 hibás keret,
+3 eltérő konfiguráció, 4 nem panel válaszol, 0xFF még nincs adat; a felügyeleti türelem csak 1/2-re).
+Regiszterek (`thp_slave.h`): 0 'TH', 1 verzió, 2 változók, 3 regiszterek, 4–5 aláírás, 6 a soron lévő írás sorszáma (üresen = nyugta),
+7 index, 8 regszám, 9–10 érték; 20–25 (a PLC írja) nyugta, PLC-állapot, életjel, tábla egyezik, írás eredménye, felügyeleti idő;
+100-tól az értékek (Bool/Byte/Word/Int 1, 32 bites 2 regiszter, magas szó elöl). PLC-kör: FC03 0..20 → a ciklushatáron
+(`panelCheck`, postafiók) a parancs végrehajtása csak írható M/D változóra → FC16 20..25 → FC16 értékek (≤ 120 reg/kérés). A panel
+írásai FIFO-ban (16), egyenként nyugtázva; idempotens (elveszett nyugtánál az újra-végrehajtás nem árt).
+Projekt: `sol.devices` `{ type: 'hmipanel', model: 'tpanel7', conn: 'rtu'|'wifi'|'eth', slave, host, ip, periodMs, statusAddr, master,
+fixAddr, pos }` (`createPanel`, `PANEL_MODELS`, `PANEL_CONNS`); RTU: MBR1-tétel `fc = 80`; TCP: **'HMP1'** függelék az MBR1 után
+(`időtúllépés u16, db, db × 36 bájt: ip[4] port u16 per u16 st u16 név[26]`), legfeljebb 4; `minFirmware` 0.4.2. Firmware: RTU a
+`tmb::Master`-ben (`HmiIO`, `panelResp`), TCP a hálózati taszkban (`hpPoll`/`hpRound`, mDNS `queryHost`, 3 időtúllépés után 5 s-onként).
+`compilePanel(sol, panel)` → `{ format: 'taltos-panel', conn, plc, periodMs, watchdogMs, sig, regs, tags[{type,w,reg,n,name}], hmi }`.
+Studio (hálózati nézet): katalógus „HMI-panelek”, RS485-port → PLC RS485 (RTU), LAN/WiFi-port → PLC WiFi-portja (TCP, szaggatott
+vonal), tulajdonságok: elvárt konfiguráció, regisztertérkép, felügyeleti idő; **„Letöltés a panelre (USB)…”** (`downloadToPanel`: a
+C_INFO @180 'THMI' jelöli a panelt – PLC-re nem tölt; `C_FILE_*` id 1 = `/project.json`, WiFinél `C_NET_SET`; a panel 1,5 s csend
+után újraindul) és „Panel-firmware telepítése…” (`firmwareHelp('tpanel7')`, a manifest `boards.tpanel7` – `tools/fw_manifest.js`
+`EXTRA`; soha nem a PLC portjára). Panel: offline/eltérés sáv, kezelőelemek tiltva; kapcsolatvesztéskor a várakozó írások
+eldobva (`clearQueue`), visszatéréskor a PLC-ben 1-ben maradt nyomógombok 0-t kapnak (`releaseStuck`); diagnosztika a jobb felső
+sarok hosszú nyomására. Fordítás: Arduino-ESP32 **3.3.13** (rögzítve, RGB-meghajtó), `esp32s3:PSRAM=opi,FlashSize=16M,
+PartitionScheme=huge_app`, lvgl 9.2.2 (+ `lv_conf.h` a könyvtár mellé), ArduinoJson 7. Betű: Montserrat (OFL), `src/fonts`
+(lv_font_conv, magyar ékezetek). Teszt: `tests/panel_link.test.cpp`, `tests/panel_ui/run.sh` (LVGL PC-n, képek a kinézetekről),
+`firmware_protocol.test.js` (`TPLC_PANEL_SIM`), `tests/ui_panel.py`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
@@ -369,7 +400,9 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots
+g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
+sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.

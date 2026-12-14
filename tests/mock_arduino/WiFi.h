@@ -9,7 +9,13 @@ struct String {
   const char *c_str() const { return s.c_str(); }
   size_t length() const { return s.size(); }
 };
-struct IPAddress { uint8_t b[4] = { 0, 0, 0, 0 }; uint8_t operator[](int i) const { return b[i]; } };
+struct IPAddress {
+  uint8_t b[4] = { 0, 0, 0, 0 };
+  IPAddress() {}
+  explicit IPAddress(uint32_t v) { b[0] = v; b[1] = v >> 8; b[2] = v >> 16; b[3] = v >> 24; }
+  uint8_t operator[](int i) const { return b[i]; }
+  operator uint32_t() const { return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24); }
+};
 enum { WL_CONNECTED = 3 };
 enum { WIFI_SCAN_RUNNING = -1, WIFI_SCAN_FAILED = -2 };
 enum wifi_auth_mode_t { WIFI_AUTH_OPEN = 0 };
@@ -61,3 +67,13 @@ inline void vTaskPrioritySet(void *, int) {}
 inline uint32_t xTaskGetTickCount() { return 0; }
 inline BaseType_t xTaskCreate(void (*)(void *), const char *, uint32_t, void *, int, void *) { return 1; }
 inline BaseType_t xTaskCreatePinnedToCore(void (*)(void *), const char *, uint32_t, void *, int, void *, int) { return 1; }
+// Modbus TCP kliens (HMI-panelek, 0.4.2)
+struct WiFiClient {
+  bool connect(IPAddress, uint16_t, int32_t) { return false; }
+  uint8_t connected() { return 0; }
+  int available() { return 0; }
+  int read() { return -1; }
+  size_t write(const uint8_t *, size_t n) { return n; }
+  void stop() {}
+  void setNoDelay(bool) {}
+};
