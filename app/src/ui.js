@@ -3823,6 +3823,28 @@
     const ok = await confirmBox('RS485-lábak', `A(z) ${plc.device.name} RS485-portja a GPIO${m.tx} (TX) és GPIO${m.rx} (RX) lábat használja, de ezek most foglaltak: ${clash.map((p) => (p.addr || p.kind) + ' = GPIO' + p.gpio).join(', ')}. Törlöm ezeket a sorokat a lábkiosztásból? (Ha nem, az eszköz be lesz kötve, de a fordító hibát jelez, amíg az RS485-port beállításaiban másik lábat nem választasz.)`, 'Lábak felszabadítása');
     return ok ? clash : [];
   }
+  // a PLC programjában közvetlen címmel használt M-bájtok (a skálázott értékek helyének kiosztásához)
+  function usedMOf(plc) {
+    const used = new Set();
+    for (const b of plc.blocks) for (const n of b.networks || []) T.walk(n.root, (el) => {
+      for (const t of [el.op, el.mem].concat(Object.values(el.pins || {}))) {
+        const a = t && /^%M/i.test(String(t).trim()) ? T.parseAddress(String(t).trim()) : null;
+        if (a && a.area === T.AREA.M) for (let i = 0; i < Math.max(1, a.width); i++) used.add(a.offset + i);
+      }
+    });
+    return used;
+  }
+  // a skálázás módosítása után: cím (ha még nincs) és a PLC-változók (a skálázott érték kapja a nevet, a nyers „_Nyers” lesz)
+  function syncFieldScale(dev, plc) {
+    if (!plc) return;
+    const tdd = T.findTdd(S.sol, dev.tdd); if (!tdd) return;
+    if (!dev.scaleAddr && T.fieldScaledPoints(dev, tdd).length) T.assignScaleAddr(S.sol, plc, dev, usedMOf(plc));
+    const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_');
+    const want = new Set(T.fieldDeviceTags(S.sol, dev).map((t) => t.name));
+    // a már nem skálázott pontok „_Nyers” változója megszűnik (a fő változó visszakapja a nyers címet)
+    plc.tags = plc.tags.filter((t) => !(t.name.indexOf(base + '_') === 0 && /_Nyers$/.test(t.name) && !want.has(t.name)));
+    addFieldTags(dev, plc);
+  }
   async function connectField(dev, plc) {
     if (!plc || dev.master === plc.id) return;
     if (!(await ensureCommCpu(plc.device))) { renderEditor(); return; }
@@ -3833,7 +3855,7 @@
       dev.master = plc.id;
       const tdd = T.findTdd(S.sol, dev.tdd);
       if (tdd) tddToProject(tdd);
-      T.assignFieldAddrs(S.sol, plc, dev);
+      T.assignFieldAddrs(S.sol, plc, dev, usedMOf(plc));
       const added = addFieldTags(dev, plc);
       S.netSel = { kind: 'dev', id: dev.id };
       S.netMsg = `${dev.name} → ${plc.device.name} (RS485): ${dev.iAddr || ''}${dev.qAddr ? ', ' + dev.qAddr : ''}${dev.statusAddr ? ', állapot ' + dev.statusAddr : ''}` + (added ? ` – ${added} PLC-változó felvéve` : '');
@@ -4066,12 +4088,12 @@
       el.className = 'fd-st ' + cls; el.title = tip;
     });
     $$('[data-fdv]').forEach((el) => {
-      const [addr, type, scale, unit] = el.dataset.fdv.split('|');
+      const [addr, type, scale, unit, offs] = el.dataset.fdv.split('|');
       const o = S.project ? T.parseOperand(addr, symCtxFor(null)) : null;
       if (!mem || !o || o.error) { el.textContent = '—'; return; }
       const raw = T.readOperandValue(mem, o);
-      const sc = +scale;
-      el.textContent = T.formatValue(raw, o.type) + (sc !== 1 ? ' → ' + (raw * sc).toLocaleString('hu-HU', { maximumFractionDigits: 4 }) : '') + (unit ? ' ' + unit : '');
+      const sc = +scale, of = +offs || 0;
+      el.textContent = T.formatValue(raw, o.type) + (sc !== 1 || of ? ' → ' + Math.fround(Math.fround(raw) * Math.fround(sc) + Math.fround(of)).toLocaleString('hu-HU', { maximumFractionDigits: 3 }) : '') + (unit ? ' ' + unit : '');
     });
   }
   // tulajdonságok (TIA: Inspector) – a kijelölt eszköz, kapcsolat vagy PLC-port
@@ -4112,6 +4134,16 @@
     const set = (f, v) => mutate(() => { d[f] = v; });
     const errs = fieldDevErrors(d);
     const sz = tdd ? T.tddIoSize(tdd) : null;
+    const scaledList = tdd ? T.fieldScaledPoints(d, tdd) : [];
+    const readPts = tdd ? T.fieldPointAddrs(d, tdd).filter((x) => x.area === 'I') : [];
+    const nScaled = scaledList.length;
+    const setScale = (pt, f, v) => mutate(() => {
+      d.scaling = d.scaling || {};
+      d.scaling[pt.name] = Object.assign(T.fieldScaleOf(d, pt), d.scaling[pt.name] || {}, { [f]: v });
+      syncFieldScale(d, master);
+    });
+    const numIn = (pt, f, cur, title) => h('input', { class: 'nv-sc', 'data-fsc': pt.name + '|' + f, value: String(cur).replace('.', ','), title,
+      onchange: (e) => { const v = +String(e.target.value).trim().replace(',', '.'); if (!isFinite(v) || (f === 'mul' && v === 0)) { toast(f === 'mul' ? 'A szorzó szám legyen, és nem lehet 0.' : 'Az eltolás szám legyen.', 'err'); renderEditor(); return; } setScale(pt, f, v); } });
     const addrIn = (f, ph, title) => h('input', { 'data-fdp': f, value: d[f] || '', placeholder: ph, title, onchange: (e) => set(f, e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : '') });
     box.append(h('h4', {}, `${d.name} – ${tdd ? tdd.name : 'ismeretlen eszköz'}`),
       h('div', { class: 'nv-pcols' },
@@ -4128,10 +4160,12 @@
             sz && sz.iBytes ? addrIn('iAddr', '%IW20') : null,
             sz && sz.qBytes ? h('label', {}, `Kimeneti kezdőcím (${sz.qBytes} bájt)`) : null,
             sz && sz.qBytes ? addrIn('qAddr', '%QW10') : null,
-            h('label', { title: 'Lekérdezésenként egy bájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok (' + sz.requests + ')' : ''}`), addrIn('statusAddr', '%IB40')),
+            h('label', { title: 'Lekérdezésenként egy bájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok (' + sz.requests + ')' : ''}`), addrIn('statusAddr', '%IB40'),
+            nScaled ? h('label', { title: 'A skálázott (valós) értékek Real típusban, pontonként 4 bájton, innen kezdve kerülnek az M-területre. A PLC minden ciklus elején, a program előtt számolja ki őket.' }, `Skálázott értékek (${nScaled * 4} bájt)`) : null,
+            nScaled ? addrIn('scaleAddr', '%MD100') : null),
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, '✓ Rendben – a fordításkor ' + (sz ? sz.requests : 0) + ' Modbus-lekérdezés lesz belőle.') : null,
           h('div', { class: 'nv-btns' },
-            master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); }) }, 'Címek automatikus kiosztása') : null,
+            master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d, usedMOf(master)); }) }, 'Címek automatikus kiosztása') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
             h('button', { class: 'btn warn', onclick: () => deleteField(d) }, 'Törlés'))),
@@ -4139,11 +4173,24 @@
           h('table', { class: 'grid nv-pts' },
             h('thead', {}, h('tr', {}, h('th', {}, 'Adatpont'), h('th', {}, 'Modbus'), h('th', {}, 'Típus'), h('th', {}, 'PLC-cím'), h('th', {}, 'PLC-változó'), h('th', {}, 'Érték'))),
             h('tbody', {}, T.fieldPointAddrs(d, tdd).map((x) => {
-              const pt = x.point, tag = master && master.tags.find((t) => (T.parseAddress(t.addr) || {}).text === (T.parseAddress(x.addr) || {}).text);
-              return h('tr', {}, h('td', {}, pt.label), h('td', { class: 'mono' }, `${String(pt.fc).padStart(2, '0')} · ${pt.reg}`), h('td', {}, pt.type),
-                h('td', { class: 'mono' }, master ? x.addr : '—'), h('td', {}, tag ? '"' + tag.name + '"' : '—'),
-                h('td', { class: 'mono', 'data-fdv': master ? `${x.addr}|${pt.type}|${pt.scale}|${pt.unit}` : '' }, '—'));
+              const pt = x.point, sc = x.area === 'I' ? T.fieldScaleOf(d, pt) : null, sp = sc && sc.on ? scaledList.find((y) => y.index === x.index) : null;
+              const shown = sp && sp.out ? sp.out : x.addr;
+              const tag = master && master.tags.find((t) => (T.parseAddress(t.addr) || {}).text === (T.parseAddress(shown) || {}).text);
+              return h('tr', {}, h('td', {}, pt.label), h('td', { class: 'mono' }, `${String(pt.fc).padStart(2, '0')} · ${pt.reg}`), h('td', {}, sp ? pt.type + ' → Real' : pt.type),
+                h('td', { class: 'mono' }, master ? (sp && sp.out ? `${x.addr} → ${sp.out}` : x.addr) : '—'),
+                h('td', {}, tag ? '"' + tag.name + '"' : '—'),
+                h('td', { class: 'mono', 'data-fdv': master ? `${x.addr}|${pt.type}|${sp ? sp.mul : 1}|${pt.unit}|${sp ? sp.off : 0}` : '' }, '—'));
             }))),
+          readPts.length ? h('table', { class: 'grid nv-pts nv-scale', id: 'nv-scale' },
+            h('thead', {}, h('tr', {}, h('th', { colspan: 2, title: 'A PLC minden ciklus elején, a program előtt kiszámolja: valós érték = nyers × szorzó + eltolás (Real, az M-területen). A PLC-változó ezt kapja, a nyers érték „_Nyers” végű változó lesz.' }, 'Skálázás (valós érték)'), h('th', {}, '× szorzó'), h('th', {}, '+ eltolás'))),
+            h('tbody', {}, readPts.map((x) => {
+              const pt = x.point, sc = T.fieldScaleOf(d, pt);
+              return h('tr', {},
+                h('td', {}, h('input', { type: 'checkbox', 'data-fsc': pt.name + '|on', checked: sc.on, title: 'Skálázás be/ki', onchange: (e) => setScale(pt, 'on', e.target.checked) })),
+                h('td', {}, pt.label + (pt.unit ? ` [${pt.unit}]` : '')),
+                h('td', {}, sc.on ? numIn(pt, 'mul', sc.mul, 'Szorzó (pl. 0,1: a 235-ös nyers érték 23,5 lesz)') : h('span', { class: 'hint' }, 'nyers érték')),
+                h('td', {}, sc.on ? numIn(pt, 'off', sc.off, 'Eltolás (nullpont-korrekció), a mértékegységben') : null));
+            }))) : null,
           h('div', { class: 'nv-frames' }, h('b', {}, 'A PLC így kérdezi le: '), T.tddRequests(tdd).map((r) => h('code', { title: `${d.slave} = slave-cím · ${String(r.fc).padStart(2, '0')} = funkció · ${r.reg} = kezdőregiszter · ${r.write ? 'érték' : r.qty + ' regiszter'} · utolsó két bájt = CRC` }, T.modbusFrameHex(d.slave, r.fc, r.reg, r.write ? 0 : r.qty)))),
           tdd.specs.length ? h('div', { class: 'kv cat-specs' }, tdd.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])) : null) : null));
     return box;

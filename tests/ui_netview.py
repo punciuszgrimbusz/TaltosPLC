@@ -50,6 +50,17 @@ with sync_playwright() as p:
     ok(h and len(h['items']) == 1 and h['items'][0]['fc'] == 4 and h['items'][0]['reg'] == 1 and h['items'][0]['qty'] == 2 and h['items'][0]['off'] == 20, 'a programképben a Modbus-tétel (04, reg 1, 2 db → %IW20)')
     ok(pg.locator('.nv-wires .nv-wire').count() == 1 and pg.locator('.nv-wires .nv-bus2').count() >= 1, 'buszvonal és leágazás kirajzolva')
     ok('01 04 00 01 00 02 20 0B' in pg.locator('.nv-frames').inner_text(), 'mintakeret a tulajdonságokban (01 04 00 01 00 02 20 0B)')
+    # skálázás (0.5.4): a leíró szorzójával alapból be – a változó a valós értéket adja (Real, %MD), a nyers „_Nyers”
+    tg = S('return Object.fromEntries(S.project.tags.map((t) => [t.name, t.type + "@" + t.addr]))')
+    ok(tg.get('XY_MD02_1_Homerseklet') == 'Real@%MD100' and tg.get('XY_MD02_1_Homerseklet_Nyers') == 'Int@%IW20' and tg.get('XY_MD02_1_Paratartalom') == 'Real@%MD104', 'skálázott változók: ' + json.dumps(tg))
+    ok(pg.locator('input[data-fdp="scaleAddr"]').input_value() == '%MD100', 'a skálázott értékek kezdőcíme a tulajdonságokban')
+    pg.fill('input[data-fsc="Homerseklet|off"]', '-1,5'); pg.locator('input[data-fsc="Homerseklet|off"]').press('Tab'); pg.wait_for_timeout(300)
+    ok(S('return S.sol.devices.find((d) => d.type === "mbdev").scaling.Homerseklet.off') == -1.5 and S('return S.compiled.ok'), 'eltolás beállítva (−1,5), fordítás rendben')
+    ok('− 1,5' in S('return S.project.tags.find((t) => t.name === "XY_MD02_1_Homerseklet").comment'), 'a változó megjegyzésében a skálázás')
+    pg.locator('input[data-fsc="Paratartalom|on"]').uncheck(); pg.wait_for_timeout(300)
+    tg = S('return Object.fromEntries(S.project.tags.map((t) => [t.name, t.type + "@" + t.addr]))')
+    ok(tg.get('XY_MD02_1_Paratartalom') == 'Int@%IW22' and 'XY_MD02_1_Paratartalom_Nyers' not in tg and S('return S.compiled.ok'), 'skálázás kikapcsolva: a változó újra a nyers érték ' + json.dumps(tg))
+    pg.locator('#nv-props').screenshot(path=f'{out}/nv_01b_scaling.png')
     pg.screenshot(path=f'{out}/nv_01_connected.png')
     # második érzékelő: dupla kattintás + a „Hálózat” választóval kötve → slave-ütközés
     pg.dblclick('.nv-cat-it[data-tdd="xy-md02"]'); pg.wait_for_timeout(300)

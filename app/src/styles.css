@@ -624,6 +624,10 @@ body.start-mode #app { visibility: hidden; }
 .tdd-bytes { font-size: 11.5px; color: var(--muted); }
 .tdd-json { max-height: 300px; overflow: auto; font-size: 11px; }
 .nv-pts td, .nv-pts th { white-space: nowrap; }
+.nv-scale input.nv-sc { width: 58px; padding: 2px 4px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.nv-scale input[type=checkbox] { vertical-align: middle; width: auto; height: auto; margin: 0; }
+#nv-scale td:first-child { width: 22px; text-align: center; }
+table.nv-scale { margin-top: 8px; }
 .nv-port.none { border-style: dashed; color: var(--muted); cursor: not-allowed; }
 /* görgethető kártyán belüli táblázat: a ragadós fejléc (top: 38px) ott a sorokra csúszna */
 .nv-props table.grid th, .tdd-wrap table.grid th, #modbus-card table.grid th { position: static; }

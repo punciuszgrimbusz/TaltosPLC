@@ -424,6 +424,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await f.link.close(); await sleep(50);
   })();
 
+  // Studio 0.5.4: hálózati eszköz skálázott adatpontjai – a valódi (C++) VM az OB1 elején számolja a valós értéket
+  await (async () => {
+    const sol = T.createSolution('S'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+    const d1 = T.createFieldDevice(sol, T.BUILTIN_TDD[0]); d1.master = plc.id; sol.devices.push(d1); T.assignFieldAddrs(sol, plc, d1);
+    const d2 = T.createFieldDevice(sol, T.BUILTIN_TDD[0]); d2.master = plc.id; d2.slave = 2; sol.devices.push(d2); T.assignFieldAddrs(sol, plc, d2);
+    d2.scaling = { Homerseklet: { on: true, mul: 0.1, off: 1.5 }, Paratartalom: { on: false } }; T.assignFieldAddrs(sol, plc, d2);
+    assert.deepStrictEqual([d1.scaleAddr, d2.scaleAddr], ['%MD100', '%MD108']);
+    const rs = T.compileProject(plc, T.plcContext(sol, plc)); assert.ok(rs.ok, JSON.stringify(rs.errors));
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MB_SIM: '1:23.5,45.2;2:-20.5,80' });
+    await sleep(100); await f.link.download(rs.image); await f.link.run(); await sleep(500);
+    const [mb] = await f.link.read([{ area: T.AREA.M, off: 100, len: 16 }]);
+    const fl = (o) => Buffer.from(mb.slice(o, o + 4)).readFloatBE(0);
+    const near = (a, b) => Math.abs(a - b) < 1e-4;
+    assert.ok(near(fl(0), 23.5) && near(fl(4), 45.2), `XY-MD02 #1: ${fl(0)} °C, ${fl(4)} %`);
+    assert.ok(near(fl(8), -19), `XY-MD02 #2: −20,5 + 1,5 = ${fl(8)}`);
+    assert.strictEqual(fl(12), 0, 'kikapcsolt skálázás → nincs érték');
+    console.log('  ok  Modbus: skálázott valós értékek a %MD-ben (firmware-VM)');
+    await f.link.close(); await sleep(50);
+  })();
+
   // 0.3.0: hálózati HMI – a biztonsági logika a firmware magján (tplc_net.h), szimulált HTTP-kérésekkel
   await (async () => {
     const H = require('../app/src/hmi.js');
