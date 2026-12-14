@@ -7,7 +7,10 @@
   'use strict';
   root.TPLC_HMIED = function (env) {
     const { h, $, S, T, H, mutate, toast, modal, withSuggest, openTab, log } = env;
-    const st = { sel: null, zoom: 1, drag: null, preview: null };
+    // kijelölés (0.5.7): st.ids = a kijelölt objektumok, st.sel = az elsődleges (a tulajdonságok ezé); st.clip = vágólap
+    const st = { sel: null, ids: [], zoom: 1, drag: null, preview: null, clip: null, dragType: null, phone: false };
+    const isSel = (id) => st.ids.indexOf(id) >= 0;
+    function select(ids, primary) { st.ids = ids.slice(); st.sel = primary || ids[ids.length - 1] || null; }
     const hmi = () => S.project.hmi;
     const screenById = (id) => hmi().screens.find((s) => s.id === id);
     const dims = () => { const [w, hh] = T.HMI_SIZES[hmi().size]; return { w, h: hh }; };
@@ -46,19 +49,50 @@
       }
       return null;
     }
-    function addObject(type) {
-      const sc = screenById(S.active.slice(4)); if (!sc) return;
-      const def = H.TYPES[type];
+    function addObject(type, at) {
+      const sc = S.active && S.active.startsWith('hmi:') ? screenById(S.active.slice(4)) : null; if (!sc) return;
+      const def = H.TYPES[type]; if (!def) return;
       const { w, h: hh } = dims();
-      // első szabad hely (balról jobbra, fentről lefelé), hogy az új objektum ne takarjon el semmit
+      // első szabad hely (balról jobbra, fentről lefelé), hogy az új objektum ne takarjon el semmit; behúzásnál az ejtés helye
       const free = (x, y) => sc.objects.every((q) => x + def.w + 8 <= q.x || q.x + q.w + 8 <= x || y + def.h + 8 <= q.y || q.y + q.h + 8 <= y);
       let px = 24, py = 24;
-      search: for (let y = 24; y + def.h <= hh; y += 8) for (let x = 24; x + def.w <= w; x += 8) if (free(x, y)) { px = x; py = y; break search; }
+      if (at) { px = Math.max(0, Math.min(w - def.w, snap(at.x))); py = Math.max(0, Math.min(hh - def.h, snap(at.y))); }
+      else search: for (let y = 24; y + def.h <= hh; y += 8) for (let x = 24; x + def.w <= w; x += 8) if (free(x, y)) { px = x; py = y; break search; }
       const o = Object.assign({ id: T.newId(), type, x: px, y: py, w: def.w, h: def.h }, JSON.parse(JSON.stringify(def.defaults)));
       if (type === 'nav') { const other = hmi().screens.find((s) => s !== sc); if (other) { o.target = other.id; o.text = other.name; } }
       mutate(() => sc.objects.push(o), { render: false });
-      st.sel = o.id;
+      select([o.id]);
       env.renderEditor();
+    }
+    // ------------------------------------------------------------ elemkatalógus (a jobb oldali panelen, a PLC-utasítások helyén)
+    const ICONS = {
+      button: '<svg viewBox="0 0 32 20"><rect x="2" y="3" width="28" height="14" rx="4" fill="#2f6fde"/><rect x="9" y="9" width="14" height="2" rx="1" fill="#fff"/></svg>',
+      lamp: '<svg viewBox="0 0 32 20"><circle cx="16" cy="10" r="7.5" fill="#2ecc71" stroke="#56606b"/></svg>',
+      value: '<svg viewBox="0 0 32 20"><rect x="2" y="3" width="28" height="14" rx="2" fill="#fff" stroke="#8a96a3"/><text x="27" y="14" font-size="9" text-anchor="end" fill="#1d2733" font-family="sans-serif" font-weight="700">12,3</text></svg>',
+      input: '<svg viewBox="0 0 32 20"><rect x="2" y="3" width="28" height="14" rx="2" fill="#fff" stroke="#2f6fde"/><rect x="23" y="6" width="1.5" height="8" fill="#2f6fde"/></svg>',
+      bar: '<svg viewBox="0 0 32 20"><rect x="2" y="6" width="28" height="8" rx="2" fill="#e3e8ee" stroke="#8a96a3"/><rect x="2" y="6" width="17" height="8" rx="2" fill="#2f6fde"/></svg>',
+      slider: '<svg viewBox="0 0 32 20"><rect x="3" y="9" width="26" height="2" rx="1" fill="#8a96a3"/><circle cx="18" cy="10" r="4" fill="#2f6fde"/></svg>',
+      text: '<svg viewBox="0 0 32 20"><text x="16" y="15" font-size="13" text-anchor="middle" fill="currentColor" font-family="serif" font-weight="700">Aa</text></svg>',
+      rect: '<svg viewBox="0 0 32 20"><rect x="3" y="3" width="26" height="14" rx="3" fill="#eef2f6" stroke="#9aa7b4" stroke-width="1.5"/></svg>',
+      nav: '<svg viewBox="0 0 32 20"><rect x="2" y="3" width="28" height="14" rx="4" fill="#56606b"/><path d="M13 7l5 3-5 3z" fill="#fff"/></svg>',
+    };
+    const DESC = {
+      button: 'Parancs a PLC-nek (M/DB Bool), visszajelzéssel', lamp: 'Bool állapot színnel, villogással', value: 'Változó értéke, mértékegységgel',
+      input: 'Számérték beírása (M/DB)', bar: 'Érték sávként (szint, százalék)', slider: 'Érték állítása húzással (M/DB)',
+      text: 'Felirat, cím', rect: 'Háttér, keret, csoport', nav: 'Váltás másik képernyőre',
+    };
+    const GROUPS = [['Kezelőelemek', ['button', 'input', 'slider', 'nav']], ['Kijelzők', ['lamp', 'value', 'bar']], ['Rajzelemek', ['text', 'rect']]];
+    function renderPalette(body) {
+      const onScreen = S.active && S.active.startsWith('hmi:');
+      body.append(h('div', { class: 'hint', style: { padding: '8px 10px 2px' } }, onScreen ? 'Húzd az elemet a képernyőre, vagy kattints duplán rá.' : 'Nyiss meg egy HMI-képernyőt a projektnavigátorban.'));
+      for (const [g, list] of GROUPS) {
+        body.append(h('div', { class: 'cat' }, h('div', { class: 'ch' }, h('span', { class: 'tw' }, '▾'), g),
+          list.map((k) => h('div', { class: 'ci hmi-ci', draggable: onScreen ? 'true' : 'false', 'data-hmitype': k, title: H.TYPES[k].label + ' – húzd a képernyőre, vagy dupla kattintás',
+            ondragstart: (e) => { st.dragType = k; e.dataTransfer.setData('text/x-tplc-hmi', k); e.dataTransfer.effectAllowed = 'copy'; },
+            ondragend: () => { st.dragType = null; const g2 = document.querySelector('.hmi-ghost'); if (g2) g2.remove(); },
+            ondblclick: () => addObject(k) },
+          h('span', { class: 'hmi-ic', html: ICONS[k] }), h('span', { class: 'n' }, H.TYPES[k].label), h('span', { class: 'd' }, DESC[k])))));
+      }
     }
     function tagInfo(o) {
       const kind = H.TYPES[o.type] && H.TYPES[o.type].tag;
@@ -75,14 +109,28 @@
       return { ok: (op.addr || '') + ' · ' + tn };
     }
 
+    const LOOKED = { button: 1, lamp: 1, value: 1, input: 1, bar: 1, slider: 1, nav: 1 };
+    function fbInfo(o) {
+      const txt = String(o.fb || '').trim();
+      if (!txt) return null;
+      const op = T.parseOperand(txt, env.symCtx());
+      if (op.error) return { err: op.error };
+      if (op.kind !== 'mem') return { err: 'Állandó nem köthető' };
+      if (T.TYPE_NAME[op.type] !== 'Bool') return { err: 'Bool változó kell (' + T.TYPE_NAME[op.type] + ')' };
+      return { ok: (op.addr || '') + ' · Bool · ez váltja az 1/0 kinézetet' };
+    }
     function renderScreenEditor(ed, id) {
       const sc = screenById(id);
       if (!sc) { ed.append(h('div', { class: 'empty-ed' }, 'Ez a képernyő már nem létezik.')); return; }
       if (st.sel && !objById(sc, st.sel)) st.sel = null;
       const { w, h: hh } = dims();
       const z = st.zoom;
-      const palette = Object.keys(H.TYPES).map((k) => h('button', { class: 'hmi-pal', title: H.TYPES[k].label + ' hozzáadása', 'data-add': k, onclick: () => addObject(k) }, '＋ ' + H.TYPES[k].label));
-      const tb = h('div', { class: 'hmi-tb' }, ...palette,
+      const nSel = st.ids.length;
+      const tb = h('div', { class: 'hmi-tb' },
+        h('span', { class: 'hmi-tb-t' }, sc.name),
+        h('span', { class: 'hmi-tb-h' }, nSel > 1 ? `${nSel} elem kijelölve` : 'Elemek: jobb oldalt, a „HMI-elemek” panelen'),
+        h('button', { class: 'hmi-pal', title: 'Másolás (Ctrl+C)', disabled: !nSel, onclick: () => copySel(sc) }, 'Másolás'),
+        h('button', { class: 'hmi-pal', title: 'Beillesztés (Ctrl+V)', disabled: !st.clip, id: 'hmi-paste', onclick: () => paste(sc) }, 'Beillesztés'),
         h('span', { class: 'grow' }),
         h('button', { class: 'hmi-pal', title: 'Kicsinyítés', onclick: () => { st.zoom = Math.max(0.3, +(z - 0.1).toFixed(1)); env.renderEditor(); } }, '−'),
         h('span', { class: 'hmi-zoom' }, Math.round(z * 100) + '%'),
@@ -92,45 +140,111 @@
       const wrap = h('div', { class: 'hmi-cwrap' }, canvas);
       const props = h('div', { class: 'hmi-props' });
       ed.append(h('div', { class: 'hmi-ed' }, tb, h('div', { class: 'hmi-main' }, wrap, props)));
-      const view = H.createView(canvas, { size: { w, h: hh }, screens: [sc], tags: [] }, null, { design: true, scale: z, sample });
-      // kijelölés
-      if (st.sel) {
-        const o = objById(sc, st.sel);
-        const ov = h('div', { class: 'hmi-selbox', style: { left: o.x + 'px', top: o.y + 'px', width: o.w + 'px', height: o.h + 'px' } }, h('div', { class: 'hmi-h', title: 'Átméretezés' }));
+      const view = H.createView(canvas, { size: { w, h: hh }, screens: [sc], tags: [], look: hmi().look || 'flat' }, null, { design: true, scale: z, sample });
+      // kijelölés (több elem is); méretezni csak egyedül kijelölt elemet lehet
+      st.ids = st.ids.filter((id) => objById(sc, id));
+      if (st.sel && !isSel(st.sel)) st.ids.push(st.sel);
+      for (const id of st.ids) {
+        const o = objById(sc, id);
+        const ov = h('div', { class: 'hmi-selbox' + (id === st.sel ? '' : ' sec'), 'data-selof': id, style: { left: o.x + 'px', top: o.y + 'px', width: o.w + 'px', height: o.h + 'px' } },
+          st.ids.length === 1 ? h('div', { class: 'hmi-h', title: 'Átméretezés' }) : null);
         view.stage.append(ov);
       }
+      // behúzás az elemkatalógusból
+      const toStage = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z }; };
+      canvas.addEventListener('dragover', (e) => {
+        if (!st.dragType && !Array.from(e.dataTransfer.types || []).includes('text/x-tplc-hmi')) return;
+        e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+        const def = H.TYPES[st.dragType]; if (!def) return;
+        const p = toStage(e);
+        let g = view.stage.querySelector('.hmi-ghost');
+        if (!g) { g = h('div', { class: 'hmi-ghost' }); view.stage.append(g); }
+        Object.assign(g.style, { left: snap(p.x - def.w / 2) + 'px', top: snap(p.y - def.h / 2) + 'px', width: def.w + 'px', height: def.h + 'px' });
+      });
+      canvas.addEventListener('dragleave', (e) => { if (!canvas.contains(e.relatedTarget)) { const g = view.stage.querySelector('.hmi-ghost'); if (g) g.remove(); } });
+      canvas.addEventListener('drop', (e) => {
+        const k = e.dataTransfer.getData('text/x-tplc-hmi') || st.dragType;
+        if (!H.TYPES[k]) return;
+        e.preventDefault();
+        const def = H.TYPES[k], p = toStage(e);
+        st.dragType = null;
+        addObject(k, { x: p.x - def.w / 2, y: p.y - def.h / 2 });
+      });
       for (const o of sc.objects) {
-        const ti = tagInfo(o);
-        if (ti && ti.err) { const e = view.elementOf(o.id); if (e) { e.classList.add('hmi-err'); e.title = ti.err; } }
+        const ti = tagInfo(o), fi = o.type === 'button' ? fbInfo(o) : null;
+        const err = (ti && ti.err) || (fi && fi.err && 'Visszajelzés: ' + fi.err);
+        if (err) { const e = view.elementOf(o.id); if (e) { e.classList.add('hmi-err'); e.title = err; } }
       }
       view.stage.addEventListener('pointerdown', (e) => onDown(e, sc, view));
-      props.append(st.sel ? objectProps(sc, objById(sc, st.sel)) : screenProps(sc));
+      props.append(st.ids.length > 1 ? multiProps(sc) : st.sel ? objectProps(sc, objById(sc, st.sel)) : screenProps(sc));
     }
     function onDown(e, sc, view) {
       if (e.button !== 0) return;
       const handle = e.target.closest('.hmi-h');
       const oe = e.target.closest('[data-oid]');
       const id = handle ? st.sel : oe ? oe.dataset.oid : null;
-      if (!id) { if (st.sel) { st.sel = null; env.renderEditor(); } return; }
-      const o = objById(sc, id);
-      e.preventDefault();
-      if (st.sel !== id) { st.sel = id; env.renderEditor(); }
       const z = st.zoom;
-      const d = { mode: handle ? 'size' : 'move', id, sx: e.clientX, sy: e.clientY, o0: { x: o.x, y: o.y, w: o.w, h: o.h }, cur: null };
       const { w, h: hh } = dims();
+      const add = e.ctrlKey || e.metaKey || e.shiftKey;
+      if (!id) { startLasso(e, sc, view, add); return; }
+      e.preventDefault();
+      if (add && !handle) {   // Ctrl/Shift + kattintás: hozzáadás a kijelöléshez / elvétel belőle
+        if (isSel(id)) select(st.ids.filter((x) => x !== id)); else select(st.ids.concat([id]), id);
+        env.renderEditor(); return;
+      }
+      if (!isSel(id)) { select([id]); env.renderEditor(); }
+      else if (st.sel !== id) { st.sel = id; }
+      const group = handle ? [id] : st.ids.slice();
+      const o0 = new Map(group.map((gid) => { const o = objById(sc, gid); return [gid, { x: o.x, y: o.y, w: o.w, h: o.h }]; }));
+      const d = { mode: handle ? 'size' : 'move', sx: e.clientX, sy: e.clientY, cur: null };
+      // a csoport közös határai (ne lógjon ki egyik elem sem)
+      const bx0 = Math.min(...[...o0.values()].map((r) => r.x)), by0 = Math.min(...[...o0.values()].map((r) => r.y));
+      const bx1 = Math.max(...[...o0.values()].map((r) => r.x + r.w)), by1 = Math.max(...[...o0.values()].map((r) => r.y + r.h));
       const move = (ev) => {
         const dx = (ev.clientX - d.sx) / z, dy = (ev.clientY - d.sy) / z;
         if (!d.cur && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
-        const r = Object.assign({}, d.o0);
-        if (d.mode === 'move') { r.x = Math.max(0, Math.min(w - r.w, snap(d.o0.x + dx, ev))); r.y = Math.max(0, Math.min(hh - r.h, snap(d.o0.y + dy, ev))); }
-        else { r.w = Math.max(16, Math.min(w - r.x, snap(d.o0.w + dx, ev))); r.h = Math.max(16, Math.min(hh - r.y, snap(d.o0.h + dy, ev))); }
-        d.cur = r;
-        const el = document.querySelector(`.hmi-canvas [data-oid="${id}"]`), sb = document.querySelector('.hmi-canvas .hmi-selbox');
-        for (const x of [el, sb]) if (x) Object.assign(x.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+        const cur = new Map();
+        if (d.mode === 'move') {
+          const p = o0.get(id);
+          let ddx = snap(p.x + dx, ev) - p.x, ddy = snap(p.y + dy, ev) - p.y;
+          ddx = Math.max(-bx0, Math.min(w - bx1, ddx)); ddy = Math.max(-by0, Math.min(hh - by1, ddy));
+          for (const [gid, r] of o0) cur.set(gid, Object.assign({}, r, { x: r.x + ddx, y: r.y + ddy }));
+        } else {
+          const r = Object.assign({}, o0.get(id));
+          r.w = Math.max(16, Math.min(w - r.x, snap(r.w + dx, ev))); r.h = Math.max(16, Math.min(hh - r.y, snap(r.h + dy, ev)));
+          cur.set(id, r);
+        }
+        d.cur = cur;
+        for (const [gid, r] of cur) {
+          const el = document.querySelector(`.hmi-canvas [data-oid="${gid}"]`), sb = document.querySelector(`.hmi-canvas [data-selof="${gid}"]`);
+          for (const x of [el, sb]) if (x) Object.assign(x.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+        }
       };
       const up = () => {
         window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-        if (d.cur) { const r = d.cur; mutate(() => { const oo = objById(sc, id); if (oo) Object.assign(oo, r); }, { render: false }); env.renderEditor(); }
+        if (d.cur) { const cur = d.cur; mutate(() => { for (const [gid, r] of cur) { const oo = objById(sc, gid); if (oo) Object.assign(oo, r); } }, { render: false }); env.renderEditor(); }
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    }
+    // lasszó: üres helyről húzott téglalap jelöli ki a teljesen benne lévő elemeket (Ctrl/Shift: hozzáadás)
+    function startLasso(e, sc, view, add) {
+      const z = st.zoom, r0 = view.stage.getBoundingClientRect();
+      const p0 = { x: (e.clientX - r0.left) / z, y: (e.clientY - r0.top) / z };
+      let box = null;
+      const move = (ev) => {
+        const p = { x: (ev.clientX - r0.left) / z, y: (ev.clientY - r0.top) / z };
+        if (!box && Math.abs(p.x - p0.x) < 4 && Math.abs(p.y - p0.y) < 4) return;
+        if (!box) { box = h('div', { class: 'hmi-lasso' }); view.stage.append(box); }
+        Object.assign(box.style, { left: Math.min(p.x, p0.x) + 'px', top: Math.min(p.y, p0.y) + 'px', width: Math.abs(p.x - p0.x) + 'px', height: Math.abs(p.y - p0.y) + 'px' });
+        box._r = { x0: Math.min(p.x, p0.x), y0: Math.min(p.y, p0.y), x1: Math.max(p.x, p0.x), y1: Math.max(p.y, p0.y) };
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        if (!box) { if (st.ids.length && !add) { select([]); env.renderEditor(); } return; }
+        const r = box._r;
+        const hit = sc.objects.filter((o) => o.x >= r.x0 && o.y >= r.y0 && o.x + o.w <= r.x1 && o.y + o.h <= r.y1).map((o) => o.id);
+        select(add ? Array.from(new Set(st.ids.concat(hit))) : hit);
+        env.renderEditor();
       };
       window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     }
@@ -154,11 +268,21 @@
         const inp = withSuggest(h('input', { value: o.tag || '', id: 'hmi-tag', placeholder: def.tag === 'bool' ? '"Változó" (Bool)' : '"Változó" vagy "DB".Változó', onchange: (e) => setProp(sc, o.id, 'tag', e.target.value.trim()) }), want);
         out.append(field(def.writes ? 'Változó (írja)' : 'Változó', inp, ti ? (ti.err ? '⚠ ' + ti.err : ti.ok) : ''));
       }
+      const alignSel = () => h('div', { class: 'hmi-seg', id: 'hmi-align' }, Object.keys(H.ALIGNS).map((a) => h('button', { class: 'hmi-pal' + ((o.align || 'right') === a ? ' pri' : ''), 'data-align': a, onclick: () => setProp(sc, o.id, 'align', a) }, H.ALIGNS[a])));
       switch (o.type) {
-        case 'button': out.append(field('Felirat', txt('text')), field('Működés', sel('mode', H.MODES)), field('Szín', col('color')), field('Szín, ha a változó 1', col('onColor'))); break;
-        case 'lamp': out.append(field('Felirat', txt('text')), field('Szín, ha 1', col('on')), field('Szín, ha 0', col('off')), field('Alak', sel('shape', { circle: 'Kör', rect: 'Téglalap' }))); break;
-        case 'value': out.append(field('Címke', txt('label')), field('Mértékegység', txt('unit')), field('Tizedesjegyek', numOpt('dec')), field('Betűméret', num('size', 8)), field('Szöveg, ha Bool = 1', txt('onText')), field('Szöveg, ha Bool = 0', txt('offText'))); break;
-        case 'input': out.append(field('Címke', txt('label')), field('Mértékegység', txt('unit')), field('Tizedesjegyek', numOpt('dec')), field('Legkisebb érték', numOpt('min')), field('Legnagyobb érték', numOpt('max'))); break;
+        case 'button': {
+          const fbi = fbInfo(o);
+          const fbIn = withSuggest(h('input', { value: o.fb || '', id: 'hmi-fb', placeholder: 'nincs – a gomb saját változója', onchange: (e) => setProp(sc, o.id, 'fb', e.target.value.trim()) }), 'Bool');
+          out.append(field('Visszajelzés (Bool, olvassa)', fbIn, fbi ? (fbi.err ? '⚠ ' + fbi.err : fbi.ok) : 'Ha megadod, ez váltja a gomb 1-es / 0-s kinézetét (pl. a motor futásjelzése), nem a parancsbit.'),
+            field('Felirat (0)', txt('text')), field('Felirat (1)', h('input', { value: o.onText || '', placeholder: 'mint a 0-s', onchange: (e) => setProp(sc, o.id, 'onText', e.target.value) })),
+            field('Működés', sel('mode', H.MODES)), field('Szín (0)', col('color')), field('Szín (1)', col('onColor')));
+          break;
+        }
+        case 'lamp': out.append(field('Felirat', txt('text')), field('Szín, ha 1', col('on')), field('Szín, ha 0', col('off')), field('Alak', sel('shape', { circle: 'Kör', rect: 'Téglalap' })),
+          field('Villogás, ha 1', h('select', { id: 'hmi-blink', onchange: (e) => setProp(sc, o.id, 'blink', e.target.value) }, Object.keys(H.BLINKS).map((v) => h('option', { value: v, selected: String(o.blink || '') === v }, H.BLINKS[v]))),
+            'A böngésző villogtatja, ezért WiFin is egyenletes. Villogó riasztáshoz ez a jó: a PLC csak 1-be teszi a bitet.')); break;
+        case 'value': out.append(field('Címke', txt('label')), field('Mértékegység', txt('unit')), field('Igazítás', alignSel()), field('Tizedesjegyek', numOpt('dec')), field('Betűméret', num('size', 8)), field('Szöveg, ha Bool = 1', txt('onText')), field('Szöveg, ha Bool = 0', txt('offText'))); break;
+        case 'input': out.append(field('Címke', txt('label')), field('Mértékegység', txt('unit')), field('Igazítás', alignSel()), field('Tizedesjegyek', numOpt('dec')), field('Legkisebb érték', numOpt('min')), field('Legnagyobb érték', numOpt('max'))); break;
         case 'bar': out.append(field('Minimum', numOpt('min')), field('Maximum', numOpt('max')), field('Szín', col('color')), field('Függőleges', chk('vertical')), field('Érték kiírása', chk('showValue')), field('Mértékegység', txt('unit')), field('Tizedesjegyek', numOpt('dec'))); break;
         case 'slider': out.append(field('Minimum', numOpt('min')), field('Maximum', numOpt('max')), field('Lépésköz', numOpt('step'))); break;
         case 'text': out.append(field('Szöveg', h('textarea', { rows: 2, onchange: (e) => setProp(sc, o.id, 'text', e.target.value) }, o.text || '')), field('Betűméret', num('size', 8)), field('Szín', col('color')), field('Félkövér', chk('bold')), field('Igazítás', sel('align', { left: 'Balra', center: 'Középre', right: 'Jobbra' }))); break;
@@ -169,9 +293,14 @@
           break;
         }
       }
+      if (LOOKED[o.type]) {
+        const lk = { '': `A HMI alapja (${H.LOOKS[hmi().look || 'flat']})` };
+        Object.assign(lk, H.LOOKS);
+        out.append(field('Kinézet', h('select', { id: 'hmi-look-obj', onchange: (e) => setProp(sc, o.id, 'look', e.target.value) }, Object.keys(lk).map((v) => h('option', { value: v, selected: (o.look || '') === v }, lk[v])))));
+      }
       out.append(h('div', { class: 'hmi-grid4' }, field('X', num('x', 0)), field('Y', num('y', 0)), field('Szélesség', num('w', 16)), field('Magasság', num('h', 16))));
       out.append(h('div', { class: 'hmi-btns' },
-        h('button', { class: 'btn', title: 'Ctrl+D', onclick: () => duplicate(sc) }, 'Másolat'),
+        h('button', { class: 'btn', title: 'Ctrl+D (Ctrl+C, Ctrl+V)', onclick: () => duplicate(sc) }, 'Másolat'),
         h('button', { class: 'btn', title: 'Előrébb hozás', onclick: () => reorder(sc, 1) }, 'Előre'),
         h('button', { class: 'btn', title: 'Hátrébb küldés', onclick: () => reorder(sc, -1) }, 'Hátra'),
         h('button', { class: 'btn danger', title: 'Del', onclick: () => removeSel(sc) }, 'Törlés')));
@@ -184,16 +313,56 @@
       out.append(field('Háttérszín', h('input', { type: 'color', value: sc.bg || '#f4f6f8', onchange: (e) => { mutate(() => { sc.bg = e.target.value; }, { render: false }); env.renderEditor(); } })));
       out.append(field('Kezdőképernyő', h('input', { type: 'checkbox', checked: hmi().start === sc.id, onchange: (e) => { if (e.target.checked) mutate(() => { hmi().start = sc.id; }); } })));
       out.append(h('div', { class: 'hmi-ph' }, 'HMI (minden képernyőre)'));
+      out.append(field('Kinézet', h('select', { id: 'hmi-look', onchange: (e) => { mutate(() => { hmi().look = e.target.value; }, { render: false }); env.renderEditor(); } }, Object.keys(H.LOOKS).map((k) => h('option', { value: k, selected: (hmi().look || 'flat') === k }, H.LOOKS[k]))), 'Minden elemre; elemenként felülírható.'));
+      out.append(field('Telefonon automatikus átrendezés', h('input', { type: 'checkbox', id: 'hmi-reflow', checked: hmi().reflow !== false, onchange: (e) => { mutate(() => { if (e.target.checked) delete hmi().reflow; else hmi().reflow = false; }, { render: false }); env.renderEditor(); } }),
+        'Keskeny (álló telefon) képernyőn a kép kicsinyítése helyett az elemek olvasható méretben, sorokba rendeződnek, görgethetően. A keret (téglalap) a benne lévő elemekkel együtt mozog.'));
       out.append(field('Képernyőméret', h('select', { id: 'hmi-size', onchange: (e) => { mutate(() => { hmi().size = e.target.value; }, { render: false }); env.renderEditor(); } }, Object.keys(H.SIZES).map((k) => h('option', { value: k, selected: hmi().size === k }, H.SIZES[k])))));
-      out.append(h('p', { class: 'hint' }, 'Objektum hozzáadása a fenti gombokkal. Húzással mozgatod (8 px-es rácsra, Alt-tal szabadon), a jobb alsó saroknál méretezed. Del: törlés, nyilak: finom mozgatás, Ctrl+D: másolat.'));
+      out.append(h('p', { class: 'hint' }, 'Elemet a jobb oldali „HMI-elemek” panelről húzhatsz a képernyőre (vagy dupla kattintás). Húzással mozgatod (8 px-es rácsra, Alt-tal szabadon), a jobb alsó saroknál méretezed. Több elem: Ctrl/Shift + kattintás vagy keretezés üres helyről. Ctrl+C / Ctrl+X / Ctrl+V: másolás, kivágás, beillesztés (másik képernyőre is), Ctrl+D: másolat, Del: törlés, nyilak: finom mozgatás.'));
       out.append(h('p', { class: 'hint' }, 'A HMI a PLC-vel együtt töltődik le (USB). A PLC weboldalként szolgálja ki a WiFi-hálózaton – a WiFit és a felhasználókat online, a PLC → WiFi és felhasználók menüben állítod be.'));
       return out;
     }
+    function multiProps(sc) {
+      const out = h('div', {}, h('div', { class: 'hmi-ph' }, `${st.ids.length} elem kijelölve`));
+      const lk = { '': 'A HMI alapja' }; Object.assign(lk, H.LOOKS);
+      out.append(field('Kinézet (mind)', h('select', { onchange: (e) => { const v = e.target.value; mutate(() => { for (const id of st.ids) { const o = objById(sc, id); if (o && LOOKED[o.type]) o.look = v; } }, { render: false }); env.renderEditor(); } },
+        [h('option', { value: '', disabled: true, selected: true }, '– válassz –')].concat(Object.keys(lk).map((v) => h('option', { value: v }, lk[v]))))));
+      out.append(h('div', { class: 'hmi-btns' },
+        h('button', { class: 'btn', title: 'Ctrl+C', onclick: () => copySel(sc) }, 'Másolás'),
+        h('button', { class: 'btn', title: 'Ctrl+D', onclick: () => duplicate(sc) }, 'Másolat'),
+        h('button', { class: 'btn danger', title: 'Del', onclick: () => removeSel(sc) }, 'Törlés')));
+      out.append(h('p', { class: 'hint' }, 'Húzással együtt mozognak. Ctrl/Shift + kattintás: elem hozzáadása vagy elvétele.'));
+      return out;
+    }
+    const selObjs = (sc) => sc.objects.filter((o) => isSel(o.id));   // a képernyő sorrendjében (takarás marad)
+    function copySel(sc) {
+      const list = selObjs(sc); if (!list.length) return false;
+      st.clip = { from: sc.id, objs: JSON.parse(JSON.stringify(list)), n: 0 };
+      toast(`${list.length} elem a vágólapon – Ctrl+V-vel beilleszthető (másik képernyőre is).`, 'ok', 2500);
+      env.renderEditor();
+      return true;
+    }
+    function insertCopies(sc, src, off) {
+      const { w, h: hh } = dims();
+      const x0 = Math.min(...src.map((o) => o.x)), y0 = Math.min(...src.map((o) => o.y));
+      const x1 = Math.max(...src.map((o) => o.x + o.w)), y1 = Math.max(...src.map((o) => o.y + o.h));
+      const dx = Math.max(-x0, Math.min(w - x1, off)), dy = Math.max(-y0, Math.min(hh - y1, off));
+      const copies = src.map((o) => Object.assign(JSON.parse(JSON.stringify(o)), { id: T.newId(), x: o.x + dx, y: o.y + dy }));
+      if (sc.id !== (st.clip && st.clip.from)) for (const c of copies) if (c.type === 'nav' && c.target && !screenById(c.target)) c.target = '';
+      mutate(() => { sc.objects.push(...copies); }, { render: false });
+      select(copies.map((c) => c.id));
+      env.renderEditor();
+    }
+    function paste(sc) {
+      if (!st.clip || !st.clip.objs.length) return false;
+      // ugyanarra a képernyőre eltolva (minden újabb beillesztés tovább tolva), másik képernyőre ugyanoda
+      const same = st.clip.from === sc.id;
+      if (same) st.clip.n++;
+      insertCopies(sc, st.clip.objs, same ? 16 * st.clip.n : 0);
+      return true;
+    }
     function duplicate(sc) {
-      const o = st.sel && objById(sc, st.sel); if (!o) return;
-      const c = Object.assign({}, JSON.parse(JSON.stringify(o)), { id: T.newId(), x: o.x + 16, y: o.y + 16 });
-      mutate(() => sc.objects.push(c), { render: false });
-      st.sel = c.id; env.renderEditor();
+      const list = selObjs(sc); if (!list.length) return;
+      insertCopies(sc, list, 16);
     }
     function reorder(sc, d) {
       const i = sc.objects.findIndex((o) => o.id === st.sel); const j = i + d;
@@ -202,9 +371,9 @@
       env.renderEditor();
     }
     function removeSel(sc) {
-      if (!st.sel) return;
-      const id = st.sel; st.sel = null;
-      mutate(() => { sc.objects = sc.objects.filter((o) => o.id !== id); }, { render: false });
+      if (!st.ids.length) return;
+      const ids = new Set(st.ids); select([]);
+      mutate(() => { sc.objects = sc.objects.filter((o) => !ids.has(o.id)); }, { render: false });
       env.renderEditor();
     }
     function onKey(e) {
@@ -212,15 +381,20 @@
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return false;
       const sc = screenById(S.active.slice(4)); if (!sc) return false;
       const ctrl = e.ctrlKey || e.metaKey;
-      if (e.key === 'Delete' && st.sel) { e.preventDefault(); removeSel(sc); return true; }
-      if (ctrl && e.key.toLowerCase() === 'd' && st.sel) { e.preventDefault(); duplicate(sc); return true; }
-      if (e.key === 'Escape' && st.sel) { st.sel = null; env.renderEditor(); return true; }
+      const k = e.key.toLowerCase();
+      if (e.key === 'Delete' && st.ids.length) { e.preventDefault(); removeSel(sc); return true; }
+      if (ctrl && k === 'd' && st.ids.length) { e.preventDefault(); duplicate(sc); return true; }
+      if (ctrl && k === 'c' && st.ids.length) { e.preventDefault(); copySel(sc); return true; }
+      if (ctrl && k === 'x' && st.ids.length) { e.preventDefault(); copySel(sc); st.clip.n = -1; removeSel(sc); return true; }
+      if (ctrl && k === 'v' && st.clip) { e.preventDefault(); paste(sc); return true; }
+      if (ctrl && k === 'a') { e.preventDefault(); select(sc.objects.map((o) => o.id)); env.renderEditor(); return true; }
+      if (e.key === 'Escape' && st.ids.length) { select([]); env.renderEditor(); return true; }
       const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (arrows[e.key] && st.sel) {
         e.preventDefault();
-        const k = e.shiftKey ? 8 : 1, [dx, dy] = arrows[e.key];
+        const step = e.shiftKey ? 8 : 1, [dx, dy] = arrows[e.key];
         const { w, h: hh } = dims();
-        mutate(() => { const o = objById(sc, st.sel); o.x = Math.max(0, Math.min(w - o.w, o.x + dx * k)); o.y = Math.max(0, Math.min(hh - o.h, o.y + dy * k)); }, { render: false });
+        mutate(() => { for (const o of selObjs(sc)) { o.x = Math.max(0, Math.min(w - o.w, o.x + dx * step)); o.y = Math.max(0, Math.min(hh - o.h, o.y + dy * step)); } }, { render: false });
         env.renderEditor();
         return true;
       }
@@ -268,12 +442,15 @@
       const status = h('span', { class: 'hmi-pv-st' });
       const body = h('div', { class: 'hmi-pv-body' });
       const scrName = h('span', {});
+      // telefon-nézet (0.5.7): az előnézet egy álló telefon méretére szűkül – így kipróbálható az automatikus átrendezés
+      const phoneBtn = h('button', { class: 'hmi-pv-x' + (st.phone ? ' on' : ''), id: 'hmi-pv-phone', title: 'Kipróbálás álló telefon méretén (390×780)', onclick: () => { st.phone = !st.phone; body.classList.toggle('phone', st.phone); phoneBtn.classList.toggle('on', st.phone); if (st.preview) st.preview.view.fit(); } }, '📱 Telefon');
+      body.classList.toggle('phone', st.phone);
       const box = h('div', { class: 'hmi-pv', id: 'hmi-pv' },
         h('div', { class: 'hmi-pv-h' }, h('b', {}, 'HMI-futtatás'), scrName, h('span', { class: 'hmi-pv-tgt' }, S.target === 'sim' ? 'szimulátor' : 'PLC (USB)'), status, h('span', { class: 'grow' }),
-          h('button', { class: 'hmi-pv-x', onclick: closePreview }, 'Bezárás (Esc)')), body);
+          phoneBtn, h('button', { class: 'hmi-pv-x', onclick: closePreview }, 'Bezárás (Esc)')), body);
       document.body.append(box);
       const view = H.createView(body, hc.model, be, {
-        fit: true, interval: S.target === 'sim' ? 150 : 300, screen: screenId,
+        fit: true, interval: S.target === 'sim' ? 150 : 200, screen: screenId,
         onScreen: (id, sc) => { scrName.textContent = '· ' + sc.name; },
         onStatus: (ok, msg) => { status.textContent = ok ? '' : '⚠ ' + msg; },
       });
@@ -474,6 +651,6 @@
       finally { alive = false; clearInterval(timer); }
     }
 
-    return { renderScreenEditor, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, compiled, get selected() { return st.sel; } };
+    return { renderScreenEditor, renderPalette, addObject, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, compiled, get selected() { return st.sel; } };
   };
 })(typeof self !== 'undefined' ? self : this);

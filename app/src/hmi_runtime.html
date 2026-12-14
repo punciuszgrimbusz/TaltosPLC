@@ -85,7 +85,7 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
     backend.canWrite = role >= 2;
     if (view) view.destroy();
     view = H.createView($('root'), model, backend, {
-      fit: true, interval: 300,
+      fit: true, interval: 200,
       onScreen: function (id, sc) { $('scr').textContent = '· ' + sc.name; },
       onStatus: function (ok, msg) { $('conn').textContent = ok ? '' : '⚠ ' + (msg || 'nincs kapcsolat'); },
     });

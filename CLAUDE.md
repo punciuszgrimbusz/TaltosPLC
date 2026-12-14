@@ -224,7 +224,7 @@ javaslattal), M (automatikus első szabad cím, „Fix cím” opcióval), megl�
 
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
-Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset), lamp, value, input, bar, slider, text, rect, nav.
+Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
 `compileHmi(project, compiled)` → futtatási JSON (az objektum `tag`-je index) + `HTG1` változótábla
 (`terület, eltolás u16, bit|0xFF, méret, jelzők bit0 = írható`); csak globális operandus, írás csak M/D területre,
 max. 128 változó/képernyő, 512 összesen. Feltöltés USB-n fájlként (`C_FILE_BEGIN/DATA/END/DEL` 0x30–0x33, CRC32):
@@ -243,6 +243,22 @@ csak az írható jelzésű M/D változóra (a firmware a `loadTags`-ben és a fe
 keretet tartja (5 egymás után, 5/s), mint a PLC. **Nyomógomb**: lenyomáskor az elengedés írását is lefoglalja (2 token); a
 lefoglalt írást 429/hálózati hiba után addig ismétli, amíg ki nem megy, bezáráskor/háttérbe kerüléskor (`visibilitychange`,
 `blur`) elenged – 2026-12-09: csépeléskor a „KI” gomb 1-ben ragadt, mert az elengedést a PLC 429-cel eldobta (`ui_hmi_web.py` teszteli);
+**HMI-tervező 0.5.7** (a felhasználó kérésére, 2026-12-14; firmware-csere nélkül – a HMI-oldal a Studióval együtt töltődik le):
+a HMI-képernyő szerkesztésekor a jobb oldali panel „HMI-elemek” katalógus (`HE.renderPalette`, a `renderCards` vált a fül alapján),
+behúzás a vászonra (`text/x-tplc-hmi`, ejtési előkép `.hmi-ghost`) vagy dupla kattintás; többes kijelölés (`st.ids`, Ctrl/Shift +
+kattintás, lasszó üres helyről, Ctrl+A), csoportos mozgatás, Ctrl+C / Ctrl+X / Ctrl+V (`st.clip`, másik képernyőre is), Ctrl+D.
+**Kinézetek** (`LOOKS`: flat Egyszerű, classic Klasszikus 3D, glossy Fényes, modern Modern, dark Sötét ipari): `hmi.look` (alap),
+objektumonként `o.look`; CSS-osztály `lk-<kinézet>` (a színek `backgroundColor`-ként, hogy a kinézet rétegei rajtuk maradjanak).
+Idegen terméknevet (pl. operációs rendszer) a kinézetek neve ne tartalmazzon. **Nyomógomb visszajelzése** `o.fb` (Bool, csak
+olvasott; a futtatási modellben `fb` index, -1 = nincs): ha meg van adva, ez váltja a 0/1 kinézetet (szín, `onText`), nem a parancsbit.
+**Kijelző/beviteli mező igazítása** `o.align` (left/center/right, alap right). **Jelzőlámpa villogása** `o.blink` (Hz) – a böngésző
+villogtatja (CSS), ezért WiFin is egyenletes; a tervezőben nem villog. **Lekérdezés**: nem `setInterval`, hanem ütemezett ciklus
+(`pollLoop`, a következő kérés az előző indítása után `interval` ms-mal; PLC-oldal 200 ms) – 2026-12-14: az 1 Hz-es órajelbit a
+HMI-n egyenetlenül villogott (300 ms-os mintavétel + WiFi-késés + kimaradó minták), ez nem C6-hiba. **Automatikus átrendezés**
+(`hmi.reflow`, alap be; a modellben `reflow`): ha a kép a képernyőre < 0,7-szeresre kicsinyülne (álló telefon), a `flowLayout`
+az objektumokat olvasási sorrendben, a tervezett sorokat megtartva, olvasható méretben rendezi, függőlegesen görgethetően; a
+más objektumokat magába foglaló téglalap csoport (a tartalma benne rendeződik). Előnézetben „📱 Telefon” gomb (390×780).
+Teszt: `tests/ui_hmi2.py`.
 128 bites token, 30 perc tétlenség / 12 óra; max. 6 munkamenet; kérés max. 1 kB; biztonsági fejlécek + CSP. Nincs HTTPS →
 távoli eléréshez VPN, portnyitás soha. `C_NET_SIM` (0x4F, csak `TPLC_SIM`): HTTP-kérés a PC-s firmware-tesztben.
 **WiFi-módok** (fw 0.3.1, Studio 0.4.2): `/net.cfg` jelzők bit0 WiFi, bit1 saját hálózat tartaléknak (30 s sikertelen
@@ -307,7 +323,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.
 A Studio kezdőlappal indul: a tesztek `window.TaltosStudio.loadProject(window.TPLC.createProject(), '')`-vel töltenek be projektet.

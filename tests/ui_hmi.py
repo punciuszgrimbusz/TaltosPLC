@@ -42,11 +42,11 @@ with sync_playwright() as p:
     ok(pg.locator('.hmi-ed').count() == 1, 'képernyőszerkesztő megnyílt')
 
     # objektumok
-    pg.click('[data-add="button"]'); set_tag(pg, '"HmiStart"')
+    pg.dblclick('[data-hmitype="button"]'); set_tag(pg, '"HmiStart"')
     pg.locator('.hmi-props select').first.select_option('toggle'); pg.wait_for_timeout(200)
-    pg.click('[data-add="lamp"]'); set_tag(pg, '"Motor"')
-    pg.click('[data-add="input"]'); set_tag(pg, '"Alapjel"')
-    pg.click('[data-add="text"]')
+    pg.dblclick('[data-hmitype="lamp"]'); set_tag(pg, '"Motor"')
+    pg.dblclick('[data-hmitype="input"]'); set_tag(pg, '"Alapjel"')
+    pg.dblclick('[data-hmitype="text"]')
     o = objs(pg)
     ok([x['type'] for x in o] == ['button', 'lamp', 'input', 'text'], 'négy objektum: %s' % [x['type'] for x in o])
     ok(pg.evaluate('() => !!window.TaltosStudio.S.hmiC && window.TaltosStudio.S.hmiC.ok'), 'a HMI hibátlanul fordul')

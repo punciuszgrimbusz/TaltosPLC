@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.6';
+  const VERSION = '0.5.7';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1705,18 +1705,17 @@
         delete out.tagText;
         const kind = HMI_TAG_KIND[o.type];
         out.tag = -1;
-        if (kind) {
-          const txt = String(o.tag || '').trim();
-          if (!txt) { errors.push(Object.assign({ msg: `${sc.name}: a(z) „${o.text || o.label || o.type}” objektumhoz nincs változó rendelve.` }, where)); return out; }
+        if (o.type === 'button') out.fb = -1;
+        // változó → a HMI-változótábla indexe (hiba esetén null; a hibát felveszi)
+        const bind = (txt, want, writes, what) => {
           const op = parseOperand(txt, syms);
-          if (op.error || op.kind !== 'mem') { errors.push(Object.assign({ msg: `${sc.name}: ${op.error || 'állandó nem köthető HMI-objektumhoz'} (${txt})` }, where)); return out; }
-          if (op.local) { errors.push(Object.assign({ msg: `${sc.name}: lokális változó (#) nem köthető HMI-hoz: ${txt}` }, where)); return out; }
-          if ([AREA.I, AREA.Q, AREA.M, AREA.D].indexOf(op.area) < 0) { errors.push(Object.assign({ msg: `${sc.name}: ez a memóriaterület nem érhető el a HMI-ből: ${txt}` }, where)); return out; }
+          if (op.error || op.kind !== 'mem') { errors.push(Object.assign({ msg: `${sc.name}: ${op.error || 'állandó nem köthető HMI-objektumhoz'} (${txt})` }, where)); return null; }
+          if (op.local) { errors.push(Object.assign({ msg: `${sc.name}: lokális változó (#) nem köthető HMI-hoz: ${txt}` }, where)); return null; }
+          if ([AREA.I, AREA.Q, AREA.M, AREA.D].indexOf(op.area) < 0) { errors.push(Object.assign({ msg: `${sc.name}: ez a memóriaterület nem érhető el a HMI-ből: ${txt}` }, where)); return null; }
           const isBool = op.type === T.BOOL;
-          if (kind === 'bool' && !isBool) { errors.push(Object.assign({ msg: `${sc.name}: a(z) ${o.type === 'button' ? 'nyomógomb' : 'jelzőlámpa'} Bool változót kér (${txt}: ${TYPE_NAME[op.type]}).` }, where)); return out; }
-          if (kind === 'num' && isBool) { errors.push(Object.assign({ msg: `${sc.name}: ez az objektum számot kér, nem Bool-t (${txt}).` }, where)); return out; }
-          const writes = !!HMI_WRITES[o.type];
-          if (writes && op.area !== AREA.M && op.area !== AREA.D) { errors.push(Object.assign({ msg: `${sc.name}: a HMI csak M-memóriába vagy adatblokkba írhat (${txt}). A bemenetet/kimenetet a program kezelje egy M-bit vagy DB-változó alapján.` }, where)); return out; }
+          if (want === 'bool' && !isBool) { errors.push(Object.assign({ msg: `${sc.name}: ${what} Bool változót kér (${txt}: ${TYPE_NAME[op.type]}).` }, where)); return null; }
+          if (want === 'num' && isBool) { errors.push(Object.assign({ msg: `${sc.name}: ez az objektum számot kér, nem Bool-t (${txt}).` }, where)); return null; }
+          if (writes && op.area !== AREA.M && op.area !== AREA.D) { errors.push(Object.assign({ msg: `${sc.name}: a HMI csak M-memóriába vagy adatblokkba írhat (${txt}). A bemenetet/kimenetet a program kezelje egy M-bit vagy DB-változó alapján.` }, where)); return null; }
           const key = op.area + '|' + op.offset + '|' + (isBool ? op.bit : 'x') + '|' + op.type;
           let i = keyIdx.get(key);
           if (i === undefined) {
@@ -1725,7 +1724,19 @@
           }
           if (writes) tags[i].w = true;
           used.add(i);
+          return i;
+        };
+        if (kind) {
+          const txt = String(o.tag || '').trim();
+          if (!txt) { errors.push(Object.assign({ msg: `${sc.name}: a(z) „${o.text || o.label || o.type}” objektumhoz nincs változó rendelve.` }, where)); return out; }
+          const i = bind(txt, kind, !!HMI_WRITES[o.type], o.type === 'button' ? 'a nyomógomb' : 'a jelzőlámpa');
+          if (i === null) return out;
           out.tag = i;
+        }
+        // nyomógomb visszajelző változója (0.5.7): csak olvasott Bool, a gomb 1/0 kinézetét váltja
+        if (o.type === 'button' && String(o.fb || '').trim()) {
+          const i = bind(String(o.fb).trim(), 'bool', false, 'a nyomógomb visszajelzése');
+          if (i !== null) out.fb = i;
         }
         if (o.type === 'nav' && o.target && !screenIds.has(o.target)) warnings.push(Object.assign({ msg: `${sc.name}: a képernyőváltó célképernyője már nem létezik.` }, where));
         if (o.x < 0 || o.y < 0 || o.x + o.w > W + 1 || o.y + o.h > H + 1) warnings.push(Object.assign({ msg: `${sc.name}: egy objektum kilóg a képernyőből.` }, where));
@@ -1735,7 +1746,7 @@
       return { id: sc.id, name: sc.name, bg: sc.bg, objects };
     });
     if (tags.length > 512) errors.push({ where: 'hmi', block: 'HMI', msg: `A HMI legfeljebb 512 változót használhat (most ${tags.length}).` });
-    const model = { v: 1, name: project.name || '', plc: (project.device && project.device.name) || '', size: { w: W, h: H }, start: h.start, screens, tags: tags.map((t) => ({ type: t.type, w: t.w, name: t.name })) };
+    const model = { v: 1, name: project.name || '', plc: (project.device && project.device.name) || '', size: { w: W, h: H }, start: h.start, look: h.look || 'flat', reflow: h.reflow !== false, screens, tags: tags.map((t) => ({ type: t.type, w: t.w, name: t.name })) };
     const json = JSON.stringify(model);
     if (json.length > 98000) errors.push({ where: 'hmi', block: 'HMI', msg: 'A HMI-projekt túl nagy (legfeljebb kb. 96 kB).' });
     const tagsBin = new Uint8Array(6 + tags.length * 6);

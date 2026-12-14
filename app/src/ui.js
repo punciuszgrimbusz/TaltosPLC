@@ -537,6 +537,7 @@
     ed.innerHTML = '';
     ed.classList.remove('toggle-mode');
     const a = S.active;
+    { const cc = $('#cards'); if (cc && cc.dataset.kind && cc.dataset.kind !== (a && a.startsWith('hmi:') ? 'hmi' : 'plc')) renderCards(); }
     if (a === 'net') { renderNetView(ed); return; }
     if (a === 'tdd') { renderTddEditor(ed); return; }
     if (a && S.project && a === 'hmidev') { renderHmiDevice(ed); return; }
@@ -3024,12 +3025,15 @@
     const oldBody = c.querySelector('.cbody');
     const keepScroll = oldBody && c.dataset.tab === S.card ? oldBody.scrollTop : 0;
     c.innerHTML = '';
+    // HMI-képernyő szerkesztésekor (0.5.7) a PLC-utasítások helyén a HMI-elemek katalógusa
+    const hmiKind = !!(S.active && S.active.startsWith('hmi:'));
+    c.dataset.kind = hmiKind ? 'hmi' : 'plc';
     c.append(h('div', { class: 'cards-tabs' },
-      h('button', { class: S.card === 'instr' ? 'on' : '', onclick: () => { S.card = 'instr'; renderCards(); } }, 'Utasítások'),
+      h('button', { class: S.card === 'instr' ? 'on' : '', onclick: () => { S.card = 'instr'; renderCards(); } }, hmiKind ? 'HMI-elemek' : 'Utasítások'),
       h('button', { class: S.card === 'online' ? 'on' : '', onclick: () => { S.card = 'online'; renderCards(); } }, 'Online eszközök')));
     const body = h('div', { class: 'cbody' });
     if (!S.project) body.append(h('div', { class: 'hint', style: { padding: '12px' } }, 'Az utasítások és az online eszközök egy PLC-hez tartoznak. Adj hozzá egy PLC-t, vagy válaszd ki a projektnavigátorban.'));
-    else if (S.card === 'instr') renderInstructions(body); else renderOnlineCard(body);
+    else if (S.card === 'instr') { if (hmiKind) HE.renderPalette(body); else renderInstructions(body); } else renderOnlineCard(body);
     c.append(body);
     c.dataset.tab = S.card;
     if (keepScroll) body.scrollTop = keepScroll;
