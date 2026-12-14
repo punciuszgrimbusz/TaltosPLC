@@ -643,7 +643,23 @@ table.nv-scale { margin-top: 8px; }
 .nv-port.none { border-style: dashed; color: var(--muted); cursor: not-allowed; }
 /* görgethető kártyán belüli táblázat: a ragadós fejléc (top: 38px) ott a sorokra csúszna */
 .nv-props table.grid th, .tdd-wrap table.grid th, #modbus-card table.grid th { position: static; }
-/* tömbtípus (0.5.9): választó + szerkeszthető típusszöveg */
+/* tömbtípus (0.5.9, 0.5.10): választó + típusgomb, lenyíló beállító ablak, lenyitható elemsorok */
 .type-arr { display: inline-flex; align-items: center; gap: 4px; }
-.type-arr select { width: auto; max-width: 110px; }
-.type-arr input.arr-type { width: 170px; font-family: var(--mono, monospace); }
+.type-arr select { width: 74px; min-width: 74px; }
+button.arr-type { font-family: var(--mono, monospace); font-size: 12px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; }
+button.arr-type:hover { border-color: var(--accent); }
+.arr-dd { color: var(--muted); }
+.arr-pop { position: fixed; z-index: 2000; width: 260px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 22px rgba(0,0,0,.25); padding: 8px 10px; font-size: 13px; }
+.arr-pop-h { font-weight: 600; color: var(--heading); margin-bottom: 6px; }
+.arr-pop label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }
+.arr-pop label input, .arr-pop label select { width: 120px; }
+.arr-info { font-size: 12px; color: var(--muted); margin: 6px 0; min-height: 16px; }
+.arr-info.err { color: var(--err, #c62828); }
+.arr-pop-f { display: flex; justify-content: flex-end; gap: 6px; }
+td.arr-name { display: flex; align-items: center; gap: 2px; }
+button.arr-tw { border: none; background: none; color: var(--muted); cursor: pointer; width: 18px; padding: 0; font-size: 12px; }
+button.arr-tw:hover { color: var(--accent); }
+.arr-sum { display: inline-block; padding: 0 6px; color: var(--muted); font-family: var(--mono, monospace); font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+tr.arr-el td { background: var(--panel2); }
+tr.arr-el td.arr-iname { padding: 0 6px 0 30px; font-family: var(--mono, monospace); font-size: 12px; }
+tr.arr-el td.arr-etype { padding: 0 6px; color: var(--muted); font-size: 12px; }

@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.9';
+  const VERSION = '0.5.10';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -739,6 +739,15 @@
     return { type: TYPE_BY_NAME[en], arr: { lo, hi, n: hi - lo + 1 } };
   }
   const arrayTypeText = (lo, hi, elem) => `Array[${lo}..${hi}] of ${elem}`;
+  // tömb kezdő-/alapértékei: elemenként pontosvesszővel (nem Real elemnél vesszővel is) – a szerkesztő elemenként írja
+  const splitArrayValues = (txt, type) => (String(txt == null ? '' : txt).trim() ? String(txt).trim().split(type === T.REAL ? /\s*;\s*/ : /\s*[;,]\s*/) : []);
+  function setArrayValue(txt, type, k, val) {
+    const parts = splitArrayValues(txt, type);
+    while (parts.length <= k) parts.push('');
+    parts[k] = String(val == null ? '' : val).trim();
+    while (parts.length && !parts[parts.length - 1]) parts.pop();
+    return parts.join('; ');
+  }
   const arrayStrideBits = (type) => (type === T.BOOL ? 1 : TYPE_SIZE[type] * 8);
   // Tömbelem címe: a tömb kezdőcíméhez képest (bájt, bit)
   function arrayElemAddr(off, bit, type, arr, i) {
@@ -2760,7 +2769,7 @@
         if (!txt) continue;
         if (v.arr) {
           // tömb kezdőértékei sorban, pontosvesszővel (nem Real elemeknél vesszővel is) elválasztva; a hiányzók 0-k
-          const parts = txt.split(v.type === T.REAL ? /\s*;\s*/ : /\s*[;,]\s*/);
+          const parts = splitArrayValues(txt, v.type);
           if (parts.length > v.arr.n) { errors.push({ block: info.name, blockId: info.block.id, where: 'db', msg: `${info.name}.${v.name}: több kezdőérték, mint ahány eleme van a tömbnek (${v.arr.n}).` }); continue; }
           parts.forEach((pt, k) => {
             if (!pt) return;
@@ -3953,7 +3962,7 @@
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
-    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
+    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
