@@ -200,6 +200,13 @@ beállításai. **Eszközleíró-szerkesztő** (`renderTddEditor`, fül `'tdd'`)
 kommunikáció, adatpont-táblázat (a 30001/40001 jelölést átszámolja), élő ellenőrzés, „Így kérdezi le a PLC” mintakeretek,
 mentés `.tdd` fájlba, telepítés a katalógusba. Az „Új eszköz hozzáadása” ablakban is van „Terepi eszközök” csoport.
 A monitorozás a teljes I/Q-területet (64–64 bájt) olvassa. Teszt: `tests/ui_netview.py`, `core.test.js`.
+**Skálázás** (Studio 0.5.4, a felhasználó kérésére, 2026-12-14; firmware-csere nélkül): olvasott adatpontonként valós érték =
+nyers × szorzó + eltolás, Real a %MD-területen (`dev.scaleAddr` kezdőcím, pontonként 4 bájt; `dev.scaling[pont] = { on, mul, off }`,
+alap: a leíró `scale`-je, bekapcsolva, ha ≠ 1 – `fieldScaleOf`/`fieldScaledPoints`). A `plcContext` → `ctx.fieldScale`, a fordító az
+OB1 elején (SYSB után, a hálózatok előtt) meglévő dobozokkal számolja: `CONV nyers→Real`, `MUL`, `ADD` (a C++ VM is ugyanígy fut).
+A PLC-változó (`név_pont`) a Real-t kapja, a nyers `név_pont_Nyers` lesz; `assignScaleAddr` MD100-tól az első szabad helyre (PLC-változók,
+rendszer-/órajel-bájt, más eszközök, `usedMOf` = a program közvetlen M-címei); régi projektben `scaleAddr` üres → figyelmeztetés.
+Tulajdonságok: „Skálázott értékek” cím + „Skálázás” táblázat (`syncFieldScale` frissíti a változókat). Írási pontokra (06) még nincs.
 
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).

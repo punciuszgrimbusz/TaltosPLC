@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.3';
+  const VERSION = '0.5.4';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1110,6 +1110,7 @@
       if (d.type === 'mbdev') {
         d.name = d.name || 'Eszkoz'; d.slave = +d.slave || 1; d.periodMs = +d.periodMs || 1000;
         d.iAddr = d.iAddr || ''; d.qAddr = d.qAddr || ''; d.statusAddr = d.statusAddr || ''; d.master = d.master || null; d.pos = d.pos || null;
+        d.scaleAddr = d.scaleAddr || ''; d.scaling = d.scaling && typeof d.scaling === 'object' ? d.scaling : {};
         continue;
       }
       d.format = 'taltosplc-project';
@@ -1395,10 +1396,27 @@
     const sa = parseAddress(dev.statusAddr || '');
     return tddRequests(tdd).map((r, k) => (sa ? '%IB' + (sa.offset + k) : ''));
   }
+  // Skálázás (Studio 0.5.4): olvasott adatpont → valós érték (Real) = nyers × szorzó + eltolás, a %MD-területen.
+  // `dev.scaleAddr` = a skálázott értékek kezdőcíme (%MDn, pontonként 4 bájt, egymás után), `dev.scaling[pont neve]` =
+  // { on, mul, off } – ha nincs, a leíróból: bekapcsolva, ha a leíró szorzója nem 1. A fordító az OB1 elején számolja.
+  function fieldScaleOf(dev, pt) {
+    const s = (dev.scaling || {})[pt.name] || {};
+    const num = (v, d) => (v === undefined || v === null || v === '' || !isFinite(+v) ? d : +v);
+    return { on: s.on === undefined ? pt.scale !== 1 : !!s.on, mul: num(s.mul, pt.scale), off: num(s.off, 0) };
+  }
+  function fieldScaledPoints(dev, tdd) {
+    const base = parseAddress(dev.scaleAddr || '');
+    const list = fieldPointAddrs(dev, tdd).filter((x) => x.area === 'I' && fieldScaleOf(dev, x.point).on);
+    return list.map((x, k) => Object.assign({}, x, fieldScaleOf(dev, x.point), { out: base && base.area === AREA.M ? '%MD' + (base.offset + k * 4) : '' }));
+  }
+  // Valós számként kiírt állandó (a fordító Real állandóként értelmezi)
+  function realConst(v) { const t = String(+v); return /[.eE]/.test(t) || /inf|nan/i.test(t) ? t : t + '.0'; }
+
   // A PLC-hez kötött terepi eszközök fordítási környezete: Modbus-tételek + a hálózat szintű hibák
   function plcContext(sol, plc) {
-    const fieldItems = [], fieldErrors = [];
-    if (!sol || !plc) return { fieldItems, fieldErrors };
+    const fieldItems = [], fieldErrors = [], fieldScale = [];
+    if (!sol || !plc) return { fieldItems, fieldErrors, fieldScale };
+    const scaleUsed = new Map();
     const devs = fieldDevicesOf(sol, plc.id);
     const bus = Object.assign(modbusDefaults(plc.device.profile), plc.device.modbus || {});
     const slaves = new Map();
@@ -1418,8 +1436,29 @@
         if (!base) { if (k === 0 || r.write) fieldErrors.push({ device: d.id, msg: `${d.name}: nincs ${r.write ? 'kimeneti (%QW)' : 'bemeneti (%IW)'} kezdőcím.` }); return; }
         fieldItems.push({ dev: d.id, devName: d.name, slave: sl, fc: r.fc, reg: r.reg, qty: r.qty, addr: `%${r.write ? 'Q' : 'I'}W${base.offset + r.off}`, status: st[k], periodMs: d.periodMs || tdd.iface.pollMs });
       });
+      // skálázott értékek (Real a %MD-ben)
+      const sp = fieldScaledPoints(d, tdd);
+      if (sp.length) {
+        const sa = parseAddress(d.scaleAddr || '');
+        if (!d.scaleAddr) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: a skálázott értékeknek nincs címe (%MD…) – a skálázás nem fut. Tulajdonságok: „Címek automatikus kiosztása”, majd „PLC-változók létrehozása”.` });
+        else if (!sa || sa.area !== AREA.M || sa.width !== 4) fieldErrors.push({ device: d.id, msg: `${d.name}: a skálázott értékek kezdőcíme %MD-cím legyen (most: ${d.scaleAddr}).` });
+        else if (sa.offset + sp.length * 4 > AREA_SIZE[AREA.M]) fieldErrors.push({ device: d.id, msg: `${d.name}: a skálázott értékek kilógnak az M-területből (${AREA_SIZE[AREA.M]} bájt).` });
+        else {
+          let clash = '';
+          for (let b = sa.offset; b < sa.offset + sp.length * 4; b++) { if (scaleUsed.has(b)) { clash = scaleUsed.get(b); break; } scaleUsed.set(b, d.name); }
+          const own = new Set(fieldDeviceTags(sol, d).map((t) => t.name));
+          const tagClash = !clash && (plc.tags || []).find((t) => { if (own.has(t.name)) return false; const a = parseAddress(t.addr); return a && a.area === AREA.M && a.offset < sa.offset + sp.length * 4 && a.offset + Math.max(1, a.width) > sa.offset; });
+          if (clash) fieldErrors.push({ device: d.id, msg: `${d.name}: a skálázott értékek címe (${d.scaleAddr}…) átfed ${clash} skálázott értékeivel.` });
+          else if (tagClash) fieldErrors.push({ device: d.id, msg: `${d.name}: a skálázott értékek helye (${d.scaleAddr}, ${sp.length * 4} bájt) átfed a(z) "${tagClash.name}" PLC-változóval (${tagClash.addr}).` });
+          else for (const x of sp) {
+            if (!x.addr) continue;
+            if (!(x.mul > 0 || x.mul < 0)) { fieldErrors.push({ device: d.id, msg: `${d.name} – ${x.point.label}: a szorzó nem lehet 0.` }); continue; }
+            fieldScale.push({ dev: d.id, devName: d.name, label: x.point.label, raw: x.addr, type: x.point.type, out: x.out, mul: x.mul, off: x.off });
+          }
+        }
+      }
     }
-    return { fieldItems, fieldErrors };
+    return { fieldItems, fieldErrors, fieldScale };
   }
   // Szabad I/Q-terület a PLC-ben (kezdőcím-javaslat új eszköznek): a lábak, a kézi Modbus-tételek és a többi eszköz foglalása után
   function usedIoBytes(sol, plc, exceptDev) {
@@ -1443,7 +1482,35 @@
   }
   function freeRun(set, n, from, step) { for (let o = from; o + n <= 64; o += step) { let ok = true; for (let b = o; b < o + n; b++) if (set.has(b)) { ok = false; break; } if (ok) return o; } return -1; }
   // Címkiosztás (mint a TIA I/O-címei): adat %IW20-tól, állapot %IB40-től, írás %QW10-től – az első szabad helyre
-  function assignFieldAddrs(sol, plc, dev) {
+  // A skálázott értékek helye: az első szabad, 4 bájtos határra eső %MD-tartomány MD100-tól (a PLC-változók M-címei,
+  // a rendszer-/órajel-bájt, a többi eszköz skálázott értékei és a hívó által megadott – pl. a programban használt – bájtok kívül)
+  function assignScaleAddr(sol, plc, dev, usedM) {
+    const tdd = findTdd(sol, dev.tdd);
+    if (!tdd) return false;
+    const n = fieldPointAddrs(dev, tdd).filter((x) => x.area === 'I' && fieldScaleOf(dev, x.point).on).length;
+    if (!n) { dev.scaleAddr = ''; return true; }
+    const used = new Set(usedM || []);
+    for (const t of plc.tags) { const a = parseAddress(t.addr); if (a && a.area === AREA.M) for (let i = 0; i < Math.max(1, a.width); i++) used.add(a.offset + i); }
+    const dv = plc.device || {};
+    for (const m of [dv.sysMem, dv.clockMem]) if (m && m.enabled) used.add(m.byte | 0);
+    for (const o of fieldDevicesOf(sol, plc.id)) {
+      if (o === dev) continue;
+      const ot = findTdd(sol, o.tdd), oa = parseAddress(o.scaleAddr || '');
+      if (!ot || !oa || oa.area !== AREA.M) continue;
+      const on = fieldPointAddrs(o, ot).filter((x) => x.area === 'I' && fieldScaleOf(o, x.point).on).length;
+      for (let b = oa.offset; b < oa.offset + on * 4; b++) used.add(b);
+    }
+    // a saját régi skálázott-címek (és a hozzájuk felvett változók) nem foglalják a helyet
+    const own = fieldDeviceTags(sol, dev).filter((t) => /^%MD/.test(t.addr)).map((t) => t.name);
+    for (const t of plc.tags) if (own.indexOf(t.name) >= 0) { const a = parseAddress(t.addr); if (a && a.area === AREA.M) for (let i = 0; i < a.width; i++) used.delete(a.offset + i); }
+    for (let o = 100; o + n * 4 <= AREA_SIZE[AREA.M]; o += 4) {
+      let ok = true; for (let b = o; b < o + n * 4; b++) if (used.has(b)) { ok = false; break; }
+      if (ok) { dev.scaleAddr = '%MD' + o; return true; }
+    }
+    dev.scaleAddr = '';
+    return false;
+  }
+  function assignFieldAddrs(sol, plc, dev, usedM) {
     const tdd = findTdd(sol, dev.tdd);
     if (!tdd) return false;
     const sz = tddIoSize(tdd), u = usedIoBytes(sol, plc, dev);
@@ -1453,23 +1520,32 @@
     dev.statusAddr = st >= 0 ? '%IB' + st : '';
     const q = sz.qBytes ? freeRun(u.Q, sz.qBytes, 10, 2) : -1;
     dev.qAddr = sz.qBytes && q >= 0 ? '%QW' + q : '';
+    assignScaleAddr(sol, plc, dev, usedM);
     return true;
   }
   function createFieldDevice(sol, tdd, name) {
     return { type: 'mbdev', id: newId(), name: name || uniqueDeviceName(sol, tdd.model.replace(/[^A-Za-z0-9_]/g, '_')), tdd: tdd.id,
-      master: null, slave: tdd.iface.slave, periodMs: tdd.iface.pollMs, iAddr: '', qAddr: '', statusAddr: '', pos: null };
+      master: null, slave: tdd.iface.slave, periodMs: tdd.iface.pollMs, iAddr: '', qAddr: '', statusAddr: '', scaleAddr: '', scaling: {}, pos: null };
   }
   // A terepi eszköz PLC-változói (név_adatpont), a leíró szorzójával és mértékegységével a megjegyzésben
   function fieldDeviceTags(sol, dev) {
     const tdd = findTdd(sol, dev.tdd); if (!tdd) return [];
     const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_');
-    const tags = fieldPointAddrs(dev, tdd).filter((x) => x.addr).map((x) => {
-      const pt = x.point, n = TDD_TYPES[pt.type];
-      const sc = pt.scale !== 1 ? ` ×${String(pt.scale).replace('.', ',')}` : '';
-      return { name: `${base}_${pt.name}`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit || sc ? ' [' + (sc ? 'érték' + sc + ' ' : '') + (pt.unit || '') + ']' : ''}${pt.comment ? ': ' + pt.comment : ''}`.replace(/\s+\]/, ']'), _n: n };
+    const scaled = new Map(fieldScaledPoints(dev, tdd).filter((x) => x.out).map((x) => [x.index, x]));
+    const hu = (v) => String(v).replace('.', ',');
+    const tags = [];
+    fieldPointAddrs(dev, tdd).filter((x) => x.addr).forEach((x) => {
+      const pt = x.point, s = scaled.get(x.index);
+      if (s) {
+        tags.push({ name: `${base}_${pt.name}`, type: 'Real', addr: s.out, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit ? ' [' + pt.unit + ']' : ''}, skálázva: nyers × ${hu(s.mul)}${s.off ? (s.off < 0 ? ' − ' + hu(-s.off) : ' + ' + hu(s.off)) : ''}` });
+        tags.push({ name: `${base}_${pt.name}_Nyers`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}, nyers regiszterérték${pt.comment ? ': ' + pt.comment : ''}` });
+        return;
+      }
+      const sc = pt.scale !== 1 ? ` ×${hu(pt.scale)}` : '';
+      tags.push({ name: `${base}_${pt.name}`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit || sc ? ' [' + (sc ? 'érték' + sc + ' ' : '') + (pt.unit || '') + ']' : ''}${pt.comment ? ': ' + pt.comment : ''}`.replace(/\s+\]/, ']') });
     });
     fieldStatusAddrs(dev, tdd).forEach((a, k, all) => { if (a) tags.push({ name: `${base}_Allapot${all.length > 1 ? '_' + (k + 1) : ''}`, type: 'Byte', addr: a, comment: `${dev.name}: Modbus-állapot – 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat` }); });
-    return tags.map(({ _n, ...t }) => t);
+    return tags;
   }
   // Mintakeret (oktatáshoz): a kérés bájtjai CRC-vel, hexában
   function modbusFrameHex(slave, fc, reg, qtyOrVal) {
@@ -1758,6 +1834,7 @@
     // Modbus RTU master (RS485)
     let modbus = null;
     const fieldItems = (ctx && ctx.fieldItems) || [];
+    const fieldScale = (ctx && ctx.fieldScale) || [];
     if (ctx && ctx.fieldErrors) for (const fe of ctx.fieldErrors) (fe.warn ? warnings : errors).push(Object.assign({ where: 'modbus', index: -1, block: 'Hálózat' }, fe));
     const manualOn = !!(dev.modbus && dev.modbus.enabled);
     if ((manualOn || fieldItems.length) && !hasRs485(dev)) errors.push({ where: 'modbus', index: -1, block: 'Eszközkonfiguráció', msg: `A(z) ${(catalogOf(dev) || {}).name || 'CPU'} típusnak nincs RS485-portja (Modbus RTU) – válts az ipari kommunikációs változatra (${(catalogOf(dev) || {}).name || ''}C) az Eszközkonfigurációban.` });
@@ -2145,6 +2222,22 @@
       const entry = e.pos;
       // rendszer- és órajel-memória (TIA: CPU tulajdonságai → System and clock memory)
       if (blk.type === 'OB' && (blk.number === 1 || blk.number === 100) && sysCfg) { e.u8(OP.SYSB); e.u16(sysCfg.sys); e.u16(sysCfg.clk); }
+      // Modbus-adatpontok skálázása (hálózati nézet): az OB1 elején, a felhasználói hálózatok előtt – valós érték = nyers × szorzó + eltolás
+      if (blk.type === 'OB' && blk.number === 1) for (const fs of fieldScale) {
+        const ferr = []; const fe = (msg) => ferr.push(msg);
+        const opnd = (txt, want) => { const o = parseOperand(txt, ctx); if (o.error) { fe(o.error); return null; }
+          if (o.absolute && TYPE_SIZE[want] === TYPE_SIZE[o.type]) o.type = want;
+          if (o.kind === 'const') { o.type = want; if (want === T.REAL) o.value = Math.fround(o.value); }
+          noteUse(o); return o; };
+        const rawT = TYPE_BY_NAME[fs.type] || T.INT;
+        const raw = opnd(fs.raw, rawT), out = opnd(fs.out, T.REAL), k = opnd(realConst(fs.mul), T.REAL), c = fs.off ? opnd(realConst(fs.off), T.REAL) : null;
+        if (ferr.length || !raw || !out || !k) { errs.push({ where: 'modbus', index: -1, block: 'Hálózat', device: fs.dev, msg: `${fs.devName} – ${fs.label}: a skálázás nem fordítható (${ferr.join('; ')}).` }); continue; }
+        const box = (key, dt, dt2, ops) => { e.u8(OP.BOX); e.u8(BOX[key].id); e.u8(dt); e.u8(dt2); e.u16(0xFFFF); e.u8(ops.length); ops.forEach((o) => e.operand(o)); };
+        e.u8(OP.CLR); e.u8(OP.PUSH1);
+        if (rawT === T.REAL) box('MUL', T.REAL, 0, [raw, k, out]);
+        else { box('CONV', rawT, T.REAL, [raw, out]); box('MUL', T.REAL, 0, [out, k, out]); }
+        if (c) box('ADD', T.REAL, 0, [out, c, out]);
+      }
       nets.forEach((net, ni) => {
         e.u8(OP.CLR);
         if (net.label && labels.has(net.label.trim().toUpperCase())) labels.set(net.label.trim().toUpperCase(), e.pos - 1);
@@ -3150,7 +3243,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
