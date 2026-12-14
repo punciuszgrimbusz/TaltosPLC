@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.3.9');
+  assert.strictEqual(info.firmware, '0.4.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -421,6 +421,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const [ib] = await f.link.read([{ area: 0, off: 20, len: 21 }]);
     assert.strictEqual(ib[20], 2, 'hibás CRC → 2'); assert.strictEqual(ib[0] | ib[1], 0, 'hibás keretből nincs adat');
     console.log('  ok  Modbus RTU: hibás CRC → állapot 2, az adat nem frissül');
+    await f.link.close(); await sleep(50);
+  })();
+
+  // fw 0.4.0: új utasítások a valódi (C++) VM-en – CALCULATE, 10 bemenetű MUX (13 operandus), SIN, RE_TRIGR, STP → STOP
+  await (async () => {
+    const p2 = T.createProject(); p2.device.pins = []; p2.tags = [];
+    const B = (k, pins, x) => Object.assign({ t: 'B', k, dt: T.BOX[k].dt || '', dt2: T.BOX[k].dt2 || '', inst: '', pins }, x || {});
+    const mux = { K: '7', OUT: '%MW4' }; for (let i = 0; i < 10; i++) mux['IN' + i] = String(100 + i);
+    p2.blocks[0].networks = [
+      T.newNetwork([B('CALCULATE', { IN1: '6', IN2: '7', OUT: '%MW0' }, { n: 2, expr: '(IN1 + IN2) * 3 - IN2 MOD 4' })]),
+      T.newNetwork([B('MUX', mux, { n: 10 })]),
+      T.newNetwork([B('SIN', { IN: '0.5', OUT: '%MD8' })]),
+      T.newNetwork([B('RE_TRIGR', {})]),
+      T.newNetwork([{ t: 'C', k: 'NO', op: '%I0.2' }, B('STP', {})]),
+    ];
+    const r2 = T.compileProject(p2); assert.ok(r2.ok, JSON.stringify(r2.errors)); assert.strictEqual(r2.minFirmware, '0.4.0');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')) });
+    await sleep(100); await f.link.download(r2.image); await f.link.run(); await sleep(150);
+    const [m] = await f.link.read([{ area: T.AREA.M, off: 0, len: 12 }]);
+    assert.strictEqual((m[0] << 8) | m[1], 36, 'CALCULATE (6+7)*3 - 7 MOD 4');
+    assert.strictEqual((m[4] << 8) | m[5], 107, 'MUX K=7');
+    assert.ok(Math.abs(Buffer.from(m.slice(8, 12)).readFloatBE(0) - Math.sin(0.5)) < 1e-6, 'SIN');
+    assert.strictEqual((await f.link.info()).state, 'RUN');
+    await f.link.writeBit(0, 0, 2, 1); await sleep(100);
+    assert.strictEqual((await f.link.info()).state, 'STOP', 'STP utasítás → STOP');
+    console.log('  ok  fw 0.4.0: CALCULATE, 13 operandusú MUX, SIN, RE_TRIGR; STP → STOP');
     await f.link.close(); await sleep(50);
   })();
 

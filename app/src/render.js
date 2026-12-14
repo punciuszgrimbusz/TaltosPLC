@@ -103,6 +103,33 @@
     return null;
   }
 
+  // Időzítő-példány (doboz fölött, időzítő-tekercs fölött): "Név" vagy <???>
+  function instText(g, x, y, name, key, w) {
+    const ig = S('g', { class: 'opnd ' + (name ? 'op-inst' : 'op-missing'), 'data-op': key }, g);
+    S('rect', { x: x - w / 2, y: y - 16, width: w, height: 22, class: 'op-hit' }, ig);
+    txt(ig, x, y, name ? '"' + name + '"' : '<???>', 'op-name');
+  }
+  // Ugrási címke egy doboz lábán (JMP_LIST / SWITCH célja)
+  function labelPinText(g, x, y, text, key, anchor) {
+    const L = String(text || '').trim();
+    const grp = S('g', { class: 'opnd ' + (L ? 'op-const' : 'op-missing'), 'data-op': key }, g);
+    const w = Math.max(40, textW(L || '<???>') + 8);
+    const rx = anchor === 'start' ? x : x - w;
+    S('rect', { x: rx, y: y - 16, width: w, height: 22, class: 'op-hit' }, grp);
+    txt(grp, x, y, L ? L.toUpperCase() : '<???>', 'op-name', anchor);
+  }
+  const pinLabel = (p) => (p.pin && p.pin.label) || p.n;
+  const isLabelPin = (p) => p && p.pin && p.pin.t === 'Label';
+  // CALCULATE képlete a dobozban (kattintva szerkeszthető)
+  const calcText = (el) => 'OUT := ' + (String(el.expr || '').trim() || '<???>');
+  function exprText(g, x, y, el) {
+    const grp = S('g', { class: 'opnd ' + (String(el.expr || '').trim() ? 'op-const' : 'op-missing') + ' calc-expr', 'data-op': el.id + '|expr' }, g);
+    const t = calcText(el), w = textW(t, 6) + 10;
+    S('rect', { x: x - w / 2, y: y - 12, width: w, height: 16, class: 'op-hit' }, grp);
+    txt(grp, x, y, t, 'box-dt', 'middle');
+    S('title', {}, grp).textContent = 'Képlet – kattints a szerkesztéshez (IN1..INn, + - * / MOD **, zárójel, függvények)';
+  }
+
   // ------------------------------------------------------------------
   // Áramút-számítás monitorozáshoz (a trace bitekből)
   // ------------------------------------------------------------------
@@ -330,9 +357,9 @@
 
   function layoutCoil(el, ctx) {
     const def = T.COILS[el.k] || {};
-    const extra = def.mem || def.count ? 30 : 0;
+    const extra = def.mem || def.count || def.timer ? 30 : 0;
     const h = LH + extra;
-    const wide = ['SET_BF', 'RESET_BF', 'JMP', 'JMPN', 'RET'].indexOf(el.k) >= 0;
+    const wide = ['SET_BF', 'RESET_BF', 'JMP', 'JMPN', 'RET', 'TP', 'TON', 'TOF', 'TONR', 'RT'].indexOf(el.k) >= 0;
     const w = wide ? CW + 20 : CW;
     return {
       w, h, ry: RY,
@@ -344,15 +371,20 @@
         const a = x + w / 2 - 15, b = x + w / 2 + 15;
         wire(gg, x, cy, a, cy, on);
         wire(gg, b, cy, x + w, cy, on);
-        if (!def.label && !def.noOp && !def.count) {
+        if (!def.label && !def.noOp && !def.count && !def.timer && !def.timerRef) {
           const raw = opRaw(opDisplay(el.op, ctx), ctx);
           if (raw) S('rect', { x: a + 3, y: cy - 12, width: b - a - 6, height: 24, rx: 11, class: 'sym-fill' + (on ? ' on' : '') }, gg);
         }
         S('path', { d: `M ${a + 6} ${cy - 14} Q ${a - 3} ${cy} ${a + 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
         S('path', { d: `M ${b - 6} ${cy - 14} Q ${b + 3} ${cy} ${b - 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
-        const letter = { '=': '', '/': '/', S: 'S', R: 'R', P: 'P', N: 'N', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET' }[el.k];
+        const letter = { '=': '', '/': '/', S: 'S', R: 'R', P: 'P', N: 'N', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET', TP: 'TP', TON: 'TON', TOF: 'TOF', TONR: 'TONR', RT: 'RT' }[el.k];
         if (letter) txt(gg, (a + b) / 2, cy + 4, letter, wide ? 'sym-t small' : 'sym-t');
         if (el.k === 'RET') return;
+        if (def.timer || def.timerRef) {
+          instText(gg, x + w / 2, y + RY - 20, el.inst, el.id + '|inst', w - 8);
+          if (def.timer) opText(gg, x + w / 2, y + RY + 38, el.pt, ctx, el.id + '|pt', 'middle', { showValue: false });
+          return;
+        }
         if (def.label) {
           const L = String(el.op || '').trim();
           const grp = S('g', { class: 'opnd ' + (L ? 'op-const' : 'op-missing'), 'data-op': el.id + '|op' }, gg);
@@ -374,12 +406,13 @@
   function dtLabel(el, b) {
     if (!b.dtypes) return b.sub || '';
     const d1 = el.dt || b.dt || '???';
-    if (b.dt2types) return d1 + ' to ' + (el.dt2 || b.dt2 || '???');
+    if (b.dt2types) return d1 + (b.dt2sep || ' to ') + (el.dt2 || b.dt2 || '???');
     return d1;
   }
 
   function layoutCmp(el, ctx) {
-    const b = T.BOX[el.k];
+    const b = T.boxDefOf(el);
+    const p1 = b.in[0].n, p2 = b.in[1] ? b.in[1].n : null;
     const w = CW + 16, h = 128, ry = 62;
     return {
       w, h, ry,
@@ -394,8 +427,8 @@
         txt(gg, x + w / 2, cy + 2, b.title, 'box-title');
         const dtg = S('g', { class: 'dt', 'data-op': el.id + '|dt' }, gg);
         txt(dtg, x + w / 2, cy + 15, dtLabel(el, b), 'box-dt');
-        opText(gg, x + w / 2, cy - 22, (el.pins || {}).IN1, ctx, el.id + '|pin:IN1', 'middle', { valueY: cy - 50, showValue: true });
-        opText(gg, x + w / 2, cy + 50, (el.pins || {}).IN2, ctx, el.id + '|pin:IN2', 'middle', { valueY: cy + 63 });
+        opText(gg, x + w / 2, cy - 22, (el.pins || {})[p1], ctx, el.id + '|pin:' + p1, 'middle', { valueY: cy - 50, showValue: true });
+        if (p2) opText(gg, x + w / 2, cy + 50, (el.pins || {})[p2], ctx, el.id + '|pin:' + p2, 'middle', { valueY: cy + 63 });
       },
     };
   }
@@ -403,14 +436,14 @@
   // Doboz-definíció: beépített utasítás vagy blokkhívás (a hívott blokk interfészéből)
   function boxDef(el, ctx) {
     if (el.k === 'CALL') return ctx && ctx.callDef ? ctx.callDef(el) : { title: el.block || '?', sub: '', flowIn: 'EN', flowOut: 'ENO', in: [], out: [], isCall: true };
-    return T.BOX[el.k];
+    return T.boxDefOf(el);
   }
   function boxGeometry(el, ctx) {
     const b = boxDef(el, ctx);
     const left = [{ flow: true, n: b.flowIn }].concat(b.in.map((p) => ({ n: p.n, pin: p })));
     const right = [{ flow: true, n: b.flowOut }].concat(b.out.map((p) => ({ n: p.n, pin: p })));
     const rows = Math.max(left.length, right.length);
-    const titleW = Math.max(textW(b.title, 8) + 30, textW(dtLabel(el, b), 6) + 24);
+    const titleW = Math.max(textW(b.title, 8) + 30, textW(dtLabel(el, b), 6) + 24, el.k === 'CALCULATE' ? textW(calcText(el), 6) + 76 : 0);
     const BW = Math.max(96, titleW);
     return { b, left, right, rows, BW };
   }
@@ -476,11 +509,8 @@
           txt(dtg, bx + BW / 2, by + 28, dl, 'box-dt');
           if (b.dtypes) S('title', {}, dtg).textContent = 'Adattípus: ' + b.dtypes.join(' / ') + ' – kattints a váltáshoz';
         }
-        if (b.inst) {
-          const ig = S('g', { class: 'opnd ' + (el.inst ? 'op-inst' : 'op-missing'), 'data-op': el.id + '|inst' }, gg);
-          S('rect', { x: bx - 10, y: y + 4, width: BW + 20, height: 22, class: 'op-hit' }, ig);
-          txt(ig, bx + BW / 2, y + 20, el.inst ? '"' + el.inst + '"' : '<???>', 'op-name');
-        }
+        if (b.inst) instText(gg, bx + BW / 2, y + 20, el.inst, el.id + '|inst', BW + 20);
+        if (el.k === 'CALCULATE') exprText(gg, bx + BW / 2, by + 41, el);
         if (b.top) opText(gg, bx + BW / 2, y + 26, (el.pins || {})[b.top.n], ctx, el.id + '|pin:' + b.top.n);
         left.forEach((p, i) => {
           const py = y + ry + LO.offs[i];
@@ -509,7 +539,7 @@
             txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
           } else {
             S('line', { x1: bx - 12, y1: py, x2: bx, y2: py, class: 'pin' }, gg);
-            txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
+            txt(gg, bx + 6, py + 4, pinLabel(p), 'pin-n', 'start');
             opText(gg, bx - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: bx - 16, valueAnchor: 'end' });
             if (isLogicPin(p)) pinDropSlot(gg, el, p, bx - 14, py);
           }
@@ -521,8 +551,9 @@
             if (p.n) txt(gg, bx + BW - 6, py + 4, p.n, 'pin-n', 'end');
           } else {
             S('line', { x1: bx + BW, y1: py, x2: bx + BW + 12, y2: py, class: 'pin' }, gg);
-            txt(gg, bx + BW - 6, py + 4, p.n, 'pin-n', 'end');
-            opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start' });
+            txt(gg, bx + BW - 6, py + 4, pinLabel(p), 'pin-n', 'end');
+            if (isLabelPin(p)) labelPinText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], el.id + '|pin:' + p.n, 'start');
+            else opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start' });
           }
         });
         if (b.bottom) memText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
@@ -737,13 +768,13 @@
     const el = n.el;
     const def = T.COILS[el.k] || {};
     const L = layoutFbd(n.flow, ctx);
-    const label = { '=': '=', '/': '=', S: 'S', R: 'R', P: 'P=', N: 'N=', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET' }[el.k] || '=';
+    const label = { '=': '=', '/': '=', S: 'S', R: 'R', P: 'P=', N: 'N=', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET', TP: 'TP', TON: 'TON', TOF: 'TOF', TONR: 'TONR', RT: 'RT' }[el.k] || '=';
     const bw = Math.max(46, textW(label, 8) + 16);
     const oyBox = 44;
     const shift = Math.max(0, oyBox - L.oy);
     const lshift = Math.max(0, L.oy - oyBox);
     const bx = L.w + 18;
-    const extra = def.mem || def.count ? 34 : 0;
+    const extra = def.mem || def.count || def.timer ? 34 : 0;
     const h = Math.max(L.h + shift, lshift + oyBox + 22 + extra) + 4;
     const w = bx + bw + 30;
     return { w, h, oy: lshift + oyBox, draw(g, x, y) {
@@ -757,9 +788,14 @@
       const gg = S('g', { class: 'elem coil', 'data-id': el.id }, g);
       selBox(gg, el, x + bx - 14, y + lshift + 4, bw + 28, oyBox + 20 + extra, ctx);
       S('rect', { x: x + bx, y: py - 14, width: bw, height: 30, rx: 2, class: 'box-r' + (isig ? ' on' : '') }, gg);
-      if (!def.label && !def.noOp && !def.count && opRaw(opDisplay(el.op, ctx), ctx)) S('rect', { x: x + bx + 3, y: py - 11, width: bw - 6, height: 24, rx: 2, class: 'sym-fill' }, gg);
+      if (!def.label && !def.noOp && !def.count && !def.timer && !def.timerRef && opRaw(opDisplay(el.op, ctx), ctx)) S('rect', { x: x + bx + 3, y: py - 11, width: bw - 6, height: 24, rx: 2, class: 'sym-fill' }, gg);
       txt(gg, x + bx + bw / 2, py + 5, label, 'box-title');
       if (el.k === 'RET') return;
+      if (def.timer || def.timerRef) {
+        instText(gg, x + bx + bw / 2, py - 24, el.inst, el.id + '|inst', bw + 40);
+        if (def.timer) opText(gg, x + bx + bw / 2, py + 40, el.pt, ctx, el.id + '|pt', 'middle', { showValue: false });
+        return;
+      }
       if (def.label) {
         const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|op' }, gg);
         S('rect', { x: x + bx - 6, y: py - 40, width: bw + 12, height: 22, class: 'op-hit' }, grp);
@@ -786,8 +822,8 @@
     const top = b.top || b.inst ? 34 : 10;
     const ry = top + 24 + 14;
     // összehasonlító FBD-ben: IN1, IN2 bemenetként, kimenet jobbra
-    const lrows = inlineCmp ? [{ n: 'IN1', pin: b.in[0] }, { n: 'IN2', pin: b.in[1] }] : left;
-    const nrows = inlineCmp ? 2 : rows;
+    const lrows = inlineCmp ? b.in.map((p) => ({ n: p.n, pin: p })) : left;
+    const nrows = inlineCmp ? b.in.length : rows;
     // bemenet elé kötött logika FBD-ben: kapufa a láb előtt
     const pinF = {};
     if (!inlineCmp) for (const p of lrows) if (isLogicPin(p) && el.pinNets && el.pinNets[p.n] && el.pinNets[p.n].items.length) {
@@ -819,11 +855,8 @@
       txt(gg, X + BW / 2, Y + 15, b.title, 'box-title');
       const dl = dtLabel(el, b);
       if (dl) { const dtg = S('g', { class: b.dtypes ? 'dt' : '', 'data-op': b.dtypes ? el.id + '|dt' : undefined }, gg); txt(dtg, X + BW / 2, Y + 28, dl, 'box-dt'); }
-      if (b.inst) {
-        const ig = S('g', { class: 'opnd ' + (el.inst ? 'op-inst' : 'op-missing'), 'data-op': el.id + '|inst' }, gg);
-        S('rect', { x: X - 10, y: y + lshift + 4, width: BW + 20, height: 22, class: 'op-hit' }, ig);
-        txt(ig, X + BW / 2, y + lshift + 20, el.inst ? '"' + el.inst + '"' : '<???>', 'op-name');
-      }
+      if (b.inst) instText(gg, X + BW / 2, y + lshift + 20, el.inst, el.id + '|inst', BW + 20);
+      if (el.k === 'CALCULATE') exprText(gg, X + BW / 2, Y + 41, el);
       if (b.top) opText(gg, X + BW / 2, y + lshift + 26, (el.pins || {})[b.top.n], ctx, el.id + '|pin:' + b.top.n);
       lrows.forEach((p, i) => {
         const py = y + lshift + ry + FO.offs[i];
@@ -847,7 +880,7 @@
           if (p.n) txt(gg, X + 6, py + 4, p.n, 'pin-n', 'start');
         } else {
           S('line', { x1: X - 12, y1: py, x2: X, y2: py, class: 'pin' }, gg);
-          txt(gg, X + 6, py + 4, p.n, 'pin-n', 'start');
+          txt(gg, X + 6, py + 4, pinLabel(p), 'pin-n', 'start');
           opText(gg, X - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: X - 16, valueAnchor: 'end' });
           if (!inlineCmp && isLogicPin(p)) pinDropSlot(gg, el, p, X - 14, py);
         }
@@ -860,8 +893,9 @@
           if (p.n) txt(gg, X + BW - 6, py + 4, p.n, 'pin-n', 'end');
         } else {
           S('line', { x1: X + BW, y1: py, x2: X + BW + 12, y2: py, class: 'pin' }, gg);
-          txt(gg, X + BW - 6, py + 4, p.n, 'pin-n', 'end');
-          opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start' });
+          txt(gg, X + BW - 6, py + 4, pinLabel(p), 'pin-n', 'end');
+          if (isLabelPin(p)) labelPinText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], el.id + '|pin:' + p.n, 'start');
+          else opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start' });
         }
       });
       if (b.bottom) memText(gg, X + BW / 2, Y + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);

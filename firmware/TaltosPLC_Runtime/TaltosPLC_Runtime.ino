@@ -33,7 +33,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.3.9"
+#define TPLC_FW_VERSION "0.4.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -69,6 +69,9 @@ static uint8_t pinCount = 0;
 static int statusGpio = -1;
 
 static uint32_t lastCycleMs = 0, cycleLastUs = 0, cycleMaxUs = 0, scanCount = 0;
+// ciklusidő-felügyelet kezdete: a ciklus elején, a RE_TRIGR utasítás (fw 0.4.0) újraindítja
+static uint64_t wdStartUs = 0;
+static uint8_t stateWhy = 0;   // az állapotváltás oka a naplóban (1 = STP utasítás)
 // Diagnosztika (0.3.3): mikor volt a max. ciklusidő (üzemidő ms), az a WiFi átkapcsolása közben volt-e,
 // és hány ciklusidő-túllépést tűrtünk el, mert a WiFi-rádió (újra)indítása foglalta a processzort.
 static uint32_t cycleMaxAtMs = 0, sysOverruns = 0, diagWinMaxUs = 0;
@@ -1187,6 +1190,7 @@ static void setupWatchdog() {
 }
 
 void setup() {
+  vm.onRetrig = []() { wdStartUs = monoUs(); esp_task_wdt_reset(); };   // RE_TRIGR (fw 0.4.0)
   Serial.setRxBufferSize(2048);
   Serial.begin(115200);
   // Ha a lap watchdog vagy összeomlás miatt indult újra, NEM indulunk magától RUN-ba:
@@ -1263,14 +1267,17 @@ void loop() {
       lastCycleMs = now;
       bool busy0 = netBusyNow();
       uint64_t t0 = monoUs();
+      wdStartUs = t0;
       readInputs();
       bool ok = vm.scan(now, firstScan);
       firstScan = false;
-      cycleLastUs = (uint32_t)(monoUs() - t0);
+      uint64_t t1 = monoUs();
+      cycleLastUs = (uint32_t)(t1 - t0);
+      uint32_t wdUs = (uint32_t)(t1 - wdStartUs);   // RE_TRIGR után csak az újraindítás óta eltelt idő számít
       bool netBusy = busy0 || netBusyNow();
       // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak – kivéve, ha a WiFi-rádió indítása
       // foglalta a processzort (és a ciklus 1 s alatt maradt): ezt csak számoljuk
-      if (ok && maxCycleMs && cycleLastUs > (uint32_t)maxCycleMs * 1000u) {
+      if (ok && maxCycleMs && wdUs > (uint32_t)maxCycleMs * 1000u) {
         if (netBusy && cycleLastUs < NETBUSY_MAX_US) sysOverruns++;
         else {
           ok = false;
@@ -1279,6 +1286,8 @@ void loop() {
       }
       if (ok) writeOutputs(false);
       else { state = ST_FAULT; writeOutputs(true); }
+      // STP utasítás (fw 0.4.0): a ciklus végén STOP, mintha a Studióból állították volna le (újraindulás után is STOP)
+      if (ok && vm.stopReq) { stateWhy = 1; goStop(); saveAutorun(false); }
       if (cycleLastUs > cycleMaxUs) { cycleMaxUs = cycleLastUs; cycleMaxAtMs = millis(); cycleMaxNet = netBusy; }
       if (cycleLastUs > diagWinMaxUs) diagWinMaxUs = cycleLastUs;
       // 20 ms fölötti ciklus a naplóba (legfeljebb 5/s): a = WiFi-átkapcsolás közben, b = hálózati állapot
@@ -1305,7 +1314,7 @@ void loop() {
 #endif
   {
     static uint8_t prevState = 255;
-    if (state != prevState) { diagAdd(DE_STATE, state, 0, 0, 0); prevState = state; }
+    if (state != prevState) { diagAdd(DE_STATE, state, stateWhy, 0, 0); prevState = state; stateWhy = 0; }
     static uint32_t lastStat = 0, lastScans = 0;
     uint32_t ms = millis();
     if (ms - lastStat >= 30000) {

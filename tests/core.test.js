@@ -712,4 +712,74 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   assert.strictEqual(E.normalizeSolution(back).devices.find((x) => x.id === d3.id).master, null);
   assert.strictEqual(E.checkSolution(back).length, 0);
 });
+test('0.5.8 létra-utasítások: matematika, CALCULATE, mozgatás, szó-logika, ugrások, időzítő-tekercsek, példány-tagok', () => {
+  const B = (k, pins, x) => Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: '', pins }, x || {});
+  const run = (nets, scans, pre) => {
+    const p = E.createProject(); p.tags = []; p.device.pins = [];
+    p.blocks[0].networks = nets.map((n) => (Array.isArray(n) ? E.newNetwork(n) : n));
+    const r = E.compileProject(p);
+    assert.ok(r.ok, JSON.stringify(r.errors.map((e) => e.msg)));
+    const vm = new E.VM(); vm.load(r.image); if (pre) pre(vm);
+    let now = 1000; for (let i = 0; i < (scans || 1); i++) { assert.ok(vm.scan(now, i === 0), vm.fault); now += 100; }
+    return { vm, r, v: (o) => E.readOperandValue(vm.mem, E.parseOperand(o, r.symCtx)) };
+  };
+  const errs = (nets) => { const p = E.createProject(); p.tags = []; p.device.pins = []; p.blocks[0].networks = nets.map((n) => E.newNetwork(n)); return E.compileProject(p).errors.map((e) => e.msg).join(' | '); };
+  const near = (a, b) => Math.abs(a - b) < 1e-5;
+  // Real függvények, EXPT, FRAC, ENO
+  let t = run([[B('SIN', { IN: '0.5', OUT: '%MD0' }), { t: 'O', k: '=', op: '%M100.0' }], [B('LN', { IN: '-1.0', OUT: '%MD4' }), { t: 'O', k: '=', op: '%M100.1' }],
+    [B('EXPT', { IN1: '2.0', IN2: '10', OUT: '%MD8' }, { dt2: 'Int' })], [B('FRAC', { IN: '-1.25', OUT: '%MD12' })]]);
+  const rf = (o) => { const raw = t.v(o) >>> 0; const b = Buffer.alloc(4); b.writeUInt32BE(raw); return b.readFloatBE(0); };
+  assert.ok(near(rf('%MD0'), Math.sin(0.5))); assert.strictEqual(t.v('%M100.0'), 1);
+  assert.ok(Number.isNaN(rf('%MD4'))); assert.strictEqual(t.v('%M100.1'), 0, 'LN(-1): ENO = 0');
+  assert.strictEqual(t.v('%MD4') >>> 0, 0x7FC00000, 'NaN mindig 0x7FC00000');
+  assert.strictEqual(rf('%MD8'), 1024); assert.strictEqual(rf('%MD12'), -0.25);
+  assert.strictEqual(t.r.minFirmware, '0.4.0');
+  // CALCULATE: egész túlcsordulás → ENO 0, Real függvények, hibás képlet
+  t = run([[B('CALCULATE', { IN1: '20000', IN2: '20000', OUT: '%MW0' }, { n: 2, expr: 'IN1 + IN2' }), { t: 'O', k: '=', op: '%M100.0' }],
+    [B('CALCULATE', { IN1: '7', IN2: '-3', OUT: '%MW2' }, { n: 2, expr: '-IN1 / IN2 + IN1 MOD IN2 * 10 + MAX(IN1, 2)' })],
+    [B('CALCULATE', { IN1: '3.0', IN2: '4.0', OUT: '%MD4' }, { n: 2, dt: 'Real', expr: 'SQRT(SQR(IN1) + IN2 ** 2) - 0.5' })]]);
+  assert.strictEqual(t.v('%MW0'), 40000, '20000 + 20000 → -25536 (Word-ként 40000)'); assert.strictEqual(t.v('%M100.0'), 0, 'túlcsordulás: ENO = 0');
+  assert.strictEqual(t.v('%MW2'), 2 + 10 + 7, '-7 / -3 = 2 (csonkol), 7 MOD -3 = 1');
+  assert.ok(/IN3/.test(errs([[B('CALCULATE', { IN1: '1', IN2: '2', OUT: '%MW0' }, { n: 2, expr: 'IN1 + IN3' })]])));
+  assert.ok(/Egész típusú képletben/.test(errs([[B('CALCULATE', { IN1: '1', IN2: '2', OUT: '%MW0' }, { n: 2, expr: 'SIN(IN1)' })]])));
+  assert.ok(/záró zárójel/.test(errs([[B('CALCULATE', { IN1: '1', IN2: '2', OUT: '%MW0' }, { n: 2, expr: '(IN1 + IN2' })]])));
+  assert.deepStrictEqual(E.parseCalc('IN1 ** 2 ** 3', 1, true).rpn.map((x) => x.op || x.in || x.num), [1, 2, 3, 0x86, 0x86], '** jobbra köt');
+  assert.deepStrictEqual(E.parseCalc('-IN1 ** 2', 1, true).rpn.map((x) => x.op || x.in || x.num), [1, 2, 0x86, 0x85], '-a**b = -(a**b)');
+  // OK / NOT_OK, SWAP, DECO/ENCO, SEL/MUX/DEMUX
+  t = run([[B('OK', { IN: '%MD0' }), { t: 'O', k: '=', op: '%M100.0' }], [B('NOT_OK', { IN: '%MD4' }), { t: 'O', k: '=', op: '%M100.1' }],
+    [B('SWAP', { IN: '16#11223344', OUT: '%MD8' }, { dt: 'DWord' })], [B('DECO', { IN: '17', OUT: '%MW12' })], [B('ENCO', { IN: '16#0', OUT: '%MW14' }), { t: 'O', k: '=', op: '%M100.2' }],
+    [B('SEL', { G: '%M100.0', IN0: '1', IN1: '2', OUT: '%MW16' })], [B('MUX', { K: '9', IN0: '1', IN1: '2', ELSE: '77', OUT: '%MW18' }, { n: 2 }), { t: 'O', k: '=', op: '%M100.3' }],
+    [B('DEMUX', { K: '1', IN: '5', OUT0: '%MW20', OUT1: '%MW22' }, { n: 2 })]], 1, (vm) => { vm.mem[2].set([0x7F, 0x80, 0, 0], 4); });
+  assert.strictEqual(t.v('%M100.0'), 1); assert.strictEqual(t.v('%M100.1'), 1, 'végtelen → NOT_OK');
+  assert.strictEqual(t.v('%MD8') >>> 0, 0x44332211); assert.strictEqual(t.v('%MW12'), 2, 'Word-nél 17 & 15 = 1. bit');
+  assert.strictEqual(t.v('%MW14'), 0); assert.strictEqual(t.v('%M100.2'), 0, 'ENCO(0): ENO = 0');
+  assert.strictEqual(t.v('%MW16'), 2); assert.strictEqual(t.v('%MW18'), 77); assert.strictEqual(t.v('%M100.3'), 0);
+  assert.deepStrictEqual([t.v('%MW20'), t.v('%MW22')], [0, 5]);
+  // MOVE_BLK átfedéssel (memmove), FILL_BLK, kilógó terület → ENO 0
+  t = run([[B('FILL_BLK', { IN: '9', COUNT: '3', OUT: '%MW0' })], [B('MOVE', { IN: '4', OUT1: '%MW6' })], [B('MOVE_BLK', { IN: '%MW0', COUNT: '4', OUT: '%MW2' })],
+    [B('MOVE_BLK', { IN: '%MW0', COUNT: '600', OUT: '%MW20' }), { t: 'O', k: '=', op: '%M100.0' }]]);
+  assert.deepStrictEqual([0, 2, 4, 6, 8].map((o) => t.v('%MW' + o)), [9, 9, 9, 9, 4]); assert.strictEqual(t.v('%M100.0'), 0);
+  assert.ok(/memóriacím kell/.test(errs([[B('MOVE_BLK', { IN: '5', COUNT: '1', OUT: '%MW0' })]])));
+  // JMP_LIST / SWITCH: a régi opkódokra fordul (nem kell új firmware), nem létező címke → hiba
+  const L = (lab, items) => Object.assign(E.newNetwork(items), { label: lab });
+  t = run([[B('JMP_LIST', { K: '1', DEST0: 'A', DEST1: 'B' }, { n: 2 })], L('A', [B('MOVE', { IN: '1', OUT1: '%MW0' })]), L('B', [B('MOVE', { IN: '2', OUT1: '%MW2' })])]);
+  assert.deepStrictEqual([t.v('%MW0'), t.v('%MW2')], [0, 2]); assert.strictEqual(t.r.minFirmware, '0.2.0');
+  t = run([[B('SWITCH', { K: '7', IN0: '3', IN1: '10', DEST0: 'A', DEST1: 'B', ELSE: 'C' }, { n: 2, cmps: ['<', '>'] })], L('A', [B('MOVE', { IN: '1', OUT1: '%MW0' })]), L('B', [B('MOVE', { IN: '2', OUT1: '%MW2' })]), L('C', [B('MOVE', { IN: '3', OUT1: '%MW4' })])]);
+  assert.deepStrictEqual([t.v('%MW0'), t.v('%MW2'), t.v('%MW4')], [0, 0, 3], 'egyik sem teljesül → ELSE');
+  assert.ok(/nem létező ugrási címke/.test(errs([[B('JMP_LIST', { K: '0', DEST0: 'XX' }, { n: 2 })]])));
+  // időzítő-tekercs, RT, példány-tagok (a hivatkozás megelőzheti a példányt), csak olvasható
+  t = run([[{ t: 'C', k: 'NO', op: '"T1".Q' }, { t: 'O', k: '=', op: '%M100.0' }], [{ t: 'C', k: 'NO', op: '%M100.7' }, { t: 'O', k: 'TON', inst: 'T1', pt: 'T#250ms' }],
+    [B('MOVE', { IN: '"T1".ET', OUT1: '%MD4' }, { dt: 'Time' })], [{ t: 'C', k: 'NO', op: '%I0.1' }, B('CTU', { R: '', PV: '2' }, { inst: 'Z1' })],
+    [{ t: 'C', k: 'NO', op: '"Z1".Q' }, { t: 'O', k: '=', op: '%M100.1' }], [B('MOVE', { IN: '"Z1".CV', OUT1: '%MW8' })]], 5, (vm) => { vm.mem[2][100] = 0x80; });
+  assert.strictEqual(t.v('%MD4'), 250); assert.strictEqual(t.v('%M100.0'), 1, 'a ciklus elején a "T1".Q már az előző ciklusé (1)');
+  for (let i = 0; i < 2; i++) { t.vm.mem[0][0] = 2; t.vm.scan(2000 + i * 20); t.vm.mem[0][0] = 0; t.vm.scan(2010 + i * 20); }
+  assert.strictEqual(t.v('%MW8'), 2); assert.strictEqual(t.v('%M100.1'), 1, '"Z1".Q = CV >= PV');
+  assert.strictEqual(t.r.minFirmware, '0.4.0', 'a számláló Q tagja új firmware-t igényel');
+  assert.ok(/csak olvasható/.test(errs([[B('MOVE', { IN: '5', OUT1: '"T1".ET' }, { dt: 'Time' })], [{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'O', k: 'TON', inst: 'T1', pt: '1s' }]])));
+  assert.ok(/nincs PT tagja/.test(errs([[{ t: 'C', k: 'NO', op: '"T1".PT' }, { t: 'O', k: 'TON', inst: 'T1', pt: '1s' }]])));
+  assert.ok(/nincs ilyen időzítő-példány/.test(errs([[{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'O', k: 'RT', inst: 'Nincs' }]])));
+  const tr = run([[{ t: 'C', k: 'NO', op: '%M100.7' }, { t: 'O', k: 'TONR', inst: 'T2', pt: 'T#1s' }], [{ t: 'C', k: 'NO', op: '%M100.6' }, { t: 'O', k: 'RT', inst: 'T2' }], [B('MOVE', { IN: '"T2".ET', OUT1: '%MD0' }, { dt: 'Time' })]], 3, (vm) => { vm.mem[2][100] = 0x80; });
+  assert.strictEqual(tr.v('%MD0'), 200);
+  tr.vm.mem[2][100] = 0x40; tr.vm.scan(1400); assert.strictEqual(tr.v('%MD0'), 0, '-(RT)- nullázza a TONR-t');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

@@ -33,8 +33,14 @@ let instN = 0;
 function randBox() {
   const kind = pick(['TON', 'TOF', 'TP', 'TONR', 'CTU', 'CTD', 'CTUD', 'SR', 'RS', 'R_TRIG', 'F_TRIG', 'P_TRIG', 'N_TRIG',
     'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'ABS', 'INC', 'DEC', 'MIN', 'MAX', 'LIMIT', 'MOVE', 'ADDR', 'MULR', 'DIVR', 'SQRT', 'SQR',
-    'CONV', 'ROUND', 'TRUNC', 'CEIL', 'FLOOR', 'NORM_X', 'SCALE_X', 'AND_W', 'OR_W', 'XOR_W', 'INV', 'SHL', 'SHR', 'ROL', 'ROR', 'ADDD', 'MULD']);
-  const b = (k, pins, x) => Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: E.BOX[k].inst ? 'I' + (instN++) : '', pins }, x || {});
+    'CONV', 'ROUND', 'TRUNC', 'CEIL', 'FLOOR', 'NORM_X', 'SCALE_X', 'AND_W', 'OR_W', 'XOR_W', 'INV', 'SHL', 'SHR', 'ROL', 'ROR', 'ADDD', 'MULD',
+    // fw 0.4.0
+    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT']);
+  const b = (k, pins, x) => {
+    const el = Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: E.BOX[k].inst ? 'I' + (instN++) : '', pins }, x || {});
+    if (el.inst && SC.bits.length === 0) (E.TIMER_KINDS.indexOf(k) >= 0 ? TIMERS : k.startsWith('CT') ? COUNTERS : TRIGS).push([el.inst, k]);
+    return el;
+  };
   const time = () => 'T#' + ri(0, 800) + 'ms';
   switch (kind) {
     case 'TON': case 'TOF': case 'TP': return b(kind, { PT: time(), ET: pick(['', '%MD' + (100 + 4 * ri(0, 3))]) });
@@ -62,8 +68,50 @@ function randBox() {
     case 'SCALE_X': return b(kind, { MIN: String(ri(-100, 0)), VALUE: realOp(), MAX: String(ri(0, 30000)), OUT: intOut() });
     case 'AND_W': case 'OR_W': case 'XOR_W': return b(kind, { IN1: wordOp(), IN2: wordOp(), OUT: wordOut() });
     case 'INV': return b(kind, { IN: wordOp(), OUT: wordOut() });
+    case 'RFN': return b(pick(['EXP', 'LN', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'FRAC']), { IN: pick([realOp(), (ri(-300, 300) / 100).toFixed(2)]), OUT: realOut() });
+    case 'EXPT': return pick([b(kind, { IN1: realOp(), IN2: realOp(), OUT: realOut() }), b(kind, { IN1: realOp(), IN2: String(ri(-4, 6)), OUT: realOut() }, { dt2: 'Int' }), b(kind, { IN1: (ri(-30, 30) / 10).toFixed(1), IN2: intOp(), OUT: realOut() }, { dt2: 'Int' })]);
+    case 'CALCI': case 'CALCD': case 'CALCR': {
+      const real = kind === 'CALCR', n = ri(2, 4);
+      const pins = { OUT: real ? realOut() : kind === 'CALCD' ? dintOut() : intOut() };
+      for (let i = 1; i <= n; i++) pins['IN' + i] = real ? realOp() : kind === 'CALCD' ? dintOp() : intOp();
+      return b('CALCULATE', pins, { n, dt: real ? 'Real' : kind === 'CALCD' ? 'DInt' : 'Int', expr: randExpr(n, real, 3) });
+    }
+    case 'SWAP': return b(kind, { IN: wordOp(), OUT: wordOut() });
+    case 'SWAPD': return b('SWAP', { IN: '%MD' + (80 + 4 * ri(0, 1)), OUT: '%MD' + (80 + 4 * ri(0, 1)) }, { dt: 'DWord' });
+    case 'MOVE_BLK': return b(pick(['MOVE_BLK', 'UMOVE_BLK']), { IN: '%MW' + (20 + 2 * ri(0, 20)), COUNT: pick([String(ri(-1, 6)), '600', intOp()]), OUT: pick(['%MW' + (20 + 2 * ri(0, 20)), '%MW1022']) }, { dt: pick(['Int', 'Word', 'Byte']) });
+    case 'FILL_BLK': return b(pick(['FILL_BLK', 'UFILL_BLK']), { IN: intOp(), COUNT: pick([String(ri(-1, 6)), '2000']), OUT: '%MW' + (20 + 2 * ri(0, 20)) });
+    case 'SEL': return b(kind, { G: bitIn(), IN0: intOp(), IN1: intOp(), OUT: intOut() });
+    case 'MUX': { const n = ri(2, 5); const pins = { K: pick([String(ri(-1, 6)), intOp()]), OUT: intOut() }; for (let i = 0; i < n; i++) pins['IN' + i] = intOp(); if (rnd() < 0.6) pins.ELSE = intOp(); return b(kind, pins, { n }); }
+    case 'DEMUX': { const n = ri(2, 5); const pins = { K: pick([String(ri(-1, 6)), intOp()]), IN: intOp() }; for (let i = 0; i < n; i++) if (rnd() < 0.8) pins['OUT' + i] = intOut(); if (rnd() < 0.6) pins.ELSE = intOut(); return b(kind, pins, { n }); }
+    case 'DECO': return b(kind, { IN: intOp(), OUT: wordOut() }, { dt: pick(['Byte', 'Word']) === 'Byte' ? 'Word' : 'Word' });
+    case 'ENCO': return b(kind, { IN: wordOp(), OUT: intOut() });
+    case 'STP': case 'RE_TRIGR': return b(kind, {});
+    case 'JMPB': {
+      if (!LABELS.length) return b('MOVE', { IN: intOp(), OUT1: intOut() });
+      const n = ri(2, 4);
+      if (rnd() < 0.5) { const pins = { K: pick([String(ri(-1, 4)), intOp()]) }; for (let i = 0; i < n; i++) if (rnd() < 0.8) pins['DEST' + i] = pick(LABELS); pins.DEST0 = pick(LABELS); return b('JMP_LIST', pins, { n }); }
+      const pins = { K: intOp(), DEST0: pick(LABELS) }; const cmps = [];
+      for (let i = 0; i < n; i++) { pins['IN' + i] = String(ri(-3, 3)); if (rnd() < 0.8) pins['DEST' + i] = pick(LABELS); cmps.push(pick(E.SWITCH_CMPS)); }
+      if (rnd() < 0.5) pins.ELSE = pick(LABELS);
+      return b('SWITCH', pins, { n, cmps });
+    }
+    case 'TCOIL': { const k = pick(['TP', 'TON', 'TOF', 'TONR']); const nm = 'C' + (instN++); if (SC.bits.length === 0) TIMERS.push(nm); return { t: 'O', k, inst: nm, pt: 'T#' + ri(0, 800) + 'ms' }; }
+    case 'RT': return TIMERS.length && SC.bits.length === 0 ? { t: 'O', k: 'RT', inst: ((t) => (typeof t === 'string' ? t : t[0]))(pick(TIMERS)) } : b('MOVE', { IN: intOp(), OUT1: intOut() });
     default: return b(kind, { IN: wordOp(), N: String(ri(0, 18)), OUT: wordOut() }, { dt: pick(['Byte', 'Word', 'DWord']) === 'DWord' ? 'DWord' : 'Word' });
   }
+}
+let LABELS = [], TIMERS = [], COUNTERS = [], TRIGS = [];
+function randExpr(n, real, depth) {
+  const leaf = () => (rnd() < 0.7 ? 'IN' + ri(1, n) : real ? (ri(-50, 50) / 4).toFixed(2) : String(ri(-9, 9)).replace(/^-/, '0-'));
+  if (depth <= 0 || rnd() < 0.3) return leaf();
+  const a = randExpr(n, real, depth - 1), c = randExpr(n, real, depth - 1);
+  const r = rnd();
+  if (r < 0.5) return '(' + a + ' ' + pick(['+', '-', '*', '/', real ? '*' : 'MOD']) + ' ' + c + ')';
+  if (r < 0.6) return '-' + a;
+  if (r < 0.75) return pick(['MIN', 'MAX']) + '(' + a + ', ' + c + ')';
+  if (r < 0.85) return pick(['ABS', 'SQR']) + '(' + a + ')';
+  if (real) return rnd() < 0.3 ? '(' + a + ' ** ' + c + ')' : pick(['SQRT', 'EXP', 'LN', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'FRAC', 'TRUNC']) + '(' + a + ')';
+  return a;
 }
 function fixDw(el) { // DWord shift operandusok
   if (el.t === 'B' && el.dt === 'DWord') { el.pins.IN = '%MD' + (80 + 4 * ri(0, 1)); el.pins.OUT = '%MD' + (80 + 4 * ri(0, 1)); }
@@ -79,9 +127,18 @@ function randLogic(depth) {
     else if (r < 0.3) items.push({ t: 'C', k: 'NOT', op: '' });
     else if (r < 0.38) items.push({ t: 'B', k: pick(['CMP_GT', 'CMP_EQ', 'CMP_LE', 'CMP_NE']), dt: 'Int', dt2: '', inst: '', pins: { IN1: intOp(), IN2: intOp() } });
     else if (r < 0.42) items.push({ t: 'B', k: 'IN_RANGE', dt: 'Int', dt2: '', inst: '', pins: { MIN: intOp(), VAL: intOp(), MAX: intOp() } });
+    else if (r < 0.45) items.push({ t: 'B', k: pick(['OK', 'NOT_OK']), dt: 'Real', dt2: '', inst: '', pins: { IN: realOp() } });
+    else if (r < 0.52 && SC.bits.length === 0 && (TIMERS.length || COUNTERS.length || TRIGS.length)) items.push({ t: 'C', k: pick(['NO', 'NC']), op: memberBit() });
     else items.push({ t: 'C', k: pick(['NO', 'NC']), op: bitIn() });
   }
   return items;
+}
+// példány-tagok: "Példány".Q / .IN, számlálónál .QU / .QD / .CU / .CD
+function memberBit() {
+  const all = TIMERS.map((t) => [typeof t === 'string' ? t : t[0], 'T']).concat(COUNTERS.map((c) => [c[0], c[1]]), TRIGS.map((c) => [c[0], 'TRIG']));
+  const [nm, k] = pick(all);
+  const m = k === 'T' ? pick(['Q', 'IN']) : k === 'TRIG' ? pick(['Q', 'CLK']) : k === 'CTUD' ? pick(['QU', 'QD', 'CU', 'CD']) : pick(['Q', 'QU', 'QD', 'CU', 'CD']);
+  return '"' + nm + '".' + m;
 }
 let allowCalls = false;
 // Bool bemenetek elé véletlen logika (pinNets) – a bemenet a bal sínről indul
@@ -149,7 +206,8 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0;
+const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
   p.tags = []; p.device.pins = [];
@@ -158,14 +216,26 @@ for (let k = 0; k < N; k++) {
   if (rnd() < 0.5) p.device.clockMem = { enabled: true, byte: 0 };
   const withBlocks = rnd() < 0.7;
   useDB = withBlocks;
+  TIMERS = []; COUNTERS = []; TRIGS = []; LABELS = [];
   if (withBlocks) p.blocks.push(...genBlocks());
+  TIMERS = []; COUNTERS = []; TRIGS = [];
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
-  p.blocks[0].networks = Array.from({ length: ri(2, 8) }, () => E.newNetwork(randNetwork(withBlocks)));
+  const nNet = ri(2, 8);
+  const labelAt = new Map();
+  for (let q = 1; q < nNet; q++) if (rnd() < 0.3) { const L = 'L' + q; labelAt.set(q, L); LABELS.push(L); }
+  p.blocks[0].networks = Array.from({ length: nNet }, (_, q) => { const nw = E.newNetwork(randNetwork(withBlocks)); if (labelAt.has(q)) nw.label = labelAt.get(q); return nw; });
+  // tag-hivatkozás az utolsó hálózatban is (a példány a doboz előtt / után)
+  if (TIMERS.length || COUNTERS.length || TRIGS.length) p.blocks[0].networks.unshift(E.newNetwork([{ t: 'C', k: 'NO', op: memberBit() }, { t: 'O', k: '=', op: bitOut() }]));
+  if (COUNTERS.length && rnd() < 0.5) { const c = pick(COUNTERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: '"' + c[0] + '".CV', OUT1: intOut() } }])); }
+  if (TIMERS.length && rnd() < 0.5) { const t = pick(TIMERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Time', dt2: '', inst: '', pins: { IN: '"' + (typeof t === 'string' ? t : t[0]) + '".ET', OUT1: '%MD' + (100 + 4 * ri(0, 3)) } }])); }
   // bemenet-logika forrása néha a fő sor egy korábbi pontja (megcsapolás)
   for (const net of p.blocks[0].networks) net.root.items.forEach((it, k) => { for (const [, ps] of E.pinSeriesList(it)) if (rnd() < 0.5) ps.tap = { s: net.root.id, i: ri(0, k) }; });
   const r = E.compileProject(p);
   if (!r.ok) { skipped++; if (skipped < 6 || process.env.SHOWALL) console.log('kihagyva:', r.errors[0].msg); continue; }
   if (withBlocks) withCalls++;
+  if (r.minFirmware === '0.4.0') newInstr++;
+  const js = JSON.stringify(p);
+  for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
   const vm = new E.VM(); vm.load(r.image);
   const lines = [];
   const expect = [];
@@ -178,7 +248,7 @@ for (let k = 0; k < N; k++) {
     now = (now + ri(0, 300)) >>> 0;
     lines.push(`${s === 0 ? 'R' : 'S'} ${now}`);
     const good = vm.scan(now, s === 0);
-    expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 256)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1}`);
+    expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 256)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1} S:${vm.stopReq ? 1 : 0}${vm.retrig ? 1 : 0}`);
     if (!good) break;
   }
   const imgF = path.join(tmp, 'p.bin'), scF = path.join(tmp, 's.txt');
@@ -194,4 +264,5 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal (${skipped} kihagyva fordítási hiba miatt).`);
+if (process.env.SHOWALL) console.log(seen);
