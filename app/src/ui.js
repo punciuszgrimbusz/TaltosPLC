@@ -460,6 +460,11 @@
             title: m ? `Modbus RTU, slave ${d.slave} – ${m.device.name} RS485` : 'Nincs bekötve – Eszközök és hálózatok',
             f: () => { S.netSel = { kind: 'dev', id: d.id }; openTab('net'); },
             ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Tulajdonságok', f: () => { S.netSel = { kind: 'dev', id: d.id }; openTab('net'); } }, '-', { l: 'Törlés…', f: () => deleteField(d) }]) }); }),
+        ...panelDevs().map((d) => { const m = d.master ? plcById(d.master) : null;
+          return treeItem('pn:' + d.id, IC.hmi, `${d.name} [${T.PANEL_MODELS[d.model].name}${m ? ' – ' + m.device.name : ''}]`, { depth: 1, on: S.active === 'net' && S.netSel && S.netSel.id === d.id,
+            title: m ? `HMI-panel – ${T.PANEL_CONNS[d.conn]} – ${m.device.name}` : 'Nincs bekötve – Eszközök és hálózatok',
+            f: () => { S.netSel = { kind: 'pnl', id: d.id }; openTab('net'); },
+            ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Tulajdonságok', f: () => { S.netSel = { kind: 'pnl', id: d.id }; openTab('net'); } }, '-', { l: 'Törlés…', f: () => deletePanel(d) }]) }); }),
         treeItem('tdd', IC.sensor, 'Eszközleíró-szerkesztő', { depth: 1, on: S.active === 'tdd', f: () => openTddEditor() }),
       ] }),
     );
@@ -3932,7 +3937,8 @@
   function deviceNameTaken(n, except) {
     const k = n.trim().toLowerCase();
     return plcs().some((d) => (d.device.name.toLowerCase() === k && except !== d.device) || (d.hmi && String(d.hmi.name).toLowerCase() === k && except !== d.hmi))
-      || fieldDevs().some((d) => String(d.name).toLowerCase() === k && except !== d);
+      || fieldDevs().some((d) => String(d.name).toLowerCase() === k && except !== d)
+      || panelDevs().some((d) => String(d.name).toLowerCase() === k && except !== d);
   }
   async function renameDevice(p, kind) {
     const obj = kind === 'hmi' ? p.hmi : p.device;
@@ -4083,6 +4089,65 @@
   }
   const fieldDevs = () => (S.sol ? S.sol.devices.filter((d) => d.type === 'mbdev') : []);
   const fieldById = (id) => fieldDevs().find((d) => d.id === id) || null;
+  // HMI-panelek (0.5.12): a PLC a vezérlő (master / kliens), a panel az eszköz – mint az IO controller és az IO device
+  const panelDevs = () => (S.sol ? S.sol.devices.filter((d) => d.type === 'hmipanel') : []);
+  const panelById = (id) => panelDevs().find((d) => d.id === id) || null;
+  function addPanelTags(d, plc) {
+    let n = 0;
+    for (const t of T.panelTags(d)) {
+      const same = plc.tags.find((x) => x.name === t.name);
+      if (same) { same.addr = t.addr; same.type = t.type; same.comment = t.comment; continue; }
+      if (plc.tags.some((x) => (T.parseAddress(x.addr) || {}).text === (T.parseAddress(t.addr) || {}).text)) continue;
+      plc.tags.push(t); n++;
+    }
+    return n;
+  }
+  function newPanel(model, pos) {
+    const d = T.createPanel(S.sol, model);
+    d.pos = pos || null;
+    mutate(() => { S.sol.devices.push(d); S.netSel = { kind: 'pnl', id: d.id }; S.netMsg = `${d.name} felvéve – húzd az RS485-portját (●) a PLC RS485-portjára, vagy a LAN/WiFi-portját a PLC WiFi-portjára.`; });
+    return d;
+  }
+  // a panel bekötése: conn = 'rtu' (a PLC RS485-buszára) vagy 'wifi' / 'eth' (hálózat, Modbus TCP)
+  async function connectPanel(d, plc, conn) {
+    if (!d || !plc) return;
+    if (conn === 'rtu') {
+      if (!(await ensureCommCpu(plc.device))) { renderEditor(); return; }
+    }
+    const free = conn === 'rtu' ? await rs485PinsFree(plc) : [];
+    const newHmi = !plc.hmi;
+    mutate(() => {
+      if (free.length) plc.device.pins = plc.device.pins.filter((p) => free.indexOf(p) < 0);
+      if (conn === 'rtu' && !plc.device.modbus) plc.device.modbus = T.modbusDefaults(plc.device.profile);
+      if (newHmi) { T.normalizeHmi(plc); plc.hmi.name = 'HMI_' + plc.device.name.replace(/^PLC_?/i, ''); }
+      d.master = plc.id; d.conn = conn;
+      if (!d.fixAddr || !d.statusAddr) T.assignPanelAddr(S.sol, plc, d);
+      const added = addPanelTags(d, plc);
+      S.netSel = { kind: 'pnl', id: d.id };
+      S.netMsg = `${d.name} → ${plc.device.name} (${T.PANEL_CONNS[conn]})${d.statusAddr ? ', állapot ' + d.statusAddr : ''}` + (added ? ' – PLC-változó felvéve' : '') + (newHmi ? `. A PLC-nek még nem volt HMI-je: létrehoztam (${plc.hmi.name}) – a panel ennek a képernyőit mutatja.` : '');
+    });
+    if (free.length) toast(`Felszabadítva: ${free.map((p) => p.addr || p.kind).join(', ')}`, 'ok', 5000);
+  }
+  function disconnectPanel(d) { mutate(() => { d.master = null; S.netSel = { kind: 'pnl', id: d.id }; }); }
+  async function deletePanel(d) {
+    const plc = d.master ? plcById(d.master) : null;
+    const tags = plc ? T.panelTags(d).filter((t) => plc.tags.some((x) => x.name === t.name && x.addr === t.addr)) : [];
+    if (!(await confirmBox('Panel törlése', `Törlöd a(z) ${d.name} panelt?` + (tags.length ? ` Az állapotbájt PLC-változója (${tags.map((t) => t.name).join(', ')}) is törlődik.` : ''), 'Törlés'))) return;
+    mutate(() => {
+      S.sol.devices = S.sol.devices.filter((x) => x !== d);
+      if (plc) plc.tags = plc.tags.filter((x) => !tags.some((t) => t.name === x.name));
+      S.netSel = null;
+    });
+  }
+  // a panelre töltendő projekt (a panel-firmware ebből rajzolja a képernyőket) – egyelőre fájlba
+  function savePanelProject(d) {
+    const plc = d.master ? plcById(d.master) : null;
+    const c = plc ? (plc === S.project ? S.compiled : null) || T.compileProject(plc, T.plcContext(S.sol, plc)) : null;
+    const r = T.compilePanel(S.sol, d, c);
+    if (!r.ok) { toast('A panel-projekt nem készíthető el: ' + r.errors.map((e) => e.msg).join(' · '), 'err', 8000); return; }
+    downloadText(d.name + '.tpanel', JSON.stringify(r.project));
+    toast(`${d.name}.tpanel mentve – ${r.project.tags.length} változó, ${r.project.regs} regiszter, aláírás ${r.project.sig.toString(16).toUpperCase().padStart(8, '0')}.`, 'ok', 6000);
+  }
   function busOf(plc) { return Object.assign(T.modbusDefaults(plc.device.profile), plc.device.modbus || {}); }
   // a terepi eszközre vonatkozó fordítási hibák (a PLC-jének fordításából)
   function fieldDevErrors(dev) {
@@ -4144,7 +4209,8 @@
   function autoAddrsAll() {
     let n = 0;
     for (const p of plcs()) for (const ch of T.autoAddrs(S.sol, p)) {
-      if (ch.dev) syncFieldScale(ch.dev, p);
+      if (ch.dev && ch.dev.type === 'hmipanel') addPanelTags(ch.dev, p);
+      else if (ch.dev) syncFieldScale(ch.dev, p);
       n++;
       log('info', `${p.device.name}${ch.dev ? ' / ' + ch.dev.name : ''}: ${AUTO_KIND[ch.kind]} ${ch.from ? ch.from + ' → ' : ''}${ch.to || 'nincs szabad hely'}${ch.from ? ' (ütközés miatt automatikusan áthelyezve)' : ' (automatikusan kiosztva)'}.`);
     }
@@ -4197,6 +4263,7 @@
   }
   function netDelete() {
     const s = S.netSel; if (!s) return;
+    if (s.kind === 'pnl' || s.kind === 'pwire') { const d = panelById(s.id); if (d) { if (s.kind === 'pwire') disconnectPanel(d); else deletePanel(d); } return; }
     const dev = s.kind === 'dev' || s.kind === 'wire' ? fieldById(s.id) : null;
     if (s.kind === 'wire' && dev) disconnectField(dev);
     else if (s.kind === 'dev' && dev) deleteField(dev);
@@ -4205,13 +4272,16 @@
   function renderNetView(ed) {
     const sol = S.sol;
     const ps = plcs(), fds = fieldDevs();
-    if (S.netSel && S.netSel.kind !== 'plc' && !fieldById(S.netSel.id)) S.netSel = null;
+    const pnls = panelDevs();
+    if (S.netSel && (S.netSel.kind === 'dev' || S.netSel.kind === 'wire') && !fieldById(S.netSel.id)) S.netSel = null;
+    if (S.netSel && (S.netSel.kind === 'pnl' || S.netSel.kind === 'pwire') && !panelById(S.netSel.id)) S.netSel = null;
     if (S.netSel && S.netSel.kind === 'plc' && !plcById(S.netSel.id)) S.netSel = null;
     const sel = S.netSel;
     // alapelhelyezés: PLC-k felül, terepi eszközök alul
     ps.forEach((p, i) => { if (!p.device.netPos) p.device.netPos = { x: 30 + i * 300, y: 24 }; });
     let fx = 30;
     fds.forEach((d) => { if (!d.pos) { d.pos = { x: fx, y: 300 }; } fx = Math.max(fx, d.pos.x + 215); });
+    pnls.forEach((d) => { if (!d.pos) { d.pos = { x: fx, y: 300 }; } fx = Math.max(fx, d.pos.x + 215); });
     const canvas = h('div', { class: 'nv-canvas', id: 'nv-canvas' });
     const wires = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     wires.setAttribute('class', 'nv-wires');
@@ -4229,7 +4299,7 @@
         s ? h('div', { class: 'nv-st' }, h('span', { class: 'dotled ' + ({ RUN: 'run', STOP: 'stop', HIBA: 'err' }[s] || '') }), 'Szimulátor: ' + s) : null,
         p.hmi ? h('div', { class: 'nv-t', title: 'Webes HMI fut rajta' }, '🖥 ' + p.hmi.name) : null,
         h('div', { class: 'nv-ports' },
-          h('span', { class: 'nv-port wifi', title: 'WiFi (helyi hálózat) – a HMI és a PLC–PLC kapcsolat helye' }, 'WiFi'),
+          h('span', { class: 'nv-port net' + (pnls.some((d) => d.master === p.id && d.conn !== 'rtu') ? ' used' : ''), 'data-port': 'plcnet:' + p.id, title: 'WiFi (helyi hálózat) – webes HMI, és ide köthető a HMI-panel LAN/WiFi-portja (Modbus TCP: a PLC a kliens)' }, h('i'), 'WiFi'),
           T.hasRs485(p.device) ? h('span', { class: 'nv-port rs' + (nDev ? ' used' : ''), 'data-port': 'plc:' + p.id, title: 'RS485 (Modbus RTU master) – húzd ide egy eszköz portját' }, h('i'), 'RS485')
             : h('span', { class: 'nv-port none', 'data-port': 'plc:' + p.id, title: 'Ennek a CPU-nak nincs RS485-portja – ha ide kötsz egy eszközt, felajánlja a „C” (ipari kommunikációs) változatot.' }, 'RS485 –')));
       canvas.append(card);
@@ -4245,7 +4315,19 @@
         h('div', { class: 'nv-a' }, master ? `Modbus ${d.slave} · ${master.device.name}` : 'nincs bekötve'));
       canvas.append(card);
     }
-    if (!ps.length && !fds.length) canvas.append(h('div', { class: 'nv-empty' }, h('p', {}, 'A projektben még nincs eszköz.'), h('button', { class: 'btn pri', onclick: () => addDeviceDialog('plc') }, '+ PLC hozzáadása')));
+    for (const d of pnls) {
+      const master = d.master ? plcById(d.master) : null, rtu = d.conn === 'rtu';
+      const card = h('div', { class: 'nv-dev nv-abs nv-pn' + (sel && sel.kind === 'pnl' && sel.id === d.id ? ' sel' : '') + (master ? '' : ' free'), 'data-pn': d.id, style: { left: d.pos.x + 'px', top: d.pos.y + 'px' } },
+        h('div', { class: 'nv-ports top' },
+          h('span', { class: 'nv-port rs' + (master && rtu ? ' used' : ''), 'data-port': 'pnl:' + d.id + ':rtu', title: 'RS485 (Modbus RTU slave) – húzd a PLC RS485-portjára' }, h('i'), 'RS485'),
+          h('span', { class: 'nv-port net' + (master && !rtu ? ' used' : ''), 'data-port': 'pnl:' + d.id + ':net', title: 'LAN / WiFi (Modbus TCP szerver) – húzd a PLC WiFi-portjára' }, h('i'), 'LAN/WiFi')),
+        h('div', { class: 'nv-ic', html: IC.hmi }),
+        h('div', { class: 'nv-n' }, d.name, h('span', { class: 'fd-st', 'data-pnst': d.id, title: '' })),
+        h('div', { class: 'nv-t' }, T.PANEL_MODELS[d.model].name),
+        h('div', { class: 'nv-a' }, master ? (rtu ? `RTU ${d.slave} · ${master.device.name}` : `${d.ip || d.host + '.local'} · ${master.device.name}`) : 'nincs bekötve'));
+      canvas.append(card);
+    }
+    if (!ps.length && !fds.length && !pnls.length) canvas.append(h('div', { class: 'nv-empty' }, h('p', {}, 'A projektben még nincs eszköz.'), h('button', { class: 'btn pri', onclick: () => addDeviceDialog('plc') }, '+ PLC hozzáadása')));
     // katalógus
     const q = (S.netCatQ || '').toLowerCase();
     const cat = tddCatalog().filter((c) => !q || (c.tdd.model + ' ' + c.tdd.name + ' ' + c.tdd.vendor + ' ' + c.tdd.category).toLowerCase().indexOf(q) >= 0);
@@ -4256,6 +4338,10 @@
       h('input', { class: 'nv-q', placeholder: 'Keresés…', value: S.netCatQ || '', oninput: (e) => { S.netCatQ = e.target.value; const pos = e.target.selectionStart; renderEditor(); const n = $('.nv-q'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } } }),
       h('div', { class: 'nv-cat-g' }, 'Vezérlők (PLC)'),
       h('div', { class: 'nv-cat-it', onclick: () => addDeviceDialog('plc') }, '+ PLC hozzáadása…'),
+      h('div', { class: 'nv-cat-g' }, 'HMI-panelek'),
+      ...Object.entries(T.PANEL_MODELS).map(([k, m]) => h('div', { class: 'nv-cat-it', 'data-pmodel': k, title: m.desc + '\nHúzd a vászonra, vagy kattints duplán.',
+        onpointerdown: (e) => startCatDrag(e, { model: m.name, panel: k }), ondblclick: () => newPanel(k) },
+        h('span', { class: 'nv-ic-s', html: IC.hmi }), h('span', {}, h('b', {}, m.name), h('small', {}, m.order + ' · ' + m.status)))),
       h('div', { class: 'nv-cat-g' }, 'Terepi eszközök – Modbus RTU'),
       cat.length ? null : h('div', { class: 'hint' }, 'Nincs találat.'),
       ...Array.from(groups.entries()).flatMap(([g, list]) => [h('div', { class: 'nv-cat-sg' }, g), ...list.map((c) => h('div', { class: 'nv-cat-it', 'data-tdd': c.tdd.id, title: c.tdd.name + '\n' + (c.tdd.desc || '') + '\nHúzd a vászonra, vagy kattints duplán.',
@@ -4290,23 +4376,35 @@
     let out = '';
     for (const p of plcs()) {
       const pp = canvas.querySelector(`[data-port="plc:${p.id}"]`); if (!pp) continue;
-      const devs = fieldDevs().filter((d) => d.master === p.id);
+      const devs = fieldDevs().filter((d) => d.master === p.id).map((d) => ({ d, port: `dev:${d.id}`, kind: 'wire' }))
+        .concat(panelDevs().filter((d) => d.master === p.id && d.conn === 'rtu').map((d) => ({ d, port: `pnl:${d.id}:rtu`, kind: 'pwire' })));
       if (!devs.length) continue;
       const a = pt(pp, 'bottom');
-      const ends = devs.map((d) => { const e = canvas.querySelector(`[data-port="dev:${d.id}"]`); return e ? { d, p: pt(e, 'top') } : null; }).filter(Boolean);
+      const ends = devs.map((x) => { const e = canvas.querySelector(`[data-port="${x.port}"]`); return e ? { d: x.d, kind: x.kind, p: pt(e, 'top') } : null; }).filter(Boolean);
       if (!ends.length) continue;
       const busY = Math.min(a.y + 34, Math.min(...ends.map((x) => x.p.y)) - 14);
       const xs = ends.map((x) => x.p.x).concat([a.x]);
       out += `<path class="nv-bus2" d="M${a.x} ${a.y} V${busY}"/><path class="nv-bus2" d="M${Math.min(...xs) - 10} ${busY} H${Math.max(...xs) + 10}"/>`;
       out += `<text class="nv-bus-l" x="${Math.max(...xs) + 16}" y="${busY + 4}">Modbus RTU · ${p.device.name}</text>`;
       for (const x of ends) {
-        const s = S.netSel && S.netSel.kind === 'wire' && S.netSel.id === x.d.id;
-        out += `<path class="nv-wire${s ? ' sel' : ''}" data-wire="${x.d.id}" d="M${x.p.x} ${busY} V${x.p.y}"/><path class="nv-hit" data-wire="${x.d.id}" d="M${x.p.x} ${busY} V${x.p.y}"/>`;
+        const s = S.netSel && S.netSel.kind === x.kind && S.netSel.id === x.d.id;
+        out += `<path class="nv-wire${s ? ' sel' : ''}" data-wire="${x.d.id}" data-wk="${x.kind}" d="M${x.p.x} ${busY} V${x.p.y}"/><path class="nv-hit" data-wire="${x.d.id}" data-wk="${x.kind}" d="M${x.p.x} ${busY} V${x.p.y}"/>`;
       }
+    }
+    // HMI-panelek hálózaton (Modbus TCP): a PLC WiFi-portjától a panel LAN/WiFi-portjáig
+    for (const d of panelDevs()) {
+      if (!d.master || d.conn === 'rtu') continue;
+      const a0 = canvas.querySelector(`[data-port="plcnet:${d.master}"]`), b0 = canvas.querySelector(`[data-port="pnl:${d.id}:net"]`);
+      if (!a0 || !b0) continue;
+      const a = pt(a0, 'bottom'), b = pt(b0, 'top'), my = Math.round((a.y + b.y) / 2);
+      const s = S.netSel && S.netSel.kind === 'pwire' && S.netSel.id === d.id;
+      const path = `M${a.x} ${a.y} V${my} H${b.x} V${b.y}`;
+      out += `<path class="nv-eth${s ? ' sel' : ''}" d="${path}"/><path class="nv-hit" data-wire="${d.id}" data-wk="pwire" d="${path}"/>`;
+      out += `<text class="nv-eth-l" x="${Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2}" y="${my - 5}" text-anchor="middle">Modbus TCP · ${d.conn === 'eth' ? 'Ethernet' : 'WiFi'}</text>`;
     }
     if (temp) out += `<path class="nv-temp" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
     svg.innerHTML = out;
-    svg.querySelectorAll('.nv-hit').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: 'wire', id: el.dataset.wire }; renderEditor(); }));
+    svg.querySelectorAll('.nv-hit').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: el.dataset.wk || 'wire', id: el.dataset.wire }; renderEditor(); }));
   }
   function canvasPt(e) { const c = $('#nv-canvas'); const r = c.getBoundingClientRect(); return { x: e.clientX - r.left + c.scrollLeft, y: e.clientY - r.top + c.scrollTop }; }
   function startCardDrag(e, card) {
@@ -4327,6 +4425,9 @@
       if (card.dataset.plc) {
         const p = plcById(card.dataset.plc);
         if (moved) mutate(() => { p.device.netPos = pos; }); else { S.netSel = { kind: 'plc', id: p.id }; renderEditor(); }
+      } else if (card.dataset.pn) {
+        const d = panelById(card.dataset.pn);
+        if (moved) mutate(() => { d.pos = pos; S.netSel = { kind: 'pnl', id: d.id }; }); else { S.netSel = { kind: 'pnl', id: d.id }; renderEditor(); }
       } else {
         const d = fieldById(card.dataset.fd);
         if (moved) mutate(() => { d.pos = pos; S.netSel = { kind: 'dev', id: d.id }; }); else { S.netSel = { kind: 'dev', id: d.id }; renderEditor(); }
@@ -4344,9 +4445,22 @@
       const tgt = el && (el.closest('[data-port]') || el.closest('.nv-abs'));
       drawWires();
       if (!tgt) return;
-      const key = (x) => (x.dataset.port ? x.dataset.port : x.dataset.plc ? 'plc:' + x.dataset.plc : x.dataset.fd ? 'dev:' + x.dataset.fd : '');
-      const [k1, k2] = [port.dataset.port, key(tgt)];
+      const k1 = port.dataset.port;
+      const netSide = /^pnl:.*:net$/.test(k1) || k1.startsWith('plcnet:');
+      const key = (x) => (x.dataset.port ? x.dataset.port : x.dataset.plc ? (netSide ? 'plcnet:' : 'plc:') + x.dataset.plc : x.dataset.fd ? 'dev:' + x.dataset.fd : x.dataset.pn ? 'pnl:' + x.dataset.pn + (netSide ? ':net' : ':rtu') : '');
+      const k2 = key(tgt);
       if (!k2 || k1 === k2) return;
+      const pnK = [k1, k2].find((k) => k.startsWith('pnl:'));
+      if (pnK) {
+        const [, pid, side] = pnK.split(':');
+        const plcK = [k1, k2].find((k) => k.startsWith('plc:') || k.startsWith('plcnet:'));
+        const d = panelById(pid);
+        if (!plcK) { toast('A panelt egy PLC-hez köss: az RS485-portját a PLC RS485-portjára, a LAN/WiFi-portját a PLC WiFi-portjára.'); return; }
+        const isNet = plcK.startsWith('plcnet:');
+        if ((side === 'net') !== isNet) { toast(side === 'net' ? 'A panel LAN/WiFi-portja a PLC WiFi-portjára köthető (Modbus TCP).' : 'A panel RS485-portja a PLC RS485-portjára köthető (Modbus RTU).'); return; }
+        connectPanel(d, plcById(plcK.split(':')[1]), isNet ? (d.conn === 'eth' ? 'eth' : 'wifi') : 'rtu');
+        return;
+      }
       const devK = [k1, k2].find((k) => k.startsWith('dev:')), plcK = [k1, k2].find((k) => k.startsWith('plc:'));
       if (devK && plcK) connectField(fieldById(devK.slice(4)), plcById(plcK.slice(4)));
       else toast('Egy eszköz RS485-portját egy PLC RS485-portjával köss össze (két eszköz közvetlenül nem köthető, mind a PLC buszára kerül).');
@@ -4369,7 +4483,9 @@
       const p = canvasPt(ev);
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
       const plcEl = el && el.closest('[data-plc]');
-      const dev = newFieldDevice(tdd, { x: Math.max(0, Math.round((p.x - 90) / 10) * 10), y: Math.max(0, Math.round((p.y - 20) / 10) * 10) });
+      const pos = { x: Math.max(0, Math.round((p.x - 90) / 10) * 10), y: Math.max(0, Math.round((p.y - 20) / 10) * 10) };
+      if (tdd.panel) { const d = newPanel(tdd.panel, pos); if (plcEl) { d.pos = null; connectPanel(d, plcById(plcEl.dataset.plc), 'rtu'); } return; }
+      const dev = newFieldDevice(tdd, pos);
       if (plcEl) { dev.pos = null; connectField(dev, plcById(plcEl.dataset.plc)); }
     };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
@@ -4389,6 +4505,17 @@
         const v = mem[0][a.offset];
         cls = sim ? 'sim' : v === 0 ? 'ok' : v === 0xFF ? '' : 'bad';
         tip = (sim ? 'Szimulátor – a Modbus nem fut, az érték kézzel állítható (Online eszközök). ' : '') + 'Állapot: ' + T.mbStatusText(v);
+      }
+      el.className = 'fd-st ' + cls; el.title = tip;
+    });
+    $$('[data-pnst]').forEach((el) => {
+      const d = panelById(el.dataset.pnst);
+      const a = d && d.statusAddr ? T.parseAddress(d.statusAddr) : null;
+      let cls = '', tip = 'nincs adat (megfigyelés vagy szimulátor kell)';
+      if (d && d.master && S.project && d.master === S.project.id && mem && a) {
+        const v = mem[0][a.offset];
+        cls = sim ? 'sim' : v === 0 ? 'ok' : v === 0xFF ? '' : 'bad';
+        tip = (sim ? 'Szimulátor – a panellel nincs adatcsere. ' : '') + 'Állapot: ' + T.mbStatusText(v);
       }
       el.className = 'fd-st ' + cls; el.title = tip;
     });
@@ -4427,6 +4554,7 @@
         h('button', { class: 'btn', onclick: () => { activatePlc(p.id, true); openTab('device'); } }, 'Eszközkonfiguráció megnyitása'));
       return box;
     }
+    if (s.kind === 'pnl' || s.kind === 'pwire') { panelProps(box, panelById(s.id), s.kind === 'pwire'); return box; }
     const d = fieldById(s.id);
     const tdd = T.findTdd(S.sol, d.tdd);
     const master = d.master ? plcById(d.master) : null;
@@ -4502,6 +4630,64 @@
           h('div', { class: 'nv-frames' }, h('b', {}, 'A PLC így kérdezi le: '), T.tddRequests(tdd).map((r) => h('code', { title: `${d.slave} = slave-cím · ${String(r.fc).padStart(2, '0')} = funkció · ${r.reg} = kezdőregiszter · ${r.write ? 'érték' : r.qty + ' regiszter'} · utolsó két bájt = CRC` }, T.modbusFrameHex(d.slave, r.fc, r.reg, r.write ? 0 : r.qty)))),
           tdd.specs.length ? h('div', { class: 'kv cat-specs' }, tdd.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])) : null) : null));
     return box;
+  }
+
+  // HMI-panel tulajdonságai (az ipari analógia a feliratokban: eszköznév, frissítési idő, felügyeleti idő, elvárt konfiguráció)
+  function panelProps(box, d, wire) {
+    const master = d.master ? plcById(d.master) : null;
+    const m = T.PANEL_MODELS[d.model];
+    const rtu = d.conn === 'rtu';
+    if (wire) {
+      box.append(h('h4', {}, `Kapcsolat: ${master ? master.device.name : '?'} → ${d.name} (${T.PANEL_CONNS[d.conn]})`),
+        h('p', { class: 'hint' }, rtu ? 'A PLC a busz mestere: a frissítési időnként lekérdezi a panelt (slave), beírja neki a HMI-változók értékét, és kiolvassa a kezelő írásait.' : 'A PLC a kliens: a panel eszköznevét (vagy IP-címét) feloldva csatlakozik a panel Modbus TCP szerveréhez (502-es port), és a frissítési időnként adatot cserél vele.'),
+        h('button', { class: 'btn', id: 'nv-unlink', onclick: () => disconnectPanel(d) }, 'Kapcsolat bontása'));
+      return;
+    }
+    const set = (f, v) => mutate(() => { d[f] = v; });
+    let errs = [];
+    if (master) {
+      let c = master === S.project ? S.compiled : null;
+      if (!c) try { c = T.compileProject(master, T.plcContext(S.sol, master)); } catch (e) { c = null; }
+      if (c) errs = c.errors.map((e) => Object.assign({ err: true }, e)).concat(c.warnings).filter((e) => e.device === d.id);
+    }
+    const pc = master && !errs.some((e) => e.err) ? T.compilePanel(S.sol, d, master === S.project ? S.compiled : null) : null;
+    const wd = T.panelWdMs(d.periodMs);
+    box.append(h('h4', {}, `${d.name} – ${m.name}`),
+      h('div', { class: 'nv-pcols' },
+        h('div', {},
+          h('div', { class: 'devform' },
+            h('label', {}, 'Név'), h('input', { 'data-pnp': 'name', value: d.name, maxlength: 24, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } set('name', n); } }),
+            h('label', {}, 'Vezérlő (PLC)'), h('select', { 'data-pnp': 'master', onchange: (e) => { if (e.target.value) connectPanel(d, plcById(e.target.value), d.conn); else disconnectPanel(d); } },
+              h('option', { value: '', selected: !master }, 'nincs bekötve'), plcs().map((p) => h('option', { value: p.id, selected: master === p }, p.device.name))),
+            h('label', {}, 'Kapcsolat'), h('select', { 'data-pnp': 'conn', onchange: (e) => { if (master) connectPanel(d, master, e.target.value); else set('conn', e.target.value); } },
+              Object.entries(T.PANEL_CONNS).map(([k, t]) => h('option', { value: k, selected: d.conn === k }, t))),
+            rtu ? h('label', { title: 'A panel címe a PLC RS485-buszán (mint egy terepi eszközé). A panelen ugyanezt kell beállítani – a panel-projekt magával viszi.' }, 'Slave-cím') : null,
+            rtu ? h('input', { 'data-pnp': 'slave', type: 'number', min: 1, max: 247, value: d.slave, onchange: (e) => set('slave', Math.max(1, Math.min(247, Math.round(+e.target.value) || 10))) }) : null,
+            !rtu ? h('label', { title: 'Mint a terepi hálózatokon az eszköznév: a PLC ezen a néven keresi a panelt a helyi hálózaton (<név>.local, mDNS). A panel ezt a nevet kapja a panel-projektből.' }, 'Eszköznév') : null,
+            !rtu ? h('input', { 'data-pnp': 'host', value: d.host, maxlength: 25, onchange: (e) => set('host', e.target.value.trim().toLowerCase()) }) : null,
+            !rtu ? h('label', { title: 'Ha megadod, a PLC ezen a címen keresi a panelt (nem névfeloldással). Fix IP-hez a panelt is erre kell állítani.' }, 'IP-cím (nem kötelező)') : null,
+            !rtu ? h('input', { 'data-pnp': 'ip', value: d.ip || '', placeholder: 'névfeloldással', onchange: (e) => set('ip', e.target.value.trim()) }) : null,
+            h('label', { title: 'Ilyen időközönként cserél adatot a PLC a panellel (mint a terepi buszok frissítési ideje).' }, 'Frissítési idő (ms)'),
+            h('input', { 'data-pnp': 'periodMs', type: 'number', min: 50, max: 20000, step: 50, value: d.periodMs, onchange: (e) => set('periodMs', Math.max(50, Math.min(20000, Math.round(+e.target.value) || 200))) }),
+            h('label', { title: 'Ha ennyi ideig nincs sikeres adatcsere, a PLC „nem válaszol”-t jelez az állapotbájtban, a panel pedig letiltja a kezelőelemeit (biztonságos állapot).' }, 'Felügyeleti idő'), h('span', { 'data-pnwd': '' }, `${wd} ms (3 × frissítési idő, min. 1 s)`),
+            h('label', { title: '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 3 = eltérő HMI-terv a panelen, 4 = nem HMI-panel válaszol, 16#FF = még nincs adat' }, 'Állapotbájt (diagnosztika)'),
+            h('input', { 'data-pnp': 'statusAddr', value: d.statusAddr || '', placeholder: '%IB40', disabled: !d.fixAddr, onchange: (e) => mutate(() => { d.statusAddr = e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : ''; if (master) addPanelTags(d, master); }) }),
+            master ? h('label', {}, 'Címzés') : null,
+            master ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-pnp': 'fixAddr', checked: !!d.fixAddr, onchange: (e) => mutate(() => { if (e.target.checked) d.fixAddr = true; else delete d.fixAddr; }) }), ' Fix cím (kézi)') : null),
+          errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, rtu ? `✓ Rendben – a PLC a buszon, ${d.slave}. címen kérdezi a panelt.` : `✓ Rendben – a PLC a(z) ${d.ip || d.host + '.local'} címen keresi a panelt.`) : h('p', { class: 'hint' }, 'Kösd be egy PLC-hez: a panel RS485-portját a PLC RS485-portjára, vagy a LAN/WiFi-portját a PLC WiFi-portjára.'),
+          !rtu && master ? h('p', { class: 'hint' }, 'A PLC-nek és a panelnek ugyanazon a hálózaton kell lennie: a PLC WiFi-jét a PLC alatti „WiFi (online)”-ban állítod be. A PLC-n nem nyílik Modbus-port – a kapcsolatot mindig a PLC kezdeményezi.') : null,
+          h('div', { class: 'nv-btns' },
+            master ? h('button', { class: 'btn', id: 'nv-pn-save', disabled: !(pc && pc.ok), title: 'A panel-firmware ebből rajzolja a képernyőket (a USB-s letöltés a panel-firmware-rel jön).', onclick: () => savePanelProject(d) }, 'Panel-projekt mentése…') : null,
+            master ? h('button', { class: 'btn', onclick: () => { activatePlc(master.id, true); if (master.hmi && master.hmi.screens[0]) openTab('hmi:' + master.hmi.screens[0].id); } }, 'HMI-képernyők megnyitása') : null,
+            h('button', { class: 'btn warn', onclick: () => deletePanel(d) }, 'Törlés'))),
+        h('div', {},
+          pc && pc.ok ? h('div', { class: 'kv cat-specs', id: 'nv-pn-cfg' },
+            h('span', {}, 'Elvárt konfiguráció'), h('span', { class: 'mono' }, `${pc.project.tags.length} változó, ${pc.project.regs} regiszter, aláírás ${pc.project.sig.toString(16).toUpperCase().padStart(8, '0')}`),
+            h('span', {}, 'Képernyők'), h('span', {}, `${master.hmi.screens.length} (${master.hmi.name})`)) : null,
+          pc && pc.ok ? h('table', { class: 'grid nv-pts', id: 'nv-pn-map' },
+            h('thead', {}, h('tr', {}, h('th', {}, 'Regiszter'), h('th', {}, 'HMI-változó'), h('th', {}, 'Típus'), h('th', {}, 'Irány'))),
+            h('tbody', {}, pc.project.tags.slice(0, 64).map((t) => h('tr', {}, h('td', { class: 'mono' }, t.n === 2 ? `${100 + t.reg}–${101 + t.reg}` : String(100 + t.reg)), h('td', {}, t.name), h('td', {}, t.type), h('td', {}, t.w ? 'PLC ⇄ panel' : 'PLC → panel'))))) : null,
+          h('div', { class: 'kv cat-specs' }, m.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])))));
   }
 
   // ---------- Eszközleíró-szerkesztő (saját Modbus RTU eszköz adatlapból) ----------

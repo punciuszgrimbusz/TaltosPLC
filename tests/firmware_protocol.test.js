@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.4.1');
+  assert.strictEqual(info.firmware, '0.4.2');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -450,6 +450,46 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await f.link.close(); await sleep(50);
   })();
 
+  // fw 0.4.2: HMI-panel RS485-ön – a PLC a master (mint az IO controller), a panel slave; ciklikus adatcsere a HMI-változókkal
+  for (const mode of ['ok', 'mismatch']) await (async () => {
+    const sol = T.createSolution('Panel'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+    plc.tags.push({ name: 'Start', type: 'Bool', addr: '%M0.0' }, { name: 'Ertek', type: 'Int', addr: '%MW2' }, { name: 'Masolat', type: 'Int', addr: '%MW4' });
+    plc.blocks[0].networks = [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', pins: { IN: '1234', OUT1: '"Ertek"' } }])];
+    T.normalizeHmi(plc);
+    plc.hmi.screens[0].objects.push({ id: 'a', type: 'button', x: 0, y: 0, w: 100, h: 50, tag: '"Start"', mode: 'push' },
+      { id: 'b', type: 'value', x: 0, y: 60, w: 100, h: 50, tag: '"Ertek"' }, { id: 'c', type: 'input', x: 0, y: 120, w: 100, h: 50, tag: '"Masolat"' });
+    const pn = T.createPanel(sol); pn.master = plc.id; pn.slave = 10; pn.periodMs = 100; sol.devices.push(pn);
+    T.normalizeSolution(sol); T.autoAddrs(sol, plc);
+    const rc = T.compileProject(plc, T.plcContext(sol, plc)); assert.ok(rc.ok, JSON.stringify(rc.errors));
+    assert.strictEqual(rc.minFirmware, '0.4.2');
+    const pc = T.compilePanel(sol, pn, rc); assert.ok(pc.ok, JSON.stringify(pc.errors));
+    assert.deepStrictEqual(pc.project.tags.map((t) => [t.reg, t.n, t.w]), [[0, 1, true], [1, 1, false], [2, 1, true]]);
+    const sig = mode === 'ok' ? pc.project.sig : (pc.project.sig ^ 1) >>> 0;
+    // a panel indításkor „megnyomja” a Start gombot (0. változó := 1), és a kapott Ertek-et (1. regiszter) visszaírja a Masolat-ba (2.)
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_PANEL_SIM: `10:3:${pc.project.regs}:${sig.toString(16)}`, TPLC_PANEL_CMD: '0:1:0001', TPLC_PANEL_LOOP: '1:1:2' });
+    await sleep(100);
+    await f.link.download(rc.image);
+    await f.link.uploadFile(T.HMI_FILE.TAGS, pc.tagsBin);
+    await f.link.run();
+    await sleep(900);
+    const [ib, mb] = await f.link.read([{ area: 0, off: 40, len: 1 }, { area: 2, off: 0, len: 6 }]);
+    const s16 = (b, o) => ((b[o] << 8) | b[o + 1]) << 16 >> 16;
+    if (mode === 'ok') {
+      assert.strictEqual(ib[0], 0, 'panel állapota: rendben');
+      assert.strictEqual(mb[0] & 1, 1, 'a panel írása (Start) a PLC-ben');
+      assert.strictEqual(s16(mb, 2), 1234);
+      assert.strictEqual(s16(mb, 4), 1234, 'PLC → panel → PLC: a panel a kapott értéket írta vissza');
+      const info = await f.link.info();
+      assert.ok(info.modbus && info.modbus.items === 1 && info.modbus.ok >= 6, JSON.stringify(info.modbus));
+      console.log(`  ok  HMI-panel RS485-ön: ciklikus adatcsere, kezelői írás a ciklushatáron, ${info.modbus.ok} sikeres keret`);
+    } else {
+      assert.strictEqual(ib[0], 3, 'eltérő HMI-terv: állapot 3');
+      assert.strictEqual(mb[0] & 1, 0, 'eltérő tervnél a panel nem írhat');
+      assert.strictEqual(s16(mb, 4), 0);
+      console.log('  ok  HMI-panel eltérő HMI-tervvel: állapot 3, nincs írás');
+    }
+    await f.link.close(); await sleep(50);
+  })();
   // fw 0.4.1: tömbök változó indexszel (OP_IDX) a valódi (C++) VM-en; MOVE_BLK tömbhatár; tartományon kívüli index → HIBA
   await (async () => {
     const p3 = T.createProject(); p3.device.pins = []; p3.tags = [{ name: 'Ix', type: 'Int', addr: '%MW20' }];

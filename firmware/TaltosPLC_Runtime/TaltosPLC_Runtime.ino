@@ -23,6 +23,7 @@
 #include "tplc_vm.h"
 #include "tplc_net.h"
 #include "tplc_modbus.h"
+#include "tplc_hmimap.h"
 // Hálózat (WiFi + webes HMI): a valódi lapon. A PC-s szimulációban (TPLC_SIM) a HTTP-réteg helyett
 // a C_NET_SIM soros parancs hívja ugyanazt a magot (tplc_net.h), így a biztonsági logika is tesztelhető.
 #if !defined(TPLC_SIM) && !defined(TPLC_NO_NET)
@@ -33,7 +34,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.4.1"
+#define TPLC_FW_VERSION "0.4.2"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -110,6 +111,35 @@ struct MbPort {
 };
 static tmb::Master *mb = nullptr;
 static bool mbUartOn = false;
+// --- HMI-panelek (0.4.2, tplc_hmimap.h + tplc_modbus.h): a PROFINET IO controller mintájára a PLC a vezérlő, a panel az
+// eszköz (Modbus slave RTU-n, Modbus TCP szerver WiFin/Etherneten); a PLC ciklikusan beírja a HMI-változók értékét, és
+// lekéri a kezelő írásait. A változótábla A loop saját példánya a /hmi.tags-ből (a hálózati taszk netCore-jától független, így nincs
+// versenyhelyzet újratöltéskor); csak akkor foglal memóriát (kb. 4 kB, kupacon), ha van HMI-változó.
+struct HmiTab { tnet::Tag t[tnet::MAX_TAGS]; thm::Map m; };
+static HmiTab *hmiTab = nullptr;
+struct VmMem { uint8_t *area(uint8_t a, uint16_t &size) { return vm.areaPtr(a, size); } };
+struct LoopHmi : tmb::HmiIO {
+  bool ready() override { return hmiTab && hmiTab->m.n; }
+  uint16_t nTags() override { return hmiTab ? hmiTab->m.n : 0; }
+  uint16_t nRegs() override { return hmiTab ? hmiTab->m.regs : 0; }
+  uint32_t sig() override { return hmiTab ? hmiTab->m.sig : 0; }
+  void readVals(uint16_t rel, uint16_t cnt, uint8_t *out) override { VmMem mem; thm::readVals(hmiTab->m, mem, rel, cnt, out); }
+  uint8_t writeTag(uint16_t idx, const uint8_t *v, uint8_t nregs) override { VmMem mem; return thm::writeTagIdx(hmiTab->m, mem, idx, v, nregs); }
+  uint16_t plcState() override { return state; }
+  uint16_t beat() override { return (uint16_t)scanCount; }
+};
+static LoopHmi loopHmi;
+// HMI-panelek TCP-n ('HMP1' függelék): a hálózati taszk a kliens (502-es port), a PLC-memóriát a postafiókon át,
+// a ciklushatáron éri el. Az állapotbájtot (mint a Modbus-tételeknél) a readInputs másolja az I-területre.
+struct TcpPanel { uint8_t ip[4]; uint16_t port, per, st; char name[27]; };
+static TcpPanel tcpPanels[4];
+static uint8_t tcpPanelN = 0;
+static uint16_t tcpPanelTmo = 500;
+static volatile uint32_t tcpPanelGen = 0;         // a beállítás változott (letöltés) → a hálózati taszk újraolvassa
+static volatile uint8_t tcpPanelSt[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+#if TPLC_NET
+struct HpConn { WiFiClient c; uint32_t ip, nextMs, okMs; uint8_t fails; uint16_t tid; };   // a hálózati taszk kapcsolatai
+#endif
 
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
@@ -122,7 +152,7 @@ enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4,
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
-// feldolgozása, 4 válasz/fájl küldése, 5 alvás; útvonal: 1 /, 2 hello, 3 nonce, 4 login, 5 logout, 6 hmi.json, 7 state,
+// feldolgozása, 4 válasz/fájl küldése, 5 alvás, 6 HMI-panelek TCP-n (0.4.2); útvonal: 1 /, 2 hello, 3 nonce, 4 login, 5 logout, 6 hmi.json, 7 state,
 // 8 read, 9 write, 10 egyéb.
 struct Crumbs { uint32_t magic; uint8_t loopSt, netSt, path, pad; uint32_t loopMs, netMs; };
 static const uint32_t CRUMB_MAGIC = 0x434D5242;
@@ -146,6 +176,7 @@ RTC_NOINIT_ATTR static BootInfo bootInfo;
 static volatile uint32_t diagSeq = 0;   // a következő bejegyzés sorszáma (összesen ennyi volt)
 #if TPLC_NET
 static portMUX_TYPE diagMux = portMUX_INITIALIZER_UNLOCKED;
+static portMUX_TYPE hpMux = portMUX_INITIALIZER_UNLOCKED;   // a TCP-s HMI-panelek beállítása (loop ↔ hálózati taszk)
 #endif
 static uint32_t diagTick() {
 #if TPLC_NET
@@ -296,6 +327,7 @@ static void readInputs() {
     if (c.ibyte + 1 < SIZE_I) { vm.I[c.ibyte] = (uint8_t)((uint16_t)c.value >> 8); vm.I[c.ibyte + 1] = (uint8_t)(c.value & 0xFF); }
   }
   if (mb) mb->apply(vm.I, SIZE_I);   // Modbus-adatok és állapotbájtok (a háttérben beolvasott utolsó értékek)
+  for (uint8_t i = 0; i < tcpPanelN; i++) if (tcpPanels[i].st < SIZE_I) vm.I[tcpPanels[i].st] = tcpPanelSt[i];   // HMI-panelek TCP-n (0.4.2)
 }
 
 static void writeOutputs(bool allOff) {
@@ -481,12 +513,35 @@ static void mbPoll() {
   if (!mb || !mbUartOn) return;
   MbPort port;
   uint64_t u = monoUs();
-  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN);
+  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN, &loopHmi);
   if (mb->evItem != 0xFF) {
     static DiagRate rm = { 0, 0 };
     if (diagRateOk(rm)) diagAdd(DE_MODBUS, mb->evItem, mb->evSt, mb->evPrev, mb->cOk);
     mb->evItem = 0xFF;
   }
+}
+
+// HMI-panelek TCP-n: a programkép 'HMP1' függeléke (ip[4] port(u16) időköz(u16) állapot(u16) név[26]) – 36 bájt/panel
+static void hpSetup() {
+  uint8_t n = info.hpCount > 4 ? 4 : info.hpCount;
+  TcpPanel tmp[4];
+  for (uint8_t i = 0; i < n; i++) {
+    const uint8_t *e = info.hpTab + i * 36;
+    TcpPanel &p = tmp[i];
+    memcpy(p.ip, e, 4); p.port = e[4] | (e[5] << 8); p.per = e[6] | (e[7] << 8); p.st = e[8] | (e[9] << 8);
+    memcpy(p.name, e + 10, 26); p.name[26] = 0;
+    if (!p.port) p.port = 502;
+    if (p.per < 20) p.per = 20;
+  }
+#if TPLC_NET
+  taskENTER_CRITICAL(&hpMux);
+#endif
+  memcpy(tcpPanels, tmp, sizeof tmp); tcpPanelN = n; tcpPanelTmo = info.hpTimeout ? info.hpTimeout : 500;
+  for (uint8_t i = 0; i < 4; i++) tcpPanelSt[i] = 0xFF;
+  tcpPanelGen = tcpPanelGen + 1;
+#if TPLC_NET
+  taskEXIT_CRITICAL(&hpMux);
+#endif
 }
 
 static bool loadImage(const uint8_t *img, uint32_t len) {
@@ -502,6 +557,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   configurePins();
   aixSetup();
   mbSetup();
+  hpSetup();
   hasProg = true;
   return true;
 }
@@ -595,6 +651,25 @@ static void netLoadTags() {
   if (!(readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && netCore.loadTags(b, n))) { netCore.tagCount = 0; netCore.hmiLoaded = false; }
   netCore.hmiPage = LittleFS.exists(HMI_FILES[3]);
 }
+// a loop saját HMI-táblája (panel, Modbus TCP) – csak a loop taszkból hívható (indulás, USB-s fájlfeltöltés)
+static void hmiTabLoad() {
+  static uint8_t b[6 + 512 * 6 + 1]; uint32_t n = 0;
+  uint16_t c = 0;
+  if (readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && n >= 6 && !memcmp(b, "HTG1", 4)) c = b[4] | (b[5] << 8);
+  if (!c || c > tnet::MAX_TAGS || n != 6u + c * 6u) { if (hmiTab) hmiTab->m.clear(); return; }
+  if (!hmiTab) hmiTab = (HmiTab *)malloc(sizeof(HmiTab));
+  if (!hmiTab) return;
+  for (uint16_t i = 0; i < c; i++) {
+    const uint8_t *e = b + 6 + i * 6;
+    tnet::Tag &t = hmiTab->t[i];
+    t.area = e[0]; t.off = e[1] | (e[2] << 8); t.bit = e[3]; t.size = e[4]; t.flags = e[5];
+    bool areaOk = t.area == A_I || t.area == A_Q || t.area == A_M || t.area == A_D;
+    bool sizeOk = t.bit != 0xFF ? t.bit < 8 : (t.size == 1 || t.size == 2 || t.size == 4);
+    if (!areaOk || !sizeOk) { hmiTab->m.clear(); return; }
+    if ((t.flags & 1) && !(t.area == A_M || t.area == A_D)) t.flags &= ~1;   // írni csak M-et és DB-t
+  }
+  hmiTab->m.build(hmiTab->t, c, crc32(b, n));   // aláírás: a fájl CRC32-je (a Studio ugyanígy számolja a panelnek)
+}
 static void netLoadCfg() {
   memset(&netCfg, 0, sizeof netCfg);
   strcpy(netCfg.host, "taltosplc");
@@ -641,27 +716,48 @@ static void netStateText(char *out, size_t n) {
 // így a HMI mindig teljes ciklus utáni állapotot lát, és az írás a következő ciklus elején hat.
 static portMUX_TYPE mbMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint8_t mbState = 0;   // 0 üres, 1 vár, 3 feldolgozás alatt, 2 kész, 4 elhagyott
+static volatile uint8_t mbKind = 0;    // a munka fajtája: 0 = webes HMI (netCore.job), 1 = HMI-panel TCP-n (hpJob)
 static SemaphoreHandle_t mbSem = nullptr;
+// a munka átadása a loop-nak és várakozás az eredményre (legfeljebb 2 s) – csak a hálózati taszkból
+static bool mailboxRun(uint8_t kind) {
+  taskENTER_CRITICAL(&mbMux); bool idle = mbState == 0; if (idle) { mbState = 1; mbKind = kind; } taskEXIT_CRITICAL(&mbMux);
+  if (!idle) return false;
+  if (xSemaphoreTake(mbSem, pdMS_TO_TICKS(2000)) == pdTRUE) { taskENTER_CRITICAL(&mbMux); mbState = 0; taskEXIT_CRITICAL(&mbMux); return true; }
+  bool done = false;
+  taskENTER_CRITICAL(&mbMux);
+  if (mbState == 1) mbState = 0; else if (mbState == 3) mbState = 4; else if (mbState == 2) { done = true; mbState = 0; }
+  taskEXIT_CRITICAL(&mbMux);
+  if (done) xSemaphoreTake(mbSem, 0);
+  return done;
+}
 struct LoopIO : tnet::PlcIO {
   bool ready() override { return mbState == 0; }
-  bool run(tnet::Job &) override {
-    taskENTER_CRITICAL(&mbMux); bool idle = mbState == 0; if (idle) mbState = 1; taskEXIT_CRITICAL(&mbMux);
-    if (!idle) return false;
-    if (xSemaphoreTake(mbSem, pdMS_TO_TICKS(2000)) == pdTRUE) { taskENTER_CRITICAL(&mbMux); mbState = 0; taskEXIT_CRITICAL(&mbMux); return true; }
-    bool done = false;
-    taskENTER_CRITICAL(&mbMux);
-    if (mbState == 1) mbState = 0; else if (mbState == 3) mbState = 4; else if (mbState == 2) { done = true; mbState = 0; }
-    taskEXIT_CRITICAL(&mbMux);
-    if (done) xSemaphoreTake(mbSem, 0);
-    return done;
-  }
+  bool run(tnet::Job &) override { return mailboxRun(0); }
   void state(char *out, size_t n) override { netStateText(out, n); }
 };
+// HMI-panel TCP-n: a panel 0..20 regisztere be, a fejléc és az értékek pillanatképe ki (a ciklushatáron)
+static uint8_t hpIn[42], hpHdrRegs[tmb::PANEL_HDR * 2], hpRes = 0;
+static uint16_t hpWd = 1000;   // a soron lévő panel felügyeleti ideje
+static tmb::PanelHdr hpHdr;
+static uint8_t *hpVals = nullptr;   // legfeljebb 1024 regiszter (512 változó), kupacon
+static uint16_t hpRegs = 0;
+static void hpJob() {
+  hpRegs = 0;
+  hpRes = tmb::panelCheck(&loopHmi, hpIn, hpHdr);
+  if (hpRes != tmb::ST_OK) return;
+  tmb::panelHdrRegs(&loopHmi, hpHdr, hpWd, hpHdrRegs);
+  if (!hpHdr.sigOk) return;
+  uint16_t n = loopHmi.nRegs();
+  if (!hpVals) hpVals = (uint8_t *)malloc(tnet::MAX_TAGS * 4);
+  if (!hpVals) return;
+  loopHmi.readVals(0, n, hpVals);
+  hpRegs = n;
+}
 static void serviceMailbox() {
   if (mbState != 1) return;
   taskENTER_CRITICAL(&mbMux); bool go = mbState == 1; if (go) mbState = 3; taskEXIT_CRITICAL(&mbMux);
   if (!go) return;
-  netDoJob(netCore.job);
+  if (mbKind == 1) hpJob(); else netDoJob(netCore.job);
   bool give = false;
   taskENTER_CRITICAL(&mbMux); if (mbState == 3) { mbState = 2; give = true; } else mbState = 0; taskEXIT_CRITICAL(&mbMux);
   if (give) xSemaphoreGive(mbSem);
@@ -815,6 +911,102 @@ static void netPoll() {
   if ((sta || apOn) && !mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
   netStatus = sta ? 2 : apOn ? 3 : 1;
 }
+// ---------------- HMI-panelek TCP-n (0.4.2): a PLC a kliens, a panel a Modbus TCP szerver ----------------
+// Mint a PROFINET IO controller: a PLC keresi meg a panelt (fix IP, vagy a neve alapján mDNS-sel: <név>.local),
+// ciklikusan, a beállított frissítési időnként. Egy kör: 03 (a panel 0..20 regisztere) → postafiók (a ciklushatáron:
+// írási parancs végrehajtása + az értékek pillanatképe) → 16 (fejléc a 20-as regisztertől) → 16 (értékek 100-tól).
+static HpConn *hpc = nullptr;
+static TcpPanel hpCfg[4];
+static uint8_t hpN = 0;
+static uint16_t hpTmo = 500;
+static uint32_t hpGenSeen = 0;
+// egy Modbus TCP kérés–válasz; 0 = rendben, különben állapotkód (1 időtúllépés, 2 hibás keret, 0x80|kód kivétel)
+static uint8_t hpXfer(HpConn &h, const uint8_t *pdu, uint16_t len, uint8_t *resp, uint16_t want) {
+  static uint8_t f[7 + 250];
+  h.tid++;
+  f[0] = h.tid >> 8; f[1] = (uint8_t)h.tid; f[2] = 0; f[3] = 0; f[4] = (uint8_t)((len + 1) >> 8); f[5] = (uint8_t)(len + 1); f[6] = 1;
+  memcpy(f + 7, pdu, len);
+  while (h.c.available() > 0) h.c.read();
+  if (h.c.write(f, 7 + len) != (size_t)(7 + len)) return tmb::ST_TIMEOUT;
+  uint32_t t0 = millis();
+  uint16_t got = 0, need = 7;
+  static uint8_t r[7 + 256];
+  while (got < need) {
+    if (millis() - t0 > hpTmo || !h.c.connected()) return got ? tmb::ST_BADFRAME : tmb::ST_TIMEOUT;
+    int a = h.c.available();
+    if (a <= 0) { vTaskDelay(1); continue; }
+    while (a-- > 0 && got < need) r[got++] = (uint8_t)h.c.read();
+    if (got >= 7 && need == 7) {
+      uint16_t l = (uint16_t)(r[4] << 8 | r[5]);
+      if (r[0] != f[0] || r[1] != f[1] || r[2] || r[3] || l < 2 || l > 250) return tmb::ST_BADFRAME;
+      need = (uint16_t)(6 + l);
+    }
+  }
+  const uint8_t *p = r + 7; uint16_t pl = (uint16_t)(need - 7);
+  if (pl >= 2 && p[0] == (pdu[0] | 0x80)) return (uint8_t)(0x80 | (p[1] & 0x7F));
+  if (pl != want || p[0] != pdu[0]) return tmb::ST_BADFRAME;
+  if (resp) memcpy(resp, p, pl);
+  return tmb::ST_OK;
+}
+static uint8_t hpRound(uint8_t i) {
+  HpConn &h = hpc[i]; const TcpPanel &p = hpCfg[i];
+  if (!h.c.connected()) {
+    h.c.stop();
+    uint32_t ip = (uint32_t)p.ip[0] | ((uint32_t)p.ip[1] << 8) | ((uint32_t)p.ip[2] << 16) | ((uint32_t)p.ip[3] << 24);
+    if (!ip && p.name[0]) { netMarkBusy(); IPAddress a = MDNS.queryHost(p.name, 1000); ip = (uint32_t)a; }   // <név>.local
+    if (!ip) return tmb::ST_TIMEOUT;
+    h.ip = ip;
+    if (!h.c.connect(IPAddress(ip), p.port, 1000)) return tmb::ST_TIMEOUT;
+    h.c.setNoDelay(true);
+  }
+  uint8_t pdu[6 + 2 * tmb::PANEL_CHUNK + 1], resp[2 + 42];
+  pdu[0] = 3; pdu[1] = 0; pdu[2] = 0; pdu[3] = 0; pdu[4] = 21;
+  uint8_t st = hpXfer(h, pdu, 5, resp, 44);
+  if (st) return st;
+  if (resp[1] != 42) return tmb::ST_BADFRAME;
+  memcpy(hpIn, resp + 2, 42);
+  hpWd = tmb::panelWd(p.per);
+  if (!mailboxRun(1)) return tmb::ST_TIMEOUT;
+  if (hpRes != tmb::ST_OK) return hpRes;
+  // fejléc: nyugta, PLC-állapot, életjel, egyezik-e a tábla, az írás eredménye, felügyeleti idő
+  pdu[0] = 16; pdu[1] = 0; pdu[2] = 20; pdu[3] = 0; pdu[4] = tmb::PANEL_HDR; pdu[5] = tmb::PANEL_HDR * 2; memcpy(pdu + 6, hpHdrRegs, tmb::PANEL_HDR * 2);
+  st = hpXfer(h, pdu, 6 + tmb::PANEL_HDR * 2, nullptr, 5);
+  if (st) return st;
+  if (!hpHdr.sigOk) return tmb::ST_MISMATCH;
+  for (uint16_t k = 0; k < hpRegs; k = (uint16_t)(k + tmb::PANEL_CHUNK)) {
+    uint16_t q = (uint16_t)(hpRegs - k > tmb::PANEL_CHUNK ? tmb::PANEL_CHUNK : hpRegs - k), a = (uint16_t)(100 + k);
+    pdu[0] = 16; pdu[1] = a >> 8; pdu[2] = (uint8_t)a; pdu[3] = 0; pdu[4] = (uint8_t)q; pdu[5] = (uint8_t)(q * 2);
+    memcpy(pdu + 6, hpVals + k * 2, q * 2);
+    st = hpXfer(h, pdu, (uint16_t)(6 + q * 2), nullptr, 5);
+    if (st) return st;
+  }
+  return tmb::ST_OK;
+}
+static void hpPoll() {
+  if (tcpPanelGen != hpGenSeen) {
+    taskENTER_CRITICAL(&hpMux);
+    hpGenSeen = tcpPanelGen; memcpy(hpCfg, tcpPanels, sizeof hpCfg); hpN = tcpPanelN; hpTmo = tcpPanelTmo;
+    taskEXIT_CRITICAL(&hpMux);
+    if (hpc) { for (uint8_t i = 0; i < 4; i++) hpc[i].c.stop(); }
+    if (hpN && !hpc) hpc = new HpConn[4];
+    if (hpc) for (uint8_t i = 0; i < 4; i++) { hpc[i].nextMs = 0; hpc[i].fails = 0; hpc[i].ip = 0; }
+  }
+  if (!hpN || !hpc) return;
+  bool up = netStatus == 2 || netStatus == 3;
+  for (uint8_t i = 0; i < hpN; i++) {
+    HpConn &h = hpc[i];
+    if ((int32_t)(millis() - h.nextMs) < 0) continue;
+    uint8_t st = up ? hpRound(i) : tmb::ST_TIMEOUT;
+    if (st != tmb::ST_OK && st != tmb::ST_MISMATCH) h.c.stop();
+    // felügyeleti idő (mint a PROFINET watchdog): egy-egy elmaradt kör még nem hiba
+    if (st == tmb::ST_OK) h.okMs = millis();
+    else if ((st == tmb::ST_TIMEOUT || st == tmb::ST_BADFRAME) && tcpPanelSt[i] == tmb::ST_OK && millis() - h.okMs < tmb::panelWd(hpCfg[i].per)) { h.nextMs = millis() + hpCfg[i].per; continue; }
+    if (tcpPanelSt[i] != st) { static DiagRate rp = { 0, 0 }; if (diagRateOk(rp)) diagAdd(DE_MODBUS, (uint8_t)(0x80 | i), st, tcpPanelSt[i], h.ip); }
+    tcpPanelSt[i] = st;
+    if (st == tmb::ST_TIMEOUT) { if (h.fails < 255) h.fails++; } else h.fails = 0;
+    h.nextMs = millis() + (h.fails >= 3 && hpCfg[i].per < 5000 ? 5000 : hpCfg[i].per);
+  }
+}
 static volatile uint32_t netBeatMs = 0;      // a hálózati taszk életjele (0.3.8)
 static TaskHandle_t netTaskH = nullptr;
 static void netTask(void *) {
@@ -822,6 +1014,7 @@ static void netTask(void *) {
     netBeatMs = millis();
     CRUMB_NET(1); netPoll();
     CRUMB_NET(2); if (web) web->handleClient();
+    CRUMB_NET(6); hpPoll();
     CRUMB_NET(5); vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -1015,6 +1208,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       if (upGot != upSize || getU32(p) != upCrc) { LittleFS.remove("/up.tmp"); reply(cmd, S_CRC); break; }
       LittleFS.remove(HMI_FILES[id]);
       if (!LittleFS.rename("/up.tmp", HMI_FILES[id])) { reply(cmd, S_FLASH); break; }
+      if (id == 2) hmiTabLoad();
 #if TPLC_NET
       netReloadTags = true;
 #else
@@ -1026,6 +1220,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     case C_FILE_DEL: {
       if (n < 1 || p[0] < 1 || p[0] > 3) { reply(cmd, S_BADARG); break; }
       LittleFS.remove(HMI_FILES[p[0]]);
+      if (p[0] == 2) hmiTabLoad();
 #if TPLC_NET
       netReloadTags = true;
 #else
@@ -1222,7 +1417,7 @@ void setup() {
   }
   // hálózati HMI: felhasználók, HMI-változók, WiFi-beállítás
   netCore.begin(netNow, netRnd);
-  netLoadCfg(); netLoadUsers(); netLoadTags();
+  netLoadCfg(); netLoadUsers(); netLoadTags(); hmiTabLoad();
 #if TPLC_NET
   mbSem = xSemaphoreCreateBinary();
   netApplyReq = true;
