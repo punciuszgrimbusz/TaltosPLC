@@ -83,7 +83,7 @@ with sync_playwright() as p:
     # szimulátor: érték a tulajdonságoknál
     pg.screenshot(path=f'{out}/nv_02_two.png')
     # kapcsolat kijelölése + Delete = bontás
-    pg.locator('.nv-wires .nv-hit').first.dispatch_event('pointerdown'); pg.wait_for_timeout(250)
+    pg.locator('.nv-wires .nv-hit[data-wk="wire"]').first.dispatch_event('pointerdown'); pg.wait_for_timeout(250)
     ok(pg.locator('#nv-unlink').count() == 1, 'kapcsolat kijelölve')
     pg.keyboard.press('Delete'); pg.wait_for_timeout(300)
     ok(S('return S.sol.devices.filter((d) => d.type === "mbdev" && d.master).length') == 1, 'Delete: a kapcsolat bontva')

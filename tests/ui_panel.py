@@ -175,6 +175,35 @@ with sync_playwright() as p:
     pg.evaluate("() => { const st = window.TaltosStudio; st.S.netSel = { kind: 'pnl', id: st.S.sol.devices.find((d) => d.type === 'hmipanel').id }; st.renderAll(); }"); pg.wait_for_timeout(200)
     pg.click('.nv-props .btn.warn'); pg.wait_for_timeout(200); pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     ok(S('return S.sol.devices.some((d) => d.type === "hmipanel")') is False and S('return S.project.tags.some((t) => t.name === "Panel_1_Allapot")') is False, 'törölve, az állapotbájt változója is')
+    # 0.5.14: panel az „Új eszköz hozzáadása” ablakból; webes HMI új képernyője a webes HMI-hez kerül; hálózat törlése
+    pg.evaluate("""() => {
+      const T = window.TPLC; const sol = T.createSolution('P2'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+      plc.tags.push({ name: 'Start', type: 'Bool', addr: '%M0.0', comment: '' });
+      plc.hmi = { name: 'HMI_1', size: '800x480', screens: [] }; T.normalizeHmi(plc);
+      window.TaltosStudio.loadProject(sol, '');
+    }"""); pg.wait_for_timeout(300)
+    pg.evaluate('() => { window.TaltosStudio.addDeviceDialog(); }'); pg.wait_for_timeout(300)
+    ok(pg.locator('.cat-it[data-cat="pnl:tpanel7"]').count() == 1, 'az „Új eszköz hozzáadása” ablakban ott a HMI-panel')
+    pg.click('.cat-it[data-cat="pnl:tpanel7"]'); pg.wait_for_timeout(200)
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(500)
+    for _ in range(3):
+        if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
+    pn = S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return d && { name: d.name, master: !!d.master, conn: d.conn, act: S.active }')
+    ok(pn and pn['name'] == 'Panel_1' and pn['master'] and pn['conn'] == 'rtu' and pn['act'].startswith('hmi:'), 'panel felvéve az ablakból, bekötve RS485-ön, a képernyője nyitva: ' + json.dumps(pn))
+    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return S.active === "hmi:" + d.hmi.screens[0].id'), 'a nyitott képernyő a panelé')
+    # a panel képernyője nyitva van – a webes HMI „Új képernyő”-je mégis a webes HMI-hez tesz képernyőt
+    pg.evaluate("() => { const st = window.TaltosStudio; const id = st.S.project.id; st.S.treeOpen.add(id + ':hmi'); st.S.treeOpen.add(id + ':scrF'); st.renderAll(); }"); pg.wait_for_timeout(200)
+    pg.click('#tree .ti:has-text("Új képernyő") >> nth=0'); pg.wait_for_timeout(300)
+    cnt = S('return [S.project.hmi.screens.length, S.sol.devices.find((d) => d.type === "hmipanel").hmi.screens.length]')
+    ok(cnt == [2, 1], 'webes HMI alatti „Új képernyő”: a webes HMI-hez került (webes, panel): ' + json.dumps(cnt))
+    # hálózat törlése: a buszt kijelölve Delete
+    pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(400)
+    ok(pg.locator('.nv-wires [data-wk="bus"]').count() == 1, 'a Modbus RTU busz kijelölhető')
+    pg.evaluate("() => { const st = window.TaltosStudio; st.S.netSel = { kind: 'bus', id: st.S.project.id }; st.renderAll(); }"); pg.wait_for_timeout(300)
+    ok(pg.locator('#nv-bus-del').count() == 1 and 'Panel_1' in pg.locator('#nv-props').inner_text(), 'a hálózat tulajdonságai: a buszon lévő eszközök, törlés gomb')
+    pg.click('#nv-bus-del'); pg.wait_for_timeout(200); pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
+    ok(S('return S.sol.devices.find((d) => d.type === "hmipanel").master') is None and pg.locator('.nv-wires .nv-bus2').count() == 0 and S('return S.sol.devices.some((d) => d.type === "hmipanel")'), 'hálózat törölve: a panel levált, de megmaradt')
+    pg.screenshot(path=os.path.join(out, 'panel_bus_deleted.png'))
     ok(not errors, 'nincs JS-hiba: ' + '; '.join(errors))
     b.close()
 if fails:

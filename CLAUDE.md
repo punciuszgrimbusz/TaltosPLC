@@ -239,6 +239,10 @@ utána a HMP1 panelei; `minFirmware` 0.4.3) – ez a fehérlista és az aláír�
 Ezért ha a panel más PLC-változót használ, a PLC-t is le kell tölteni (különben állapot 3). A panel HMI-hibái a PLC fordításában
 figyelmeztetések (`where: 'hmi'`, `device`), a panel letöltését viszont megakadályozzák. Firmware: `ptabLoad()` a `loadImage`-ben
 (panelenként `PanelTab` a kupacon), `tmb::Item.pidx` + `poll(…, HmiIO *const *ios, n)`; TCP: a tábla `ptabRtu + hpCur`.
+Studio 0.5.14 (a felhasználó kérésére): a panel az „Új eszköz hozzáadása” ablakban is felvehető (`pnl:<modell>`, PLC + kapcsolat
+választással); a webes HMI fájában az „Új képernyő” / futtatás kifejezetten a webes HMI-re hat (`HE.addScreen(p)`), nem a nyitott
+képernyő gazdájára; a hálózati nézetben a Modbus RTU busz kijelölhető (`netSel.kind = 'bus'`) és törölhető (`deleteBus`: minden
+eszköz leválik, a vásznon és a PLC-változók között megmarad).
 **Ipari analógia (a felhasználó kérése: PROFIBUS/PROFINET-elv, oktatási célból):** a PLC a vezérlő (Modbus master, TCP-n kliens),
 a panel az eszköz (slave, TCP-n szerver :502) – a PLC-n nem nyílik Modbus-port. Eszköznév (`host`, mDNS) vagy fix IP;
 frissítési idő (`periodMs`), **felügyeleti idő** = `panelWdMs` = max(1000, min(60000, 3 × per)) mindkét oldalon; **elvárt vs.
