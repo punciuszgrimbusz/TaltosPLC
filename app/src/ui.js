@@ -2463,6 +2463,9 @@
     // a CPU-típus alapkiosztása (a „C” változatnál az RS485 lábai nélkül, saját sorrenddel)
     const cat = T.catalogOf(d);
     const defPins = cat && cat.profile === d.profile ? T.catalogPins(cat) : T.cloneTree(prof.pins);
+    // a bekapcsolt (opcionális) tápkimaradás-érzékelő megmarad, ha a lába szabad az alapkiosztásban
+    const pfOn = T.pfailPinOf(d) && d.pins.find((x) => x.kind === 'PFAIL');
+    if (pfOn && !defPins.some((x) => x.kind === 'PFAIL') && !defPins.some((x) => x.gpio != null && +x.gpio === +pfOn.gpio)) defPins.push(T.cloneTree(pfOn));
     const r = T.pinRemap(p, defPins);
     if (!r.changes && !r.gone.length) {
       if (await confirmBox('Alapértelmezés', 'Visszaállítod a lap alapértelmezett lábkiosztását?', 'Visszaállítás')) mutate(() => { d.pins = T.cloneTree(defPins); });
@@ -2479,6 +2482,32 @@
     mutate(() => { if (v === 2) T.applyPinRemap(p, r.map); d.pins = T.cloneTree(defPins); });
     if (v === 2) log('ok', `Lábkiosztás visszaállítva, ${r.changes} cím átírva.`);
   }
+  // Tápkimaradás-érzékelő a hordozólapon (Studio 0.5.3): opcionális, alapból KI – kész lap nélkül a lebegő láb hamis tápkimaradást jelezne
+  function pfailToggle(d) {
+    const pf = T.pfailPinOf(d);
+    if (!pf) return null;
+    const on = d.pins.some((x) => x.kind === 'PFAIL');
+    const set = (e) => {
+      const want = e.target.checked;
+      if (want === on) return;
+      if (want) {
+        const busy = d.pins.find((x) => x.gpio != null && +x.gpio === +pf.gpio);
+        if (busy) { toast(`A GPIO${pf.gpio} foglalt (${busy.addr || busy.kind}) – előbb szabadítsd fel a lábkiosztásban.`, 'err'); e.target.checked = false; return; }
+        mutate(() => { d.pins.push(pf); });
+        log('ok', `Tápkimaradás-érzékelő bekapcsolva (GPIO${pf.gpio}).`);
+      } else {
+        mutate(() => { d.pins = d.pins.filter((x) => x.kind !== 'PFAIL'); });
+        log('ok', 'Tápkimaradás-érzékelő kikapcsolva.');
+      }
+    };
+    return h('div', {},
+      h('label', { class: 'chk', title: 'A hordozólap tápfigyelő optocsatolójának jele. Kapcsolás után töltsd le újra a programot.' },
+        h('input', { type: 'checkbox', id: 'pfail-on', checked: on, onchange: set }),
+        ` Tápkimaradás-érzékelő a hordozólapon (GPIO${pf.gpio})`),
+      h('p', { class: 'hint' }, on
+        ? 'Bekapcsolva: a 24 V eltűnésekor a PLC azonnal menti a remanens adatokat, és kikapcsolja a kimeneteket. Csak a kész hordozólappal használd – érzékelő nélkül a lebegő láb hamis tápkimaradást jelezhet.'
+        : 'Kikapcsolva (alapállapot, amíg nincs kész hordozólap): a remanens adatokat a PLC a mentési időközönként, STOP-kor és letöltés előtt menti.'));
+  }
   function retainSection(d) {
     const rdb = S.project.blocks.filter((b) => b.type === 'DB' && b.retain);
     const r = S.compiled && S.compiled.retain;
@@ -2492,7 +2521,8 @@
         h('label', { title: 'A flash kímélése: változás esetén legfeljebb ilyen gyakran ír. A tápkimaradás-érzékelő bemenet (lásd lent) ettől függetlenül azonnal ment.' }, 'Mentési időköz (s)'),
         h('input', { type: 'number', min: 1, max: 3600, value: d.retainSaveS || 10, onchange: (e) => mutate(() => { d.retainSaveS = Math.max(1, Math.min(3600, Math.round(+e.target.value) || 10)); }) })),
       h('p', { class: 'hint' }, (d.retainM | 0 ? `%MB0…%MB${(d.retainM | 0) - 1}` : 'Nincs remanens M-terület') + ' · Remanens DB-k: ' + (rdb.length ? rdb.map((b) => b.name).join(', ') : 'nincs (a DB szerkesztőjében: „Remanens (Retain)”)') + (r && r.bytes ? ` · összesen ${r.bytes} bájt` : '')),
-      (d.retainM | 0 || rdb.length) && !hasPf ? h('p', { class: 'hint' }, 'Tipp: tápkimaradás-érzékelő bemenettel (Típus: „Tápkimaradás-érzékelő”, a 24 V-ot figyelő osztóról / optocsatolóról) a PLC a tápfeszültség eltűnésekor azonnal ment, és kikapcsolja a kimeneteket.') : null);
+      pfailToggle(d),
+      (d.retainM | 0 || rdb.length) && !hasPf && !T.pfailPinOf(d) ? h('p', { class: 'hint' }, 'Tipp: tápkimaradás-érzékelő bemenettel (Típus: „Tápkimaradás-érzékelő”, a 24 V-ot figyelő osztóról / optocsatolóról) a PLC a tápfeszültség eltűnésekor azonnal ment, és kikapcsolja a kimeneteket.') : null);
   }
   // ---------- Rendszer- és órajel-memória (TIA: CPU tulajdonságai → System and clock memory) ----------
   function usedMBytes(except) {
