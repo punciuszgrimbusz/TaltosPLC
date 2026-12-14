@@ -782,4 +782,67 @@ test('0.5.8 létra-utasítások: matematika, CALCULATE, mozgatás, szó-logika, 
   assert.strictEqual(tr.v('%MD0'), 200);
   tr.vm.mem[2][100] = 0x40; tr.vm.scan(1400); assert.strictEqual(tr.v('%MD0'), 0, '-(RT)- nullázza a TONR-t');
 });
+test('0.5.9 tömbök: típus, elrendezés, kezdőértékek, állandó és változó index, blokkmásolás, HMI', () => {
+  assert.deepStrictEqual(E.parseVarType('Array[1..5] of Real'), { type: E.T.REAL, arr: { lo: 1, hi: 5, n: 5 } });
+  assert.deepStrictEqual(E.parseVarType(' array [ -2 .. 3 ] OF bool ').arr, { lo: -2, hi: 3, n: 6 });
+  assert.strictEqual(E.parseVarType('Int').type, E.T.INT);
+  for (const bad of ['Array[5..1] of Int', 'Array[0..9] of String', 'Array[0..4096] of Int', 'Array[0..9]']) assert.strictEqual(E.parseVarType(bad), null, bad);
+  // elrendezés: a tömb páros címen kezdődik, Bool-tömb bitenként, utána páros címre igazít
+  const lay = E.layoutVars([{ type: 'Bool' }, { type: 'Array[0..9] of Bool' }, { type: 'Byte' }, { type: 'Array[1..3] of Int' }, { type: 'Bool' }], 0);
+  assert.deepStrictEqual(lay.entries.map((x) => x.off), [0, 2, 4, 6, 12]); assert.strictEqual(lay.size, 14);
+  const p = E.createProject(); p.tags = [{ name: 'Ix', type: 'Int', addr: '%MW20' }];
+  p.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 'x', type: 'Int', start: '3' }, { name: 'A', type: 'Array[1..5] of Int', start: '10; 20; 30' },
+    { name: 'B', type: 'Array[0..9] of Bool', start: 'TRUE, FALSE, TRUE' }, { name: 'W', type: 'Array[0..7] of Int' }] });
+  p.blocks.push({ name: 'Fb', type: 'FB', number: 1, lang: 'LAD', iface: { Input: [], Output: [{ name: 'O', type: 'Int' }], InOut: [], Static: [{ name: 'S', type: 'Array[0..3] of Int', default: '7;8;9;10' }], Temp: [{ name: 'i', type: 'Int' }] },
+    networks: [E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', pins: { IN: '3', OUT1: '#i' } }]), E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', pins: { IN: '#S[#i]', OUT1: '#O' } }])] });
+  p.blocks.push({ name: 'Fb_DB', type: 'DB', number: 2, instanceOf: 'Fb' });
+  const B = (k, pins, x) => Object.assign({ t: 'B', k, dt: 'Int', dt2: '', inst: '', pins }, x || {});
+  p.blocks[0].networks = [
+    E.newNetwork([B('MOVE', { IN: '"D".A["D".x]', OUT1: '%MW0' })]),
+    E.newNetwork([{ t: 'C', k: 'NO', op: '"D".B["Ix"]' }, { t: 'O', k: '=', op: '"D".B[9]' }]),
+    E.newNetwork([B('MOVE_BLK', { IN: '"D".A[2]', COUNT: '4', OUT: '"D".W["Ix"]' }), { t: 'O', k: '=', op: '%M4.0' }]),
+    E.newNetwork([B('FILL_BLK', { IN: '5', COUNT: '"D".x', OUT: '"D".W[6]' }), { t: 'O', k: '=', op: '%M4.1' }]),
+    E.newNetwork([{ t: 'B', k: 'CALL', block: 'Fb', inst: 'Fb_DB', pins: { O: '"D".W[0]' } }]),
+  ];
+  const r = E.compileProject(p);
+  assert.ok(r.ok, JSON.stringify(r.errors)); assert.strictEqual(r.minFirmware, '0.4.1');
+  const vm = new E.VM(); vm.load(r.image);
+  vm.mem[2][21] = 2; vm.scan(0, true);
+  const sc = r.symCtx, v = (t) => E.readOperandValue(vm.mem, E.parseOperand(t, sc));
+  assert.strictEqual(v('%MW0'), 30, 'A[x=3]');
+  assert.strictEqual(v('"D".B[9]'), 1, 'B[Ix=2] = TRUE');
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 5].map((i) => v(`"D".W[${i}]`)), [10, 0, 20, 30, 0, 0], 'MOVE_BLK A[2..5] → W[2..5]; az FB a W[0]-ba ír (S[3])');
+  assert.strictEqual(v('"D".W[0]'), 10, 'FB: #S[#i] (statikus tömb, Temp index)');
+  assert.strictEqual(v('%M4.0'), 1);
+  assert.strictEqual(v('%M4.1'), 0, 'FILL_BLK W[6] 3 elem kilógna (8 elem) → ENO 0');
+  assert.strictEqual(v('"D".A["D".x]'), 30, 'megfigyelés: változó index');
+  assert.strictEqual(E.parseOperand('"D".A[2]', sc).addr, '%DB1.DBW4');
+  vm.mem[2][21] = 7; vm.scan(10); assert.strictEqual(v('%M4.0'), 0, 'W[7]-től 4 elem kilógna → ENO 0');
+  // tartományon kívüli index: a CPU RUN-ban marad, a doboz nem hajtódik végre (ENO 0), az érintkező 0-t olvas, számláló
+  vm.mem[2][21] = 10;
+  assert.strictEqual(vm.scan(20), true, vm.fault);
+  assert.strictEqual(v('"D".B[9]'), 0, 'B[10] nem létezik → az érintkező 0');
+  assert.strictEqual(v('%M4.0'), 0); assert.ok(vm.idxErrs >= 1); assert.deepStrictEqual(vm.idxLast, { ix: 10, lo: 0, hi: 7 });
+  const t5 = JSON.parse(JSON.stringify(p)); t5.blocks[0].networks = [E.newNetwork([B('MOVE', { IN: '"D".A["Ix"]', OUT1: '%MW0' }), { t: 'O', k: '=', op: '%M4.2' }])];
+  const r5 = E.compileProject(t5); const vm5 = new E.VM(); vm5.load(r5.image); vm5.mem[2][1] = 99; vm5.mem[2][21] = 9; vm5.scan(0, true);
+  assert.strictEqual(vm5.mem[2][1], 99, 'MOVE nem hajtódott végre (OUT változatlan)'); assert.strictEqual((vm5.mem[2][4] >> 2) & 1, 0, 'ENO 0');
+  vm5.mem[2][21] = 3; vm5.scan(10); assert.strictEqual(vm5.mem[2][1], 30); assert.strictEqual((vm5.mem[2][4] >> 2) & 1, 1);
+  // hibák
+  const errs = (op) => { const q = JSON.parse(JSON.stringify(p)); q.blocks[0].networks = [E.newNetwork([B('MOVE', { IN: op, OUT1: '%MW0' })])]; const rr = E.compileProject(q); return rr.errors.map((e) => e.msg).join(' | '); };
+  assert.ok(/adj meg indexet/.test(errs('"D".A')));
+  assert.ok(/kívül esik a tömb tartományán/.test(errs('"D".A[0]')));
+  assert.ok(/nem tömb/.test(errs('"D".x[1]')));
+  assert.ok(/egész típusú/.test(errs('"D".A[%MD4]') + errs('"D".A[1.5]')) || /egész típusú/.test(errs('"D".A[%M0.0]')));
+  assert.ok(/újabb tömbelem/.test(errs('"D".A["D".A[1]]')));
+  const q = JSON.parse(JSON.stringify(p)); q.blocks[0].networks = [E.newNetwork([B('MOVE_BLK', { IN: '"D".A[3]', COUNT: '4', OUT: '"D".W[0]' })])];
+  assert.ok(/hátralévő elemei/.test(E.compileProject(q).errors.map((e) => e.msg).join()));
+  const q2 = JSON.parse(JSON.stringify(p)); q2.blocks.find((b) => b.name === 'Fb').iface.Input = [{ name: 'P', type: 'Array[0..1] of Int' }];
+  assert.ok(/csak Static vagy Temp/.test(E.compileProject(q2).errors.map((e) => e.msg).join()));
+  const q3 = JSON.parse(JSON.stringify(p)); q3.blocks[0].networks = []; q3.blocks.find((b) => b.name === 'D').vars[1].start = '1;2;3;4;5;6';
+  assert.ok(/több kezdőérték/.test(E.compileProject(q3).errors.map((e) => e.msg).join()));
+  // HMI: állandó index köthető, változó nem
+  const hp = JSON.parse(JSON.stringify(p)); hp.hmi = E.normalizeHmi({}); hp.hmi.screens[0].objects = [{ id: 'o1', type: 'value', x: 0, y: 0, w: 80, h: 30, tag: '"D".A[2]' }, { id: 'o2', type: 'value', x: 0, y: 40, w: 80, h: 30, tag: '"D".A["D".x]' }];
+  const hc = E.compileHmi(hp, E.compileProject(hp));
+  assert.strictEqual(hc.errors.length, 1); assert.ok(/állandó indexű/.test(hc.errors[0].msg));
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

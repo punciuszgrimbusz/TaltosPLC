@@ -102,6 +102,7 @@
       const op = T.parseOperand(txt, env.symCtx());
       if (op.error) return { err: op.error };
       if (op.kind !== 'mem') return { err: 'Állandó nem köthető' };
+      if (op.dyn) return { err: 'Csak állandó indexű tömbelem köthető (pl. [3])' };
       const tn = T.TYPE_NAME[op.type];
       if (kind === 'bool' && tn !== 'Bool') return { err: 'Bool változó kell (' + tn + ')' };
       if (kind === 'num' && tn === 'Bool') return { err: 'Számot kér, nem Bool-t' };
@@ -116,6 +117,7 @@
       const op = T.parseOperand(txt, env.symCtx());
       if (op.error) return { err: op.error };
       if (op.kind !== 'mem') return { err: 'Állandó nem köthető' };
+      if (op.dyn) return { err: 'Csak állandó indexű tömbelem köthető (pl. [3])' };
       if (T.TYPE_NAME[op.type] !== 'Bool') return { err: 'Bool változó kell (' + T.TYPE_NAME[op.type] + ')' };
       return { ok: (op.addr || '') + ' · Bool · ez váltja az 1/0 kinézetet' };
     }

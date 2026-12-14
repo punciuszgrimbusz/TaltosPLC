@@ -659,6 +659,42 @@
   }
   function edBtn(svg, title, f) { return h('button', { class: 'ib', title, html: svg, onclick: f }); }
 
+  // Adattípus-választó: elemi típusok, és ha lehet, tömb (Array[alsó..felső] of Elemtípus – 0.5.9)
+  function typeSelect(cur, onSet, allowArr) {
+    const pt = T.parseVarType(cur);
+    const isArr = !!(pt && pt.arr);
+    const opts = T.ELEM_TYPES.map((t) => h('option', { value: t, selected: t === cur }, t));
+    if (allowArr || isArr) opts.push(h('option', { value: '__arr', selected: isArr }, 'Array[…] (tömb)'));
+    const sel = h('select', { onchange: (e) => {
+      if (e.target.value !== '__arr') { onSet(e.target.value); return; }
+      onSet(T.arrayTypeText(0, 9, T.TYPE_BY_NAME[cur] ? cur : 'Int'));
+    } }, opts);
+    if (!isArr) return sel;
+    const inp = h('input', { class: 'arr-type', value: cur, title: 'Tömb: Array[alsó..felső] of Elemtípus – pl. Array[0..9] of Int, Array[1..16] of Bool (legfeljebb ' + T.ARRAY_MAX + ' elem). Hivatkozás: Név[3] vagy Név[#i].',
+      onchange: (e) => {
+        const v = e.target.value.trim();
+        const p2 = T.parseVarType(v);
+        if (!p2 || !p2.arr) { toast('Érvénytelen tömbtípus: ' + v + ' – pl. Array[0..9] of Int (legfeljebb ' + T.ARRAY_MAX + ' elem, Bool…Time elemtípus).', 'err'); e.target.value = cur; return; }
+        onSet(T.arrayTypeText(p2.arr.lo, p2.arr.hi, T.TYPE_NAME[p2.type]));
+      } });
+    return h('span', { class: 'type-arr' }, sel, inp);
+  }
+  // Tömb megfigyelt értéke: az első elemek felsorolása (a többi a buborékban)
+  function arrayValueText(mem, area, off, bit, type, arr, base) {
+    const vals = [];
+    for (let i = arr.lo; i <= arr.hi && vals.length < 64; i++) {
+      const ea = T.arrayElemAddr(off, bit, type, arr, i);
+      const v = T.readOperandValue(mem, { kind: 'mem', area, offset: ea.off, bit: ea.bit, type }, base);
+      if (v === null) return '';
+      vals.push(`[${i}] ${T.formatValue(v, type)}`);
+    }
+    const short = vals.slice(0, 8).map((x) => x.replace(/^\[\S+\] /, '')).join(', ') + (arr.n > 8 ? ', …' : '');
+    return { text: short, title: vals.join('\n') + (arr.n > 64 ? '\n…' : '') };
+  }
+  function setValCell(td, r) {
+    if (r && typeof r === 'object') { td.textContent = r.text; td.title = r.title; } else { td.textContent = r || ''; if (td.title) td.title = ''; }
+  }
+
   // ---------- blokk-interfész (Input/Output/InOut/Static/Temp/Return) ----------
   const SEC_DESC = { Input: 'bemenő paraméterek', Output: 'kimenő paraméterek', InOut: 'be- és kimenő paraméterek', Static: 'megmaradó belső változók (példány-DB)', Temp: 'átmeneti változók (minden hívásnál törlődnek)' };
   function renderIfaceEditor(b) {
@@ -686,8 +722,8 @@
         rows.push(h('tr', { 'data-if': sn + ':' + i },
           h('td', { class: 'num' }, sn === 'Temp' ? 'L' : isFB ? 'DI' : 'L'),
           h('td', {}, h('input', { value: v.name, onchange: (e) => setV(sn, i, 'name', e.target.value.trim()) })),
-          h('td', {}, h('select', { onchange: (e) => setV(sn, i, 'type', e.target.value) }, types.map((t) => h('option', { value: t, selected: t === v.type }, t)))),
-          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: v.default || '', placeholder: 'alapérték', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
+          h('td', {}, typeSelect(v.type, (t) => setV(sn, i, 'type', t), sn === 'Static' || sn === 'Temp')),
+          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: v.default || '', placeholder: arrPh(v.type, 'alapérték'), onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
           h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '' }),
           h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', onchange: (e) => setV(sn, i, 'comment', e.target.value) })),
           h('td', { class: 'act', title: offTxt ? 'Eltolás: ' + offTxt : '' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
@@ -702,6 +738,8 @@
       h('tbody', {}, rows)));
     return wrap;
   }
+  // tömb kezdő-/alapértéke: elemenként, pontosvesszővel (a hiányzó elemek 0-k)
+  function arrPh(type, def) { const pt = T.parseVarType(type); return pt && pt.arr ? 'pl. 1; 2; 3 (elemenként)' : def; }
   function newVarName(b, sn) {
     const base = { Input: 'Be', Output: 'Ki', InOut: 'BeKi', Static: 'Stat', Temp: 'Temp' }[sn] || 'Valtozo';
     const used = new Set();
@@ -730,16 +768,17 @@
       list[i][f] = v;
       if (f === 'name' && old) {
         // hivatkozások: #Régi a blokkon belül, paraméterlábak a hívásokban, "Példány".Régi
-        const re = new RegExp('^#"?' + reEsc(old) + '"?$', 'i');
-        replaceOperands((x) => (re.test(x) ? '#' + v : x), b);
+        // tömbindexben is (#A[#Régi]): minden előfordulás, ha utána nem betű/szám jön
+        const re = new RegExp('#"?' + reEsc(old) + '"?(?![\\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ])', 'gi');
+        replaceOperands((x) => x.replace(re, '#' + v), b);
         if (sn !== 'Temp' && sn !== 'Static') {
           for (const bl of S.project.blocks) if (bl.networks) for (const net of bl.networks) T.walk(net.root, (el) => {
             if (el.t === 'B' && el.k === 'CALL' && String(el.block).toLowerCase() === b.name.toLowerCase() && el.pins && el.pins[old] !== undefined) { el.pins[v] = el.pins[old]; delete el.pins[old]; }
           });
         }
         if (b.type === 'FB') for (const d of fbInstances(b)) {
-          const re2 = new RegExp('^"' + reEsc(d.name) + '"\\."?' + reEsc(old) + '"?$', 'i');
-          replaceOperands((x) => (re2.test(x) ? `"${d.name}".${v}` : x));
+          const re2 = new RegExp('"' + reEsc(d.name) + '"\\."?' + reEsc(old) + '"?(?![\\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ])', 'gi');
+          replaceOperands((x) => x.replace(re2, `"${d.name}".${v}`));
         }
       }
     });
@@ -748,7 +787,6 @@
   // ---------- adatblokk (DB) szerkesztő ----------
   function renderDbEditor(ed, db) {
     const info = S.compiled && S.compiled.dbs ? S.compiled.dbs.get(db.name.toLowerCase()) : null;
-    const types = T.ELEM_TYPES;
     const head = h('div', { class: 'edbar' },
       h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, blockLabel(db)),
       h('span', { class: 'hint' }, db.instanceOf ? `Példány-DB – a(z) "${db.instanceOf}" FB állapotát tárolja. A változókat az FB interfészében szerkesztheted.` : 'Globális adatblokk – hivatkozás: "' + db.name + '".Változó vagy %DB' + db.number + '.DBW…'),
@@ -774,9 +812,9 @@
       list.forEach((v, i) => rows.push(h('tr', {},
         h('td', { class: 'num' }, i + 1),
         h('td', {}, h('input', { value: v.name, onchange: (e) => dbVarSet(db, i, 'name', e.target.value.trim()) })),
-        h('td', {}, h('select', { onchange: (e) => dbVarSet(db, i, 'type', e.target.value) }, types.map((t) => h('option', { value: t, selected: t === v.type }, t)))),
+        h('td', {}, typeSelect(v.type, (t) => dbVarSet(db, i, 'type', t), true)),
         h('td', { class: 'num' }, offOf(v.name)),
-        h('td', {}, h('input', { value: v.start || '', placeholder: 'kezdőérték', onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
+        h('td', {}, h('input', { value: v.start || '', placeholder: arrPh(v.type, 'kezdőérték'), onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
         h('td', { class: 'val', 'data-dbv': v.name }),
         h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', onchange: (e) => dbVarSet(db, i, 'comment', e.target.value) })),
         h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕')))));
@@ -798,8 +836,8 @@
     mutate(() => {
       db.vars[i][f] = v;
       if (f === 'name' && old) {
-        const re = new RegExp('^"' + reEsc(db.name) + '"\\."?' + reEsc(old) + '"?$', 'i');
-        replaceOperands((x) => (re.test(x) ? `"${db.name}".${v}` : x));
+        const re = new RegExp('"' + reEsc(db.name) + '"\\."?' + reEsc(old) + '"?(?![\\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ])', 'gi');
+        replaceOperands((x) => x.replace(re, `"${db.name}".${v}`));
       }
     });
   }
@@ -1327,7 +1365,12 @@
     const out = [];
     const b = S.project && activeBlock();
     if (b && b.iface) {
-      for (const sn of Object.keys(b.iface)) if (Array.isArray(b.iface[sn])) for (const v of b.iface[sn]) if (v && v.name) out.push({ text: '#' + v.name, name: v.name, type: v.type, detail: sn, comment: v.comment || '', group: 0 });
+      for (const sn of Object.keys(b.iface)) if (Array.isArray(b.iface[sn])) for (const v of b.iface[sn]) if (v && v.name) {
+        // tömb: az első elemet ajánljuk (az index átírható: #A[#i])
+        const pt = T.parseVarType(v.type);
+        if (pt && pt.arr) out.push({ text: `#${v.name}[${pt.arr.lo}]`, name: v.name, type: T.TYPE_NAME[pt.type], detail: sn + ' · ' + v.type, comment: v.comment || '', group: 0 });
+        else out.push({ text: '#' + v.name, name: v.name, type: v.type, detail: sn, comment: v.comment || '', group: 0 });
+      }
       if (b.type === 'FC' && b.iface.Return && b.iface.Return !== 'Void') out.push({ text: '#Ret_Val', name: 'Ret_Val', type: b.iface.Return, detail: 'Return', comment: '', group: 0 });
     }
     for (const t of S.project.tags) if (t.name) out.push({ text: '"' + t.name + '"', name: t.name, type: t.type, detail: t.addr || '', comment: t.comment || '', group: 1 });
@@ -1336,7 +1379,8 @@
         const src = S.project.blocks.find((x) => x.type === 'DB' && x.name === d.name);
         for (const v of d.vars.values()) {
           const sv = src && src.vars ? src.vars.find((x) => x.name === v.name) : null;
-          out.push({ text: `"${d.name}".${v.name}`, name: v.name, type: T.TYPE_NAME[v.type], detail: T.dbAddrText(d.num, v.rel, v.bit, v.type), comment: (sv && sv.comment) || '', group: 2, db: d.name });
+          if (v.arr) out.push({ text: `"${d.name}".${v.name}[${v.arr.lo}]`, name: v.name, type: T.TYPE_NAME[v.type], detail: T.arrayTypeText(v.arr.lo, v.arr.hi, T.TYPE_NAME[v.type]), comment: (sv && sv.comment) || '', group: 2, db: d.name });
+          else out.push({ text: `"${d.name}".${v.name}`, name: v.name, type: T.TYPE_NAME[v.type], detail: T.dbAddrText(d.num, v.rel, v.bit, v.type), comment: (sv && sv.comment) || '', group: 2, db: d.name });
         }
       }
     }
@@ -2261,7 +2305,8 @@
         const info = S.compiled.dbs.get(ab.name.toLowerCase());
         $$('#editor td[data-dbv]').forEach((td) => {
           const v = info && info.vars.get(td.dataset.dbv.toLowerCase());
-          td.textContent = mem && v ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: 6, offset: v.abs, bit: v.bit, type: v.type }), v.type) : '';
+          if (mem && v && v.arr) { setValCell(td, arrayValueText(mem, 6, v.abs, v.bit, v.type, v.arr)); return; }
+          setValCell(td, mem && v ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: 6, offset: v.abs, bit: v.bit, type: v.type }), v.type) : '');
         });
         return;
       }
@@ -2269,7 +2314,8 @@
       const ifc = S.compiled.ifaces[ab.id];
       $$('#editor td[data-ifv]').forEach((td) => {
         const loc = ifc && td.dataset.ifv && ifc.locals.get(td.dataset.ifv.toLowerCase());
-        td.textContent = mem && loc && base !== null ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: loc.area, offset: loc.offset, bit: loc.bit, type: loc.type }, base), loc.type) : '';
+        if (mem && loc && loc.arr && base !== null) { setValCell(td, arrayValueText(mem, loc.area, loc.offset, loc.bit, loc.type, loc.arr, base)); return; }
+        setValCell(td, mem && loc && base !== null ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: loc.area, offset: loc.offset, bit: loc.bit, type: loc.type }, base), loc.type) : '');
       });
     }
     const syms = symCtxFor(null);
@@ -2964,6 +3010,7 @@
         if (e.a === 2) return `Kevés szabad memória: ${e.c.toLocaleString('hu-HU')} B – a HMI-kéréseket a PLC átmenetileg elutasítja`;
         return `Taszkok: hálózati taszk életjele ${e.b} s, szabad verem: loop ${e.c.toLocaleString('hu-HU')} B, hálózat ${e.d.toLocaleString('hu-HU')} B`;
       }
+      case 14: return `Tömbindex a tartományon kívül: ${e.c | 0} (${(e.b << 16) >> 16}..${e.d >> 16}) – a művelet elmaradt (ENO = 0), eddig ${(e.d & 0xFFFF) >= 0xFFFF ? '65535+' : e.d & 0xFFFF} alkalommal`;
       case 13: return `Modbus ${e.a + 1}. tétel: ${T.mbStatusText(e.b)}` + (e.c !== 0xFF ? ` (előtte: ${T.mbStatusText(e.c)})` : '') + `, sikeres kérések: ${e.d.toLocaleString('hu-HU')}`;
       case 9: return `Memória: szabad ${e.c.toLocaleString('hu-HU')} B, legkevesebb ${e.d.toLocaleString('hu-HU')} B` + (e.a ? `, jel ${i8(e.a)} dBm` : '') + `, bejelentkezve: ${e.b}`;
       default: return 'esemény ' + e.type;
@@ -3312,6 +3359,15 @@
       if (ok && wdUs > maxUs) { ok = false; vm.fault = `Ciklusidő-túllépés: ${Math.round(wdUs / 1000)} ms > ${maxUs / 1000} ms`; }
       if (ok && vm.stopReq) break;
     } while (ok && sim.free && performance.now() < slice);
+    if (vm.idxErrs !== (sim.idxSeen || 0)) {
+      // tartományon kívüli tömbindex: a CPU RUN-ban marad, a művelet elmarad (ENO = 0) – a naplóba legfeljebb 10 s-onként
+      const L = vm.idxLast, t = performance.now();
+      if (!sim.idxLogAt || t - sim.idxLogAt > 10000) {
+        if (!sim.idxLogAt) toast(`${p.device.name}: tömbindex a tartományon kívül (${L.ix}, megengedett ${L.lo}..${L.hi}) – a művelet elmaradt (ENO = 0). Részletek a naplóban.`, 'err', 6000);
+        sim.idxLogAt = t; sim.idxSeen = vm.idxErrs;
+        log('warn', `Szimulátor (${p.device.name}): tömbindex a tartományon kívül: ${L.ix} (${L.lo}..${L.hi}) – az elem olvasása 0, írása elmarad, a doboz ENO-ja 0; eddig ${vm.idxErrs} alkalommal.`);
+      }
+    }
     if (ok && vm.stopReq) {
       // STP utasítás: a ciklus végén STOP (a kimenetek kikapcsolnak)
       sim.state = 'STOP'; vm.mem[1].fill(0);
@@ -3588,7 +3644,7 @@
   async function cpuCmd(cmd) {
     if (S.target === 'sim') {
       if (!S.sim.vm) { toast('Előbb töltsd le a programot a szimulátorba.', 'err'); return; }
-      if (cmd === 'run') { if (S.sim.state !== 'RUN') S.sim.first = true; S.sim.state = 'RUN'; S.sim.fault = ''; S.sim.vm.fault = ''; }
+      if (cmd === 'run') { if (S.sim.state !== 'RUN') S.sim.first = true; S.sim.state = 'RUN'; S.sim.fault = ''; S.sim.idxLogAt = 0; S.sim.idxSeen = S.sim.vm.idxErrs; S.sim.vm.fault = ''; }
       else if (cmd === 'stop') { S.sim.state = 'STOP'; S.sim.vm.mem[1].fill(0); }
       else if (cmd === 'mres') {
         if (!(await confirmBox('Memória törlése', 'Törlöd a memóriát (M, Q, időzítők, számlálók, remanens adatok is)? A CPU STOP állapotba kerül.', 'Törlés'))) return;
