@@ -25,8 +25,10 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
   belső kódkommentben, fejlesztői leírásban leíró jelleggel maradhatnak. Új UI-szövegben inkább „IEC 61131-3” / „ipari szabvány szerinti”.
 - **Termékcsalád / CPU-típusok** (a felhasználóval egyeztetve, 2026-12-10): **Táltos C6** (ESP32-C6, 9 DI / 6 DO, RS485 nélkül),
   **Táltos C6C** (C = communication: + RS485 / Modbus RTU a GPIO6/7-en, ezért 7 DI; a nyákhoz igazított sorrend 2026-12-11:
-  %I0.0–%I0.6 = GPIO 14, 18, 19, 20, 21, 0, 17 – az „Alapértelmezett kiosztás” gomb is a CPU-típus kiosztását adja; Studio 0.5.2-től
-  a kiosztásban a PFAIL is: GPIO16, invertálás és belső felhúzó nélkül – a nyákon tápvesztéskor magas, R22 a felhúzó), **Táltos S3** (ESP32-S3, 14 DI / 10 DO /
+  %I0.0–%I0.6 = GPIO 14, 18, 19, 20, 21, 0, 17 – az „Alapértelmezett kiosztás” gomb is a CPU-típus kiosztását adja; PFAIL: GPIO16, invertálás és belső felhúzó nélkül –
+  a nyákon tápvesztéskor magas, R22 a felhúzó; Studio 0.5.3-tól **opcionális, alapból KI** (kész hordozólap nélkül a lebegő láb hamis
+  tápkimaradást jelezne): katalógustétel `pfail` (`pfailPinOf`), Eszközkonfiguráció → Remanens adatok → „Tápkimaradás-érzékelő a
+  hordozólapon” jelölő teszi a lábkiosztásba / veszi ki; az „Alapértelmezett kiosztás” megtartja; az S3/S3C-nél ugyanígy, GPIO9), **Táltos S3** (ESP32-S3, 14 DI / 10 DO /
   4 AI, tervezett hordozólap) és **Táltos S3C** (+ RS485 a GPIO8/3-on, 12 DI). Katalógus: `DEVICE_CATALOG.plc` tételenként
   `profile` (lapprofil: lábak) + `comm` (van-e RS485) + `pins(prof)` (a „C” változat kiosztása); a PLC-n `device.cpu` = a
   katalógustétel (`cpuOf`/`catalogOf`/`hasRs485`); régi projektben a `normalizeSolution` állítja be (RS485-öt használ → „C”).

@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.2';
+  const VERSION = '0.5.3';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1227,20 +1227,22 @@
         pins: (prof) => {
           const di = [14, 18, 19, 20, 21, 0, 17];
           const by = new Map(prof.pins.map((x) => [+x.gpio, x]));
-          // 2026-12-13: a nyákon a GPIO16 a tápkimaradás-érzékelő (4N25, R22 felhúzó a lapon): tápvesztéskor magas → invertálás és belső felhúzó nélkül
           return di.map((g, i) => Object.assign({}, by.get(g), { addr: '%I0.' + i, comment: 'GND-re kötve = 1' }))
-            .concat(prof.pins.filter((x) => x.kind !== 'DI' && x.kind !== 'PFAIL'))
-            .concat([{ addr: '', kind: 'PFAIL', gpio: 16, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' }]);
+            .concat(prof.pins.filter((x) => x.kind !== 'DI' && x.kind !== 'PFAIL'));
         },
-        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '7 (%I0.0–%I0.6)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, I2C)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO6, RX GPIO7), legfeljebb 16 lekérdezés'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO16)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz (webes HMI)'], ['Firmware', '0.3.9 vagy újabb']],
+        // 2026-12-13: a nyákon a GPIO16 a tápkimaradás-érzékelő (4N25, R22 felhúzó a lapon): tápvesztéskor magas → invertálás és belső felhúzó nélkül.
+        // 2026-12-14 (Studio 0.5.3): opcionális, alapból KI – kész hordozólap nélkül a lebegő GPIO16 hamis tápkimaradást jelezne (kimenetek ki).
+        pfail: { addr: '', kind: 'PFAIL', gpio: 16, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' },
+        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Digitális bemenet', '7 (%I0.0–%I0.6)'], ['Digitális kimenet', '6 (%Q0.0–%Q0.5)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, I2C)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO6, RX GPIO7), legfeljebb 16 lekérdezés'], ['Remanens adatok', 'igen; tápkimaradás-érzékelő (GPIO16) a hordozólappal, bekapcsolható'], ['Kommunikáció', 'USB, WiFi 2,4 GHz (webes HMI)'], ['Firmware', '0.3.9 vagy újabb']],
         limits: ['Egymagos: WiFi és Modbus mellett a ciklusidő néhány ms-ot ingadozhat (a Modbus a háttérben fut, a ciklust nem várakoztatja).', 'Az RS485-höz TTL–RS485 átalakító kell (pl. automatikus irányváltású „SCM” modul 3,3 V-ról).', 'Egy buszon legfeljebb 16 lekérdezés; minden eszköznek más slave-címe legyen.', 'Programletöltés, RUN/STOP csak USB-n.'] },
       { key: 'taltos-s3', profile: 'taltos-s3', comm: false, group: 'Táltos PLC', name: 'Táltos S3', order: 'TPLC-S3', status: 'tervezett',
+        pins: (prof) => prof.pins.filter((x) => x.kind !== 'PFAIL'), pfail: { addr: '', kind: 'PFAIL', gpio: 9, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' },
         cores: 2, desc: 'A nagyobb Táltos CPU: ESP32-S3 (2 mag, 16 MB flash, 8 MB PSRAM) hordozólapon, 14 bemenet, 10 kimenet, 4 analóg bemenet, tápkimaradás-érzékelő. Gyors bemenetek és impulzuskimenet (léptetőmotor) a firmware következő lépése.',
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '14 (%I0.0–%I1.5), ebből 4 gyors (H11L1)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1), ebből 4 impulzuskimenet-képes'], ['Analóg bemenet', '4 × 0–10 V (ADS1115, %IW2–%IW8)'], ['Remanens adatok', 'igen, tápkimaradás-érzékelővel (GPIO9)'], ['Kommunikáció', 'natív USB, WiFi 2,4 GHz (webes HMI)']],
         limits: ['Tervezett hordozólap – a lábkiosztás a végleges kapcsolási rajzzal még változhat.', 'Gyors számláló és impulzuskimenet még nincs a firmware-ben (a bekötésük kész).', 'Nincs RS485 (Modbus RTU) – ehhez a Táltos S3C kell.', 'Programletöltés, RUN/STOP csak USB-n.'] },
       { key: 'taltos-s3c', profile: 'taltos-s3', comm: true, group: 'Táltos PLC', name: 'Táltos S3C', order: 'TPLC-S3C', status: 'tervezett',
         cores: 2, desc: 'A Táltos S3 ipari kommunikációs (C) változata RS485-porttal (Modbus RTU master). Az RS485 a GPIO8/3-at kapja, ezért 12 digitális bemenete van.',
-        pins: (prof) => prof.pins.filter((x) => +x.gpio !== 8 && +x.gpio !== 3),
+        pins: (prof) => prof.pins.filter((x) => +x.gpio !== 8 && +x.gpio !== 3 && x.kind !== 'PFAIL'), pfail: { addr: '', kind: 'PFAIL', gpio: 9, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' },
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '12 (%I0.0–%I1.3), ebből 4 gyors (H11L1)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1), ebből 4 impulzuskimenet-képes'], ['Analóg bemenet', '4 × 0–10 V (ADS1115)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO8, RX GPIO3)'], ['Kommunikáció', 'natív USB, WiFi 2,4 GHz (webes HMI)']],
         limits: ['Tervezett hordozólap – a lábkiosztás még változhat.', 'Az RS485-höz TTL–RS485 átalakító kell.', 'Egy buszon legfeljebb 16 lekérdezés.', 'Programletöltés, RUN/STOP csak USB-n.'] },
       { key: 'esp32-devkit', profile: 'esp32-devkit', comm: true, group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
@@ -1273,6 +1275,8 @@
   const hasRs485 = (dev) => { if (!dev || !dev.cpu) return true; const c = catalogOf(dev); return !c || c.comm !== false; };
   // a „C” (ipari kommunikációs) párja: Táltos C6 → C6C, Táltos S3 → S3C
   const COMM_PAIR = { 'esp32c6-supermini': 'taltos-c6c', 'taltos-s3': 'taltos-s3c' };
+  // a CPU-típus (hordozólap) tápkimaradás-érzékelő lába – opcionális (0.5.3): nincs az alapkiosztásban, az Eszközkonfigurációban kapcsolható be
+  function pfailPinOf(dev) { const c = catalogOf(dev); return c && c.pfail && c.profile === (dev && dev.profile) ? cloneTree(c.pfail) : null; }
   // a katalógustétel alapértelmezett lábkiosztása (a „C” változatnál az RS485 lábai nélkül)
   function catalogPins(c) { const prof = PROFILES[c.profile] || PROFILES['esp32c6-supermini']; return cloneTree(c.pins ? c.pins(prof) : prof.pins); }
 
@@ -3146,7 +3150,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, createFieldDevice, fieldDeviceTags, modbusFrameHex, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, buildSymbols, boxOperandPins,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
