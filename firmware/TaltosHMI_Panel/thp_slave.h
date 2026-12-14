@@ -52,6 +52,8 @@ struct Slave {
     return true;
   }
   uint8_t pending() const { return qn; }
+  // a sorban álló írások eldobása (a kapcsolat megszakadásakor: ne hajtódjon végre percekkel később egy régi gombnyomás)
+  void clearQueue() { qh = qn = 0; }
   uint16_t reg(uint16_t a) const {
     if (a >= VAL_BASE) return a - VAL_BASE < nRegs ? vals[a - VAL_BASE] : 0;
     if (a >= HDR_W && a < HDR_W + HDR_WN) return w[a - HDR_W];

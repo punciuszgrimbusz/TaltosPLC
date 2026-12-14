@@ -4148,6 +4148,48 @@
     downloadText(d.name + '.tpanel', JSON.stringify(r.project));
     toast(`${d.name}.tpanel mentve – ${r.project.tags.length} változó, ${r.project.regs} regiszter, aláírás ${r.project.sig.toString(16).toUpperCase().padStart(8, '0')}.`, 'ok', 6000);
   }
+  // Letöltés a panelre USB-n (mint a PLC-nél: projekt és hálózati beállítás csak USB-n). A panel-firmware a PLC-protokoll
+  // keretezését használja; a C_INFO-válasz @180-tól 'THMI' – így nem tölthető véletlenül PLC-re.
+  async function downloadToPanel(d) {
+    const plc = d.master ? plcById(d.master) : null;
+    const c = plc ? (plc === S.project ? S.compiled : null) || T.compileProject(plc, T.plcContext(S.sol, plc)) : null;
+    const r = T.compilePanel(S.sol, d, c);
+    if (!r.ok) { toast('A panel-projekt nem készíthető el: ' + r.errors.map((e) => e.msg).join(' · '), 'err', 8000); return; }
+    if (!('serial' in navigator)) { toast('Ez a böngésző nem támogatja az USB-s soros kapcsolatot (Chrome / Edge kell).', 'err', 8000); return; }
+    let wifi = null;
+    if (d.conn === 'wifi') {
+      const ssid = h('input', { id: 'pn-ssid', maxlength: 32, placeholder: 'a hálózat neve' }), pass = h('input', { id: 'pn-pass', type: 'password', maxlength: 64, placeholder: 'üresen: marad a panelen tárolt' });
+      const go = await modal(`Letöltés a panelre – ${d.name}`, h('div', {},
+        h('p', {}, 'A panel WiFi-n csatlakozik ugyanarra a hálózatra, mint a PLC. Add meg a hálózatot (a jelszót a panel tárolja, a projektfájlba nem kerül):'),
+        h('div', { class: 'devform' }, h('label', {}, 'Hálózat (SSID)'), ssid, h('label', {}, 'Jelszó'), pass),
+        h('p', { class: 'hint' }, 'Ha az SSID üres, a panel megtartja a korábbi WiFi-beállítását.')),
+      [{ label: 'Mégse', value: false }, { label: 'Letöltés', value: true, cls: 'pri' }], { enter: true });
+      if (!go) return;
+      if (ssid.value.trim()) wifi = { wifi: true, ssid: ssid.value.trim(), pass: pass.value, host: d.host, keepPass: !pass.value };
+    }
+    let port;
+    try { port = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
+    catch (e) { if (e.name !== 'NotFoundError') toast('Port választási hiba: ' + e.message, 'err'); return; }
+    if (S.port === port) { toast('Ez a PLC portja – a panelt külön USB-kábellel csatlakoztasd.', 'err', 7000); return; }
+    let link;
+    try { link = await LINK.openWebSerial(port, () => {}); }
+    catch (e) { toast('Nem sikerült megnyitni a portot: ' + e.message, 'err', 8000); return; }
+    try {
+      let raw = null;
+      for (let i = 0; i < 12 && !raw; i++) { try { raw = await link.request(T.CMD.INFO, [], 400); } catch (e) { await new Promise((res) => setTimeout(res, 250)); } }
+      if (!raw) throw new Error('A panel nem válaszol – fent van a Táltos HMI-panel firmware?');
+      if (raw.length < 184 || String.fromCharCode(raw[180], raw[181], raw[182], raw[183]) !== 'THMI') throw new Error('Ez nem Táltos HMI-panel (talán a PLC-t választottad?).');
+      const bytes = new TextEncoder().encode(r.json);
+      toast(`Letöltés a panelre: ${d.name}…`);
+      await link.uploadFile(1, bytes);
+      if (wifi) await link.netSet(T.encodeNetCfg(wifi));
+      log('ok', `${d.name}: panel-projekt letöltve (${r.project.tags.length} változó, ${(bytes.length / 1024).toFixed(1).replace('.', ',')} kB, aláírás ${r.project.sig.toString(16).toUpperCase().padStart(8, '0')})${wifi ? ', WiFi: ' + wifi.ssid : ''}. A panel újraindul.`);
+      toast(`${d.name}: letöltve – a panel újraindul.`, 'ok', 6000);
+    } catch (e) {
+      toast(`${d.name}: a letöltés nem sikerült – ${e.message}`, 'err', 9000);
+      log('err', `${d.name}: a letöltés nem sikerült – ${e.message}`);
+    } finally { await link.close(); }
+  }
   function busOf(plc) { return Object.assign(T.modbusDefaults(plc.device.profile), plc.device.modbus || {}); }
   // a terepi eszközre vonatkozó fordítási hibák (a PLC-jének fordításából)
   function fieldDevErrors(dev) {
@@ -4677,7 +4719,9 @@
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, rtu ? `✓ Rendben – a PLC a buszon, ${d.slave}. címen kérdezi a panelt.` : `✓ Rendben – a PLC a(z) ${d.ip || d.host + '.local'} címen keresi a panelt.`) : h('p', { class: 'hint' }, 'Kösd be egy PLC-hez: a panel RS485-portját a PLC RS485-portjára, vagy a LAN/WiFi-portját a PLC WiFi-portjára.'),
           !rtu && master ? h('p', { class: 'hint' }, 'A PLC-nek és a panelnek ugyanazon a hálózaton kell lennie: a PLC WiFi-jét a PLC alatti „WiFi (online)”-ban állítod be. A PLC-n nem nyílik Modbus-port – a kapcsolatot mindig a PLC kezdeményezi.') : null,
           h('div', { class: 'nv-btns' },
-            master ? h('button', { class: 'btn', id: 'nv-pn-save', disabled: !(pc && pc.ok), title: 'A panel-firmware ebből rajzolja a képernyőket (a USB-s letöltés a panel-firmware-rel jön).', onclick: () => savePanelProject(d) }, 'Panel-projekt mentése…') : null,
+            master ? h('button', { class: 'btn pri', id: 'nv-pn-dl', disabled: !(pc && pc.ok), title: 'A panel-projekt (képernyők, változótábla, kapcsolat) és – WiFi-nél – a hálózat beállítása a panelre, USB-n.', onclick: () => downloadToPanel(d) }, 'Letöltés a panelre (USB)…') : null,
+            h('button', { class: 'btn', id: 'nv-pn-fw', title: 'A Táltos HMI-panel firmware-e a panelre (egyszer kell; a Studio USB-n tölti fel, Arduino IDE nélkül).', onclick: () => firmwareHelp('tpanel7') }, 'Panel-firmware telepítése…'),
+            master ? h('button', { class: 'btn', id: 'nv-pn-save', disabled: !(pc && pc.ok), title: 'A panel-projekt fájlba (ugyanaz, mint amit a letöltés a panelre küld).', onclick: () => savePanelProject(d) }, 'Panel-projekt mentése…') : null,
             master ? h('button', { class: 'btn', onclick: () => { activatePlc(master.id, true); if (master.hmi && master.hmi.screens[0]) openTab('hmi:' + master.hmi.screens[0].id); } }, 'HMI-képernyők megnyitása') : null,
             h('button', { class: 'btn warn', onclick: () => deletePanel(d) }, 'Törlés'))),
         h('div', {},
@@ -4908,9 +4952,11 @@
   async function findPortAgain(vid) {
     try { const ports = await navigator.serial.getPorts(); return ports.find((p) => (p.getInfo().usbVendorId || 0) === vid) || ports[0] || null; } catch (e) { return null; }
   }
-  function firmwareHelp() {
+  // preselect: a lista előre kiválasztott eleme (pl. 'tpanel7' a HMI-panel tulajdonságaiból)
+  function firmwareHelp(preselect) {
     const FL = window.TPLC_FLASH;
-    const prof = T.PROFILES[S.project.device.profile] || {};
+    if (typeof preselect !== 'string') preselect = null;   // menüből: esemény jön paraméterként
+    const prof = preselect ? {} : T.PROFILES[S.project && S.project.device.profile] || {};
     let man = null, busy = false, closeFn = null, lastPort = null, done = false;
     const sel = h('select', { style: { minWidth: '260px' } }, h('option', { value: '' }, 'Firmware-lista betöltése…'));
     const custom = h('input', { type: 'file', accept: '.bin', style: { display: 'none' } });
@@ -4929,8 +4975,9 @@
 
     const fill = () => {
       sel.innerHTML = '';
-      const wanted = Object.keys((man && man.m.boards) || {}).find((k) => (man.m.boards[k].profiles || []).includes(S.project.device.profile));
-      for (const [k, b] of Object.entries((man && man.m.boards) || {})) sel.append(h('option', { value: k, selected: k === wanted }, `${b.chip}  –  TaltosPLC Runtime ${man.m.version}`));
+      const boards = (man && man.m.boards) || {};
+      const wanted = preselect && boards[preselect] ? preselect : Object.keys(boards).find((k) => S.project && (boards[k].profiles || []).includes(S.project.device.profile));
+      for (const [k, b] of Object.entries(boards)) sel.append(h('option', { value: k, selected: k === wanted }, b.name ? `${b.chip}  –  ${b.name} ${b.version || ''}` : `${b.chip}  –  TaltosPLC Runtime ${man.m.version}`));
       sel.append(h('option', { value: '@file' }, 'Saját firmware-fájl (.bin)…'));
       if (!man) { sel.value = '@file'; verLine.textContent = 'A firmware-lista nem érhető el (nincs internet?). Válassz egy TaltosPLC-<lap>.merged.bin fájlt.'; }
       else verLine.textContent = `Elérhető firmware: ${man.m.version}` + (man.m.rev ? ` (${man.m.rev})` : '') + (S.plc ? ` · a csatlakoztatott PLC-n: ${S.plc.firmware}` : '') + (man.base === 'desktop' ? ' · az alkalmazásba csomagolva' : '');
@@ -4945,7 +4992,7 @@
     const run = async () => {
       if (!FL) { toast('A feltöltő modul hiányzik.', 'err'); return; }
       if (!('serial' in navigator)) { addLog('Ez a böngésző nem támogatja az USB (Web Serial) kapcsolatot. Használd a Chrome-ot, az Edge-et vagy az asztali alkalmazást.'); return; }
-      let img, expectChip = null, label;
+      let img, expectChip = null, label, isPanel = false;
       try {
         if (sel.value === '@file' || !sel.value) {
           if (!customImg) { custom.click(); return; }
@@ -4953,7 +5000,7 @@
           if (img[0] !== 0xE9 && !(img.length > 0x1000 && img[0x1000] === 0xE9)) { addLog('Ez nem ESP32 firmware-kép (merged.bin kell, ami a 0x0 címtől indul).'); return; }
         } else {
           const b = man.m.boards[sel.value];
-          expectChip = b.chip; label = b.file;
+          expectChip = b.chip; label = b.file; isPanel = !!b.panel;
           addLog(`Firmware letöltése: ${b.file}…`);
           img = await fwFetch(man.base, b.file, true);
           if (b.md5 && FL.md5Hex(img) !== b.md5) throw new Error('A letöltött firmware sérült (MD5 eltérés). Próbáld újra.');
@@ -4962,19 +5009,22 @@
 
       setBusy(true); done = false; connBtn.style.display = 'none'; goBtn.className = 'btn pri';
       try {
-        if (S.link) { addLog('Az online kapcsolatot bontom (a port kell a feltöltéshez).'); await disconnectPlc(); }
-        let port = S.port && (await navigator.serial.getPorts()).includes(S.port) ? S.port : null;
+        // a panel külön eszköz: soha nem a PLC portjára (és a PLC-kapcsolat sem bomlik miatta)
+        if (S.link && !isPanel) { addLog('Az online kapcsolatot bontom (a port kell a feltöltéshez).'); await disconnectPlc(); }
+        let port = !isPanel && S.port && (await navigator.serial.getPorts()).includes(S.port) ? S.port : null;
         if (!port) {
           try { port = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
           catch (e) { if (e.name === 'NotFoundError') { try { port = await navigator.serial.requestPort(); } catch (e2) { addLog('Nem választottál portot.'); return; } } else throw e; }
         }
+        if (isPanel && S.link && port === S.port) { addLog('Ez a PLC portja – a panelt a saját USB-kábelén csatlakoztasd.'); return; }
         const vid = port.getInfo().usbVendorId;
         addLog(`Port: USB ${vid ? vid.toString(16).padStart(4, '0') : '?'} · ${label} (${img.length} bájt)`);
         const r = await FL.flashWebSerial(port, img, { expectChip, manualBoot: manual.checked, offset: 0, log: addLog, onProgress: progress });
         progress(1, 'Kész!');
-        addLog(`Siker: ${r.chip}, ${img.length} bájt felírva és ellenőrizve. A korábban letöltött PLC-program megmaradt.`);
+        addLog(`Siker: ${r.chip}, ${img.length} bájt felírva és ellenőrizve. ` + (isPanel ? 'A panelen tárolt panel-projekt megmaradt. Új projektet az Eszközök és hálózatok nézetben, a panel „Letöltés a panelre (USB)…” gombjával töltesz rá.' : 'A korábban letöltött PLC-program megmaradt.'));
         log('ok', `Firmware telepítve: ${label} → ${r.chip}`);
         done = true; lastPort = vid;
+        if (isPanel) { toast('A panel firmware-e telepítve.', 'ok'); return; }
         S.port = port;
         connBtn.style.display = ''; connBtn.className = 'btn pri'; goBtn.className = 'btn';
         toast('Firmware telepítve.', 'ok');

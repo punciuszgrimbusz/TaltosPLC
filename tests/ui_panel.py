@@ -25,6 +25,40 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 1600, 'height': 1000}, accept_downloads=True)
     pg.on('pageerror', lambda e: errors.append(str(e)))
     S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; const T = window.TPLC; ' + js + ' }')
+    # álpanel a Web Serial helyén: a Táltos HMI-panel firmware USB-protokollja (C_INFO 'THMI', fájlfeltöltés, WiFi)
+    pg.add_init_script("""(() => {
+      window.__panel = { file: null, net: null, cmds: [] };
+      let ctl = null, buf = [], up = [];
+      const reply = (cmd, p) => setTimeout(() => ctl && ctl.enqueue(window.TPLC.frame(cmd | 0x80, p)), 5);
+      const handle = (cmd, p) => {
+        window.__panel.cmds.push(cmd);
+        if (cmd === 1) { const o = new Array(208).fill(0); [...'0.1.0'].forEach((c, i) => o[24 + i] = c.charCodeAt(0)); [...'THMI'].forEach((c, i) => o[180 + i] = c.charCodeAt(0)); reply(cmd, o); }
+        else if (cmd === 0x30) { up = []; reply(cmd, [0]); }
+        else if (cmd === 0x31) { up.push(...p.slice(4)); reply(cmd, [0]); }
+        else if (cmd === 0x32) { window.__panel.file = new TextDecoder().decode(new Uint8Array(up)); reply(cmd, [0]); }
+        else if (cmd === 0x40) { window.__panel.net = Array.from(p); reply(cmd, [0]); }
+        else reply(cmd, [6]);
+      };
+      const port = {
+        readable: null, writable: null,
+        async open() {
+          this.readable = new ReadableStream({ start(c) { ctl = c; } });
+          this.writable = new WritableStream({ write(chunk) {
+            buf.push(...chunk);
+            while (buf.length >= 6) {
+              if (buf[0] !== 0xA5 || buf[1] !== 0x5A) { buf.shift(); continue; }
+              const len = buf[2] | (buf[3] << 8);
+              if (buf.length < len + 6) break;
+              const f = buf.splice(0, len + 6);
+              handle(f[4], f.slice(5, 4 + len));
+            }
+          } });
+        },
+        async close() { try { ctl.close(); } catch (e) {} ctl = null; },
+        async setSignals() {}, getInfo() { return { usbVendorId: 0x1A86 }; },
+      };
+      Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port], addEventListener() {} } });
+    })()""")
     pg.goto(url); pg.wait_for_timeout(400)
     # Táltos C6C, két HMI-változóval (a panel a PLC HMI-tervét mutatja)
     pg.evaluate("""() => {
@@ -79,6 +113,15 @@ with sync_playwright() as p:
     pg.fill('input[data-pnp="ip"]', '192.168.1.50'); pg.press('input[data-pnp="ip"]', 'Tab'); pg.wait_for_timeout(300)
     ok(S('return T.readImageHeader(S.compiled.image).panels[0].ip') == '192.168.1.50', 'fix IP a programképben')
     pg.screenshot(path=os.path.join(out, 'panel_tcp.png'))
+    # letöltés a panelre USB-n: WiFi-adatokkal
+    pg.click('#nv-pn-dl'); pg.wait_for_timeout(300)
+    ok(pg.locator('.modal #pn-ssid').count() == 1, 'letöltés: WiFi-hálózat bekérése')
+    pg.fill('#pn-ssid', 'Muhely'); pg.fill('#pn-pass', 'titok1234'); pg.click('.modal .btn.pri'); pg.wait_for_timeout(1500)
+    pf = S('return window.__panel.file')
+    pj2 = json.loads(pf) if pf else {}
+    ok(pj2.get('format') == 'taltos-panel' and pj2['conn']['type'] == 'wifi' and pj2['conn']['ip'] == '192.168.1.50' and pj2['conn']['host'] == 'taltos-panel-1', 'letöltés: a panel-projekt a panelre került (WiFi, eszköznév, fix IP)')
+    net = S('return window.__panel.net')
+    ok(net and net[0] & 1 and bytes(net[1:7]) == b'Muhely' and bytes(net[34:43]) == b'titok1234' and bytes(net[99:113]) == b'taltos-panel-1', 'letöltés: WiFi (SSID, jelszó, eszköznév) a panelre')
     # kapcsolat kijelölése és bontása (Delete)
     pg.evaluate("() => { const st = window.TaltosStudio; st.S.netSel = { kind: 'pwire', id: st.S.sol.devices.find((d) => d.type === 'hmipanel').id }; st.renderAll(); }"); pg.wait_for_timeout(200)
     ok(pg.locator('#nv-unlink').count() == 1, 'a kapcsolat tulajdonságai')

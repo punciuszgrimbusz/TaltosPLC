@@ -32,6 +32,44 @@ jobs:
         run: |
           g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim
           node tests/firmware_protocol.test.js
+      - name: HMI-panel – PLC ↔ panel adatcsere (Modbus RTU/TCP, felügyelet, konfiguráció-ellenőrzés)
+        run: |
+          g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link
+          tests/panel_link
+      - name: HMI-panel – képernyők PC-n (LVGL szoftveres rajzolás, kezelői írások)
+        run: |
+          git clone -q --depth 1 -b v9.2.2 https://github.com/lvgl/lvgl.git /tmp/lvgl
+          git clone -q --depth 1 -b v7.4.2 https://github.com/bblanchon/ArduinoJson.git /tmp/ArduinoJson
+          LVGL_DIR=/tmp/lvgl AJ_DIR=/tmp/ArduinoJson/src sh tests/panel_ui/run.sh /tmp/shots
+
+  panel:
+    name: HMI-panel firmware (ESP32-S3, 7")
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-esp32-3.3.13-v1
+      - name: ESP32 alaplapcsomag (rögzített változat: az RGB-kijelző meghajtója ehhez készült) és könyvtárak
+        run: |
+          arduino-cli config init --overwrite --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.13
+          arduino-cli lib install "lvgl@9.2.2" "ArduinoJson@7.4.2"
+          cp firmware/TaltosHMI_Panel/lv_conf.h ~/Arduino/libraries/
+      - name: Fordítás
+        run: arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=huge_app" --warnings default --output-dir build/panel firmware/TaltosHMI_Panel
+      - name: Átnevezés
+        run: |
+          cd build/panel
+          for f in TaltosHMI_Panel.ino*.bin; do mv "$f" "${f/TaltosHMI_Panel.ino/TaltosHMI-panel7}"; done
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-panel7
+          path: build/panel/*.bin
 
   firmware:
     name: Firmware (${{ matrix.board.name }})
@@ -70,7 +108,7 @@ jobs:
 
   web:
     name: Webes változat + firmware-csomag
-    needs: [tesztek, firmware]
+    needs: [tesztek, firmware, panel]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -115,7 +153,7 @@ jobs:
 
   windows:
     name: Windows alkalmazás
-    needs: [tesztek, firmware, web]
+    needs: [tesztek, firmware, panel, web]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
