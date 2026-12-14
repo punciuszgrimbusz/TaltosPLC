@@ -84,6 +84,8 @@ struct ImageInfo {
   uint8_t mbTx, mbRx, mbDe, mbBaud, mbFmt, mbCount; uint16_t mbTimeout; const uint8_t *mbTab;
   // HMI-panelek TCP-n (0.4.2) – 'HMP1' függelék: időtúllépés(u16) db, db×36 bájt (lásd TaltosPLC_Runtime.ino, tcpPanels)
   uint8_t hpCount; uint16_t hpTimeout; const uint8_t *hpTab;
+  // HMI-panelek változótáblái (0.4.3) – 'HPT1' függelék: db, db×(hossz u16, HTG1-tábla); sorrend: RTU-panelek, majd TCP
+  uint8_t ptCount; const uint8_t *ptTab;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -135,8 +137,9 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.aixSda = h.aixScl = 0xFF; h.aixCount = 0; h.aixTab = nullptr;
   h.mbTx = h.mbRx = h.mbDe = 0xFF; h.mbBaud = h.mbFmt = h.mbCount = 0; h.mbTimeout = 0; h.mbTab = nullptr;
   h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
+  h.ptCount = 0; h.ptTab = nullptr;
   if (len < need) return 3;
-  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n)
+  // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n), 'HPT1' (panelek változótáblái)
   uint32_t pos = need;
   if (len - pos >= 11 && img[pos] == 'R' && img[pos + 1] == 'T' && img[pos + 2] == 'N' && img[pos + 3] == '1') {
     // 'RTN1' sig(u32) mentésiIdő(u16, s) db(u8) db×(terület u8, eltolás u16, hossz u16)
@@ -170,6 +173,23 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     if (h.hpCount > 4 || len - pos < 7u + h.hpCount * 36u) return 3;
     h.hpTab = t + 7;
     pos += 7u + h.hpCount * 36u;
+  }
+  if (len - pos >= 5 && img[pos] == 'H' && img[pos + 1] == 'P' && img[pos + 2] == 'T' && img[pos + 3] == '1') {
+    // 'HPT1' db(u8) db×(hossz u16, 'HTG1' db(u16) db×6 bájt) – panelenként az elvárt változótábla
+    const uint8_t *t = img + pos;
+    h.ptCount = t[4];
+    if (h.ptCount > 20) return 3;
+    uint32_t p = pos + 5;
+    for (uint8_t i = 0; i < h.ptCount; i++) {
+      if (len - p < 2) return 3;
+      uint32_t l = img[p] | (img[p + 1] << 8);
+      if (l < 6 || len - p - 2 < l || memcmp(img + p + 2, "HTG1", 4) != 0) return 3;
+      uint32_t c = img[p + 6] | (img[p + 7] << 8);
+      if (l != 6u + c * 6u) return 3;
+      p += 2 + l;
+    }
+    h.ptTab = t + 5;
+    pos = p;
   }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;

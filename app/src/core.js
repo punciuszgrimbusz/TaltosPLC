@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.12';
+  const VERSION = '0.5.13';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1311,6 +1311,11 @@
         d.model = PANEL_MODELS[d.model] ? d.model : 'tpanel7'; d.name = d.name || 'Panel';
         d.conn = PANEL_CONNS[d.conn] ? d.conn : 'rtu'; d.slave = +d.slave || 10; d.periodMs = +d.periodMs || 200;
         d.host = d.host || hostNameFor(d.name); d.ip = d.ip || ''; d.statusAddr = d.statusAddr || ''; d.master = d.master || null; d.pos = d.pos || null;
+        if (!d.hmi || typeof d.hmi !== 'object') {
+          const m = d.master && sol.devices.find((x) => x.type === 'plc' && x.id === d.master);
+          d.hmi = m && m.hmi && Array.isArray(m.hmi.screens) && hmiHasContent(m) ? copyHmi(m.hmi) : null;
+        }
+        normalizePanelHmi(d);
         continue;
       }
       d.format = 'taltosplc-project';
@@ -1591,20 +1596,44 @@
   //  - elvárt és tényleges konfiguráció: a panel a letöltött HMI-tervének aláírását (a HMI-változótábla CRC32-je) adja,
   //    eltérésnél a PLC nem ír és nem fogad írást (állapot 3), idegen eszköznél azonossághiba (állapot 4);
   //  - állapotbájt a %I-területen (mint az eszközdiagnosztika), a programból lekérdezhető.
-  // A panel a PLC HMI-képernyőit jeleníti meg (plc.hmi – ugyanaz a terv, mint a webes HMI-é).
+  // A panel saját HMI-eszköz (0.5.13): saját képernyők (panel.hmi), a PLC-vel csak változóértékek és diagnosztika mennek.
   const PANEL_MODELS = {
     tpanel7: { name: 'Táltos Panel 7"', order: 'TPLC-PNL7', size: '800x480', status: 'fejlesztés alatt',
-      desc: 'Önálló kezelőpanel 7"-os kapacitív érintőkijelzővel (ESP32-S3, 800×480). Saját firmware fut rajta, böngésző nélkül: a PLC HMI-képernyőit jeleníti meg, a PLC-vel RS485-ön (Modbus RTU) vagy hálózaton (Modbus TCP, WiFi vagy W5500-as Ethernet) cserél adatot.',
-      specs: [['Kijelző', '7", 800×480, kapacitív érintés (GT911)'], ['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 8 MB PSRAM, 16 MB flash'], ['Kapcsolat a PLC-vel', 'RS485 (Modbus RTU slave) · WiFi vagy Ethernet (Modbus TCP szerver)'], ['Adatcsere', 'ciklikus, a PLC frissítési idejével; felügyeleti idő = 3 × frissítési idő'], ['Változók', 'a PLC HMI-változói, legfeljebb 512'], ['Táp', '5 V (USB-C) – a Waveshare ESP32-S3-Touch-LCD-7 lapon']],
-      limits: ['A panel a PLC HMI-képernyőit mutatja (ugyanazt a tervet, mint a webes HMI).', 'Egy RS485-buszon a panel is egy slave: a PLC lekérdezéseinek számába beleszámít (legfeljebb 16).', 'TCP-n a PLC-nek és a panelnek ugyanazon a hálózaton kell lennie (a PLC WiFije az Eszközkonfigurációban).', 'Gyors folyamathoz és biztonsági funkcióhoz (vészleállító!) a HMI nem való.'] },
+      desc: 'Önálló kezelőpanel 7"-os kapacitív érintőkijelzővel (ESP32-S3, 800×480). Saját firmware fut rajta, böngésző nélkül: a saját, a Studióban tervezett HMI-képernyőit jeleníti meg, a PLC-vel RS485-ön (Modbus RTU) vagy hálózaton (Modbus TCP, WiFi vagy W5500-as Ethernet) cserél adatot.',
+      specs: [['Kijelző', '7", 800×480, kapacitív érintés (GT911)'], ['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 8 MB PSRAM, 16 MB flash'], ['Kapcsolat a PLC-vel', 'RS485 (Modbus RTU slave) · WiFi vagy Ethernet (Modbus TCP szerver)'], ['Adatcsere', 'ciklikus, a PLC frissítési idejével; felügyeleti idő = 3 × frissítési idő'], ['Változók', 'a PLC változói közül, amelyeket a panel képernyői használnak, legfeljebb 512'], ['Táp', '5 V (USB-C) – a Waveshare ESP32-S3-Touch-LCD-7 lapon']],
+      limits: ['A panelnek saját HMI-képernyői vannak (a fában a panel alatt), a webes HMI-től függetlenül.', 'Ha a panel képernyői más PLC-változót használnak, a PLC-t is le kell tölteni (a PLC-ben van a panel elvárt változótáblája).', 'Egy RS485-buszon a panel is egy slave: a PLC lekérdezéseinek számába beleszámít (legfeljebb 16).', 'TCP-n a PLC-nek és a panelnek ugyanazon a hálózaton kell lennie (a PLC WiFije az Eszközkonfigurációban).', 'Gyors folyamathoz és biztonsági funkcióhoz (vészleállító!) a HMI nem való.'] },
   };
   const PANEL_CONNS = { rtu: 'RS485 – Modbus RTU (a PLC buszán)', wifi: 'WiFi – Modbus TCP', eth: 'Ethernet (W5500) – Modbus TCP' };
   const panelsOf = (sol, plcId) => (sol ? sol.devices.filter((d) => d.type === 'hmipanel' && (plcId === undefined || d.master === plcId)) : []);
   const panelWdMs = (per) => Math.max(1000, Math.min(60000, (+per || 200) * 3));
   function createPanel(sol, model, name) {
     const n = name || uniqueDeviceName(sol, 'Panel');
-    return { type: 'hmipanel', id: newId(), model: PANEL_MODELS[model] ? model : 'tpanel7', name: n, master: null, conn: 'rtu', slave: 10,
-      host: hostNameFor(n), ip: '', periodMs: 200, statusAddr: '', pos: null };
+    const d = { type: 'hmipanel', id: newId(), model: PANEL_MODELS[model] ? model : 'tpanel7', name: n, master: null, conn: 'rtu', slave: 10,
+      host: hostNameFor(n), ip: '', periodMs: 200, statusAddr: '', pos: null, hmi: null };
+    normalizePanelHmi(d);
+    return d;
+  }
+  // A panel saját HMI-je (0.5.13): ugyanaz a modell, mint a webes HMI-é (project.hmi), de a panelen él – a képernyők mérete
+  // a panel kijelzőjéé. A PLC-vel csak a változók értéke és a diagnosztika megy.
+  function normalizePanelHmi(d) {
+    normalizeHmi(d);
+    const m = PANEL_MODELS[d.model] || PANEL_MODELS.tpanel7;
+    d.hmi.size = m.size;
+    d.hmi.reflow = false;
+    return d.hmi;
+  }
+  // a panel HMI-jének fordítási „projektje”: a PLC változói és DB-i, de a panel képernyői
+  const panelHmiProject = (plc, panel) => Object.assign({}, plc, { hmi: panel.hmi, name: panel.name });
+  // Régi (0.5.12-es) panel, amely még a PLC webes HMI-jét mutatta: a képernyők másolata új azonosítókkal (a képernyőváltók
+  // és a kezdőképernyő az új azonosítókra mutatnak), így a panel ugyanúgy néz ki, de már a saját HMI-jét szerkeszted.
+  function copyHmi(h) {
+    const c = JSON.parse(JSON.stringify(h));
+    const map = new Map();
+    for (const sc of c.screens || []) { const nid = newId(); map.set(sc.id, nid); sc.id = nid; for (const o of sc.objects || []) o.id = newId(); }
+    for (const sc of c.screens || []) for (const o of sc.objects || []) if (o.type === 'nav' && map.has(o.target)) o.target = map.get(o.target);
+    if (map.has(c.start)) c.start = map.get(c.start);
+    delete c.name;
+    return c;
   }
   function panelTags(d) {
     if (!d.statusAddr) return [];
@@ -1627,10 +1656,11 @@
     const errors = [], warnings = [];
     const plc = panel.master ? plcsOf(sol).find((p) => p.id === panel.master) : null;
     if (!plc) return { ok: false, errors: [{ msg: `${panel.name}: nincs PLC-hez kötve.` }], warnings, project: null, json: '' };
-    if (!plc.hmi || !hmiHasContent(plc)) return { ok: false, errors: [{ msg: `${panel.name}: a(z) ${plc.device.name} PLC-nek nincs HMI-képernyője.` }], warnings, project: null, json: '' };
+    normalizePanelHmi(panel);
     const c = compiled || compileProject(plc, plcContext(sol, plc));
-    const hc = compileHmi(plc, c);
+    const hc = compileHmi(panelHmiProject(plc, panel), c);
     errors.push(...hc.errors); warnings.push(...hc.warnings);
+    if (!hmiHasContent(panel)) warnings.push({ msg: `${panel.name}: a panel HMI-képernyői üresek.` });
     const bus = Object.assign(modbusDefaults(plc.device.profile), plc.device.modbus || {});
     const regs = (t) => (t.type === 'Bool' || TYPE_SIZE[TYPE_BY_NAME[t.type]] <= 2 ? 1 : 2);
     let r = 0;
@@ -1733,18 +1763,17 @@
     // HMI-panelek (0.4.2): RS485-ön a Modbus-tételek közé (fc 80), hálózaton a 'HMP1' függelékbe
     const panels = [];
     for (const d of panelsOf(sol, plc.id)) {
-      if (!plc.hmi || !hmiHasContent(plc)) fieldErrors.push({ device: d.id, msg: `${d.name}: a(z) ${plc.device.name} PLC-nek nincs HMI-képernyője – a panel a PLC HMI-tervét jeleníti meg (tervezd meg a PLC alatti HMI-ben).` });
       if (d.conn === 'rtu') {
         const sl = +d.slave;
         if (!(sl >= 1 && sl <= 247)) fieldErrors.push({ device: d.id, msg: `${d.name}: a slave-cím 1…247 lehet.` });
         else if (slaves.has(sl)) fieldErrors.push({ device: d.id, msg: `${d.name}: a(z) ${sl}. slave-címet már ${slaves.get(sl)} használja – egy buszon minden eszköz címe különböző legyen.` });
         slaves.set(sl, d.name);
-        fieldItems.push({ dev: d.id, devName: d.name, panel: true, slave: sl, fc: 80, reg: 0, qty: 1, addr: '', status: d.statusAddr, periodMs: d.periodMs });
+        fieldItems.push({ dev: d.id, devName: d.name, panel: true, hmi: d.hmi, slave: sl, fc: 80, reg: 0, qty: 1, addr: '', status: d.statusAddr, periodMs: d.periodMs });
       } else {
         const ip = String(d.ip || '').trim();
         if (ip && !IPV4_RE.test(ip)) fieldErrors.push({ device: d.id, msg: `${d.name}: érvénytelen IP-cím (${ip}).` });
         if (!ip && !/^[a-z0-9]([a-z0-9-]{0,23}[a-z0-9])?$/.test(d.host || '')) fieldErrors.push({ device: d.id, msg: `${d.name}: érvénytelen eszköznév (${d.host || 'üres'}) – kisbetű, szám, kötőjel, legfeljebb 25 karakter.` });
-        panels.push({ dev: d.id, devName: d.name, ip, host: d.host || '', status: d.statusAddr, periodMs: d.periodMs });
+        panels.push({ dev: d.id, devName: d.name, hmi: d.hmi, ip, host: d.host || '', status: d.statusAddr, periodMs: d.periodMs });
       }
     }
     return { fieldItems, fieldErrors, fieldScale, panels };
@@ -2157,6 +2186,7 @@
 
   // ctx (nem kötelező): { fieldItems, fieldErrors } – a hálózati nézetben a PLC-hez kötött Modbus-eszközök tételei (plcContext)
   function compileProject(project, ctx) {
+    const rtuPanels = [];   // RS485-ös HMI-panelek a Modbus-tételek sorrendjében (a 'HPT1' táblához)
     const errors = [];
     const warnings = [];
     const sym = buildSymbols(project.tags);
@@ -2297,6 +2327,7 @@
             iUse.set(sa.offset, fd.devName + ' állapota'); pst = sa.offset;
           }
           items.push({ slave, fc: 80, reg: 0, qty: 0, off: 0, st: pst, per: Math.max(50, Math.min(60000, Math.round(+it.periodMs) || 200)) });
+          rtuPanels.push(fd);
           return;
         }
         if (!(reg >= 0 && reg <= 65535) || reg !== Math.round(reg)) return E('a regisztercím 0 és 65535 között lehet.');
@@ -3023,7 +3054,27 @@
         hpTrailer.set(nb, o + 10);
       });
     }
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length;
+    // HMI-panelek változótáblái (0.4.3): minden panelnek saját HMI-je van (saját képernyők); a PLC csak a változók értékét
+    // és a diagnosztikát cseréli vele. Az elvárt konfiguráció (mint a PROFINET-nél): panelenként a HTG1 változótábla –
+    // ez a fehérlista (írni csak az írható M/DB-változót), a CRC32-je az aláírás, amit a panel is jelez.
+    // 'HPT1' db(u8)  db×(hossz u16, HTG1-tábla) – sorrend: az RS485-ös panelek ('MBR1', fc 80), utána a hálózatiak ('HMP1')
+    let ptTrailer = new Uint8Array(0);
+    const panelTabs = [];
+    for (const pn of rtuPanels.concat(tcpPanels.slice(0, 4))) {
+      const w = { where: 'modbus', index: -1, device: pn.dev, block: 'Hálózat' };
+      const hc = compileHmi(Object.assign({}, project, { hmi: pn.hmi || null }), { symCtx });
+      // a panel HMI-hibái a PLC-nek csak figyelmeztetések (a hibás objektum nem kerül a táblába, a panel letöltése hibát ad)
+      for (const x of hc.errors) warnings.push(Object.assign({}, w, x, { device: pn.dev, msg: `${pn.devName} (HMI-panel): ${x.msg}` }));
+      panelTabs.push({ dev: pn.dev, name: pn.devName, bin: hc.tagsBin.length ? hc.tagsBin : new Uint8Array([0x48, 0x54, 0x47, 0x31, 0, 0]), tags: hc.tags.length });
+    }
+    if (panelTabs.length) {
+      const n = panelTabs.reduce((a, t) => a + 2 + t.bin.length, 5);
+      ptTrailer = new Uint8Array(n);
+      ptTrailer.set([0x48, 0x50, 0x54, 0x31, panelTabs.length], 0);
+      let o = 5;
+      for (const t of panelTabs) { ptTrailer[o] = t.bin.length & 0xFF; ptTrailer[o + 1] = t.bin.length >> 8; ptTrailer.set(t.bin, o + 2); o += 2 + t.bin.length; t.sig = crc32(t.bin); }
+    }
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -3052,7 +3103,8 @@
     img.set(trailer, p); p += trailer.length;
     img.set(aixTrailer, p); p += aixTrailer.length;
     img.set(mbTrailer, p); p += mbTrailer.length;
-    img.set(hpTrailer, p);
+    img.set(hpTrailer, p); p += hpTrailer.length;
+    img.set(ptTrailer, p);
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -3060,8 +3112,8 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: hpTrailer.length || (modbus && modbus.items.some((x) => x.fc === 80)) ? '0.4.2' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
-      aix: aixList, i2c, modbus,
+      minFirmware: ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      aix: aixList, i2c, modbus, panelTabs,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
       xSize: st.xTop, maxM, dSize: dInit.length, codeSize: e.b.length,
@@ -3117,6 +3169,16 @@
       for (let i = 0; i < img[t + 6]; i++) {
         const o = t + 7 + i * 36, nm = img.slice(o + 10, o + 36), z = nm.indexOf(0);
         h.panels.push({ ip: Array.from(img.slice(o, o + 4)).join('.'), port: r16(o + 4), per: r16(o + 6), st: r16(o + 8), host: new TextDecoder().decode(z >= 0 ? nm.slice(0, z) : nm) });
+      }
+      t += 7 + img[t + 6] * 36;
+    }
+    if (img.length >= t + 5 && tag('HPT1')) {
+      h.panelTabs = [];
+      let o = t + 5;
+      for (let i = 0; i < img[t + 4] && o + 2 <= img.length; i++) {
+        const len = r16(o), bin = img.slice(o + 2, o + 2 + len);
+        h.panelTabs.push({ tags: len >= 6 ? bin[4] | (bin[5] << 8) : 0, sig: crc32(bin) });
+        o += 2 + len;
       }
     }
     return h;
@@ -4110,7 +4172,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

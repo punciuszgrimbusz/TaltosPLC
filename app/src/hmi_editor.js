@@ -11,30 +11,44 @@
     const st = { sel: null, ids: [], zoom: 1, drag: null, preview: null, clip: null, dragType: null, phone: false };
     const isSel = (id) => st.ids.indexOf(id) >= 0;
     function select(ids, primary) { st.ids = ids.slice(); st.sel = primary || ids[ids.length - 1] || null; }
-    const hmi = () => S.project.hmi;
+    // A HMI gazdája (Studio 0.5.13): a PLC webes HMI-je (S.project) vagy a PLC-hez kötött HMI-panel saját HMI-je.
+    // A képernyő-azonosítók egyediek, ezért a nyitott képernyőből (fül: 'hmi:<id>') kiderül, melyikről van szó.
+    const isPanel = (o) => !!o && o.type === 'hmipanel';
+    function ownerOfScreen(id) {
+      const p = S.project; if (!p || !id) return null;
+      if (p.hmi && p.hmi.screens.some((s) => s.id === id)) return p;
+      return T.panelsOf(S.sol, p.id).find((d) => d.hmi && d.hmi.screens.some((s) => s.id === id)) || null;
+    }
+    const owner = () => (S.active && S.active.startsWith('hmi:') ? ownerOfScreen(S.active.slice(4)) : null) || S.project;
+    const hmi = () => owner().hmi;
     const screenById = (id) => hmi().screens.find((s) => s.id === id);
     const dims = () => { const [w, hh] = T.HMI_SIZES[hmi().size]; return { w, h: hh }; };
     const objById = (sc, id) => sc.objects.find((o) => o.id === id);
     const snap = (v, e) => (e && e.altKey ? Math.round(v) : Math.round(v / 8) * 8);
 
     // ------------------------------------------------------------ képernyők
-    function addScreen() {
+    // own: a HMI gazdája (PLC vagy panel); alapból a nyitott képernyőé
+    function addScreen(own) {
+      const hm = (own || owner()).hmi;
       let sc = null;
-      mutate(() => { sc = T.newHmiScreen('Képernyő_' + (hmi().screens.length + 1)); hmi().screens.push(sc); });
+      mutate(() => { sc = T.newHmiScreen('Képernyő_' + (hm.screens.length + 1)); hm.screens.push(sc); });
       openTab('hmi:' + sc.id);
     }
+    const screenAny = (id) => { const o = ownerOfScreen(id); return o ? o.hmi.screens.find((s) => s.id === id) : null; };
     async function renameScreen(id) {
-      const sc = screenById(id); if (!sc) return;
+      const sc = screenAny(id); if (!sc) return;
       const inp = h('input', { value: sc.name, style: { width: '100%' } });
       const v = await modal('Képernyő átnevezése', inp, [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true });
       if (v && inp.value.trim()) mutate(() => { sc.name = inp.value.trim(); });
     }
     async function deleteScreen(id) {
-      if (hmi().screens.length < 2) { toast('Legalább egy képernyőnek maradnia kell.'); return; }
-      const sc = screenById(id); if (!sc) return;
+      const own = ownerOfScreen(id); if (!own) return;
+      const hm = own.hmi;
+      if (hm.screens.length < 2) { toast('Legalább egy képernyőnek maradnia kell.'); return; }
+      const sc = hm.screens.find((s) => s.id === id); if (!sc) return;
       const ok = await modal('Képernyő törlése', h('div', {}, `Törlöd a(z) „${sc.name}” képernyőt (${sc.objects.length} objektum)?`), [{ label: 'Mégse', value: false }, { label: 'Törlés', value: true, cls: 'pri danger' }], { enter: true });
       if (!ok) return;
-      mutate(() => { hmi().screens = hmi().screens.filter((s) => s !== sc); T.normalizeHmi(S.project); });
+      mutate(() => { hm.screens = hm.screens.filter((s) => s !== sc); if (isPanel(own)) T.normalizePanelHmi(own); else T.normalizeHmi(own); });
     }
 
     // ------------------------------------------------------------ tervező
@@ -316,6 +330,13 @@
       out.append(field('Kezdőképernyő', h('input', { type: 'checkbox', checked: hmi().start === sc.id, onchange: (e) => { if (e.target.checked) mutate(() => { hmi().start = sc.id; }); } })));
       out.append(h('div', { class: 'hmi-ph' }, 'HMI (minden képernyőre)'));
       out.append(field('Kinézet', h('select', { id: 'hmi-look', onchange: (e) => { mutate(() => { hmi().look = e.target.value; }, { render: false }); env.renderEditor(); } }, Object.keys(H.LOOKS).map((k) => h('option', { value: k, selected: (hmi().look || 'flat') === k }, H.LOOKS[k]))), 'Minden elemre; elemenként felülírható.'));
+      const pnl = isPanel(owner()) ? owner() : null;
+      if (pnl) {
+        out.append(field('Képernyőméret', h('span', { id: 'hmi-size-fixed' }, `${hmi().size.replace('x', '×')} (${(T.PANEL_MODELS[pnl.model] || {}).name || 'panel'} kijelzője)`)));
+        out.append(h('p', { class: 'hint' }, 'Elemet a jobb oldali „HMI-elemek” panelről húzhatsz a képernyőre (vagy dupla kattintás). Ctrl+C / Ctrl+V, Ctrl+D, Del, nyilak – mint a webes HMI-nél.'));
+        out.append(h('p', { class: 'hint' }, `Ez a(z) ${pnl.name} HMI-panel saját HMI-je, a webes HMI-től független. A képernyőket a panel tárolja és rajzolja; a PLC-vel csak a változók értéke és a diagnosztika megy. Letöltés: a panel tulajdonságainál „Letöltés a panelre (USB)”. Ha más PLC-változót kötsz be, a PLC-t is töltsd le (a PLC ellenőrzi a panel változótábláját).`));
+        return out;
+      }
       out.append(field('Telefonon automatikus átrendezés', h('input', { type: 'checkbox', id: 'hmi-reflow', checked: hmi().reflow !== false, onchange: (e) => { mutate(() => { if (e.target.checked) delete hmi().reflow; else hmi().reflow = false; }, { render: false }); env.renderEditor(); } }),
         'Keskeny (álló telefon) képernyőn a kép kicsinyítése helyett az elemek olvasható méretben, sorokba rendeződnek, görgethetően. A keret (téglalap) a benne lévő elemekkel együtt mozog.'));
       out.append(field('Képernyőméret', h('select', { id: 'hmi-size', onchange: (e) => { mutate(() => { hmi().size = e.target.value; }, { render: false }); env.renderEditor(); } }, Object.keys(H.SIZES).map((k) => h('option', { value: k, selected: hmi().size === k }, H.SIZES[k])))));
@@ -404,7 +425,11 @@
     }
 
     // ------------------------------------------------------------ előnézet (futtatás a szimulátorral / USB-s PLC-vel)
-    function compiled() { return T.compileHmi(S.project, S.compiled); }
+    // own: a PLC (webes HMI) vagy egy panel – a panel HMI-je a PLC változóival fordul
+    function compiled(own) {
+      own = own || owner();
+      return isPanel(own) ? T.compileHmi(T.panelHmiProject(S.project, own), S.compiled) : T.compileHmi(S.project, S.compiled);
+    }
     function simBackend(hc) {
       return {
         canWrite: true,
@@ -434,9 +459,10 @@
         },
       };
     }
-    function openPreview(screenId) {
+    function openPreview(screenId, own) {
       closePreview();
-      const hc = compiled();
+      own = (screenId && ownerOfScreen(screenId)) || own || owner();
+      const hc = compiled(own);
       if (!hc.ok) { toast(`A HMI-ben ${hc.errors.length} hiba van – lásd az Info fület.`, 'err'); S.insp = 'info'; env.renderInsp(); return; }
       if (S.target === 'sim' && !S.sim.vm) { toast('Előbb töltsd le a programot a szimulátorba (Letöltés).', 'err'); return; }
       if (S.target === 'plc' && !S.link) { toast('Nincs USB-kapcsolat a PLC-vel.', 'err'); return; }
@@ -448,7 +474,7 @@
       const phoneBtn = h('button', { class: 'hmi-pv-x' + (st.phone ? ' on' : ''), id: 'hmi-pv-phone', title: 'Kipróbálás álló telefon méretén (390×780)', onclick: () => { st.phone = !st.phone; body.classList.toggle('phone', st.phone); phoneBtn.classList.toggle('on', st.phone); if (st.preview) st.preview.view.fit(); } }, '📱 Telefon');
       body.classList.toggle('phone', st.phone);
       const box = h('div', { class: 'hmi-pv', id: 'hmi-pv' },
-        h('div', { class: 'hmi-pv-h' }, h('b', {}, 'HMI-futtatás'), scrName, h('span', { class: 'hmi-pv-tgt' }, S.target === 'sim' ? 'szimulátor' : 'PLC (USB)'), status, h('span', { class: 'grow' }),
+        h('div', { class: 'hmi-pv-h' }, h('b', {}, isPanel(own) ? 'Panel-futtatás · ' + own.name : 'HMI-futtatás'), scrName, h('span', { class: 'hmi-pv-tgt' }, S.target === 'sim' ? 'szimulátor' : 'PLC (USB)'), status, h('span', { class: 'grow' }),
           phoneBtn, h('button', { class: 'hmi-pv-x', onclick: closePreview }, 'Bezárás (Esc)')), body);
       document.body.append(box);
       const view = H.createView(body, hc.model, be, {
@@ -479,7 +505,7 @@
     }
     // a program letöltése után: van HMI → feltöltés; nincs → a régi HMI törlése a PLC-ről
     async function downloadHmi(link, onText) {
-      const hc = compiled();
+      const hc = compiled(S.project);   // a webes HMI (a panelek HMI-je a panelre töltődik)
       if (!hc.hasContent) {
         for (const id of [T.HMI_FILE.TAGS, T.HMI_FILE.JSON]) await link.deleteFile(id);
         return { skipped: true };
@@ -653,6 +679,6 @@
       finally { alive = false; clearInterval(timer); }
     }
 
-    return { renderScreenEditor, renderPalette, addObject, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, compiled, get selected() { return st.sel; } };
+    return { renderScreenEditor, renderPalette, addObject, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, compiled, ownerOfScreen, get selected() { return st.sel; } };
   };
 })(typeof self !== 'undefined' ? self : this);

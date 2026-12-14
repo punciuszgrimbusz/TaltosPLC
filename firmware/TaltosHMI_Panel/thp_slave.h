@@ -4,7 +4,7 @@
 // tests/fw_sim – ott ez a „virtuális panel” az RS485-buszon).
 //
 // Regiszterek (holding):
-//   0 'TH' (0x5448)   1 verzió (1)   2 változók száma   3 értékregiszterek száma   4-5 aláírás (a /hmi.tags CRC32-je)
+//   0 'TH' (0x5448)   1 verzió (1)   2 változók száma   3 értékregiszterek száma   4-5 aláírás (a panel HTG1-változótáblájának CRC32-je)
 //   6 a soron lévő írási parancs sorszáma (ha nincs: = nyugta)   7 változó indexe   8 regiszterszám (1/2)   9-10 érték
 //   20 nyugta (a PLC írja: az utolsó végrehajtott parancs sorszáma)   21 PLC-állapot (0 STOP, 1 RUN, 2 HIBA)
 //   22 életjel   23 a PLC szerint egyezik-e a változótábla (1)   24 az utolsó írás eredménye   25 felügyeleti idő (ms)
