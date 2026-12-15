@@ -277,6 +277,10 @@ végül (az utolsó sebességen) 10 s-ig kézi RESET-gombra vár (`manualMs`); a
 olvasási hibát (pl. `FramingError`) adhat, utána a `port.readable` átmenetileg null – az olvasó ciklus (`while (port.readable)`)
 ilyenkor kilépett, és többé semmit sem olvasott. Most vár az új folyamra (`openPort`, `flasher.js` is), a hibákat és az olvasó-
 újraindításokat naplózza (`io.stats`). Ál-port: `errOnReset` (a 0.6.3-as kód ezzel pontosan a jelentett hibát adja).
+**Böngésző** (Studio 0.6.5, 2026-12-15: a felhasználónál az Uno-feltöltés Chrome-ban ment, Firefoxban nem): a Firefox (151+) Web Serial-
+megvalósítása új és hiányos. `serialBrowser()` (UA alapján: Chromium-alapú / asztali = rendben), `browserWarn()` sáv az USB-s ablakokban
+(IO-N feltöltés és beállítás, firmware-telepítő), `confirmSerialBrowser()` munkamenetenként egyszer rákérdez a PLC-kapcsolódás és a
+panel-letöltés előtt („Folytatás így is” / „Mégse”). Teszt: `tests/ui_io_flash.py` (Firefox UA).
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`

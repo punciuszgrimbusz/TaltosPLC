@@ -72,5 +72,26 @@ with sync_playwright() as p:
     pg.click('#io-close'); pg.wait_for_timeout(800)
     ok(S('return window.__board.dq') == 0, 'bezáráskor a kimenetek 0')
     ok(pg.locator('.modal').count() == 0, 'ablak bezárva')
+    ok(pg.locator('.browser-warn').count() == 0, 'Chrome-ban nincs böngésző-figyelmeztetés')
+    # Firefox: a Web Serial ott hiányos (Arduino-feltöltés nem megy) → figyelmeztetés az USB-s ablakokban és kapcsolódás előtt
+    ff = b.new_page(viewport={'width': 1500, 'height': 1000}, user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:151.0) Gecko/20100101 Firefox/151.0')
+    ff.on('pageerror', lambda e: errors.append(str(e)))
+    ff.route('**/firmware/manifest.json', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(man)))
+    ff.goto(url); ff.wait_for_timeout(300); ff.add_script_tag(content=INIT)
+    ff.evaluate("""() => { const T = window.TPLC, st = window.TaltosStudio; const sol = T.createSolution('IO'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+      const d = T.createFieldDevice(sol, T.BUILTIN_TDD.find((x) => x.id === 'taltos-io-n')); d.master = plc.id; sol.devices.push(d); T.assignFieldAddrs(sol, plc, d);
+      st.loadProject(sol, ''); }"""); ff.wait_for_timeout(300)
+    ff.click('#tree .ti:has-text("Eszközök és hálózatok")'); ff.wait_for_timeout(300)
+    ff.click('.nv-fd'); ff.wait_for_timeout(300)
+    ff.click('#nv-io-fw'); ff.wait_for_timeout(400)
+    wt = ff.locator('.modal .browser-warn').inner_text() if ff.locator('.modal .browser-warn').count() else ''
+    ok('Firefox 151' in wt and 'Chrome' in wt and 'Edge' in wt, 'Firefoxban a feltöltő ablak Chrome-ot/Edge-et ajánl')
+    ff.locator('.modal').screenshot(path=f'{out}/iofw_03_firefox.png')
+    ff.click('.modal button:has-text("Bezárás")'); ff.wait_for_timeout(300)
+    ff.keyboard.press('Control+k')
+    ff.wait_for_timeout(400)
+    ok(ff.locator('.modal:has-text("Chrome vagy Edge ajánlott")').count() == 1, 'Firefoxban a PLC-kapcsolódás előtt is figyelmeztet')
+    ff.click('.modal button:has-text("Mégse")'); ff.wait_for_timeout(300)
+    ok(ff.locator('.modal').count() == 0 and not ff.evaluate('() => !!window.TaltosStudio.S.link'), 'Mégse: nem kapcsolódik')
     if fails or errors: print('HIBÁK:', fails, errors); sys.exit(1)
     print('\nTáltos IO-N feltöltés/beállítás UI: minden rendben.')
