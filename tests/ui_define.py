@@ -62,13 +62,16 @@ with sync_playwright() as p:
     ok(S('return JSON.stringify(S.project.blocks.find((b) => b.name === "Motor").networks[0].root).includes(\'"#Hibaszam"\')'), 'az operandus: #Hibaszam')
     ok(S('return S.compiled.ok'), 'fordítás rendben')
 
-    # rendszer-/órajel-bájt: automatikus, „Fix cím” jelölővel
+    # rendszer-/órajel-bájt: automatikus, „Fix cím” jelölővel (0.6.3-tól a „Haladó” részben)
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
     S('window.TaltosStudio.mutate(() => { S.project.device.sysMem = { enabled: true, byte: 1 }; S.project.tags.push({ name: "Utkozo", type: "Byte", addr: "%MB1", comment: "" }); });')
     pg.wait_for_timeout(300)
     ok(pg.locator('[data-sysbyte="sys"]').is_disabled(), 'rendszerbájt címe alapból nem írható')
     ok(S('return S.project.device.sysMem.byte') != 1, 'ütközéskor a rendszerbájt magától áthelyeződött (%%MB%d)' % S('return S.project.device.sysMem.byte'))
+    ok(pg.locator('[data-sysaddr="sys"]').is_visible() and not pg.locator('[data-sysfix="sys"]').is_visible(), 'a cím csak a „Haladó” részben írható át (alapból csukva)')
+    pg.click('[data-adv="sys-sys"] summary'); pg.wait_for_timeout(200)
     pg.click('[data-sysfix="sys"]'); pg.wait_for_timeout(300)
+    ok(pg.locator('[data-adv="sys-sys"]').get_attribute('open') is not None, 'a „Haladó” rész újrarajzolás után is nyitva')
     ok(S('return S.project.device.sysMem.fixed') == True and not pg.locator('[data-sysbyte="sys"]').is_disabled(), 'Fix cím: a cím írható')
     pg.fill('[data-sysbyte="sys"]', '7'); pg.press('[data-sysbyte="sys"]', 'Tab'); pg.wait_for_timeout(300)
     S('window.TaltosStudio.mutate(() => { S.project.tags.push({ name: "Utkozo2", type: "Byte", addr: "%MB7", comment: "" }); });'); pg.wait_for_timeout(300)

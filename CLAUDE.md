@@ -226,6 +226,16 @@ A fordító a kézi tételeket továbbra is kezeli. **Változó definiálása** 
 javaslattal), M (automatikus első szabad cím, „Fix cím” opcióval), meglévő globális DB (`"DB".név`), FB-ben az FB saját adatai
 (Static, `#név`, ott ez az alap); névütközést jelez. Teszt: `tests/ui_define.py`.
 
+**Kézi I/O-cím, haladó rendszercímek** (Studio 0.6.3, a felhasználó kérésére, 2026-12-15): a terepi eszközök, PLC–PLC kapcsolatok
+I/Q-kezdőcíme **alapból kézi** (bekötéskor a Studio az első szabad helyet ajánlja, utána nem mozdítja; az ütközést a fordító jelzi),
+az „Automatikus címkiosztás” jelölő (`autoAddr`) csak opció, és van egyszeri „Szabad címek kiosztása most” gomb. A rendszercímek –
+állapotbájt (`statusFix`), skálázott értékek (`scaleFix`), panel-állapotbájt, rendszer-/órajel-bájt (`cfg.fixed`) – automatikusak,
+átírni csak a „Haladó” részben (`advBox`, `<details>`, nyitottsága `S.advOpen`) lehet, a kézi I/Q nem rögzíti őket. Mag: `ioAuto`
+(hiányzót mindig kioszt; ütköző I/Q-t csak `autoAddr`-nál, ütköző állapotbájtot, ha nincs rögzítve). A régi `fixAddr`-t a
+`normalizeSolution`/`normalizeComm` alakítja át (→ `statusFix`, ha volt állapotcím; a skálázás nem rögzül). **Görgetés**: a
+`renderEditor` újrarajzoláskor megtartja a szerkesztő és a belső görgethető részek (`ED_SCROLLERS`) helyzetét, ha a nézet nem
+változott – addig minden jelölő pipálása a lap tetejére ugrott. Teszt: `tests/ui_addr.py`.
+
 ### Táltos IO-N – Arduino Nano/Uno távoli I/O (Studio 0.5.17 – a felhasználó kérésére, 2026-12-15)
 Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni
 Nanóival/Unóival – a hosszabb távú terv egy ESP32-C3-as „Táltos IO”. Firmware: `firmware/TaltosIO_Nano` (`TaltosIO_Nano.ino`
@@ -493,7 +503,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

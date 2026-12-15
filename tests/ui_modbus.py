@@ -49,7 +49,7 @@ with sync_playwright() as p:
     pg.locator('#modbus-card').scroll_into_view_if_needed()
     pg.screenshot(path=f'{out}/mb_00_legacy.png', full_page=True)
     pg.click('#mb-convert'); pg.wait_for_timeout(400)
-    devs = S('return S.sol.devices.filter((x) => x.type === "mbdev").map((x) => ({ m: x.master === S.project.id, s: x.slave, i: x.iAddr, st: x.statusAddr, f: x.fixAddr }))')
+    devs = S('return S.sol.devices.filter((x) => x.type === "mbdev").map((x) => ({ m: x.master === S.project.id, s: x.slave, i: x.iAddr, st: x.statusAddr, f: x.statusFix }))')
     ok(len(devs) == 2 and devs[0]['m'] and devs[0]['i'] == '%IW20' and devs[0]['st'] == '%IB40' and devs[1]['s'] == 2 and devs[1]['i'] == '%IW24' and devs[0]['f'], 'két XY-MD02 hálózati eszköz, a régi címekkel (fix)')
     ok(S('return S.project.device.modbus.items.length') == 0 and pg.locator('#mb-items').count() == 0, 'a kézi tételek eltűntek')
     ok(S('return S.project.tags.some((t) => t.name === "Homerseklet_1")'), 'a régi PLC-változó megmaradt')

@@ -687,3 +687,11 @@ tr.arr-el td.arr-etype { padding: 0 6px; color: var(--muted); font-size: 12px; }
 .io-lamp.on { background: var(--ok); color: #fff; border-color: var(--ok); }
 .io-ai { margin-right: 14px; font-family: var(--mono); font-size: 12px; }
 .io-dq { margin-right: 10px; font-family: var(--mono); font-size: 12px; }
+/* Haladó beállítások (0.6.3): ritkán állított rendszercímek */
+details.adv { grid-column: 1 / -1; border: 1px dashed var(--line); border-radius: 6px; padding: 3px 10px; }
+details.adv > summary { cursor: pointer; color: var(--muted); font-size: 12px; user-select: none; }
+details.adv[open] { padding-bottom: 6px; }
+details.adv .devform { margin: 6px 0 0; }
+.sysmem details.adv { grid-column: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.adv-addr { display: flex; align-items: center; gap: 10px; }
+.adv-addr input:not([type]) { width: 110px; }
