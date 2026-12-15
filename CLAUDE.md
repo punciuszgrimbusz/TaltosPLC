@@ -250,6 +250,11 @@ slave-címmel is eléri (`connectModule`: a port nyitása újraindítja a lapot,
 0x0101..0x0106 írása (a sebesség utolsóként), a slave-cím változásakor a projektbeli `dev.slave` is követi; élő I/O-próba 300 ms-onként
 (HR1 írás + IR0..5), bezáráskor DQ = 0. Teszt: `tests/avrflash.test.js` (`tests/avr_fake.js`: ál-bootloader + ál-modul, Node és
 böngésző közös), `tests/ui_io_flash.py`. **Valódi lapon még nem próbált.**
+**Foglalt port** (Studio 0.6.2, a felhasználó hibajelentése, 2026-12-15: „a port foglalt”, pedig semmi más nem volt nyitva): a
+`link.js` bezárása megvárja az olvasó ciklust (különben a `port.close()` zárolt folyam miatt hibát dobott és a port nyitva maradt,
+pl. sikertelen PLC-kapcsolódás után); az `autoReconnect` csak azonos gyártójú portot próbál (`findPortAgain(vid, true)`) és az
+Arduino-ablakok alatt (`avrBusy`) szünetel; az `avrflash.js` `openRaw` az oldal által nyitva hagyott portot bezárja és újranyitja,
+a `NetworkError`-t (más program) és a zárolt portot külön üzenettel magyarázza.
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
