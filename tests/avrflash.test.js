@@ -59,6 +59,13 @@ const { FakeBoard, FakePort } = require('./avr_fake.js');
     assert.deepStrictEqual(Array.from(b.flash.slice(0, img.length)), Array.from(img));
     assert.ok(p.signals.every((s) => Object.keys(s).length === 1), 'DTR és RTS külön hívásban');
   });
+  await test('RESET-kor keretezési hiba a porton (az olvasó újraindul, a válasz nem vész el)', async () => {
+    const b = new FakeBoard({ bootBaud: 115200, ledMs: 375, bootMs: 600, strict: true }), p = new FakePort(b);
+    p.errOnReset = true;
+    const r = await A.flashWebSerial(p, img, { bauds: A.BOARDS.uno.bauds });
+    assert.strictEqual(r.baud, 115200);
+    assert.deepStrictEqual(Array.from(b.flash.slice(0, img.length)), Array.from(img));
+  });
   await test('Régi bootloaderes Uno-klón: 57600-on is megpróbálja; néma lapnál diagnosztika a naplóban', async () => {
     const b = new FakeBoard({ bootBaud: 57600 }), p = new FakePort(b), log = [];
     const r = await A.flashWebSerial(p, img, { bauds: A.BOARDS.uno.bauds, log: (m) => log.push(m) });

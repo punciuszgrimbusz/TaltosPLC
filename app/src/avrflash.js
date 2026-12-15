@@ -150,16 +150,22 @@
     await openRaw(port, baud);
     const writer = port.writable.getWriter();
     let reader = null, stop = false;
+    const stats = { bytes: 0, errors: [], restarts: 0, gaps: 0 };
+    // Az olvasó ciklus a nem végzetes hibák (keretezési hiba, megszakítás – a RESET-kor gyakori) után új olvasót kér; ha a
+    // port.readable átmenetileg null, vár rá (nem lép ki), így a RESET utáni válasz sem vész el.
     const loop = (async () => {
-      while (!stop && port.readable) {
-        reader = port.readable.getReader();
-        try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (value) sink(value); } }
-        catch (e) { /* bezárva / keretezési hiba */ }
+      while (!stop) {
+        const rs = port.readable;
+        if (!rs) { stats.gaps++; if (stats.gaps > 200) break; await sleep(25); continue; }
+        reader = rs.getReader();
+        try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (value && value.length) { stats.bytes += value.length; sink(value); } } }
+        catch (e) { if (!stop && stats.errors.length < 8) stats.errors.push((e && e.name) || String(e)); }
         finally { try { reader.releaseLock(); } catch (e) { /* */ } }
-        if (!stop) await sleep(20);
+        if (!stop) { stats.restarts++; await sleep(10); }
       }
     })();
     return {
+      stats,
       write: (b) => writer.write(b),
       setSignals: (s) => port.setSignals(s),
       close: async () => {
@@ -221,6 +227,8 @@
         }
         if (!ok) {
           const rx = stk.rx;
+          const st = io.stats || {};
+          if (st.errors && st.errors.length) log(`Olvasási hibák a porton: ${st.errors.join(', ')} (újraindított olvasó: ${st.restarts})`);
           log(rx.total ? `A lap ${rx.total} bájtot küldött, de nem bootloader-választ: ${rx.first.map((x) => x.toString(16).padStart(2, '0')).join(' ')}${rx.total > 16 ? ' …' : ''}`
             : `${baud} baudon egyetlen bájt sem jött a laptól.`);
           if (!last) { log(`${baud} baudon nem válaszol – ${bauds[bi + 1]} baudon próbálom (régi bootloader).`); continue; }
