@@ -273,6 +273,10 @@ Az ál-lap (`avr_fake.js`) `ledMs`/`strict` opciója ezt utánozza.
 Studio 0.6.4 (a 0.6.3-mal is „egyetlen bájt sem jött a laptól”): a napló első sora a kiválasztott port (`portLabel`: VID:PID,
 eredeti 16U2 / CH340 / ESP32 / nem USB-s port) és a böngésző; a DTR/RTS-impulzusok után RESET a port bezárásával/újranyitásával,
 végül (az utolsó sebességen) 10 s-ig kézi RESET-gombra vár (`manualMs`); a `setSignals` hibáját naplózza. Ál-port: `noDtr`.
+**A valódi ok** (a felhasználó megfigyelése: az RX és a TX LED is villog, tehát a lap válaszol): a Web Serial RESET-kor nem végzetes
+olvasási hibát (pl. `FramingError`) adhat, utána a `port.readable` átmenetileg null – az olvasó ciklus (`while (port.readable)`)
+ilyenkor kilépett, és többé semmit sem olvasott. Most vár az új folyamra (`openPort`, `flasher.js` is), a hibákat és az olvasó-
+újraindításokat naplózza (`io.stats`). Ál-port: `errOnReset` (a 0.6.3-as kód ezzel pontosan a jelentett hibát adja).
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
