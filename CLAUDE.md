@@ -243,6 +243,9 @@ Studio 0.5.14 (a felhasználó kérésére): a panel az „Új eszköz hozzáad�
 választással); a webes HMI fájában az „Új képernyő” / futtatás kifejezetten a webes HMI-re hat (`HE.addScreen(p)`), nem a nyitott
 képernyő gazdájára; a hálózati nézetben a Modbus RTU busz kijelölhető (`netSel.kind = 'bus'`) és törölhető (`deleteBus`: minden
 eszköz leválik, a vásznon és a PLC-változók között megmarad).
+Studio 0.5.15: Ethernet/WiFi-bekötés húzásakor zöld vonal. Studio 0.5.16 (a felhasználó kérésére): eszköz kivétele a hálózati
+nézetben – jobb klikk a kártyán (helyi menü) vagy a tulajdonságok gombjai: „Leválasztás a hálózatról” (alap; `disconnectField`/
+`disconnectPanel`, a vásznon megmarad) és „Törlés a projektből…” (megerősítéssel); a PLC is törölhető innen (`deleteDevice`, Delete is).
 **Ipari analógia (a felhasználó kérése: PROFIBUS/PROFINET-elv, oktatási célból):** a PLC a vezérlő (Modbus master, TCP-n kliens),
 a panel az eszköz (slave, TCP-n szerver :502) – a PLC-n nem nyílik Modbus-port. Eszköznév (`host`, mDNS) vagy fix IP;
 frissítési idő (`periodMs`), **felügyeleti idő** = `panelWdMs` = max(1000, min(60000, 3 × per)) mindkét oldalon; **elvárt vs.
