@@ -3702,7 +3702,7 @@
   // ==================================================================
   // PLC kapcsolat (Web Serial)
   // ==================================================================
-  const USB_FILTERS = [{ usbVendorId: 0x303A }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x1A86 }, { usbVendorId: 0x0403 }, { usbVendorId: 0x2341 }];
+  const USB_FILTERS = [{ usbVendorId: 0x303A }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x1A86 }, { usbVendorId: 0x0403 }, { usbVendorId: 0x2341 }, { usbVendorId: 0x2A03 }];
   async function connectPlc() {
     if (S.link) return;
     if (S.target !== 'plc') setTarget('plc');

@@ -79,7 +79,24 @@ const { FakeBoard, FakePort } = require('./avr_fake.js');
   });
   await test('Néma lap (pl. a D0-n lógó RS485-modul): érthető hiba', async () => {
     const b = new FakeBoard({ bootBaud: 1 }), p = new FakePort(b);
-    await assert.rejects(A.flashWebSerial(p, img, { bauds: [115200] }), /D0/);
+    await assert.rejects(A.flashWebSerial(p, img, { bauds: [115200], manualMs: 300 }), /D0/);
+  });
+  await test('Nem működő automatikus RESET: kézi RESET-gombra vár, és sikerül; a napló a portot is mutatja', async () => {
+    const b = new FakeBoard({ bootBaud: 115200, ledMs: 375, bootMs: 600, strict: true }), p = new FakePort(b), log = [];
+    p.noDtr = true;
+    const t0 = Date.now(); let pressed = false;
+    const timer = setInterval(() => { if (!pressed && log.some((m) => /RESET gombját/.test(m))) { pressed = true; setTimeout(() => b.reset(), 700); } }, 50);
+    try {
+      const r = await A.flashWebSerial(p, img, { bauds: [115200], log: (m) => log.push(m) });
+      assert.strictEqual(r.baud, 115200); assert.ok(pressed);
+      assert.ok(/Port: USB 2341:/.test(log[0]) && /eredeti Arduino/.test(log[0]), log[0]);
+    } finally { clearInterval(timer); }
+    assert.ok(Date.now() - t0 < 20000);
+  });
+  await test('Port-leírás: nem USB-s port és ESP32 figyelmeztet', async () => {
+    assert.ok(/nem USB-s/.test(A.portLabel({ getInfo: () => ({}) })));
+    assert.ok(/ESP32/.test(A.portLabel({ getInfo: () => ({ usbVendorId: 0x303A, usbProductId: 0x1001 }) })));
+    assert.ok(/CH340/.test(A.portLabel({ getInfo: () => ({ usbVendorId: 0x1A86, usbProductId: 0x7523 }) })));
   });
   await test('Túl nagy firmware: elutasítva', async () => {
     await assert.rejects(A.flashWebSerial(new FakePort(new FakeBoard()), new Uint8Array(A.MAX_APP + 1), {}), /nem fér el/);
