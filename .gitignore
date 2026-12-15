@@ -13,3 +13,4 @@ desktop/out/
 _autosave-*
 tests/panel_link
 firmware/*/build/
+tests/tio_link

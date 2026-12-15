@@ -591,6 +591,39 @@ test('Modbus RTU: fordítás, ütközések, függelék', () => {
   r = E.compileProject(off); assert.ok(r.ok); assert.ok(!E.readImageHeader(r.image).modbus); assert.notStrictEqual(r.minFirmware, '0.3.9');
   assert.strictEqual(E.mbStatusText(0x82), 'Modbus-kivétel 2 (érvénytelen regisztercím)');
 });
+test('Táltos IO-N (Arduino Nano/Uno távoli I/O): leíró, bitenkénti változók, Modbus-tételek', () => {
+  const N = E.BUILTIN_TDD.find((x) => x.id === 'taltos-io-n');
+  const v = E.validateTdd(N); assert.ok(v.ok, v.errors.join(' | '));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(v.tdd.points)), JSON.parse(JSON.stringify(N.points)), 'a beépített leíró már kiegészített alakú (szorzó, egység)');
+  assert.deepStrictEqual(E.tddIoSize(N), { iBytes: 8, qBytes: 2, requests: 2 });
+  const sol = E.createSolution('T'); const plc = E.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+  const d = E.createFieldDevice(sol, N); d.master = plc.id; sol.devices.push(d); E.assignFieldAddrs(sol, plc, d);
+  assert.strictEqual(d.name, 'IO_N_1'); assert.strictEqual(d.periodMs, 100);
+  assert.deepStrictEqual([d.iAddr, d.qAddr, d.statusAddr, d.scaleAddr], ['%IW20', '%QW10', '%IB40', ''], 'nincs skálázott érték');
+  const tg = E.fieldDeviceTags(sol, d), by = (n) => tg.find((t) => t.name === n);
+  assert.strictEqual(by('IO_N_1_DI0').addr, '%I20.0'); assert.strictEqual(by('IO_N_1_DI7').addr, '%I20.7'); assert.strictEqual(by('IO_N_1_DI0').type, 'Bool');
+  assert.strictEqual(by('IO_N_1_DQ0').addr, '%Q10.0'); assert.strictEqual(by('IO_N_1_DQ7').addr, '%Q10.7');
+  assert.strictEqual(by('IO_N_1_DI').addr, '%IW20'); assert.strictEqual(by('IO_N_1_AI0').addr, '%IW22'); assert.strictEqual(by('IO_N_1_Modulallapot').addr, '%IW26');
+  assert.ok(tg.indexOf(by('IO_N_1_DI')) < tg.indexOf(by('IO_N_1_DI0')), 'a szó után jönnek a bitjei');
+  plc.tags.push(...tg);
+  plc.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '"IO_N_1_DI0"' }, { t: 'O', k: '=', op: '"IO_N_1_DQ0"' }])];
+  const ctx = E.plcContext(sol, plc);
+  assert.deepStrictEqual(ctx.fieldItems.map((x) => [x.slave, x.fc, x.reg, x.qty, x.addr, x.status, x.periodMs]), [[1, 4, 0, 4, '%IW20', '%IB40', 100], [1, 6, 0, 1, '%QW10', '%IB41', 100]]);
+  const r = E.compileProject(plc, ctx); assert.ok(r.ok, JSON.stringify(r.errors));
+  // a ciklus: távoli DI0 → távoli DQ0 (a Modbus-bájtok a folyamattükörben)
+  const vm = new E.VM(); vm.load(r.image);
+  vm.mem[E.AREA.I][20] = 0x01; assert.ok(vm.scan(0)); assert.strictEqual(vm.mem[E.AREA.Q][10] & 1, 1, '%I20.0 → %Q10.0');
+  vm.mem[E.AREA.I][20] = 0; assert.ok(vm.scan(10)); assert.strictEqual(vm.mem[E.AREA.Q][10] & 1, 0);
+  // XY-MD02-vel egy buszon: más slave-cím kell
+  const x = E.createFieldDevice(sol, E.BUILTIN_TDD[0]); x.master = plc.id; sol.devices.push(x); E.assignFieldAddrs(sol, plc, x);
+  assert.ok(E.plcContext(sol, plc).fieldErrors.some((e) => /slave-címet már/.test(e.msg)), 'mindkettő gyárilag 1-es');
+  x.slave = 2; assert.ok(!E.plcContext(sol, plc).fieldErrors.length);
+  assert.ok(!E.usedIoBytes(sol, plc, null).I.has(28) || x.iAddr !== '%IW20', 'nem fed át');
+  // a bitnevek ellenőrzése
+  const bad = JSON.parse(JSON.stringify(N)); bad.id = 'teszt.io'; bad.points[1].bits = ['X']; bad.points[0].bits[1] = 'AI0'; bad.points[0].bits[2] = '1rossz';
+  const rb = E.validateTdd(bad);
+  assert.ok(rb.errors.some((e) => /csak Word/.test(e)) && rb.errors.some((e) => /kétszer/.test(e)) && rb.errors.some((e) => /betűvel/.test(e)), rb.errors.join(' | '));
+});
 test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   const X = E.BUILTIN_TDD[0];
   assert.ok(E.validateTdd(X).ok, 'a beépített XY-MD02 leíró érvényes');
