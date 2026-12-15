@@ -4,7 +4,7 @@
 // Futtatás: node tests/arduino_order.test.js
 const fs = require('fs'), path = require('path');
 let failed = false;
-for (const sk of ['TaltosPLC_Runtime', 'TaltosHMI_Panel']) {
+for (const sk of ['TaltosPLC_Runtime', 'TaltosHMI_Panel', 'TaltosIO_Nano']) {
 const src = fs.readFileSync(path.join(__dirname, '..', 'firmware', sk, sk + '.ino'), 'utf8').split('\n');
 const isFn = (l) => /^(static |void |bool |int |uint|float |double |size_t )[^;]*\)\s*(const\s*)?\{/.test(l) && !/^\s*(if|for|while|switch)\b/.test(l);
 const first = src.findIndex(isFn);

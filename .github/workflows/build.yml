@@ -36,6 +36,10 @@ jobs:
         run: |
           g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link
           tests/panel_link
+      - name: Táltos IO-N (Arduino Nano/Uno távoli I/O) ↔ PLC Modbus-mester
+        run: |
+          g++ -O1 -std=c++17 -Wall -Wextra -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link
+          tests/tio_link
       - name: HMI-panel – képernyők PC-n (LVGL szoftveres rajzolás, kezelői írások)
         run: |
           git clone -q --depth 1 -b v9.2.2 https://github.com/lvgl/lvgl.git /tmp/lvgl
@@ -70,6 +74,30 @@ jobs:
         with:
           name: firmware-panel7
           path: build/panel/*.bin
+
+  remote-io:
+    name: Táltos IO-N firmware (Arduino Nano / Uno)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: AVR alaplapcsomag
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+      - name: Fordítás (Nano, régi bootloaderes Nano, Uno)
+        run: |
+          arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328 --warnings all --output-dir build/nano firmware/TaltosIO_Nano
+          arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old --warnings all --output-dir build/nano-old firmware/TaltosIO_Nano
+          arduino-cli compile --fqbn arduino:avr:uno --warnings all --output-dir build/uno firmware/TaltosIO_Nano
+          mkdir -p out
+          cp build/nano/TaltosIO_Nano.ino.hex out/TaltosIO-N_nano.hex
+          cp build/nano-old/TaltosIO_Nano.ino.hex out/TaltosIO-N_nano-old-bootloader.hex
+          cp build/uno/TaltosIO_Nano.ino.hex out/TaltosIO-N_uno.hex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-io-avr
+          path: out/*.hex
 
   firmware:
     name: Firmware (${{ matrix.board.name }})
@@ -189,6 +217,7 @@ jobs:
           Copy-Item dist/TaltosPLC.html "$z/TaltosPLC_Studio.html"
           Copy-Item assets/icon.ico "$z/tools/icon.ico"
           Copy-Item -Recurse firmware/TaltosPLC_Runtime "$z/firmware/TaltosPLC_Runtime"
+          Copy-Item -Recurse firmware/TaltosIO_Nano "$z/firmware/TaltosIO_Nano"
           Copy-Item web-site/firmware/* "$z/firmware/"
           Compress-Archive -Path "$z/*" -DestinationPath "desktop/dist/TaltosPLC-webes-inditoval.zip"
       - uses: actions/upload-artifact@v4
