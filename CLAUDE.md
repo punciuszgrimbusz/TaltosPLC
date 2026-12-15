@@ -52,6 +52,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `firmware/TaltosPLC_Runtime/tplc_vm.h` | a VM C++-ban – **bitre azonos** a `core.js` VM-mel |
 | `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino` | ESP32 runtime: lábak, soros protokoll, LittleFS |
 | `firmware/TaltosPLC_Runtime/tplc_hmimap.h` | a HMI-változótábla regisztertérképe (a PLC oldalán a panelhez) |
+| `firmware/TaltosIO_Nano/` | **Táltos IO-N**: Arduino Nano/Uno távoli I/O (Modbus RTU slave), `tio_slave.h` protokollmag |
 | `firmware/TaltosHMI_Panel/` | **natív HMI-panel firmware** (ESP32-S3, 7", LVGL): `thp_slave.h` protokollmag, `thp_ui.h` képernyők, `thp_board.h` kijelző/érintés |
 | `desktop/` | Electron keret (`select-serial-port` kezelés) |
 | `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
@@ -223,6 +224,21 @@ tételek (04, reg 1, 2 db) „Átalakítás hálózati eszközzé” gombbal (`c
 A fordító a kézi tételeket továbbra is kezeli. **Változó definiálása** (ismeretlen név): cél I / Q (cím kézzel, szabad
 javaslattal), M (automatikus első szabad cím, „Fix cím” opcióval), meglévő globális DB (`"DB".név`), FB-ben az FB saját adatai
 (Static, `#név`, ott ez az alap); névütközést jelez. Teszt: `tests/ui_define.py`.
+
+### Táltos IO-N – Arduino Nano/Uno távoli I/O (Studio 0.5.17 – a felhasználó kérésére, 2026-12-15)
+Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni
+Nanóival/Unóival – a hosszabb távú terv egy ESP32-C3-as „Táltos IO”. Firmware: `firmware/TaltosIO_Nano` (`TaltosIO_Nano.ino`
++ hardver nélküli protokollmag `tio_slave.h`, bekötés és regisztertérkép a `README.md`-ben). Nano: 8 DI (D3–D10, felhúzó,
+alapból invertált) / 8 DQ (D11, D12, A0–A5) / 2 AI (A6, A7); Uno: A4/A5 az AI, ezért 6 DQ (`ARDUINO_AVR_UNO`). RS485: hardveres
+Serial (D0/D1), DE/RE a D2-n (automatikus modulnál nincs bekötve); D13 = állapot-LED. **Felügyeleti idő** (alap 1000 ms,
+HR 0x0103): ennyi ideig nincs kimeneti írás → kimenetek 0 (a PLC STOP-ban nem ír, így STOP → kimenetek 0); csak kimeneti írás
+indítja újra, olvasás nem. Regiszterek: IR0 DI **S7-bájtsorrendben** (magas bájt = DI0..7 → %IWn-ből %In.k), IR1/2 AI 0..27648,
+IR3 modulállapot, IR4/5 Modbus-bitsorrendű DI/DQ, IR8.. azonosító 'TI'; HR0 DQ (S7), HR1 DQ (Modbus), 0x0101..0x0106 beállítás
+(EEPROM; a vázlat `#define`-jainak megváltozása elveti az EEPROM-ot = gyári visszaállítás); 01/02/05/15 is. AVR-watchdog Unón
+alapból be, Nanón ki (régi bootloader). Studio: beépített leíró `taltos-io-n` (`BUILTIN_TDD[1]`, „IO-N”), pollMs 100.
+**Bitnevek a leíróban** (`pt.bits`, csak Word): a `fieldDeviceTags` a szó után bitenként Bool-változót is felvesz
+(k. bit = `%I(n + k>>3).(k&7)`), így `IO_N_1_DI0` = %I20.0, `IO_N_1_DQ0` = %Q10.0. Teszt: `tests/ui_remote_io.py`, `tests/tio_link.test.cpp` (a slave
+és a `tmb::Master` együtt), `core.test.js`; CI: `remote-io` job (arduino-cli, arduino:avr – nano, nano régi bootloader, uno → .hex).
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
@@ -461,8 +477,9 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
+g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
 ```
 A UI-tesztek Playwrightot és a `/usr/bin/google-chrome`-ot használják; a képernyőképeket érdemes meg is nézni.

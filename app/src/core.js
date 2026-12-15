@@ -1517,7 +1517,27 @@
       { name: 'Paratartalom', label: 'Páratartalom', fc: 4, reg: 2, type: 'Int', scale: 0.1, unit: '%RH', comment: 'pl. 452 = 45,2 %' },
     ],
     config: { slaveReg: 0x0101, baudReg: 0x0102 },
+  }, {
+    // Saját tesztmodul (firmware/TaltosIO_Nano): Arduino Nano / Uno mint távoli I/O-állomás a TáltosBuson – a PROFIBUS DP
+    // decentrális perifériájának mintájára: ciklikus I/O, felügyeleti idő, a bemenetek bájtja = egy %IB, a kimeneteké = egy %QB.
+    format: TDD_FORMAT, version: 1, id: 'taltos-io-n', vendor: 'Táltos (saját építés)', model: 'IO-N', name: 'Táltos IO-N – Arduino Nano/Uno távoli I/O',
+    category: 'Relé- és I/O-modulok', builtin: true,
+    desc: 'Tesztmodul otthon is meglévő Arduinóból: Nano (8 DI / 8 DQ / 2 AI) vagy Uno (8 DI / 6 DQ / 2 AI), TTL-RS485 modullal. A PLC a bemeneteket %I-, a kimeneteket %Q-bitként látja (%In.0 = DI0, %Qn.0 = DQ0). Ha a PLC STOP-ban van vagy a busz megszakad, a felügyeleti idő (alap 1 s) után a kimenetek 0-ra kapcsolnak. Firmware és bekötés: firmware/TaltosIO_Nano.',
+    specs: [['Lap', 'Arduino Nano vagy Uno (ATmega328P, 5 V)'], ['Digitális bemenetek', '8 × (D3…D10), belső felhúzóval, GND-re kapcsolva 1 (invertálható), 5 ms szűrés'],
+      ['Digitális kimenetek', 'Nano: 8 × (D11, D12, A0…A5), Uno: 6 × (D11, D12, A0…A3) – 5 V, legfeljebb 20 mA / láb (relémodulhoz)'],
+      ['Analóg bemenetek', '2 × 0…5 V, 10 bit (Nano: A6/A7, Uno: A4/A5) → 0…27648'], ['Busz', 'RS485 TTL-modullal: D0 RX, D1 TX, D2 DE/RE (MAX485), A+ / B−'],
+      ['Felügyeleti idő', '1000 ms (0x0103-as regiszter): ennyi ideig nincs kimeneti írás → kimenetek 0'], ['Gyári beállítás', 'cím 1, 9600 baud, 8N1 (a vázlat elején átírható)']],
+    iface: { type: 'modbus-rtu', slave: 1, baud: 9600, format: '8N1', bauds: [9600, 19200, 38400, 57600, 115200], responseMs: 20, pollMs: 100 },
+    points: [
+      { name: 'DI', label: 'Digitális bemenetek DI0…DI7', fc: 4, reg: 0, type: 'Word', scale: 1, unit: '', bits: ['DI0', 'DI1', 'DI2', 'DI3', 'DI4', 'DI5', 'DI6', 'DI7'], comment: 'S7-bájtsorrend: a magas bájt = %IBn, %In.0 = DI0 … %In.7 = DI7' },
+      { name: 'AI0', label: 'Analóg bemenet AI0', fc: 4, reg: 1, type: 'Int', scale: 1, unit: '', comment: '0…27648 = 0…5 V (NORM_X / SCALE_X-szel skálázható)' },
+      { name: 'AI1', label: 'Analóg bemenet AI1', fc: 4, reg: 2, type: 'Int', scale: 1, unit: '', comment: '0…27648 = 0…5 V' },
+      { name: 'Modulallapot', label: 'Modulállapot', fc: 4, reg: 3, type: 'Word', scale: 1, unit: '', comment: 'alsó bájt (%IBn+1): bit0 = felügyeleti idő lejárt (kimenetek 0), bit1 = még nem jött kimeneti írás, bit2 = EEPROM-beállítás' },
+      { name: 'DQ', label: 'Digitális kimenetek DQ0…DQ7', fc: 6, reg: 0, type: 'Word', scale: 1, unit: '', bits: ['DQ0', 'DQ1', 'DQ2', 'DQ3', 'DQ4', 'DQ5', 'DQ6', 'DQ7'], comment: 'S7-bájtsorrend: %Qn.0 = DQ0 … %Qn.7 = DQ7 (Unón DQ0…DQ5)' },
+    ],
+    config: { slaveReg: 0x0101, baudReg: 0x0102 },
   }];
+
   const TDD_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/;
   // A leíró ellenőrzése és kiegészítése alapértékekkel. Visszaad: { ok, errors: [szöveg], tdd }
   function validateTdd(src) {
@@ -1556,6 +1576,19 @@
       if (!TDD_TYPES[pt.type]) errors.push(pre + 'adattípus: ' + Object.keys(TDD_TYPES).join(', ') + '.');
       if (pt.fc === 6 && TDD_TYPES[pt.type] !== 1) errors.push(pre + 'írni (06) csak egy regisztert (Int/Word) lehet.');
       if (!(pt.scale > 0 || pt.scale < 0)) errors.push(pre + 'a szorzó nem lehet 0.');
+      // bitenkénti Bool-változók (Táltos IO-N, 0.5.17): a Word-regiszter bitjei S7-bájtsorrendben (k. bit = %I(n + k/8).(k%8))
+      if (pt.bits !== undefined && pt.bits !== null) {
+        if (!Array.isArray(pt.bits) || pt.bits.length > 16) errors.push(pre + 'a bitnevek listája legfeljebb 16 elemű.');
+        else if (pt.type !== 'Word') errors.push(pre + 'bitnevek csak Word típusú adatpontnak adhatók.');
+        else pt.bits = pt.bits.map((b, k) => {
+          const bn = b === null || b === undefined ? '' : String(b).trim();
+          if (!bn) return '';
+          if (!TDD_NAME_RE.test(bn)) errors.push(pre + `a(z) ${k}. bit neve („${bn}”) betűvel kezdődjön, csak ékezet nélküli betű, szám, aláhúzás.`);
+          else if (names.has(bn.toLowerCase())) errors.push(pre + `a(z) „${bn}” név kétszer szerepel.`);
+          names.add(bn.toLowerCase());
+          return bn;
+        });
+      }
     });
     if (d.config) {
       for (const k of ['slaveReg', 'baudReg']) if (d.config[k] !== undefined && d.config[k] !== null && d.config[k] !== '' && !(+d.config[k] >= 0 && +d.config[k] <= 65535)) errors.push('Beállító regiszter (' + k + '): 0…65535.');
@@ -2047,6 +2080,11 @@
       }
       const sc = pt.scale !== 1 ? ` ×${hu(pt.scale)}` : '';
       tags.push({ name: `${base}_${pt.name}`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit || sc ? ' [' + (sc ? 'érték' + sc + ' ' : '') + (pt.unit || '') + ']' : ''}${pt.comment ? ': ' + pt.comment : ''}`.replace(/\s+\]/, ']') });
+      // bitenként Bool-változó (a regiszter magas bájtja az első bájt, mint az S7-nél): %In.0 … %In.7, %I(n+1).0 …
+      if (Array.isArray(pt.bits) && pt.type === 'Word') {
+        const a = parseAddress(x.addr);
+        if (a) pt.bits.forEach((bn, k) => { if (bn) tags.push({ name: `${base}_${bn}`, type: 'Bool', addr: `%${x.area}${a.offset + (k >> 3)}.${k & 7}`, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}: ${k}. bit` }); });
+      }
     });
     fieldStatusAddrs(dev, tdd).forEach((a, k, all) => { if (a) tags.push({ name: `${base}_Allapot${all.length > 1 ? '_' + (k + 1) : ''}`, type: 'Byte', addr: a, comment: `${dev.name}: Modbus-állapot – 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat` }); });
     return tags;
