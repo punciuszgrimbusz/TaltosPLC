@@ -3702,14 +3702,47 @@
   // ==================================================================
   // PLC kapcsolat (Web Serial)
   // ==================================================================
+  // A Web Serial a Chromium-alapú böngészőkben (Chrome, Edge, Opera) és az asztali alkalmazásban kiforrott. A Firefox (151+)
+  // saját megvalósítása még hiányos: 2026-12-15 a felhasználónál az Arduino-feltöltés Firefoxban nem ment, Chrome-ban igen.
+  // Ezért a nem Chromium-alapú böngészőben az USB-s funkciók előtt egyértelmű figyelmeztetés jelenik meg.
+  function serialBrowser(ua) {
+    ua = ua == null ? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '') : ua;
+    if (typeof window !== 'undefined' && window.taltosDesktop) return { ok: true, name: 'asztali alkalmazás' };
+    const ff = /Firefox\/(\d+)/.exec(ua);
+    if (ff) return { ok: false, name: 'Firefox ' + ff[1] };
+    const m = /(Edg|OPR|Chrome|Chromium|Electron)\/(\d+)/.exec(ua);
+    if (m) return { ok: true, name: (m[1] === 'Edg' ? 'Edge' : m[1] === 'OPR' ? 'Opera' : m[1]) + ' ' + m[2] };
+    return { ok: false, name: /Safari\//.test(ua) ? 'Safari' : 'ez a böngésző' };
+  }
+  const SERIAL_ADVICE = 'Az USB-s funkciókhoz (firmware-feltöltés, PLC-kapcsolat, panel-letöltés) Google Chrome, Microsoft Edge vagy a TaltosPLC Studio asztali alkalmazása kell.';
+  // figyelmeztető sáv az USB-s ablakokba (null, ha a böngésző rendben van)
+  function browserWarn() {
+    const b = serialBrowser();
+    if (b.ok) return null;
+    return h('div', { class: 'io-warn browser-warn', style: { marginBottom: '8px' } }, h('b', {}, `⚠ ${b.name} – az USB-kapcsolat itt nem megbízható.`), ' ',
+      'Ebben a böngészőben a soros port kezelése hiányos (pl. az Arduino-feltöltés nem megy). ' + SERIAL_ADVICE);
+  }
+  let browserWarned = false;
+  // USB-s művelet előtt: nem Chromium-alapú böngészőben egyszer (munkamenetenként) rákérdez – true = mehet tovább
+  async function confirmSerialBrowser() {
+    const b = serialBrowser();
+    if (b.ok || browserWarned) return true;
+    const go = await modal('Chrome vagy Edge ajánlott', h('div', {},
+      h('p', {}, h('b', {}, b.name), ' böngészőben a soros (USB) kapcsolat még hiányosan működik – például az Arduino-feltöltés itt nem megy, Chrome-ban igen.'),
+      h('p', {}, SERIAL_ADVICE)),
+      [{ label: 'Mégse', value: false }, { label: 'Folytatás így is', value: true, cls: 'pri' }]);
+    if (go) browserWarned = true;
+    return !!go;
+  }
   const USB_FILTERS = [{ usbVendorId: 0x303A }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x1A86 }, { usbVendorId: 0x0403 }, { usbVendorId: 0x2341 }, { usbVendorId: 0x2A03 }];
   async function connectPlc() {
     if (S.link) return;
     if (S.target !== 'plc') setTarget('plc');
     if (!('serial' in navigator)) {
-      modal('Az USB-kapcsolat nem érhető el', h('div', {}, h('p', {}, 'Ez a környezet nem támogatja a soros (USB) kapcsolatot.'), h('p', {}, 'Használd a TaltosPLC Studio asztali alkalmazást, vagy nyisd meg a programot Google Chrome, Microsoft Edge vagy Firefox (151-es vagy újabb) böngészőben.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
+      modal('Az USB-kapcsolat nem érhető el', h('div', {}, h('p', {}, 'Ez a környezet nem támogatja a soros (USB) kapcsolatot.'), h('p', {}, 'Használd a TaltosPLC Studio asztali alkalmazást, vagy nyisd meg a programot Google Chrome vagy Microsoft Edge böngészőben.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
       return;
     }
+    if (!(await confirmSerialBrowser())) return;
     let port;
     try {
       port = await navigator.serial.requestPort({ filters: USB_FILTERS });
@@ -4345,6 +4378,7 @@
       if (!go) return;
       if (ssid.value.trim()) wifi = { wifi: true, ssid: ssid.value.trim(), pass: pass.value, host: d.host, keepPass: !pass.value };
     }
+    if (!(await confirmSerialBrowser())) return;
     let port;
     try { port = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
     catch (e) { if (e.name !== 'NotFoundError') toast('Port választási hiba: ' + e.message, 'err'); return; }
@@ -5404,9 +5438,11 @@
         progress(0, 'Sikertelen');
         addLog('HIBA: ' + e.message);
         log('err', 'IO-N firmware-feltöltés: ' + e.message);
+        if (!serialBrowser().ok) addLog('Tipp: ' + serialBrowser().name + ' böngészőben az Arduino-feltöltés nem megy – próbáld Chrome-ban vagy Edge-ben.');
       } finally { busy = false; goBtn.disabled = closeBtn.disabled = sel.disabled = false; }
     };
     const body = h('div', {},
+      browserWarn(),
       h('p', { style: { marginTop: 0 } }, 'A Táltos IO-N firmware-t a Studio közvetlenül USB-n tölti fel az Arduinóra – Arduino IDE nem kell.'),
       d0Warn(),
       h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '8px' } }, h('b', {}, 'Lap:'), sel, custom),
@@ -5520,6 +5556,7 @@
       liveBtn.textContent = 'Élő I/O-próba indítása';
     };
     const body = h('div', {},
+      browserWarn(),
       h('p', { style: { marginTop: 0 } }, 'A modul USB-n is Modbus-eszköz: a Studio a 248-as szervizcímen éri el, a beállított címtől és sebességtől függetlenül (a sebességet magától megkeresi).'),
       d0Warn(),
       h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', margin: '8px 0' } }, connBtn, infoBox),
@@ -5631,6 +5668,7 @@
     };
 
     const body = h('div', {},
+      browserWarn(),
       h('p', { style: { marginTop: 0 } }, 'A TaltosPLC Runtime firmware-t a Studio közvetlenül USB-n tölti fel – Arduino IDE nem kell. A korábban letöltött PLC-program a lapon marad.'),
       h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, h('b', {}, 'Lap:'), sel, custom),
       verLine,
