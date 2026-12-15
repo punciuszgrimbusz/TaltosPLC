@@ -1309,12 +1309,14 @@
         d.name = d.name || 'Eszkoz'; d.slave = +d.slave || 1; d.periodMs = +d.periodMs || 1000;
         d.iAddr = d.iAddr || ''; d.qAddr = d.qAddr || ''; d.statusAddr = d.statusAddr || ''; d.master = d.master || null; d.pos = d.pos || null;
         d.scaleAddr = d.scaleAddr || ''; d.scaling = d.scaling && typeof d.scaling === 'object' ? d.scaling : {};
+        if ('fixAddr' in d) { if (d.fixAddr && d.statusAddr) d.statusFix = true; delete d.fixAddr; }   // 0.6.3: lásd ioAuto
         continue;
       }
       if (d.type === 'hmipanel') {
         d.model = PANEL_MODELS[d.model] ? d.model : 'tpanel7'; d.name = d.name || 'Panel';
         d.conn = PANEL_CONNS[d.conn] ? d.conn : 'rtu'; d.slave = +d.slave || 10; d.periodMs = +d.periodMs || 200;
         d.host = d.host || hostNameFor(d.name); d.ip = d.ip || ''; d.statusAddr = d.statusAddr || ''; d.master = d.master || null; d.pos = d.pos || null;
+        if ('fixAddr' in d) { if (d.fixAddr && d.statusAddr) d.statusFix = true; delete d.fixAddr; }
         if (!d.hmi || typeof d.hmi !== 'object') {
           const m = d.master && sol.devices.find((x) => x.type === 'plc' && x.id === d.master);
           d.hmi = m && m.hmi && Array.isArray(m.hmi.screens) && hmiHasContent(m) ? copyHmi(m.hmi) : null;
@@ -1960,7 +1962,7 @@
   function autoScaleAddrs(sol, plc) {
     const changed = [];
     for (const d of fieldDevicesOf(sol, plc.id)) {
-      if ((d.fixAddr && d.scaleAddr) || scaleAreaFree(sol, plc, d)) continue;
+      if ((d.scaleFix && d.scaleAddr) || scaleAreaFree(sol, plc, d)) continue;   // „Fix cím” (haladó): nem mozdítjuk
       const from = d.scaleAddr || '';
       assignScaleAddr(sol, plc, d);
       if ((d.scaleAddr || '') !== from) changed.push({ dev: d, from, to: d.scaleAddr });
@@ -2007,6 +2009,26 @@
     const chk = (addr, n, set, area) => { if (!n) return true; const a = parseAddress(addr || ''); if (!a || a.area !== area || a.offset + n > 64) return false; for (let b = a.offset; b < a.offset + n; b++) if (set.has(b)) return false; for (let b = a.offset; b < a.offset + n; b++) set.add(b); return true; };
     return chk(dev.iAddr, sz.iBytes, u.I, AREA.I) && chk(dev.statusAddr, sz.requests, u.I, AREA.I) && chk(dev.qAddr, sz.qBytes, u.Q, AREA.Q);
   }
+  // Egy eszköz I/Q/állapot-címei (o: iAddr, qAddr, statusAddr, statusFix): ni / nq / nst bájt; u: a többiek foglalása.
+  // A hiányzó címet mindig kiosztja; az ütköző I/Q-t csak all (automatikus címkiosztás) mellett, az ütköző állapotbájtot,
+  // ha nincs rögzítve. A kézi (ütköző) I-cím bájtjait is foglaltnak veszi, hogy az állapotbájt ne kerüljön rájuk.
+  function ioAuto(o, ni, nq, nst, u, all) {
+    const fits = (addr, n, set, area) => { const a = parseAddress(addr || ''); if (!a || a.area !== area || a.offset + n > 64) return -1; for (let b = a.offset; b < a.offset + n; b++) if (set.has(b)) return -1; return a.offset; };
+    const take = (set, a, n) => { for (let b = a; b < a + n; b++) set.add(b); };
+    const one = (key, n, set, area, from, step, pre) => {
+      if (!n) { o[key] = ''; return; }
+      let a = fits(o[key], n, set, area);
+      if (a < 0 && (pre === 'move' || !o[key])) {
+        a = freeRun(set, n, from, step); if (a < 0 && step === 1) a = freeRun(set, n, 0, 1);
+        o[key] = a >= 0 ? `%${area === AREA.I ? 'I' : 'Q'}${step === 2 ? 'W' : 'B'}${a}` : '';
+      }
+      if (a < 0) { const p = parseAddress(o[key] || ''); if (p && p.area === area) a = p.offset; }
+      if (a >= 0) take(set, a, n);
+    };
+    one('iAddr', ni, u.I, AREA.I, 20, 2, all ? 'move' : '');
+    one('qAddr', nq, u.Q, AREA.Q, 10, 2, all ? 'move' : '');
+    if (nst) one('statusAddr', nst, u.I, AREA.I, 40, 1, o.statusFix ? '' : 'move');
+  }
   // Automatikus címzés (Studio 0.5.5, TIA-szerűen): a Studio által kiosztott rendszercímek – rendszer-/órajel-bájt, a terepi
   // eszközök I/Q/állapot-címei és skálázott értékei – ütközéskor (vagy ha hiányoznak) magától az első szabad helyre kerülnek.
   // A rendszerbájt PLC-változóit itt frissíti; a terepi eszközökét a hívó (a változó-szinkron a UI-ban van).
@@ -2023,25 +2045,26 @@
       cfg.byte = nb; setSysTagsOf(plc, kind, nb);
       out.push({ kind, from: '%MB' + b, to: '%MB' + nb });
     }
+    // Studio 0.6.3 (a felhasználó kérésére): az eszközök I/Q-kezdőcíme alapból kézi – a Studio csak a hiányzót tölti ki, és
+    // csak „Automatikus címkiosztás” (autoAddr) mellett mozdítja ütközéskor; az állapotbájt rendszercím: magától kerül szabad
+    // helyre, kivéve, ha a haladó beállításokban rögzítették (statusFix). Az ütköző kézi címet a fordító jelzi.
+    const ioTxt = (o) => [o.iAddr, o.qAddr, o.statusAddr].filter(Boolean).join(', ');
     for (const d of fieldDevicesOf(sol, plc.id)) {
-      if (d.fixAddr || fieldIoFree(sol, plc, d)) continue;
-      const from = [d.iAddr, d.qAddr, d.statusAddr].filter(Boolean).join(', ');
-      assignFieldAddrs(sol, plc, d);
-      const to = [d.iAddr, d.qAddr, d.statusAddr].filter(Boolean).join(', ');
+      const tdd = findTdd(sol, d.tdd); if (!tdd) continue;
+      const sz = tddIoSize(tdd), from = ioTxt(d);
+      ioAuto(d, sz.iBytes, sz.qBytes, sz.requests, usedIoBytes(sol, plc, d), !!d.autoAddr);
+      const to = ioTxt(d);
       if (to !== from) out.push({ kind: 'io', dev: d, from, to });
     }
     for (const d of panelsOf(sol, plc.id)) {
-      if (d.fixAddr || panelAddrFree(sol, plc, d)) continue;
-      const from = d.statusAddr;
-      assignPanelAddr(sol, plc, d);
-      if (d.statusAddr !== from) out.push({ kind: 'io', dev: d, from, to: d.statusAddr });
+      const from = d.statusAddr || '';
+      ioAuto(d, 0, 0, 1, usedIoBytes(sol, plc, d), false);
+      if ((d.statusAddr || '') !== from) out.push({ kind: 'io', dev: d, from, to: d.statusAddr });
     }
     for (const sp of linkSlavesOf(sol, plc.id)) {
-      const L = sp.device.mbLink;
-      if (L.fixAddr || linkIoFree(sol, plc, sp)) continue;
-      const from = [L.iAddr, L.qAddr, L.statusAddr].filter(Boolean).join(', ');
-      assignLinkAddrs(sol, plc, sp);
-      const to = [L.iAddr, L.qAddr, L.statusAddr].filter(Boolean).join(', ');
+      const L = sp.device.mbLink, sz = linkRequests(sp), from = ioTxt(L);
+      ioAuto(L, sz.iBytes, sz.qBytes, 1, usedIoBytes(sol, plc, sp), !!L.autoAddr);
+      const to = ioTxt(L);
       if (to !== from) out.push({ kind: 'io', dev: sp, link: true, from, to });
     }
     for (const ch of autoScaleAddrs(sol, plc)) out.push(Object.assign({ kind: 'scale' }, ch));
@@ -2133,13 +2156,15 @@
     return s;
   }
   function mbLinkOf(dev) {
-    return Object.assign({ master: null, conn: 'rtu', periodMs: 200, iAddr: '', qAddr: '', statusAddr: '', fixAddr: false, ip: '' }, (dev && dev.mbLink) || {});
+    return Object.assign({ master: null, conn: 'rtu', periodMs: 200, iAddr: '', qAddr: '', statusAddr: '', autoAddr: false, statusFix: false, ip: '' }, (dev && dev.mbLink) || {});
   }
   function normalizeComm(plc) {
     const d = plc.device;
     d.mbServer = mbServerOf(d);
     for (const a of d.mbServer.areas) { a.name = a.name || 'Terulet'; a.dir = a.dir === 'in' ? 'in' : 'out'; a.words = Math.max(1, Math.min(MBS_MAX_WORDS, +a.words || 1)); a.addr = a.addr || ''; a.comment = a.comment || ''; }
     d.mbLink = mbLinkOf(d);
+    // 0.6.3: a régi „Fix címek” helyett – a kézi I/Q az alap, a rögzített állapotbájt a haladó beállításokba került
+    if ('fixAddr' in d.mbLink) { if (d.mbLink.fixAddr && d.mbLink.statusAddr) d.mbLink.statusFix = true; delete d.mbLink.fixAddr; }
     if (!COMM_KINDS[d.mbLink.conn]) d.mbLink.conn = 'rtu';
     d.conns = Array.isArray(d.conns) ? d.conns.filter((c) => c && typeof c === 'object') : [];
     for (const c of d.conns) { c.id = +c.id || 1; c.name = c.name || 'Kapcsolat_' + c.id; c.conn = COMM_KINDS[c.conn] ? c.conn : 'wifi'; c.partner = c.partner || ''; c.host = c.host || ''; c.ip = c.ip || ''; c.unit = +c.unit || 1; }

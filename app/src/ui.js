@@ -566,8 +566,25 @@
   }
 
   // ---------------- Szerkesztő terület ----------------
+  // A szerkesztő görgethető részei: újrarajzoláskor (pl. jelölő pipálása után) a görgetés a helyén marad (Studio 0.6.3 –
+  // addig minden kattintás után a lap tetejére ugrott)
+  const ED_SCROLLERS = '.nv-main, .nv-canvas, .nv-side, .tdd-wrap, .hmi-cwrap, .hmi-props';
   function renderEditor() {
     const ed = $('#editor');
+    const key = (S.project ? S.project.id : '') + '~' + (S.active || '');
+    const keep = ed.dataset.view === key ? { t: ed.scrollTop, l: ed.scrollLeft, inner: Array.from(ed.querySelectorAll(ED_SCROLLERS)).map((x) => [x.scrollTop, x.scrollLeft]) } : null;
+    renderEditorBody(ed);
+    ed.dataset.view = key;
+    if (!keep) return;
+    const restore = () => {
+      if (ed.dataset.view !== key) return;
+      ed.scrollTop = keep.t; ed.scrollLeft = keep.l;
+      Array.from(ed.querySelectorAll(ED_SCROLLERS)).forEach((x, i) => { const k = keep.inner[i]; if (k) { x.scrollTop = k[0]; x.scrollLeft = k[1]; } });
+    };
+    restore();
+    requestAnimationFrame(restore);   // a hálózati vászon mérete csak a rajzolás után áll be
+  }
+  function renderEditorBody(ed) {
     closeOpEditor();
     closeCtxMenu();
     ed.innerHTML = '';
@@ -2653,7 +2670,7 @@
       for (const it of d.modbus.items || []) {
         if (!(+it.fc === 4 && +it.reg === 1 && +it.qty === 2)) { keep.push(it); continue; }
         const fd = T.createFieldDevice(S.sol, tdd);
-        Object.assign(fd, { master: plc.id, slave: +it.slave || 1, periodMs: +it.periodMs || 1000, iAddr: it.addr || '', statusAddr: it.status || '', fixAddr: true, pos: { x: 40 + 220 * n, y: 300 } });
+        Object.assign(fd, { master: plc.id, slave: +it.slave || 1, periodMs: +it.periodMs || 1000, iAddr: it.addr || '', statusAddr: it.status || '', statusFix: true, pos: { x: 40 + 220 * n, y: 300 } });
         S.sol.devices.push(fd);
         syncFieldScale(fd, plc);
         n++;
@@ -2916,16 +2933,30 @@
     if (!cfg || isNaN(b)) return;
     mutate(() => { cfg.byte = b; if (cfg.enabled) setSysTags(kind === 'sys' ? SYS_TAGS() : CLK_TAGS(), b); });
   }
+  // Haladó beállítások (Studio 0.6.3): összecsukható rész a ritkán állított (rendszer-)címeknek; újrarajzoláskor nyitva marad
+  function advBox(key, title, ...kids) {
+    const o = S.advOpen || (S.advOpen = new Set());
+    return h('details', { class: 'adv', 'data-adv': key, open: o.has(key), ontoggle: (e) => { if (e.target.open) o.add(key); else o.delete(key); } }, h('summary', {}, title), ...kids);
+  }
+  // rendszercím a haladó részben: alapból automatikus (nem írható), „Fix cím” jelölővel kézi
+  function fixAddrRow(attr, label, title, value, ph, fixed, setFixed, setValue) {
+    return [h('label', { title }, label),
+      h('span', { class: 'adv-addr' },
+        h('input', { [attr.k]: attr.v, value: value || '', placeholder: ph, disabled: !fixed, title: fixed ? 'Fix cím: a Studio nem mozdítja el.' : 'Automatikus: magától az első szabad helyre kerül, ütközéskor áthelyeződik. Kézi címhez jelöld be a „Fix cím”-et.', onchange: (e) => setValue(e.target.value.trim()) }),
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', [attr.k + 'fix']: attr.v, checked: !!fixed, onchange: (e) => setFixed(e.target.checked) }), ' Fix cím'))];
+  }
   function sysClockSection(d) {
     const sm = d.sysMem || { enabled: false, byte: 1 }, cm = d.clockMem || { enabled: false, byte: 0 };
     const row = (kind, cfg, title, bits) => h('div', { class: 'sysmem' },
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-sysen': kind, checked: !!cfg.enabled, onchange: (e) => toggleSysMem(kind, e.target.checked) }), h('b', {}, title)),
-      h('span', {}, 'Cím: %MB'), h('input', { type: 'number', min: 0, max: 1023, value: cfg.byte, 'data-sysbyte': kind, disabled: !cfg.enabled || !cfg.fixed, style: { width: '70px' }, title: cfg.fixed ? 'Fix cím: a Studio nem mozdítja el.' : 'Automatikus: az első szabad bájt, ütközéskor magától áthelyeződik. Kézi címhez jelöld be a „Fix cím”-et.', onchange: (e) => setSysByte(kind, e.target.value) }),
-      h('label', { class: 'chk', title: 'Bejelölve a címet te adod meg, és a Studio nem mozdítja el.' }, h('input', { type: 'checkbox', 'data-sysfix': kind, checked: !!cfg.fixed, disabled: !cfg.enabled, onchange: (e) => mutate(() => { if (e.target.checked) cfg.fixed = true; else delete cfg.fixed; }) }), ' Fix cím'),
+      cfg.enabled ? h('span', { 'data-sysaddr': kind, title: cfg.fixed ? 'Fix cím (a haladó beállításokban)' : 'Automatikus cím' }, `%MB${cfg.byte} ${cfg.fixed ? '(fix)' : '(automatikus)'}`) : null,
+      cfg.enabled ? advBox('sys-' + kind, 'Haladó',
+        h('span', {}, 'Cím: %MB'), h('input', { type: 'number', min: 0, max: 1023, value: cfg.byte, 'data-sysbyte': kind, disabled: !cfg.fixed, style: { width: '70px' }, title: cfg.fixed ? 'Fix cím: a Studio nem mozdítja el.' : 'Automatikus: az első szabad bájt, ütközéskor magától áthelyeződik. Kézi címhez jelöld be a „Fix cím”-et.', onchange: (e) => setSysByte(kind, e.target.value) }),
+        h('label', { class: 'chk', title: 'Bejelölve a címet te adod meg, és a Studio nem mozdítja el.' }, h('input', { type: 'checkbox', 'data-sysfix': kind, checked: !!cfg.fixed, onchange: (e) => mutate(() => { if (e.target.checked) cfg.fixed = true; else delete cfg.fixed; }) }), ' Fix cím')) : null,
       cfg.enabled ? h('div', { class: 'sysbits' }, bits.map((n, i) => h('span', {}, h('code', {}, `%M${cfg.byte}.${i}`), ' ', n))) : null);
     return h('div', { class: 'syscard' },
       h('h4', {}, 'Rendszer- és órajel-memória'),
-      h('p', { class: 'hint', style: { marginTop: 0 } }, 'Engedélyezéskor a bitek névvel bekerülnek a PLC-változók közé. A cím automatikus (az első szabad bájt, ütközéskor magától áthelyeződik, a változók követik); kézi címhez jelöld be a „Fix cím”-et.'),
+      h('p', { class: 'hint', style: { marginTop: 0 } }, 'Engedélyezéskor a bitek névvel bekerülnek a PLC-változók közé. A címet a Studio osztja ki (az első szabad bájt, ütközéskor magától áthelyeződik, a változók követik) – átírni a „Haladó” részben lehet.'),
       row('sys', sm, 'Rendszermemória-bájt', T.SYS_BITS.map((x) => x[0])),
       row('clk', cm, 'Órajel-memória-bájt', T.CLOCK_BITS));
   }
@@ -4268,7 +4299,7 @@
       if (free.length) plc.device.pins = plc.device.pins.filter((p) => free.indexOf(p) < 0);
       if (conn === 'rtu' && !plc.device.modbus) plc.device.modbus = T.modbusDefaults(plc.device.profile);
       d.master = plc.id; d.conn = conn;
-      if (!d.fixAddr || !d.statusAddr) T.assignPanelAddr(S.sol, plc, d);
+      if (!d.statusFix || !d.statusAddr) T.assignPanelAddr(S.sol, plc, d);
       const added = addPanelTags(d, plc);
       S.netSel = { kind: 'pnl', id: d.id };
       S.netMsg = `${d.name} → ${plc.device.name} (${T.PANEL_CONNS[conn]})${d.statusAddr ? ', állapot ' + d.statusAddr : ''}` + (added ? ' – PLC-változó felvéve' : '') + '. A panel képernyőit a fában, a panel alatt szerkesztheted.';
@@ -4490,7 +4521,7 @@
   function syncLink(slave) {
     const L = slave.device.mbLink, master = L && L.master ? plcById(L.master) : null;
     if (!master) return;
-    if (!L.fixAddr && !T.linkIoFree(S.sol, master, slave)) T.assignLinkAddrs(S.sol, master, slave);
+    if (L.autoAddr && !T.linkIoFree(S.sol, master, slave)) T.assignLinkAddrs(S.sol, master, slave);   // kézi címnél a hiányzót az autoAddrs tölti ki
     addLinkTags(slave, master);
   }
   // szabad M-szavak a slave alapterületeihez (a PLC-változók és a program címei mellé)
@@ -4542,7 +4573,8 @@
     const set = (f, v) => mutate(() => { slave.device.mbLink = Object.assign(T.mbLinkOf(slave.device), { [f]: v }); syncLink(slave); });
     const ia = T.parseAddress(L.iAddr || ''), qa = T.parseAddress(L.qAddr || '');
     const errs = S.compiled && S.project === master ? S.compiled.errors.concat(S.compiled.warnings).filter((e) => e.device === slave.id) : [];
-    const addrIn = (f, ph) => h('input', { 'data-lkp': f, value: L[f] || '', placeholder: ph, disabled: !L.fixAddr, title: L.fixAddr ? 'Fix cím' : 'Automatikus cím – kézi címhez jelöld be a „Fix címek”-et.', onchange: (e) => set(f, e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : '') });
+    const addrTxt = (v) => (v ? (T.parseAddress(v) || { text: v }).text : '');
+    const addrIn = (f, ph) => h('input', { 'data-lkp': f, value: L[f] || '', placeholder: ph, title: L.autoAddr ? 'Automatikus címkiosztás: ütközéskor a Studio áthelyezi.' : 'Kézi cím: a Studio nem mozdítja el (ütközést a fordító jelzi).', onchange: (e) => set(f, addrTxt(e.target.value.trim())) });
     box.append(h('h4', {}, `Kapcsolat: ${master.device.name} (master) → ${slave.device.name} (slave) · ${T.COMM_KINDS[L.conn]}`),
       h('div', { class: 'nv-pcols' },
         h('div', {},
@@ -4556,8 +4588,12 @@
             h('label', { title: 'Ha ennyi ideig egyszer sem sikerül az adatcsere, az állapotbájt hibát jelez (a frissítési idő háromszorosa, legalább 1 s).' }, 'Felügyeleti idő'), h('span', {}, T.commWdMs(L.periodMs) + ' ms'),
             req.iBytes ? h('label', {}, `Bemeneti kezdőcím (${req.iBytes} bájt)`) : null, req.iBytes ? addrIn('iAddr', '%IW20') : null,
             req.qBytes ? h('label', {}, `Kimeneti kezdőcím (${req.qBytes} bájt)`) : null, req.qBytes ? addrIn('qAddr', '%QW10') : null,
-            h('label', { title: '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, 'Állapotbájt'), addrIn('statusAddr', '%IB40'),
-            h('label', {}, 'Címzés'), h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-lkp': 'fixAddr', checked: !!L.fixAddr, onchange: (e) => set('fixAddr', e.target.checked) }), ' Fix címek (kézi)')),
+            h('label', { title: 'Alapból te adod meg a kezdőcímeket. Bejelölve a Studio osztja ki őket, és ütközéskor áthelyezi (a PLC-változók követik).' }, 'Címzés'),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-lkp': 'autoAddr', checked: !!L.autoAddr, onchange: (e) => set('autoAddr', e.target.checked) }), ' Automatikus címkiosztás'),
+            h('label', {}, 'Állapotbájt'), h('span', { 'data-lkaddr': 'st' }, L.statusAddr || '—', L.statusFix ? ' (fix)' : ' (automatikus)'),
+            advBox('lk-' + slave.id, 'Haladó: rendszercímek',
+              h('div', { class: 'devform' }, fixAddrRow({ k: 'data-lkp', v: 'statusAddr' }, 'Állapotbájt', '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat', L.statusAddr, '%IB40', L.statusFix,
+                (v) => set('statusFix', v), (v) => set('statusAddr', addrTxt(v)))))),
           h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
             h('button', { class: 'btn', onclick: () => { activatePlc(slave.id, true); openTab('device'); } }, 'Átadási területek (a slave-en)…'),
             h('button', { class: 'btn', id: 'nv-link-del', onclick: () => disconnectLink(slave) }, 'Kapcsolat bontása'))),
@@ -4955,7 +4991,9 @@
     });
     const numIn = (pt, f, cur, title) => h('input', { class: 'nv-sc', 'data-fsc': pt.name + '|' + f, value: String(cur).replace('.', ','), title,
       onchange: (e) => { const v = +String(e.target.value).trim().replace(',', '.'); if (!isFinite(v) || (f === 'mul' && v === 0)) { toast(f === 'mul' ? 'A szorzó szám legyen, és nem lehet 0.' : 'Az eltolás szám legyen.', 'err'); renderEditor(); return; } setScale(pt, f, v); } });
-    const addrIn = (f, ph, title) => h('input', { 'data-fdp': f, value: d[f] || '', placeholder: ph, title: title || (d.fixAddr ? 'Fix cím' : 'Automatikus cím – kézi címhez jelöld be a „Fix címek”-et.'), disabled: !d.fixAddr, onchange: (e) => mutate(() => { d[f] = e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : ''; if (master) syncFieldScale(d, master); }) });
+    const setAddr = (f, v) => mutate(() => { d[f] = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) syncFieldScale(d, master); });
+    const setFlag = (f, v) => mutate(() => { if (v) d[f] = true; else delete d[f]; if (master) syncFieldScale(d, master); });
+    const addrIn = (f, ph) => h('input', { 'data-fdp': f, value: d[f] || '', placeholder: ph, title: d.autoAddr ? 'Automatikus címkiosztás: ütközéskor a Studio áthelyezi.' : 'Kézi cím: a Studio nem mozdítja el (ütközést a fordító jelzi).', onchange: (e) => setAddr(f, e.target.value.trim()) });
     box.append(h('h4', {}, `${d.name} – ${tdd ? tdd.name : 'ismeretlen eszköz'}`),
       h('div', { class: 'nv-pcols' },
         h('div', {},
@@ -4971,15 +5009,20 @@
             sz && sz.iBytes ? addrIn('iAddr', '%IW20') : null,
             sz && sz.qBytes ? h('label', {}, `Kimeneti kezdőcím (${sz.qBytes} bájt)`) : null,
             sz && sz.qBytes ? addrIn('qAddr', '%QW10') : null,
-            h('label', { title: 'Lekérdezésenként egy bájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok (' + sz.requests + ')' : ''}`), addrIn('statusAddr', '%IB40'),
-            nScaled ? h('label', { title: 'A skálázott (valós) értékek Real típusban, pontonként 4 bájton, innen kezdve kerülnek az M-területre (a cím magától, az első szabad helyre kerül). A PLC minden ciklus elején, a program előtt számolja ki őket.' }, `Skálázott értékek (${nScaled * 4} bájt)`) : null,
-            nScaled ? h('input', { 'data-fdp': 'scaleAddr', value: d.scaleAddr || '', placeholder: 'automatikus', disabled: !d.fixAddr, title: 'Magától az első szabad helyre kerül (a PLC-változók, a program M-címei, a remanens terület és a többi eszköz mellé), és ütközéskor áthelyeződik. Kézi címhez jelöld be a „Fix címek”-et.',
-              onchange: (e) => mutate(() => { const v = e.target.value.trim(); d.scaleAddr = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) syncFieldScale(d, master); }) }) : null,
-            master ? h('label', { title: 'Alapból a Studio osztja ki a címeket (az első szabad helyre, ütközéskor áthelyezi, a PLC-változók követik). Bejelölve kézzel adhatod meg őket, és nem mozdulnak.' }, 'Címzés') : null,
-            master ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-fdp': 'fixAddr', checked: !!d.fixAddr, onchange: (e) => mutate(() => { if (e.target.checked) d.fixAddr = true; else delete d.fixAddr; }) }), ' Fix címek (kézi)') : null),
+            master ? h('label', { title: 'Alapból te adod meg a bemeneti/kimeneti kezdőcímet (új eszköznél a Studio az első szabad helyet ajánlja). Bejelölve a Studio osztja ki őket, és ütközéskor áthelyezi (a PLC-változók követik).' }, 'Címzés') : null,
+            master ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-fdp': 'autoAddr', checked: !!d.autoAddr, onchange: (e) => setFlag('autoAddr', e.target.checked) }), ' Automatikus címkiosztás') : null,
+            h('label', { title: 'Lekérdezésenként egy bájt: 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok (' + sz.requests + ')' : ''}`),
+            h('span', { 'data-fdaddr': 'st' }, d.statusAddr || '—', d.statusFix ? ' (fix)' : ' (automatikus)'),
+            nScaled ? h('label', { title: 'A skálázott (valós) értékek Real típusban, pontonként 4 bájton kerülnek az M-területre. A PLC minden ciklus elején, a program előtt számolja ki őket.' }, `Skálázott értékek (${nScaled * 4} bájt)`) : null,
+            nScaled ? h('span', { 'data-fdaddr': 'sc' }, d.scaleAddr || '—', d.scaleFix ? ' (fix)' : ' (automatikus)') : null,
+            master ? advBox('fd-' + d.id, 'Haladó: rendszercímek',
+              h('p', { class: 'hint', style: { margin: '6px 0' } }, 'Ezeket a címeket a Studio magától osztja ki (az első szabad helyre, ütközéskor áthelyezi, a PLC-változók követik). Csak akkor írd át, ha tényleg kötött helyen kell lenniük.'),
+              h('div', { class: 'devform' },
+                fixAddrRow({ k: 'data-fdp', v: 'statusAddr' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok' : ''}`, 'Lekérdezésenként egy bájt az I-területen', d.statusAddr, '%IB40', d.statusFix, (v) => setFlag('statusFix', v), (v) => setAddr('statusAddr', v)),
+                nScaled ? fixAddrRow({ k: 'data-fdp', v: 'scaleAddr' }, 'Skálázott értékek', 'Kezdőcím (%MD…), pontonként 4 bájt', d.scaleAddr, 'automatikus', d.scaleFix, (v) => setFlag('scaleFix', v), (v) => setAddr('scaleAddr', v)) : null)) : null),
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, '✓ Rendben – a fordításkor ' + (sz ? sz.requests : 0) + ' Modbus-lekérdezés lesz belőle.') : null,
           h('div', { class: 'nv-btns' },
-            master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Címek automatikus kiosztása') : null,
+            master ? h('button', { class: 'btn', id: 'nv-fd-assign', title: 'Egyszeri kiosztás: a bemeneti/kimeneti kezdőcímet és a rendszercímeket az első szabad helyre teszi.', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Szabad címek kiosztása most') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
             tdd && tdd.id === 'taltos-io-n' ? h('button', { class: 'btn', id: 'nv-io-fw', title: 'A Táltos IO-N firmware az Arduino Unóra / Nanóra, USB-n (Arduino IDE nélkül).', onclick: () => ioFirmware(d) }, 'Firmware feltöltése (USB)…') : null,
@@ -5053,9 +5096,11 @@
             h('input', { 'data-pnp': 'periodMs', type: 'number', min: 50, max: 20000, step: 50, value: d.periodMs, onchange: (e) => set('periodMs', Math.max(50, Math.min(20000, Math.round(+e.target.value) || 200))) }),
             h('label', { title: 'Ha ennyi ideig nincs sikeres adatcsere, a PLC „nem válaszol”-t jelez az állapotbájtban, a panel pedig letiltja a kezelőelemeit (biztonságos állapot).' }, 'Felügyeleti idő'), h('span', { 'data-pnwd': '' }, `${wd} ms (3 × frissítési idő, min. 1 s)`),
             h('label', { title: '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 3 = eltérő HMI-terv a panelen, 4 = nem HMI-panel válaszol, 16#FF = még nincs adat' }, 'Állapotbájt (diagnosztika)'),
-            h('input', { 'data-pnp': 'statusAddr', value: d.statusAddr || '', placeholder: '%IB40', disabled: !d.fixAddr, onchange: (e) => mutate(() => { d.statusAddr = e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : ''; if (master) addPanelTags(d, master); }) }),
-            master ? h('label', {}, 'Címzés') : null,
-            master ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-pnp': 'fixAddr', checked: !!d.fixAddr, onchange: (e) => mutate(() => { if (e.target.checked) d.fixAddr = true; else delete d.fixAddr; }) }), ' Fix cím (kézi)') : null),
+            h('span', { 'data-pnaddr': 'st' }, d.statusAddr || '—', d.statusFix ? ' (fix)' : ' (automatikus)'),
+            master ? advBox('pn-' + d.id, 'Haladó: rendszercímek',
+              h('div', { class: 'devform' }, fixAddrRow({ k: 'data-pnp', v: 'statusAddr' }, 'Állapotbájt', 'Az I-területen; alapból a Studio osztja ki.', d.statusAddr, '%IB40', d.statusFix,
+                (v) => mutate(() => { if (v) d.statusFix = true; else delete d.statusFix; if (master) addPanelTags(d, master); }),
+                (v) => mutate(() => { d.statusAddr = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) addPanelTags(d, master); })))) : null),
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn', style: e.screen ? { cursor: 'pointer' } : null, onclick: e.screen ? () => { activatePlc(master.id, true); openTab('hmi:' + e.screen); } : null }, e.msg))) : master ? h('p', { class: 'ok-line' }, rtu ? `✓ Rendben – a PLC a buszon, ${d.slave}. címen kérdezi a panelt.` : `✓ Rendben – a PLC a(z) ${d.ip || d.host + '.local'} címen keresi a panelt.`) : h('p', { class: 'hint' }, 'Kösd be egy PLC-hez: a panel RS485-portját a PLC RS485-portjára, vagy a LAN/WiFi-portját a PLC WiFi-portjára.'),
           !rtu && master ? h('p', { class: 'hint' }, 'A PLC-nek és a panelnek ugyanazon a hálózaton kell lennie: a PLC WiFi-jét a PLC alatti „WiFi (online)”-ban állítod be. A PLC-n nem nyílik Modbus-port – a kapcsolatot mindig a PLC kezdeményezi.') : null,
           h('div', { class: 'nv-btns' },

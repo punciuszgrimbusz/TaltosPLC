@@ -684,6 +684,13 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
     p2.device.modbus.enabled = true; p2.device.modbus.items = [{ slave: 9, fc: 3, reg: 0, qty: 2, addr: '%IW20', status: '%IB40' }];
     p2.device.sysMem = { enabled: true, byte: 1 }; E.setSysTagsOf(p2, 'sys', 1);
     p2.tags.push({ name: 'Ütköző', type: 'Byte', addr: '%MB1' });
+    // 0.6.3: alapból kézi I/Q – az ütköző I-cím marad (a fordító jelzi), csak a (nem rögzített) állapotbájt mozdul
+    const snapF = JSON.stringify(f), snapP = JSON.stringify(p2);
+    const am = E.autoAddrs(s2, p2);
+    assert.ok(f.iAddr === '%IW20' && f.statusAddr === '%IB41', 'kézi I-cím marad, állapot arrébb: ' + f.iAddr + ' ' + f.statusAddr);
+    assert.ok(am.some((c) => c.kind === 'io' && c.to === '%IW20, %IB41'));
+    Object.assign(f, JSON.parse(snapF)); Object.assign(p2, JSON.parse(snapP));
+    f.autoAddr = true;
     const aa = E.autoAddrs(s2, p2);
     assert.deepStrictEqual(aa.map((c) => c.kind).sort(), ['io', 'sys'], JSON.stringify(aa.map((c) => [c.kind, c.from, c.to])));
     assert.ok(f.iAddr === '%IW24' && f.statusAddr === '%IB41', 'a terepi eszköz a kézi tétel mögé került: ' + f.iAddr + ' ' + f.statusAddr);
@@ -691,10 +698,10 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
     assert.ok(!E.autoAddrs(s2, p2).length, 'második futásra nincs több változás');
     // „Fix cím” (0.5.6): a rögzített rendszerbájtot és a fix címes terepi eszközt nem mozdítja
     p2.device.sysMem.fixed = true; p2.tags.push({ name: 'Ütköző2', type: 'Byte', addr: `%MB${p2.device.sysMem.byte}` });
-    f.fixAddr = true; p2.device.modbus.items.push({ slave: 8, fc: 3, reg: 0, qty: 2, addr: '%IW24', status: '%IB41' });
+    f.autoAddr = false; f.statusFix = true; p2.device.modbus.items.push({ slave: 8, fc: 3, reg: 0, qty: 2, addr: '%IW24', status: '%IB41' });
     assert.ok(!E.autoAddrs(s2, p2).length, 'fix címek: nincs áthelyezés');
     assert.ok(f.iAddr === '%IW24', 'a fix címes eszköz maradt');
-    delete p2.device.sysMem.fixed; delete f.fixAddr; p2.device.modbus.items.pop(); p2.tags = p2.tags.filter((t) => t.name !== 'Ütköző2');
+    delete p2.device.sysMem.fixed; delete f.statusFix; p2.device.modbus.items.pop(); p2.tags = p2.tags.filter((t) => t.name !== 'Ütköző2');
     p2.device.modbus.enabled = false; p2.device.sysMem.enabled = false;
     f.scaleAddr = '%MW50'; assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => /%MD-cím/.test(e.msg)));
     f.scaleAddr = ''; assert.ok(E.plcContext(s2, p2).fieldErrors.some((e) => e.warn && /nincs címe/.test(e.msg)), 'cím nélkül: figyelmeztetés, nem hiba'); E.autoScaleAddrs(s2, p2); assert.strictEqual(f.scaleAddr, '%MD24', 'régi projekt: magától kap címet');
