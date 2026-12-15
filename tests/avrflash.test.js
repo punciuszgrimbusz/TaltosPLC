@@ -85,6 +85,29 @@ const { FakeBoard, FakePort } = require('./avr_fake.js');
       await assert.rejects(c.mb.writeReg(0x0199, 1), /kivétel 2/);
     } finally { await c.io.close(); }
   });
+  await test('Foglalt port: az oldal nyitva hagyta → bezárja és feltölt; más program fogja → érthető hiba', async () => {
+    const b = new FakeBoard({ bootBaud: 115200 }), p = new FakePort(b);
+    await p.open({ baudRate: 115200 });               // pl. egy sikertelen PLC-kapcsolódás nyitva hagyta
+    const r = await A.flashWebSerial(p, img, { bauds: [115200] });
+    assert.strictEqual(r.baud, 115200); assert.ok(!p.readable);
+    const b2 = new FakeBoard({ bootBaud: 115200 }), p2 = new FakePort(b2);
+    await p2.open({ baudRate: 115200 }); const rd = p2.readable.getReader();   // az oldalon valami olvassa
+    await assert.rejects(A.flashWebSerial(p2, img, { bauds: [115200] }), /Studio-oldal tartja nyitva/);
+    rd.releaseLock(); await p2.close();
+    const p3 = new FakePort(new FakeBoard({ bootBaud: 115200 })); p3.busyElsewhere = true;
+    await assert.rejects(A.flashWebSerial(p3, img, { bauds: [115200] }), /másik program használja/);
+    await assert.rejects(A.connectModule(p3, { bauds: [9600], bootMs: 20 }), /másik program használja/);
+  });
+  await test('PLC-kapcsolat bontása tényleg bezárja a portot (link.js)', async () => {
+    const LINK = require('../app/src/link.js');
+    const p = new FakePort(new FakeBoard({ bootBaud: 115200 }));
+    const link = await LINK.openWebSerial(p, () => {});
+    await new Promise((r) => setTimeout(r, 10));
+    await link.close();
+    assert.ok(!p.readable, 'a port bezárva (az olvasó zára elengedve)');
+    const r = await A.flashWebSerial(p, img, { bauds: [115200] });
+    assert.strictEqual(r.baud, 115200);
+  });
   await test('Beállítás USB-n: nincs firmware → érthető hiba', async () => {
     const b = new FakeBoard({ firmware: false, bootMs: 10 }), p = new FakePort(b);
     await assert.rejects(A.connectModule(p, { bauds: [9600], bootMs: 20 }), /nem válaszol USB-n/);

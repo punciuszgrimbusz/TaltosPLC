@@ -73,7 +73,9 @@ class FakePort {
   constructor(board) { this.board = board; this.opened = 0; this.signals = []; this.readable = null; this.writable = null; }
   getInfo() { return { usbVendorId: 0x2341 }; }
   async open({ baudRate }) {
-    if (this.readable) throw new Error('already open');
+    const err = (name, m) => { const e = new Error("Failed to execute 'open' on 'SerialPort': " + m); e.name = name; return e; };
+    if (this.readable) throw err('InvalidStateError', 'The port is already open.');
+    if (this.busyElsewhere) throw err('NetworkError', 'Failed to open serial port.');   // más program tartja nyitva
     this.baud = baudRate; this.opened++;
     this.board.reset();   // a megnyitás a DTR miatt újraindítja a lapot
     let ctl;
@@ -83,7 +85,10 @@ class FakePort {
     this.ctl = () => ctl;
   }
   async setSignals(s) { this.signals.push(s); if (s.dataTerminalReady === true) this.board.reset(); }
-  async close() { try { this.ctl().close(); } catch (e) { /* */ } this.readable = null; this.writable = null; }
+  async close() {
+    if ((this.readable && this.readable.locked) || (this.writable && this.writable.locked)) { const e = new Error("Failed to execute 'close' on 'SerialPort': Cannot cancel a locked stream"); e.name = 'InvalidStateError'; throw e; }
+    try { this.ctl().close(); } catch (e) { /* */ } this.readable = null; this.writable = null;
+  }
 }
 
 if (typeof module === 'object' && module.exports) module.exports = { FakeBoard, FakePort };

@@ -179,18 +179,24 @@
     const writer = port.writable.getWriter();
     let reader = null;
     let link = null;
-    let stopped = false;
+    let stopped = false, loopDone = null;
     const transport = {
       write: (b) => writer.write(b),
       close: async () => {
         stopped = true;
         try { if (reader) await reader.cancel(); } catch (e) { /* */ }
         try { writer.releaseLock(); } catch (e) { /* */ }
-        try { await port.close(); } catch (e) { /* */ }
+        // Az olvasó ciklusnak el kell engednie a zárat, különben a port.close() hibát dob és a port nyitva marad
+        // (2026-12-15: utána az Arduino-feltöltés „foglalt” portot látott).
+        if (loopDone) await Promise.race([loopDone.catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
+        try { await port.close(); } catch (e) {
+          await new Promise((r) => setTimeout(r, 100));
+          try { await port.close(); } catch (e2) { /* */ }
+        }
       },
     };
     link = new PlcLink(transport);
-    (async () => {
+    loopDone = (async () => {
       while (!stopped && port.readable) {
         reader = port.readable.getReader();
         try {

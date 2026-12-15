@@ -3754,7 +3754,9 @@
       for (let i = 0; i < 30 && !S.link; i++) {
         await new Promise((r) => setTimeout(r, 2000));
         if (S.link) break;
-        const p = (await navigator.serial.getPorts()).find((x) => x === port) || (await findPortAgain(vid));
+        if (avrBusy) continue;   // az Arduino-feltöltő / IO-N-beállító használja az USB-t: nem nyúlunk a portokhoz
+        // Csak ugyanazt a portot vagy azonos gyártójú lapot próbálunk – más (pl. épp bedugott Arduino) portot nem nyitunk meg
+        const p = (await navigator.serial.getPorts()).find((x) => x === port) || (await findPortAgain(vid, true));
         if (!p) continue;
         try { await connectPort(p, true, true); } catch (e) { /* következő próbálkozás */ }
       }
@@ -5288,13 +5290,14 @@
     while (end > 0 && img[end - 1] === 0xFF) end--;
     return img.subarray(0, Math.min(img.length, Math.ceil(end / 4096) * 4096));
   }
-  async function findPortAgain(vid) {
-    try { const ports = await navigator.serial.getPorts(); return ports.find((p) => (p.getInfo().usbVendorId || 0) === vid) || ports[0] || null; } catch (e) { return null; }
+  async function findPortAgain(vid, strict) {
+    try { const ports = await navigator.serial.getPorts(); return ports.find((p) => (p.getInfo().usbVendorId || 0) === vid) || (strict ? null : ports[0]) || null; } catch (e) { return null; }
   }
   // ==================================================================
   // Táltos IO-N (Arduino Uno / Nano): firmware feltöltése és beállítás USB-n (avrflash.js)
   // ==================================================================
   const IO_BOARD_KEY = 'taltosplc.ion.board';
+  let avrBusy = 0;   // > 0: Arduino-ablak nyitva – a PLC automatikus visszakapcsolódása addig nem nyit portot
   const d0Warn = () => h('div', { class: 'io-warn' }, h('b', {}, '⚠ Előtte húzd ki a D0 (RX) vezetéket!'), ' Az RS485-modul a D0-ra kötött kimenetével „lefogja” az USB-s adatot – a feltöltés és a beállítás csak nélküle megy. Utána kösd vissza.');
   async function pickSerial(addLog) {
     try { return await navigator.serial.requestPort({ filters: USB_FILTERS }); }
@@ -5355,7 +5358,6 @@
       } catch (e) {
         progress(0, 'Sikertelen');
         addLog('HIBA: ' + e.message);
-        if (/Failed to open|already open|InvalidState/i.test(e.message)) addLog('A port foglalt – zárd be az Arduino IDE soros monitorát vagy a másik Studio-ablakot.');
         log('err', 'IO-N firmware-feltöltés: ' + e.message);
       } finally { busy = false; goBtn.disabled = closeBtn.disabled = sel.disabled = false; }
     };
@@ -5367,7 +5369,8 @@
       verLine,
       h('div', { class: 'progress' }, bar), phase, logBox,
       h('div', { class: 'mf', style: { padding: '10px 0 0', borderTop: 'none' } }, closeBtn, setupBtn, goBtn));
-    modal('Firmware feltöltése – ' + (dev ? dev.name : 'Táltos IO-N'), body, [], { width: '640px', noEsc: true, onOpen: (m, c) => { closeFn = c; } });
+    avrBusy++;
+    modal('Firmware feltöltése – ' + (dev ? dev.name : 'Táltos IO-N'), body, [], { width: '640px', noEsc: true, onOpen: (m, c) => { closeFn = c; } }).finally(() => { avrBusy = Math.max(0, avrBusy - 1); });
     fwManifest().then((m) => {
       man = m;
       const a = m && m.m.avr;
@@ -5485,7 +5488,8 @@
       h('div', { style: { display: 'flex', gap: '8px', margin: '8px 0' } }, writeBtn, liveBtn),
       liveBox, logBox,
       h('div', { class: 'mf', style: { padding: '10px 0 0', borderTop: 'none' } }, h('button', { class: 'btn', id: 'io-close', onclick: async () => { await close(); if (closeFn) closeFn(null); } }, 'Bezárás')));
-    modal('Beállítás és I/O-próba USB-n – ' + (dev ? dev.name : 'Táltos IO-N'), body, [], { width: '680px', noEsc: true, onOpen: (m, c) => { closeFn = c; } });
+    avrBusy++;
+    modal('Beállítás és I/O-próba USB-n – ' + (dev ? dev.name : 'Táltos IO-N'), body, [], { width: '680px', noEsc: true, onOpen: (m, c) => { closeFn = c; } }).finally(() => { avrBusy = Math.max(0, avrBusy - 1); });
   }
   // preselect: a lista előre kiválasztott eleme (pl. 'tpanel7' a HMI-panel tulajdonságaiból)
   function firmwareHelp(preselect) {

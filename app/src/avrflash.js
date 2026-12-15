@@ -125,8 +125,23 @@
   }
 
   // ---- Web Serial: port megnyitása, olvasó ciklus ----------------------------------------------------------------------------
+  // Megnyitás. Ha ugyanez az oldal hagyta nyitva (pl. egy sikertelen PLC-kapcsolódás), bezárjuk és újranyitjuk;
+  // ha más program fogja (NetworkError), érthető hibaüzenet.
+  async function openRaw(port, baud) {
+    try { await port.open({ baudRate: baud, bufferSize: 4096 }); return; }
+    catch (e) {
+      if (e && e.name === 'InvalidStateError') {
+        try { await port.close(); }
+        catch (e2) { throw new AvrError('A portot ez a Studio-oldal tartja nyitva (például PLC-kapcsolat vagy egy félbemaradt művelet). Bontsd a PLC-kapcsolatot, vagy töltsd újra az oldalt (F5), és próbáld újra.'); }
+        await port.open({ baudRate: baud, bufferSize: 4096 });
+        return;
+      }
+      if (e && e.name === 'NetworkError') throw new AvrError('A Windows nem engedi megnyitni a portot, mert egy másik program használja. Ilyen lehet az Arduino IDE (főleg a soros monitor vagy a soros plotter), egy másik böngészőlap vagy -ablak a Studióval, a Studio asztali változata, vagy 3D-nyomtató-, Cura-szerű program. Zárd be ezeket, húzd ki és dugd vissza az USB-kábelt, és próbáld újra.');
+      throw e;
+    }
+  }
   async function openPort(port, baud, sink) {
-    await port.open({ baudRate: baud, bufferSize: 4096 });
+    await openRaw(port, baud);
     const writer = port.writable.getWriter();
     let reader = null, stop = false;
     const loop = (async () => {
