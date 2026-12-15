@@ -288,6 +288,48 @@ PartitionScheme=huge_app`, lvgl 9.2.2 (+ `lv_conf.h` a könyvtár mellé), Ardui
 (lv_font_conv, magyar ékezetek). Teszt: `tests/panel_link.test.cpp`, `tests/panel_ui/run.sh` (LVGL PC-n, képek a kinézetekről),
 `firmware_protocol.test.js` (`TPLC_PANEL_SIM`), `tests/ui_panel.py`.
 
+### Eszközök közti kommunikáció: TáltosBus / TáltosNet, PUT/GET (Studio 0.6.0, fw 0.5.0 – a felhasználó kérésére, 2026-12-15)
+**Nevek** (a felhasználó döntése): **TáltosBus** = RS485 / Modbus RTU (ihlet: PROFIBUS), **TáltosNet** = WiFi (később W5500-as Ethernet)
+/ Modbus TCP, 502-es port (ihlet: PROFINET); a gerinc mindkettőnél a Modbus. `COMM_KINDS` `{ rtu, wifi }` – a felületen ezek a nevek.
+**A PLC mint eszköz** (`device.mbServer = { tcp, rtu, unit, putget, wdMs, statusAddr, areas: [{ name, dir 'out'|'in', words, addr, comment }] }`,
+`mbServerOf`, alap: minden ki): átadási területek (PROFINET I-eszköz-szerűen), a regiszterek 0-tól folytonosan a sorrendben
+(`serverAreas`); 'out' = a master olvassa (FC03/04), 'in' = a master írja (FC06/16, csak M/DB). Felügyelet: `wdMs` után az
+állapotbájt 1 (0 rendben, 0xFF még nem kérdezték). Egy RS485-port nem lehet egyszerre master és slave (fordítási hiba).
+**PLC–PLC kapcsolat** (hálózati nézet: port → port húzás, a húzás kezdete a master; RS485 ↔ RS485 vagy WiFi ↔ WiFi): a slave-en
+`device.mbLink = { master, conn 'rtu'|'wifi', periodMs, iAddr, qAddr, statusAddr, fixAddr, ip }` (`mbLinkOf`, `connectLink` a UI-ban
+két alap területet is felvesz). A master kérései `linkRequests` (olvasás ≤ 32, írás FC16 ≤ 16 regiszter egy kérésben), címei
+`assignLinkAddrs` (I %IW20-tól, állapot %IB40-től, Q %QW10-től; `autoAddrs` `{ kind: 'io', dev: slavePLC, link: true }` – itt a
+`dev` PLC, a neve `dev.device.name`), PLC-változói `linkTags` (`<Slave>_<Terület>`, `<Slave>_Allapot`). Felügyeleti idő =
+`commWdMs(per)` = `panelWdMs`-szel azonos. RTU: a master MBR1-tételei között (`fieldItems` `link: true`); TCP: **'MBT1'** függelék.
+**PUT/GET** (Siemens PUT/GET-szerű, a név általános – nem védjegy): `GET`/`PUT` doboz (BOX id 142/143, „Kommunikáció”), lábak REQ
+(él), ID (Word, a `device.conns` táblából: `{ id, name, conn, partner (PLC id | ''), host, ip, unit }`), ADDR_1 (távoli: `parsePtr` –
+`P#DB1.DBX0.0 BYTE 10`, `P#M100.0 WORD 2`, `%MW100`), RD_1/SD_1 (helyi: P#, operandus vagy egész tömb, nem Temp), NDR/DONE (1 ciklus),
+BUSY, ERROR, STATUS (`PG_STATUS`: 0 ok, 1 időtúllépés, 2 hibás keret, 3 nincs kapcsolat/hálózat, 4 a partner nem engedi, 5 hibás cím,
+6 hibás hossz, 7 túl sok kérés, 8 helyi terület, 9 megszakítva). ≤ 200 bájt/kérés, ≤ 8 egyidejű kérés (VM `jobs`, mindkét VM-ben
+bitre azonosan: `jobTake`/`jobDone`; a keresztellenőrzés `J` sorral visszacsatolva teszteli), PUT csak távoli M/DB-be, a partneren
+`putget: true` kell. Protokoll: saját funkciókódok **65 (GET) / 66 (PUT)**, PDU `[fc, terület, db u16, eltolás u16, hossz, adat…]`
+(BE), válasz GET `[65, n, adat]`, PUT a kérés első 7 bájtja; DB-szám → cím a **'DBD1'** könyvtárból.
+**Programkép-függelékek** a HPT1 után: **'MBS1'** `jelzők (bit0 TCP, bit1 RTU, bit2 PUT/GET) unit wd u16 st u16 tx rx de baudIdx fmt db,
+db × (reg u16, szavak u16, terület, írható, eltolás u16)`; **'MBT1'** `időtúllépés u16, np, np × 38 (ip4 port u16 unit rsv per u16 st u16
+név[26]), ni, ni × 8 (partner fc reg u16 qty rsv eltolás u16)`; **'PGC1'** `n, n × 38 (id u16 fajta 0 tcp/1 rtu unit ip4 port u16 tmo u16
+név[26])` (csak ha a program GET/PUT-ot használ); **'DBD1'** `n u16, n × (szám, eltolás, méret)`; `minFirmware` 0.5.0.
+**Firmware**: `tmb::Server` (tplc_modbus.h, sablonos memória – a fw_sim társ-PLC-je is ezt használja); TáltosBus-eszköz: a UART
+`onReceive` + `setRxTimeout(4)` (≈ 3,5 karakter csend = keret vége) → 2 keretes sor → `mbsPoll` a loop-ban (ciklushatár), saját
+visszhang kiszűrve; TáltosNet-szerver: `mbsTcpPoll` a hálózati taszkban (WiFiServer 502, ≤ 3 kliens, 60 s tétlenség), a kérés a
+postafiókon (`mbKind` 2) át fut, foglaltnál 06-os kivétel; TáltosNet-master `mtPoll` (partnerenként kapcsolat, mDNS/fix IP, egy kör
+olvasásai együtt kerülnek a `tcpShadow`-ba, írás csak RUN-ban, felügyelet és 3 időtúllépés után 5 s); PUT/GET: `pgDispatch` (loop) →
+RS485-ön a `tmb::Master` soron kívüli kérése (`jobPut`), TCP-n `pgx` → `pgPoll` (hálózati taszk); letöltés/MRES után a régi
+eredmény eldobva (`pgEpoch`). Az Ethernet (W5500) később a `netUp()`-ot bővíti – a WiFiClient/Server bármely lwIP-interfészen megy.
+Morzsák: hálózat 7/8/9. `C_INFO` 216 bájt (@180..183 nulla – ott a panel 'THMI' jele): @184 kérések, @188 kivételek, @192 PUT/GET
+kiszolgálva, @212 hibás keret, @196 szerver-jelzők, @197 TCP-kliensek, @198 szerver-felügyelet, @199 partnerek, @200..203 állapotuk,
+@204/@208 saját PUT/GET sikeres/hibás (`link.js` `info().comm`, Diagnosztika). Napló: `DE_MODBUS` a = 0x40|partner.
+**Biztonság**: a Modbusnak nincs jelszava → a fordító figyelmeztet (TáltosNet-szerver), a UI a PUT/GET engedélyezésénél; hálózatról
+csak az átadási területek és (engedéllyel) az M/DB írása érhető el – programletöltés, RUN/STOP, felhasználók, WiFi továbbra is csak USB-n.
+**Szimulátor**: `simComm(list, ms)` a `simTick`-ben a projekt összes szimulált PLC-je között (STOP-ban csak olvas): RTU-cél a slave-cím,
+TCP-cél a gépnév szerint; `mbServe` a JS-szerver. Teszt: `core.test.js`, `cross_check.js` (GET/PUT), `firmware_protocol.test.js`
+(`TPLC_MBS_PEER=cím` – társ-PLC a buszon; `TPLC_MBS_REQ="hex;…"` – a PLC slave, válaszai „MBSTX” sorként a stderr-en),
+`tests/ui_comm.py`. A TCP-ág (WiFi) PC-n nem fut (fw_sim-ben nincs hálózat), valódi lapon kell kipróbálni.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
@@ -435,7 +477,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
@@ -483,6 +525,8 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    Következő lehet: riasztások, trendek, több képernyőelem; Ethernet (W5500) ugyanezzel az API-val.
    ✓ 0.5.0 / fw 0.3.9 (2026-12-10): Modbus RTU master (RS485, XY-MD02 hőmérséklet/pára érzékelők) – első éles teszt:
    szoba hőmérséklet- és páraszabályozása a C6-tal. Következő: MB_MASTER-szerű utasítás, Modbus TCP, MQTT.
+   ✓ 0.6.0 / fw 0.5.0 (2026-12-15): eszközök közti kommunikáció – TáltosBus (RTU) és TáltosNet (TCP, WiFin) master–slave, PUT/GET.
+   Következő: valódi lapos TCP-teszt, W5500-as Ethernet a `netUp()` mögé, MQTT.
    ✓ 0.5.0 (2026-12-10): eszközleírók (.tdd, GSD-szerű) + leíró-szerkesztő, terepi eszközök a hálózati nézetben (húzás,
    bekötés, címkiosztás). Következő: online slave-cím átírása a PLC-n át (a leíró `config.slaveReg`-je), Modbus TCP.
    ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy

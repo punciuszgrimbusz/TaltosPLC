@@ -68,6 +68,10 @@ inline void panelHdrRegs(HmiIO *io, const PanelHdr &h, uint16_t wdMs, uint8_t *d
   for (int k = 0; k < PANEL_HDR; k++) { d[k * 2] = (uint8_t)(v[k] >> 8); d[k * 2 + 1] = (uint8_t)v[k]; }
 }
 static const uint32_t BAUDS[8] = { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200 };
+// PUT/GET (fw 0.5.0): a partner Modbus-kivétele → a GET/PUT STATUS-a (1 → 4 nincs engedélyezve, 2 → 5 cím, 3 → 6 hossz)
+static const uint8_t FC_GET = 65, FC_PUT = 66;
+static const uint16_t MB_TCP_PORT = 502;
+inline uint16_t pgExcStatus(uint8_t code) { return code == 1 ? 4 : code == 2 ? 5 : code == 3 ? 6 : (uint16_t)(0x80 | (code & 0x7F)); }
 
 static inline uint16_t crc(const uint8_t *d, uint16_t n) {
   uint16_t c = 0xFFFF;
@@ -105,6 +109,11 @@ struct Master {
   uint8_t shadow[64];            // az I-terület Modbus-tól jövő bájtjai (adatok + állapotbájtok)
   uint8_t qLast[64];             // a legutóbb kiküldött Q-bájtok (változásfigyelés)
   uint32_t cOk, cTimeout, cBad, cExc;
+  // PUT/GET RS485-ön (fw 0.5.0): egy soron kívüli kérés (a ciklikus tételek közé, amint a busz szabad)
+  static const uint8_t JOB_CUR = 0xFE;
+  uint8_t jobState;              // 0 nincs, 1 vár, 2 úton, 3 kész (jobStatus, jobResp)
+  uint8_t jobSlave, jobPrevCur, jobLen, jobRespLen; uint16_t jobStatus;
+  uint8_t jobPdu[8 + 200], jobResp[200];
   uint8_t lastErrItem, lastErr;
   uint8_t lastSt[MAX_ITEMS];     // tételenként az utolsó állapot – a változás a diagnosztikai naplóba kerül
   uint8_t evItem, evSt, evPrev;  // a legutóbbi állapotváltás (evItem = 0xFF: nincs új)
@@ -230,14 +239,35 @@ struct Master {
     busy = false; lastEndUs = us; cont = i;   // a kör folytatódik (a keretek közötti szünet után)
   }
 
+  // PUT/GET-kérés feladása: pdu = FC 65/66 + paraméterek (+ adat); false, ha már van egy úton
+  bool jobPut(uint8_t slave, const uint8_t *pdu, uint8_t len) {
+    if (jobState == 1 || jobState == 2 || len > sizeof jobPdu) return false;
+    jobSlave = slave; memcpy(jobPdu, pdu, len); jobLen = len; jobState = 1; jobRespLen = 0; jobStatus = 0;
+    return true;
+  }
+  template <class P> void sendRaw(P &port, uint8_t slave, const uint8_t *pdu, uint8_t len, uint32_t us) {
+    tx[0] = slave; memcpy(tx + 1, pdu, len);
+    uint16_t c = crc(tx, (uint16_t)(len + 1)); tx[len + 1] = c & 0xFF; tx[len + 2] = c >> 8;
+    txLen = (uint16_t)(len + 3); rqFc = pdu[0]; rqQty = len >= 7 ? pdu[6] : 0;
+    while (port.available() > 0) port.read();
+    port.write(tx, txLen);
+    rxLen = 0; sentUs = us; busy = true; echoPending = echo != 0;
+    jobPrevCur = cur; cur = JOB_CUR; jobState = 2;
+  }
+  void jobFinish(uint16_t status, uint32_t us) {
+    jobStatus = status; jobState = 3;
+    if (status) { if (status == 1) cTimeout++; else if (status == 2) cBad++; else cExc++; } else cOk++;
+    busy = false; lastEndUs = us; cur = jobPrevCur < n ? jobPrevCur : 0;
+  }
   // nem blokkoló lépés; run = a CPU RUN-ban van (csak ekkor ír)
   // ioList: panelenként a változótábla (a tételek közül az fc 80-asok sorrendjében), count: a lista hossza
   template <class P> void poll(P &port, uint32_t us, uint32_t ms, const uint8_t *Q, bool run, HmiIO *const *ioList = nullptr, uint8_t count = 0) {
-    if (!n) return;
+    if (!n && !jobState) return;
     ios = ioList; nIos = count;
     if (!busy) {
       if ((uint32_t)(us - lastEndUs) < gapUs) return;
       if (cont != 0xFF) { start(cont, port, Q, us); return; }
+      if (jobState == 1) { sendRaw(port, jobSlave, jobPdu, jobLen, us); return; }
       for (uint8_t k = 0; k < n; k++) {
         uint8_t i = (uint8_t)((cur + k) % n);
         Item &t = it[i];
@@ -251,7 +281,7 @@ struct Master {
       return;
     }
     while (port.available() > 0 && rxLen < sizeof rx) rx[rxLen++] = (uint8_t)port.read();
-    Item &t = it[cur];
+    Item &t = it[cur == JOB_CUR ? 0 : cur];
     // a saját adás visszhangja (ha a vevő végig engedélyezett): az elejéről levágjuk
     bool ambiguous = false;   // 06-os írásnál a válasz = a kérés, ezért ismeretlen visszhang mellett nem dönthető el azonnal
     if (echoPending && rxLen > 0) {
@@ -264,6 +294,26 @@ struct Master {
     }
     uint32_t el = us - sentUs;
     uint32_t limit = timeoutUs + (uint32_t)txLen * charUs;
+    if (cur == JOB_CUR) {
+      // PUT/GET-válasz: GET → cím fc hossz adat crc; PUT → cím + a kérés első 7 bájtja + crc; kivétel → cím fc|80 kód crc
+      if (!echoPending && rxLen >= 5 && rx[1] == (rqFc | 0x80)) {
+        uint16_t c = crc(rx, 3);
+        jobFinish(rx[0] == jobSlave && rx[3] == (c & 0xFF) && rx[4] == (c >> 8) ? pgExcStatus(rx[2]) : ST_BADFRAME, us);
+        return;
+      }
+      uint16_t need = rqFc == 65 ? (uint16_t)(5 + rqQty) : 10;
+      if (!echoPending && rxLen >= need) {
+        uint16_t c = crc(rx, need - 2);
+        bool ok = rx[0] == jobSlave && rx[1] == rqFc && rx[need - 2] == (c & 0xFF) && rx[need - 1] == (c >> 8);
+        if (ok && rqFc == 65) ok = rx[2] == rqQty;
+        if (ok && rqFc == 66) ok = memcmp(rx + 1, tx + 1, 7) == 0;
+        if (ok && rqFc == 65) { memcpy(jobResp, rx + 3, rqQty); jobRespLen = (uint8_t)rqQty; }
+        jobFinish(ok ? 0 : ST_BADFRAME, us);
+        return;
+      }
+      if (el > limit) jobFinish(rxLen ? ST_BADFRAME : ST_TIMEOUT, us);
+      return;
+    }
     if (!ambiguous && !echoPending && rxLen >= 5 && rx[1] == (rqFc | 0x80)) {
       uint16_t c = crc(rx, 3);
       if (rx[0] == t.slave && rx[3] == (c & 0xFF) && rx[4] == (c >> 8)) finish(cur, (uint8_t)(0x80 | (rx[2] & 0x7F)), us, ms);
@@ -287,6 +337,111 @@ struct Master {
       if (ambiguous && rqFc == 6 && rxLen == txLen) { finish(cur, ST_OK, us, ms); return; }
       finish(cur, rxLen ? ST_BADFRAME : ST_TIMEOUT, us, ms);
     }
+  }
+};
+
+// --------------------------------------------------------------------------------------------------------------------
+// Modbus-szerver (slave) a PLC-n (fw 0.5.0) – a core.js mbServe párja. TáltosBus: RS485 (a port „eszköz” szerepben),
+// TáltosNet: Modbus TCP (502). A regiszterek az átviteli területek ('MBS1'): a 03/04 mindet olvassa, a 06/16 csak az
+// írhatókat ('in') írja. PUT/GET (65/66, ha engedélyezett): a PLC memóriája közvetlenül – olvasni I/Q/M/DB, írni csak M/DB;
+// a DB-t a száma alapján a 'DBD1' jegyzék oldja fel (a DB határán túl nem lehet olvasni/írni).
+// A memóriát (Mem::area) a hívó a ciklushatáron adja (RS485: a loop-ban; TCP: a postafiókon át) → konzisztens kép.
+// --------------------------------------------------------------------------------------------------------------------
+struct SrvWin { uint16_t reg, words, off; uint8_t area, wr; };
+struct Server {
+  uint8_t flags = 0, unit = 1, tx = 0xFF, rx = 0xFF, de = 0xFF, baudIdx = 0, fmt = 0, nWin = 0;
+  uint16_t wd = 0, st = 0xFFFF;
+  SrvWin win[16];
+  const uint8_t *dbd = nullptr; uint16_t nDb = 0;
+  bool seen = false; uint32_t lastMs = 0;
+  uint32_t cReq = 0, cExc = 0, cBad = 0, cPg = 0;
+  enum { F_TCP = 1, F_RTU = 2, F_PUTGET = 4 };
+  // t: az 'MBS1' függelék a jelzőbájttól (lásd tplc_vm.h ImageInfo.mbsTab)
+  void init(const uint8_t *t, uint8_t count, const uint8_t *dbdTab, uint16_t dbdCount) {
+    flags = 0; nWin = 0; seen = false; nDb = 0; dbd = nullptr;
+    if (!t) return;
+    flags = t[0]; unit = t[1]; wd = t[2] | (t[3] << 8); st = t[4] | (t[5] << 8);
+    tx = t[6]; rx = t[7]; de = t[8]; baudIdx = t[9]; fmt = t[10];
+    nWin = count > 16 ? 16 : count;
+    for (uint8_t i = 0; i < nWin; i++) {
+      const uint8_t *e = t + 12 + i * 8;
+      win[i].reg = e[0] | (e[1] << 8); win[i].words = e[2] | (e[3] << 8); win[i].area = e[4]; win[i].wr = e[5] & 1; win[i].off = e[6] | (e[7] << 8);
+    }
+    dbd = dbdTab; nDb = dbdCount;
+  }
+  bool on() const { return (flags & (F_TCP | F_RTU)) != 0; }
+  // felügyelet: 0 = a master a felügyeleti időn belül kérdezett (0 ms = nincs felügyelet), 1 = lejárt, 0xFF = még nem volt kérés
+  uint8_t status(uint32_t ms) const { if (!seen) return ST_NODATA; return wd && (uint32_t)(ms - lastMs) > wd ? 1 : 0; }
+  // a regiszter memóriacíme (írásnál csak írható területen); false = nincs ilyen
+  bool regAddr(uint16_t r, bool wr, uint8_t &area, uint16_t &off) const {
+    for (uint8_t i = 0; i < nWin; i++) {
+      const SrvWin &w = win[i];
+      if (r >= w.reg && r < w.reg + w.words) { if (wr && !w.wr) return false; area = w.area; off = (uint16_t)(w.off + (r - w.reg) * 2); return true; }
+    }
+    return false;
+  }
+  template <class Mem> uint8_t *bytes(Mem &mem, uint8_t area, uint16_t off, uint16_t n) {
+    uint16_t size; uint8_t *m = mem.area(area, size);
+    return m && (uint32_t)off + n <= size ? m + off : nullptr;
+  }
+  // Modbus PDU feldolgozása; visszatérés: a válasz-PDU hossza (out legalább 2 + 250 bájt)
+  template <class Mem> uint16_t process(const uint8_t *p, uint16_t len, uint8_t *out, Mem &mem, uint32_t ms) {
+    if (!len) return 0;
+    cReq++; seen = true; lastMs = ms;
+    uint8_t fc = p[0];
+    auto ex = [&](uint8_t code) -> uint16_t { cExc++; out[0] = (uint8_t)(fc | 0x80); out[1] = code; return 2; };
+    auto R = [&](int k) { return (uint16_t)(p[k] << 8 | p[k + 1]); };
+    if (fc == 3 || fc == 4) {
+      if (len != 5) return ex(3);
+      uint16_t a = R(1), q = R(3);
+      if (q < 1 || q > 125) return ex(3);
+      for (uint16_t k = 0; k < q; k++) { uint8_t ar = 0; uint16_t off = 0; if (!regAddr((uint16_t)(a + k), false, ar, off)) return ex(2); uint8_t *m = bytes(mem, ar, off, 2); if (!m) return ex(4); out[2 + k * 2] = m[0]; out[3 + k * 2] = m[1]; }
+      out[0] = fc; out[1] = (uint8_t)(q * 2);
+      return (uint16_t)(2 + q * 2);
+    }
+    if (fc == 6 || fc == 16) {
+      uint16_t a = R(1), q; const uint8_t *v;
+      if (fc == 6) { if (len != 5) return ex(3); q = 1; v = p + 3; }
+      else { if (len < 6) return ex(3); q = R(3); if (q < 1 || q > 123 || p[5] != q * 2 || len != 6 + q * 2) return ex(3); v = p + 6; }
+      for (uint16_t k = 0; k < q; k++) { uint8_t ar = 0; uint16_t off = 0; if (!regAddr((uint16_t)(a + k), true, ar, off) || !bytes(mem, ar, off, 2)) return ex(2); }
+      for (uint16_t k = 0; k < q; k++) { uint8_t ar = 0; uint16_t off = 0; regAddr((uint16_t)(a + k), true, ar, off); uint8_t *m = bytes(mem, ar, off, 2); m[0] = v[k * 2]; m[1] = v[k * 2 + 1]; }
+      if (fc == 6) { memcpy(out, p, 5); return 5; }
+      out[0] = 16; memcpy(out + 1, p + 1, 4);
+      return 5;
+    }
+    if (fc == FC_GET || fc == FC_PUT) {
+      if (!(flags & F_PUTGET)) return ex(1);
+      if (len < 7) return ex(3);
+      uint8_t area = p[1], n = p[6]; uint16_t db = R(2), off = R(4);
+      if (n < 1 || n > 200 || (fc == FC_PUT && len != 7 + n) || (fc == FC_GET && len != 7)) return ex(3);
+      uint32_t base = 0, size = 0; bool found = false;
+      if (area <= 2) { uint16_t sz; if (mem.area(area, sz)) { size = sz; found = true; } }   // I, Q, M
+      else if (area == 6) for (uint16_t i = 0; i < nDb && dbd; i++) { const uint8_t *e = dbd + i * 6; if ((e[0] | (e[1] << 8)) == db) { base = e[2] | (e[3] << 8); size = e[4] | (e[5] << 8); found = true; break; } }
+      if (!found || (uint32_t)off + n > size) return ex(2);
+      uint8_t *m = bytes(mem, area, (uint16_t)(base + off), n);
+      if (!m) return ex(2);
+      cPg++;
+      if (fc == FC_GET) { out[0] = FC_GET; out[1] = n; memcpy(out + 2, m, n); return (uint16_t)(2 + n); }
+      if (area != 2 && area != 6) return ex(2);
+      memcpy(m, p + 7, n);
+      memcpy(out, p, 7);
+      return 7;
+    }
+    return ex(1);
+  }
+  // Modbus RTU keret (cím + PDU + CRC) feldolgozása; visszatérés: a válaszkeret hossza CRC-vel (0 = nincs válasz:
+  // más címnek szól, üzenetszórás, hibás CRC)
+  template <class Mem> uint16_t rtu(const uint8_t *f, uint16_t n, uint8_t *out, Mem &mem, uint32_t ms) {
+    if (n < 4) return 0;
+    uint16_t c = crc(f, (uint16_t)(n - 2));
+    if (f[n - 2] != (c & 0xFF) || f[n - 1] != (c >> 8)) { cBad++; return 0; }
+    if (f[0] != unit && f[0] != 0) return 0;
+    uint16_t r = process(f + 1, (uint16_t)(n - 3), out + 1, mem, ms);
+    if (f[0] == 0 || !r) return 0;
+    out[0] = unit;
+    uint16_t c2 = crc(out, (uint16_t)(r + 1));
+    out[r + 1] = c2 & 0xFF; out[r + 2] = c2 >> 8;
+    return (uint16_t)(r + 3);
   }
 };
 

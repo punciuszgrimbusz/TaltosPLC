@@ -7,6 +7,11 @@
 // TPLC_PANEL_CMD="index:regiszterszám:hex" – a panel indításkor ezt az írást teszi a sorba (mintha a kezelő nyomta volna).
 // TPLC_PANEL_LOOP="forrásreg:db:célindex" – amint a PLC értéket írt a panelre (≠ 0), a panel visszaírja a célváltozóba
 //   (így a teszt a PLC → panel és a panel → PLC irányt is látja a PLC memóriájában).
+// TPLC_MBS_PEER="cím" – egy másik Táltos PLC (TáltosBus-eszköz, tmb::Server, fw 0.5.0) a buszon: 0..3 regiszter = M0..7
+//   (kiadott terület), 4..7 = M8..15 (fogadott terület, írható), PUT/GET engedélyezve, DB1 (64 bájt) a D-terület elején;
+//   M0..7 kezdőértéke 1..8. A PLC így masterként (TáltosBus-kapcsolat) és PUT/GET-tel is kipróbálható.
+// TPLC_MBS_REQ="hex;hex;…" – TáltosBus-eszköz módban (a PLC a slave) ezeket a kereteket (CRC nélkül, a mock teszi hozzá)
+//   küldi a „master” egymás után; a PLC válaszai a szabványos hibakimenetre: „MBSTX <hex>” soronként.
 // TPLC_MB_BADCRC=1: minden válasz CRC-je hibás. A naplót (kérések) a mbLog tartja – a teszt nem látja, csak a viselkedést.
 #pragma once
 #include <stdint.h>
@@ -14,7 +19,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include "../../firmware/TaltosHMI_Panel/thp_slave.h"
+#include "../../firmware/TaltosPLC_Runtime/tplc_modbus.h"
 #define SERIAL_8N1 0x800001c
 #define SERIAL_8E1 0x800001e
 #define SERIAL_8O1 0x800001f
@@ -24,6 +31,11 @@ struct HardwareSerial {
   struct Dev { int addr; double t, h; uint16_t baud; } dev[8]; int nd = 0;
   uint8_t q[512]; int qn = 0, qr = 0; bool echo = false, badCrc = false, inited = false;
   thp::Slave *panel = nullptr; thp::Rtu prtu; int loopFrom = -1, loopN = 0, loopTo = -1; bool loopDone = false; uint32_t fakeUs = 0;
+  // TáltosBus: egy másik PLC (slave) a buszon, illetve a PLC slave-módjának „mastere”
+  struct PeerMem { uint8_t I[64] = { 0 }, Q[64] = { 0 }, M[256] = { 0 }, D[64] = { 0 }; uint8_t *area(uint8_t a, uint16_t &sz) { if (a == 0) { sz = 64; return I; } if (a == 1) { sz = 64; return Q; } if (a == 2) { sz = 256; return M; } if (a == 6) { sz = 64; return D; } return nullptr; } };
+  tmb::Server *peer = nullptr; PeerMem peerMem; uint8_t peerTab[12 + 16], peerDbd[6];
+  void (*rxCb)() = nullptr; char reqs[2048] = { 0 }; int reqPos = 0; double reqAt = 0;
+  static double nowMs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6; }
   unsigned long baud = 0; uint32_t cfg = 0; int rx = -1, tx = -1, rts = -1; int mode = 0;
   static uint16_t crc(const uint8_t *d, int n) { uint16_t c = 0xFFFF; for (int i = 0; i < n; i++) { c ^= d[i]; for (int k = 0; k < 8; k++) c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; } return c; }
   void init() {
@@ -41,17 +53,52 @@ struct HardwareSerial {
       const char *pl = getenv("TPLC_PANEL_LOOP");
       if (pl) sscanf(pl, "%d:%d:%d", &loopFrom, &loopN, &loopTo);
     }
+    const char *pp = getenv("TPLC_MBS_PEER");
+    if (pp) {
+      static const uint8_t t[12 + 16] = { 2 | 4, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 3, 0, 2,   0, 0, 4, 0, 2, 0, 0, 0,   4, 0, 4, 0, 2, 1, 8, 0 };
+      memcpy(peerTab, t, sizeof t); peerTab[1] = (uint8_t)atoi(pp);
+      static const uint8_t d[6] = { 1, 0, 0, 0, 64, 0 }; memcpy(peerDbd, d, 6);
+      peer = new tmb::Server(); peer->init(peerTab, 2, peerDbd, 1);
+      for (int i = 0; i < 8; i++) peerMem.M[i] = (uint8_t)(i + 1);
+    }
+    const char *rq = getenv("TPLC_MBS_REQ");
+    if (rq) { strncpy(reqs, rq, sizeof reqs - 1); }
   }
   void begin(unsigned long b, uint32_t c = SERIAL_8N1, int8_t r = -1, int8_t t = -1) { init(); baud = b; cfg = c; rx = r; tx = t; qn = qr = 0; }
   void end() { qn = qr = 0; }
   bool setPins(int8_t r, int8_t t, int8_t, int8_t rt = -1) { rx = r; tx = t; rts = rt; return true; }
   bool setMode(uart_mode_t m) { mode = m; return true; }
   int available() { return qn - qr; }
+  void onReceive(void (*cb)(), bool = false) { rxCb = cb; reqAt = nowMs() + 600; }
+  bool setRxTimeout(uint8_t) { return true; }
+  size_t setRxBufferSize(size_t n) { return n; }
+  // a fw_sim főciklusa hívja: TáltosBus-eszköz módban a következő kérés „beérkezése” (600 ms-mal a port megnyitása után,
+  // utána 40 ms-onként)
+  void simTick() {
+    if (!rxCb || !reqs[reqPos] || nowMs() < reqAt) return;
+    uint8_t f[260]; int n = 0;
+    while (reqs[reqPos] && reqs[reqPos] != ';' && n < 256) { unsigned b; if (sscanf(reqs + reqPos, "%2x", &b) != 1) break; f[n++] = (uint8_t)b; reqPos += 2; }
+    if (reqs[reqPos] == ';') reqPos++;
+    if (!n) return;
+    uint16_t c = crc(f, n); f[n++] = c & 0xFF; f[n++] = c >> 8;
+    if (qr == qn) qr = qn = 0;
+    for (int i = 0; i < n; i++) q[qn++] = f[i];
+    rxCb(); reqAt = nowMs() + 40;
+  }
   int read() { return qr < qn ? q[qr++] : -1; }
   void push(const uint8_t *b, int n) { if (qr == qn) qr = qn = 0; for (int i = 0; i < n && qn < (int)sizeof q; i++) q[qn++] = b[i]; }
   void reply(uint8_t *r, int n) { uint16_t c = crc(r, n); if (badCrc) c ^= 0x5555; r[n] = c & 0xFF; r[n + 1] = c >> 8; push(r, n + 2); }
   size_t write(const uint8_t *b, size_t n) {
+    if (rxCb) {   // a PLC slave: a válasza a hibakimenetre
+      fprintf(stderr, "MBSTX "); for (size_t i = 0; i < n; i++) fprintf(stderr, "%02x", b[i]); fprintf(stderr, "\n"); fflush(stderr);
+      return n;
+    }
     if (echo) push(b, (int)n);
+    if (peer && n >= 4 && b[0] == peer->unit) {
+      uint8_t out[300]; uint16_t r = peer->rtu(b, (uint16_t)n, out, peerMem, 0);
+      if (r) { if (badCrc) out[r - 2] ^= 0x55; push(out, r); }
+      return n;
+    }
     if (panel && n >= 4 && b[0] == prtu.addr) {
       // a panel: a keret végét a csend jelzi (itt: a következő hívás „később” jön)
       fakeUs += 100000;

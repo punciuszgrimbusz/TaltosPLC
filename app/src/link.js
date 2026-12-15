@@ -71,6 +71,10 @@
         bootCrumbs: r.length >= 164 && r[149] ? { loop: r[150], net: r[151], path: r[152], loopMs: u32(156), netMs: u32(160) } : null,
         // fw 0.3.9: Modbus RTU master – tételek száma, utolsó hibás tétel és állapota, számlálók
         modbus: r.length >= 180 && r[145] ? { items: r[145], lastErrItem: r[146] === 0xFF ? null : r[146], lastErr: r[147], ok: u32(164), timeouts: u32(168), bad: u32(172), exc: u32(176) } : null,
+        // fw 0.5.0: eszközök közti kommunikáció – Modbus-szerver (jelzők bit0 TáltosNet, bit1 TáltosBus, bit2 PUT/GET), TCP-kliensek,
+        // a szerver felügyeleti állapota, TáltosNet-partnerek állapota, PUT/GET-kérések (saját) sikeres / hibás
+        comm: r.length >= 216 ? { server: { flags: r[196], requests: u32(184), exc: u32(188), putget: u32(192), bad: u32(212), clients: r[197], status: r[198] },
+          partners: Array.from(r.slice(200, 200 + Math.min(4, r[199]))), pgOk: u32(204), pgErr: u32(208) } : null,
       };
     }
     run() { return this.simple(CMD.RUN); }

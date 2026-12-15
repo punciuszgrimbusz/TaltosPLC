@@ -906,4 +906,60 @@ test('0.5.13 HMI-panel saját HMI-vel: HPT1 (RTU + TCP sorrend), aláírás, ré
   assert.strictEqual(sc.length, 2); assert.ok(sc[0].id !== 's1' && sc[0].objects[0].target === sc[1].id && op.hmi.start === sc[1].id && op.hmi.size === '800x480');
   assert.strictEqual(q.hmi.screens[0].id, 's1', 'a webes HMI változatlan');
 });
+test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6.0)', () => {
+  const sol = E.createSolution('K');
+  const a = E.createPlc('taltos-c6c', 'PLC_1'), b = E.createPlc('taltos-c6c', 'PLC_2');
+  sol.devices.push(a, b); E.normalizeSolution(sol);
+  b.blocks.push({ type: 'DB', name: 'Adat', number: 1, vars: [{ name: 'x', type: 'Int' }, { name: 'buf', type: 'Array[0..9] of Byte' }] });
+  b.device.mbServer = { tcp: true, rtu: false, unit: 1, putget: true, wdMs: 1000, statusAddr: '%IB44', areas: [{ name: 'Ki', dir: 'out', words: 2, addr: '%MW100' }, { name: 'Be', dir: 'in', words: 1, addr: '"Adat".x' }] };
+  b.device.mbLink = { master: a.id, conn: 'wifi', periodMs: 100 };
+  E.normalizeSolution(sol); E.assignLinkAddrs(sol, a, b);
+  assert.deepStrictEqual([b.device.mbLink.iAddr, b.device.mbLink.qAddr, b.device.mbLink.statusAddr], ['%IW20', '%QW10', '%IB40']);
+  assert.deepStrictEqual(E.linkTags(sol, b).map((t) => t.name + '@' + t.addr), ['PLC_2_Ki@%ID20', 'PLC_2_Be@%QW10', 'PLC_2_Allapot@%IB40']);
+  const lr = E.linkRequests(b); assert.deepStrictEqual(lr.reqs.map((r) => [r.fc, r.reg, r.qty]), [[3, 0, 2], [16, 2, 1]]);
+  a.blocks.push({ type: 'DB', name: 'Loc', number: 2, vars: [{ name: 'r', type: 'Array[0..9] of Byte' }] });
+  a.device.conns = [{ id: 1, name: 'K1', conn: 'wifi', partner: b.id }];
+  a.blocks[0].networks = [
+    E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'GET', inst: 'G1', pins: { ID: '1', ADDR_1: 'P#DB1.DBX2.0 BYTE 10', RD_1: '"Loc".r', STATUS: '%MW10' } }]),
+    E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.4' }, { t: 'B', k: 'PUT', inst: 'P1', pins: { ID: '1', ADDR_1: '%MW100', SD_1: '%MW20' } }]),
+  ];
+  // hibák: hossz-eltérés, I-területre PUT, ismeretlen kapcsolat
+  const bad = E.cloneTree(a); bad.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'PUT', inst: 'P2', pins: { ID: '7', ADDR_1: '%IW0', SD_1: '%MD20' } }]));
+  const rbad = E.compileProject(bad, E.plcContext(sol, bad));
+  assert.ok(!rbad.ok && rbad.errors.some((e) => /7 azonosítójú kapcsolat/.test(e.msg)) && rbad.errors.length >= 2, JSON.stringify(rbad.errors.map((e) => e.msg)));
+  const ra = E.compileProject(a, E.plcContext(sol, a)), rb = E.compileProject(b, E.plcContext(sol, b));
+  assert.ok(ra.ok, JSON.stringify(ra.errors)); assert.ok(rb.ok, JSON.stringify(rb.errors));
+  assert.strictEqual(ra.minFirmware, '0.5.0'); assert.strictEqual(rb.minFirmware, '0.5.0');
+  const ha = E.readImageHeader(ra.image), hb = E.readImageHeader(rb.image);
+  assert.strictEqual(ha.tcpLinks.length, 1); assert.strictEqual(ha.pgConns.length, 1); assert.strictEqual(ha.pgConns[0].id, 1);
+  assert.ok(hb.mbServer && hb.mbServer.flags === 5 && hb.mbServer.wins.length === 2 && hb.mbServer.dbs.length >= 1, JSON.stringify(hb.mbServer));
+  assert.ok(rb.warnings.some((w) => /jelszó nélküli/.test(w.msg)), 'TáltosNet-szerver: biztonsági figyelmeztetés');
+  // a JS-szerver közvetlenül: FC03, FC06 írásvédett területre → 02, FC65 (GET) az M-ből
+  const vb = new E.VM(); vb.load(rb.image); vb.mem[2][100] = 0x12; vb.mem[2][101] = 0x34;
+  const srv = Object.assign({ seen: false, lastMs: 0 }, hb.mbServer);
+  assert.deepStrictEqual(Array.from(E.mbServe(vb, srv, [3, 0, 0, 0, 1], 0)), [3, 2, 0x12, 0x34]);
+  assert.deepStrictEqual(Array.from(E.mbServe(vb, srv, [6, 0, 0, 0, 1], 0)), [0x86, 2]);
+  assert.deepStrictEqual(Array.from(E.mbServe(vb, srv, [65, 2, 0, 0, 0, 100, 2], 0)), [65, 2, 0x12, 0x34]);
+  assert.deepStrictEqual(Array.from(E.mbServe(vb, Object.assign({}, srv, { flags: 1 }), [65, 2, 0, 0, 0, 100, 2], 0)), [0xC1, 1], 'PUT/GET nélkül 01-es kivétel');
+  // szimuláció: ciklikus csere + GET/PUT
+  const va = new E.VM(); va.load(ra.image); vb.load(rb.image);
+  vb.mem[2][100] = 0x12; vb.mem[2][101] = 0x34; vb.mem[2][102] = 0xAB; vb.mem[6][2 + 3] = 7;
+  va.mem[1][10] = 0x55; va.mem[1][11] = 0x66; va.mem[2][20] = 0xCA; va.mem[2][21] = 0xFE;
+  const list = [{ plc: a, vm: va, run: true }, { plc: b, vm: vb, run: true }];
+  for (let t = 0; t < 6; t++) { if (t === 1) va.mem[2][0] |= 1 | 16; va.scan(t * 10, t === 0); vb.scan(t * 10, t === 0); E.simComm(list, 1000 + t * 200); }
+  assert.deepStrictEqual(Array.from(va.mem[0].slice(20, 23)), [0xCA, 0xFE, 0xAB], 'a slave kiadott területe a master %IW20-ában (a PUT már átírta %MW100-at)');
+  assert.deepStrictEqual([vb.mem[6][0], vb.mem[6][1]], [0x55, 0x66], 'a master %QW10-e a slave "Adat".x-ében');
+  assert.strictEqual(va.mem[0][40], 0, 'kapcsolat állapota 0');
+  assert.strictEqual(vb.mem[0][44], 0, 'a szerver felügyelete rendben');
+  assert.deepStrictEqual([vb.mem[2][100], vb.mem[2][101]], [0xCA, 0xFE], 'PUT %MW20 → távoli %MW100');
+  assert.strictEqual((va.mem[2][10] << 8) | va.mem[2][11], 0, 'GET STATUS 0');
+  assert.strictEqual(E.parsePtr('P#DB3.DBX4.0 INT 5').len, 10); assert.ok(E.parsePtr('P#M1.3 BYTE 2').error); assert.ok(E.parsePtr('%M0.0').error);
+  // RS485: egy port nem lehet egyszerre master és slave
+  const c = E.createPlc('taltos-c6c', 'PLC_3'); c.device.mbServer = { rtu: true, unit: 3, areas: [{ name: 'A', dir: 'out', words: 1, addr: '%MW0' }] };
+  c.device.modbus = Object.assign(E.modbusDefaults(c.device.profile), { enabled: true, items: [{ slave: 1, fc: 4, reg: 1, qty: 1, addr: '%IW20', status: '%IB40', periodMs: 100 }] });
+  const rc = E.compileProject(c); assert.ok(!rc.ok, 'master + slave ugyanazon a porton → hiba');
+  // régi projekt: alapértékek (visszafelé kompatibilis)
+  const old = E.normalizeProject(JSON.parse(JSON.stringify({ format: 'taltosplc-project', version: 1, type: 'plc', device: { profile: 'esp32c6-supermini', pins: [] }, tags: [], blocks: [] })));
+  assert.ok(old.device.mbServer && !old.device.mbServer.tcp && !old.device.mbServer.rtu && Array.isArray(old.device.conns));
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
