@@ -4463,6 +4463,7 @@
     const s = S.netSel; if (!s) return;
     if (s.kind === 'bus') { deleteBus(s.id); return; }
     if (s.kind === 'link') { const p = plcById(s.id); if (p) disconnectLink(p); return; }
+    if (s.kind === 'plc') { const p = plcById(s.id); if (p) deleteDevice(p, 'plc'); return; }
     if (s.kind === 'pnl' || s.kind === 'pwire') { const d = panelById(s.id); if (d) { if (s.kind === 'pwire') disconnectPanel(d); else deletePanel(d); } return; }
     const dev = s.kind === 'dev' || s.kind === 'wire' ? fieldById(s.id) : null;
     if (s.kind === 'wire' && dev) disconnectField(dev);
@@ -4663,6 +4664,26 @@
         h('button', { class: 'btn pri', onclick: () => addDeviceDialog() }, '+ Új eszköz hozzáadása')),
       h('div', { class: 'nv2' }, h('div', { class: 'nv-main' }, canvas, S.netMsg ? h('div', { class: 'nv-msg' }, S.netMsg) : null, netProps()), side));
     S.netMsg = '';
+    // jobb klikk egy eszközön: leválasztás a hálózatról / törlés a projektből
+    canvas.addEventListener('contextmenu', (e) => {
+      const card = e.target.closest('.nv-abs'); if (!card) return;
+      e.preventDefault();
+      if (card.dataset.plc) {
+        const p = plcById(card.dataset.plc); if (!p) return;
+        S.netSel = { kind: 'plc', id: p.id }; renderEditor();
+        ctxMenu(e.clientX, e.clientY, [{ l: 'Eszközkonfiguráció', f: () => { activatePlc(p.id, true); openTab('device'); } },
+          { l: 'RS485-hálózat törlése…', f: () => deleteBus(p.id), dis: !busMembers(p.id).length },
+          { l: 'Kapcsolat a masterrel: bontás', f: () => disconnectLink(p), dis: !(p.device.mbLink && p.device.mbLink.master && plcById(p.device.mbLink.master)) }, '-', { l: 'PLC törlése a projektből…', f: () => deleteDevice(p, 'plc') }]);
+      } else if (card.dataset.pn) {
+        const d = panelById(card.dataset.pn); if (!d) return;
+        S.netSel = { kind: 'pnl', id: d.id }; renderEditor();
+        ctxMenu(e.clientX, e.clientY, [{ l: 'Leválasztás a hálózatról', f: () => disconnectPanel(d), dis: !d.master }, '-', { l: 'Törlés a projektből…', f: () => deletePanel(d) }]);
+      } else if (card.dataset.fd) {
+        const d = fieldById(card.dataset.fd); if (!d) return;
+        S.netSel = { kind: 'dev', id: d.id }; renderEditor();
+        ctxMenu(e.clientX, e.clientY, [{ l: 'Leválasztás a hálózatról', f: () => disconnectField(d), dis: !d.master }, '-', { l: 'Törlés a projektből…', f: () => deleteField(d) }]);
+      }
+    });
     canvas.addEventListener('pointerdown', (e) => {
       const port = e.target.closest('[data-port]');
       if (port) { startWireDrag(e, port); return; }
@@ -4727,7 +4748,7 @@
       out += `<path class="nv-eth${s ? ' sel' : ''}" d="${path}"/><path class="nv-hit" data-wire="${d.id}" data-wk="pwire" d="${path}"/>`;
       out += `<text class="nv-eth-l" x="${Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2}" y="${my - 5}" text-anchor="middle">Modbus TCP · ${d.conn === 'eth' ? 'Ethernet' : 'WiFi'}</text>`;
     }
-    if (temp) out += `<path class="nv-temp" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
+    if (temp) out += `<path class="nv-temp${temp.eth ? ' eth' : ''}" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
     svg.innerHTML = out;
     svg.querySelectorAll('.nv-hit').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: el.dataset.wk || 'wire', id: el.dataset.wire }; renderEditor(); }));
     svg.querySelectorAll('.nv-bus-t').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: 'bus', id: el.dataset.busPlc }; renderEditor(); }));
@@ -4764,7 +4785,9 @@
   function startWireDrag(e, port) {
     e.preventDefault(); e.stopPropagation();
     const a = canvasPt(e);
-    const mv = (ev) => { const p = canvasPt(ev); drawWires({ x1: a.x, y1: a.y, x2: p.x, y2: p.y }); };
+    // Ethernet/WiFi-port (Modbus TCP): zöld húzott vonal, RS485: lila
+    const eth = /^plcnet:|:net$/.test(port.dataset.port || "");
+    const mv = (ev) => { const p = canvasPt(ev); drawWires({ x1: a.x, y1: a.y, x2: p.x, y2: p.y, eth }); };
     const up = (ev) => {
       window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
@@ -4893,7 +4916,10 @@
             h('select', { onchange: (e) => setB('format', e.target.value) }, T.MB_FORMATS.map((f) => h('option', { value: f, selected: m.format === f }, f)))),
           h('label', {}, 'Válasz időtúllépés (ms)'), h('input', { type: 'number', min: 20, max: 5000, value: m.timeoutMs, onchange: (e) => setB('timeoutMs', Math.max(20, Math.min(5000, +e.target.value || 300))) })),
         h('p', { class: 'hint' }, `A buszon: ${devs.length} eszköz (${ctx.fieldItems.length} lekérdezés)` + (manual ? ` + ${manual} kézi tétel az Eszközkonfigurációban` : '') + ' · legfeljebb 16 lekérdezés. Egy buszon minden eszköz ugyanazzal a sebességgel és keretformátummal megy, és mindegyiknek más slave-címe van.'),
-        h('button', { class: 'btn', onclick: () => { activatePlc(p.id, true); openTab('device'); } }, 'Eszközkonfiguráció megnyitása'));
+        h('div', { class: 'nv-btns' },
+          h('button', { class: 'btn', onclick: () => { activatePlc(p.id, true); openTab('device'); } }, 'Eszközkonfiguráció megnyitása'),
+          busMembers(p.id).length ? h('button', { class: 'btn', onclick: () => deleteBus(p.id) }, 'RS485-hálózat törlése…') : null,
+          h('button', { class: 'btn warn', id: 'nv-plc-del', onclick: () => deleteDevice(p, 'plc') }, 'PLC törlése a projektből…')));
       return box;
     }
     if (s.kind === 'bus') {
@@ -4954,7 +4980,8 @@
             master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Címek automatikus kiosztása') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
-            h('button', { class: 'btn warn', onclick: () => deleteField(d) }, 'Törlés'))),
+            master ? h('button', { class: 'btn', id: 'nv-fd-unlink', title: 'Az eszköz leválik a PLC RS485-buszáról, de a projektben (a vásznon) megmarad.', onclick: () => disconnectField(d) }, 'Leválasztás a hálózatról') : null,
+            h('button', { class: 'btn warn', id: 'nv-fd-del', onclick: () => deleteField(d) }, 'Törlés a projektből…'))),
         tdd ? h('div', {},
           h('table', { class: 'grid nv-pts' },
             h('thead', {}, h('tr', {}, h('th', {}, 'Adatpont'), h('th', {}, 'Modbus'), h('th', {}, 'Típus'), h('th', {}, 'PLC-cím'), h('th', {}, 'PLC-változó'), h('th', {}, 'Érték'))),
@@ -5032,7 +5059,8 @@
             h('button', { class: 'btn', id: 'nv-pn-fw', title: 'A Táltos HMI-panel firmware-e a panelre (egyszer kell; a Studio USB-n tölti fel, Arduino IDE nélkül).', onclick: () => firmwareHelp('tpanel7') }, 'Panel-firmware telepítése…'),
             master ? h('button', { class: 'btn', id: 'nv-pn-save', disabled: !(pc && pc.ok), title: 'A panel-projekt fájlba (ugyanaz, mint amit a letöltés a panelre küld).', onclick: () => savePanelProject(d) }, 'Panel-projekt mentése…') : null,
             master ? h('button', { class: 'btn', id: 'nv-pn-scr', title: 'A panel saját HMI-képernyői (a fában a panel alatt is)', onclick: () => { activatePlc(master.id, true); openTab('hmi:' + (d.hmi.start || d.hmi.screens[0].id)); } }, 'Panel-képernyők szerkesztése') : null,
-            h('button', { class: 'btn warn', onclick: () => deletePanel(d) }, 'Törlés'))),
+            master ? h('button', { class: 'btn', id: 'nv-pn-unlink', title: 'A panel leválik a PLC-ről, de a projektben (a vásznon, a képernyőivel) megmarad.', onclick: () => disconnectPanel(d) }, 'Leválasztás a hálózatról') : null,
+            h('button', { class: 'btn warn', id: 'nv-pn-del', onclick: () => deletePanel(d) }, 'Törlés a projektből…'))),
         h('div', {},
           pc && pc.ok ? h('div', { class: 'kv cat-specs', id: 'nv-pn-cfg' },
             h('span', {}, 'Elvárt konfiguráció'), h('span', { class: 'mono' }, `${pc.project.tags.length} változó, ${pc.project.regs} regiszter, aláírás ${pc.project.sig.toString(16).toUpperCase().padStart(8, '0')}`),
