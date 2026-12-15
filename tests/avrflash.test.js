@@ -52,6 +52,19 @@ const { FakeBoard, FakePort } = require('./avr_fake.js');
     assert.ok(p.signals.some((s) => s.dataTerminalReady === false) && p.signals.some((s) => s.dataTerminalReady === true), 'DTR-impulzussal indít');
     assert.ok(!p.readable, 'a port bezárva');
   });
+  await test('Valósághű optiboot (indításkor villog, hibás keretre kilép): szinkron és feltöltés', async () => {
+    const b = new FakeBoard({ bootBaud: 115200, ledMs: 375, bootMs: 600, strict: true }), p = new FakePort(b), log = [];
+    const r = await A.flashWebSerial(p, img, { bauds: A.BOARDS.uno.bauds, log: (m) => log.push(m) });
+    assert.strictEqual(r.baud, 115200);
+    assert.deepStrictEqual(Array.from(b.flash.slice(0, img.length)), Array.from(img));
+    assert.ok(p.signals.every((s) => Object.keys(s).length === 1), 'DTR és RTS külön hívásban');
+  });
+  await test('Régi bootloaderes Uno-klón: 57600-on is megpróbálja; néma lapnál diagnosztika a naplóban', async () => {
+    const b = new FakeBoard({ bootBaud: 57600 }), p = new FakePort(b), log = [];
+    const r = await A.flashWebSerial(p, img, { bauds: A.BOARDS.uno.bauds, log: (m) => log.push(m) });
+    assert.strictEqual(r.baud, 57600);
+    assert.ok(log.some((m) => /egyetlen bájt sem jött/.test(m)), log.join('\n'));
+  });
   await test('Régi Nano-bootloader: 115200-on nem válaszol → 57600-on sikerül', async () => {
     const b = new FakeBoard({ bootBaud: 57600 }), p = new FakePort(b), log = [];
     const r = await A.flashWebSerial(p, img, { bauds: A.BOARDS.nano.bauds, log: (m) => log.push(m) });
