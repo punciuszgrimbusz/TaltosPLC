@@ -36,6 +36,9 @@ struct HardwareSerial {
   int available() { return 0; }
   int read() { return -1; }
   size_t write(const uint8_t *, size_t n) { return n; }
+  void onReceive(void (*)(), bool = false) {}
+  bool setRxTimeout(uint8_t) { return true; }
+  size_t setRxBufferSize(size_t n) { return n; }
 };
 extern HardwareSerial Serial1;
 struct EspC { const char *getChipModel() { return "ESP32-C6"; } uint16_t getChipRevision() { return 2; } uint32_t getFreeHeap() { return 0; } uint32_t getMinFreeHeap() { return 0; } };

@@ -20,6 +20,18 @@ int main(int argc, char **argv) {
   char cmd[8];
   while (fscanf(s, "%7s", cmd) == 1) {
     if (cmd[0] == 'W') { unsigned a, off, v; if (fscanf(s, "%u %u %u", &a, &off, &v) != 3) return 5; uint16_t sz; uint8_t *p = vm.areaPtr(a, sz); if (p && off < sz) p[off] = (uint8_t)v; }
+    else if (cmd[0] == 'J') {
+      // PUT/GET „visszahurok” (a cross_check.js-sel azonosan): az 1-es kapcsolat a saját memória, a többi ismeretlen
+      int i;
+      while ((i = vm.jobTake()) >= 0) {
+        tplc::Job &j = vm.jobs[i];
+        if (j.conn != 1) { vm.jobDone(i, 3); continue; }
+        uint16_t sz; uint8_t *m = vm.areaPtr(j.area, sz);
+        if (!m || !(j.area <= tplc::A_M || j.area == tplc::A_D) || (uint32_t)j.off + j.len > sz) { vm.jobDone(i, 5); continue; }
+        if (j.put) { if (j.area != tplc::A_M && j.area != tplc::A_D) { vm.jobDone(i, 5); continue; } memcpy(m + j.off, j.data, j.len); vm.jobDone(i, 0); }
+        else vm.jobDone(i, 0, m + j.off, j.len);
+      }
+    }
     else if (cmd[0] == 'S' || cmd[0] == 'R') {
       unsigned long now; if (fscanf(s, "%lu", &now) != 1) return 6;
       bool ok = vm.scan((uint32_t)now, cmd[0] == 'R');

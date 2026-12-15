@@ -6,4 +6,4 @@ SerialC Serial; HardwareSerial Serial1; EspC ESP; LittleFSC LittleFS;
 #include "Wire.h"
 TwoWire Wire;
 #include "../../firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino"
-int main() { setup(); for (;;) loop(); }
+int main() { setup(); for (;;) { loop(); Serial1.simTick(); } }

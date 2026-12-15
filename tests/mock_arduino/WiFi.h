@@ -76,4 +76,13 @@ struct WiFiClient {
   size_t write(const uint8_t *, size_t n) { return n; }
   void stop() {}
   void setNoDelay(bool) {}
+  explicit operator bool() { return false; }
+};
+// Modbus TCP szerver (TáltosNet, fw 0.5.0)
+struct WiFiServer {
+  explicit WiFiServer(uint16_t) {}
+  void begin() {}
+  void end() {}
+  void setNoDelay(bool) {}
+  WiFiClient accept() { return WiFiClient(); }
 };

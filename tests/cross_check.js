@@ -37,10 +37,10 @@ function randBox() {
     'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'ABS', 'INC', 'DEC', 'MIN', 'MAX', 'LIMIT', 'MOVE', 'ADDR', 'MULR', 'DIVR', 'SQRT', 'SQR',
     'CONV', 'ROUND', 'TRUNC', 'CEIL', 'FLOOR', 'NORM_X', 'SCALE_X', 'AND_W', 'OR_W', 'XOR_W', 'INV', 'SHL', 'SHR', 'ROL', 'ROR', 'ADDD', 'MULD',
     // fw 0.4.0
-    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT']);
+    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT', 'PG', 'PG']);
   const b = (k, pins, x) => {
     const el = Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: E.BOX[k].inst ? 'I' + (instN++) : '', pins }, x || {});
-    if (el.inst && SC.bits.length === 0) (E.TIMER_KINDS.indexOf(k) >= 0 ? TIMERS : k.startsWith('CT') ? COUNTERS : TRIGS).push([el.inst, k]);
+    if (el.inst && SC.bits.length === 0 && k !== 'GET' && k !== 'PUT') (E.TIMER_KINDS.indexOf(k) >= 0 ? TIMERS : k.startsWith('CT') ? COUNTERS : TRIGS).push([el.inst, k]);
     return el;
   };
   const time = () => 'T#' + ri(0, 800) + 'ms';
@@ -93,6 +93,12 @@ function randBox() {
     case 'DECO': return b(kind, { IN: intOp(), OUT: wordOut() }, { dt: pick(['Byte', 'Word']) === 'Byte' ? 'Word' : 'Word' });
     case 'ENCO': return b(kind, { IN: wordOp(), OUT: intOut() });
     case 'STP': case 'RE_TRIGR': return b(kind, {});
+    case 'PG': { // PUT/GET (fw 0.5.0): az 1-es kapcsolat a „visszahurok” (saját memória), a 2-es ismeretlen
+      const put = rnd() < 0.5, n = pick([1, 2, 4, 6]);
+      const rem = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, `P#M1020.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#I0.0 BYTE ${n}`, n === 4 ? '%MD40' : `P#Q0.0 BYTE ${n}`]);
+      const loc = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#M${ri(70, 90)}.0 BYTE ${n}`]);
+      return b(put ? 'PUT' : 'GET', { ID: pick(['1', '1', '3', '%MW20']), ADDR_1: rem, [put ? 'SD_1' : 'RD_1']: loc, BUSY: pick(['', bitOut()]), ERROR: pick(['', bitOut()]), STATUS: pick(['', wordOut()]) });
+    }
     case 'JMPB': {
       if (!LABELS.length) return b('MOVE', { IN: intOp(), OUT1: intOut() });
       const n = ri(2, 4);
@@ -108,6 +114,18 @@ function randBox() {
   }
 }
 let LABELS = [], TIMERS = [], COUNTERS = [], TRIGS = [];
+// PUT/GET „visszahurok” – a vm_host.cpp 'J' parancsával azonosan
+function loopbackJobs(vm) {
+  let i;
+  while ((i = vm.jobTake()) >= 0) {
+    const j = vm.jobs[i];
+    if (j.conn !== 1) { vm.jobDone(i, 3); continue; }
+    const m = vm.mem[j.area];
+    if (!m || !(j.area <= 2 || j.area === 6) || j.off + j.len > m.length) { vm.jobDone(i, 5); continue; }
+    if (j.put) { if (j.area !== 2 && j.area !== 6) { vm.jobDone(i, 5); continue; } m.set(j.data.subarray(0, j.len), j.off); vm.jobDone(i, 0); }
+    else vm.jobDone(i, 0, m.subarray(j.off, j.off + j.len));
+  }
+}
 function randExpr(n, real, depth) {
   const leaf = () => (rnd() < 0.7 ? 'IN' + ri(1, n) : real ? (ri(-50, 50) / 4).toFixed(2) : String(ri(-9, 9)).replace(/^-/, '0-'));
   if (depth <= 0 || rnd() < 0.3) return leaf();
@@ -240,13 +258,13 @@ for (let k = 0; k < N; k++) {
   if (withBlocks) { const bk = pick(['MOVE_BLK', 'FILL_BLK']); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: bk, dt: 'Int', dt2: '', inst: '', pins: { IN: pick(['"Adat".A["Adat".Ai]', '"Adat".A[%MB21]', bk === 'FILL_BLK' ? '7' : '"Adat".A[-2]']), COUNT: pick([String(ri(0, 9)), '"Adat".i0', String(5 - AI + ri(0, 1)), String(5 - AI + ri(0, 1))]), OUT: pick(['"Adat".W[%MB23]', '"Adat".A["Adat".Ai]', '"Adat".W[%MB21]']) } }, { t: 'O', k: '=', op: '%M4.' + ri(0, 7) }])); }
   // bemenet-logika forrása néha a fő sor egy korábbi pontja (megcsapolás)
   for (const net of p.blocks[0].networks) net.root.items.forEach((it, k) => { for (const [, ps] of E.pinSeriesList(it)) if (rnd() < 0.5) ps.tap = { s: net.root.id, i: ri(0, k) }; });
-  const r = E.compileProject(p);
+  const r = E.compileProject(p, { pgConns: [{ id: 1, kind: 0, unit: 1, ip: '', host: 'loop', tmo: 1000 }, { id: 3, kind: 1, unit: 5, ip: '', host: '', tmo: 1000 }] });
   if (!r.ok) { skipped++; if (skipped < 6 || process.env.SHOWALL) console.log('kihagyva:', r.errors[0].msg); continue; }
   if (withBlocks) withCalls++;
   if (r.minFirmware >= '0.4.0') newInstr++;
   if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
-  for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
+  for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
   const vm = new E.VM(); vm.load(r.image);
   const lines = [];
   const expect = [];
@@ -257,6 +275,7 @@ for (let k = 0; k < N; k++) {
     if (rnd() < 0.1) { const f = new Float32Array([ri(-20000, 20000) / pick([1, 3, 7, 0.5])]); const b = new Uint8Array(f.buffer); const off = 64 + 4 * ri(0, 4); for (let q = 0; q < 4; q++) writes.push([2, off + q, b[3 - q]]); }
     for (const [a, off, v] of writes) { vm.mem[a][off] = v; lines.push(`W ${a} ${off} ${v}`); }
     now = (now + ri(0, 300)) >>> 0;
+    if (rnd() < 0.5) { lines.push('J'); loopbackJobs(vm); }
     lines.push(`${s === 0 ? 'R' : 'S'} ${now}`);
     const good = vm.scan(now, s === 0);
     expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 2048)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1} S:${vm.stopReq ? 1 : 0}${vm.retrig ? 1 : 0}`);

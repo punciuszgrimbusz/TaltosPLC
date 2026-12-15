@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 
 namespace tplc {
 
@@ -57,7 +58,12 @@ enum Box : uint8_t {
   B_SWAP = 110, B_MOVE_BLK = 111, B_UMOVE_BLK = 112, B_FILL_BLK = 113, B_UFILL_BLK = 114,
   B_SEL = 120, B_MUX = 121, B_DEMUX = 122, B_DECO = 123, B_ENCO = 124,
   B_RE_TRIGR = 130, B_STP = 131, B_RT = 132,
+  // fw 0.5.0 (Studio 0.6.0): PUT/GET
+  B_GET = 142, B_PUT = 143,
 };
+// PUT/GET-kérések (fw 0.5.0) – a core.js VM.jobs párja: 0 szabad, 1 vár, 2 úton, 3 kész, 4 hiba
+static const uint8_t PG_MAX_JOBS = 8, PG_MAX_LEN = 200;
+struct Job { uint8_t state, put, ia, area, len; uint16_t io, conn, db, off, status; uint8_t data[PG_MAX_LEN]; };
 static const uint8_t MAX_BOX_OPS = 32;
 
 enum PinKind : uint8_t { PK_DI = 1, PK_DO = 2, PK_AI = 3, PK_STATUS = 4, PK_PFAIL = 5 };
@@ -86,6 +92,11 @@ struct ImageInfo {
   uint8_t hpCount; uint16_t hpTimeout; const uint8_t *hpTab;
   // HMI-panelek változótáblái (0.4.3) – 'HPT1' függelék: db, db×(hossz u16, HTG1-tábla); sorrend: RTU-panelek, majd TCP
   uint8_t ptCount; const uint8_t *ptTab;
+  // eszközök közti kommunikáció (0.5.0): 'MBS1' Modbus-szerver, 'MBT1' TáltosNet-partnerek, 'PGC1' PUT/GET-kapcsolatok, 'DBD1' DB-jegyzék
+  const uint8_t *mbsTab; uint8_t mbsCount;          // mbsTab: a függelék 4. bájtjától (jelzők…), mbsCount: területek
+  const uint8_t *mbtTab; uint8_t mbtParts, mbtItems; uint16_t mbtTimeout; const uint8_t *mbtItemTab;
+  const uint8_t *pgcTab; uint8_t pgcCount;
+  const uint8_t *dbdTab; uint16_t dbdCount;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -138,6 +149,8 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.mbTx = h.mbRx = h.mbDe = 0xFF; h.mbBaud = h.mbFmt = h.mbCount = 0; h.mbTimeout = 0; h.mbTab = nullptr;
   h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
   h.ptCount = 0; h.ptTab = nullptr;
+  h.mbsTab = nullptr; h.mbsCount = 0; h.mbtTab = nullptr; h.mbtParts = h.mbtItems = 0; h.mbtTimeout = 0; h.mbtItemTab = nullptr;
+  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0;
   if (len < need) return 3;
   // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n), 'HPT1' (panelek változótáblái)
   uint32_t pos = need;
@@ -190,6 +203,36 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     }
     h.ptTab = t + 5;
     pos = p;
+  }
+  auto tag = [&](const char *t4) { return memcmp(img + pos, t4, 4) == 0; };
+  if (len - pos >= 16 && tag("MBS1")) {
+    // 'MBS1' jelzők unit felügyelet(u16) állapot(u16) tx rx de baud formátum db  db×(reg u16, szavak u16, terület, jelzők, eltolás u16)
+    h.mbsTab = img + pos + 4; h.mbsCount = img[pos + 15];
+    if (h.mbsCount > 16 || len - pos < 16u + h.mbsCount * 8u) return 3;
+    pos += 16u + h.mbsCount * 8u;
+  }
+  if (len - pos >= 8 && tag("MBT1")) {
+    // 'MBT1' időtúllépés(u16) db  db×38  tételek-db  db×8
+    const uint8_t *t = img + pos;
+    h.mbtTimeout = t[4] | (t[5] << 8); h.mbtParts = t[6];
+    if (h.mbtParts > 4 || len - pos < 8u + h.mbtParts * 38u) return 3;
+    h.mbtTab = t + 7;
+    uint32_t o = pos + 7u + h.mbtParts * 38u;
+    h.mbtItems = img[o];
+    if (h.mbtItems > 16 || len - o < 1u + h.mbtItems * 8u) return 3;
+    h.mbtItemTab = img + o + 1;
+    for (uint8_t i = 0; i < h.mbtItems; i++) if (h.mbtItemTab[i * 8] >= h.mbtParts) return 3;
+    pos = o + 1u + h.mbtItems * 8u;
+  }
+  if (len - pos >= 5 && tag("PGC1")) {
+    h.pgcCount = img[pos + 4]; h.pgcTab = img + pos + 5;
+    if (h.pgcCount > 8 || len - pos < 5u + h.pgcCount * 38u) return 3;
+    pos += 5u + h.pgcCount * 38u;
+  }
+  if (len - pos >= 6 && tag("DBD1")) {
+    h.dbdCount = img[pos + 4] | (img[pos + 5] << 8); h.dbdTab = img + pos + 6;
+    if (h.dbdCount > MAX_BLOCKS || len - pos < 6u + h.dbdCount * 6u) return 3;
+    pos += 6u + h.dbdCount * 6u;
   }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
@@ -277,8 +320,20 @@ class VM {
   void (*onRetrig)() = nullptr;      // a firmware itt indítja újra a felügyeleti időt
   uint32_t idxErrs = 0;              // tartományon kívüli tömbindexek száma (fw 0.4.1; a CPU RUN-ban marad, ENO = 0)
   int32_t idxLastIx = 0; int16_t idxLastLo = 0, idxLastHi = 0;
+  Job *jobs = nullptr;               // PUT/GET-kérések (fw 0.5.0): az első GET/PUT kérésnél foglalódik, a kupacon
 
   VM() { clearAll(); }
+  void clearJobs() { if (jobs) memset(jobs, 0, sizeof(Job) * PG_MAX_JOBS); }
+  // az átvitel (firmware / teszt) kiveszi a következő várakozó kérést: index vagy -1
+  int jobTake() { if (!jobs) return -1; for (int i = 0; i < PG_MAX_JOBS; i++) if (jobs[i].state == 1) { jobs[i].state = 2; return i; } return -1; }
+  // a kérés lezárása (a ciklusok között): status 0 = rendben (GET: data/len az adat), különben hibakód
+  void jobDone(int i, uint16_t status, const uint8_t *data = nullptr, uint8_t n = 0) {
+    if (!jobs || i < 0 || i >= PG_MAX_JOBS) return;
+    Job &j = jobs[i];
+    if (j.state != 1 && j.state != 2) return;
+    j.status = status; j.state = status ? 4 : 3;
+    if (!status && data) memcpy(j.data, data, n < j.len ? n : j.len);
+  }
 
   void clearAll() {
     memset(I, 0, sizeof I); memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X);
@@ -291,11 +346,12 @@ class VM {
     if (hasImg && img.dSize) memcpy(D, img.dinit, img.dSize);
   }
   void memReset() {
+    clearJobs();
     memset(Q, 0, sizeof Q); memset(M, 0, sizeof M); memset(X, 0, sizeof X); memset(L, 0, sizeof L); memset(trace, 0, sizeof trace);
     initDB();
   }
   // A programkép betöltése (a kép memóriájának a VM élettartama alatt érvényesnek kell maradnia)
-  void setImage(const ImageInfo &h) { img = h; hasImg = true; code = h.code; codeLen = h.codeLen; fault[0] = 0; initDB(); }
+  void setImage(const ImageInfo &h) { img = h; hasImg = true; code = h.code; codeLen = h.codeLen; fault[0] = 0; clearJobs(); initDB(); }
 
   uint8_t *areaPtr(uint8_t a, uint16_t &size) {
     switch (a) {
@@ -842,6 +898,48 @@ class VM {
       case B_RT: {
         if (en) for (uint8_t i = 0; i < 16; i++) xwb(inst + i, 0);
         return push(en);
+      }
+      case B_GET: case B_PUT: {
+        // ops: ID, terület, DB, eltolás, hossz, helyi kezdőcím, BUSY, ERROR, STATUS; példány: [0] jelzők (bit0 előző REQ, bit1 foglalt), [2..3] STATUS
+        if (n < 9) return die("Hibas operandusszam");
+        uint32_t io; uint8_t ia = instArea(inst, io);
+        uint8_t fl = (uint8_t)readRaw(ia, io, 1); uint16_t status = (uint16_t)readRaw(ia, io + 2, 2);
+        uint8_t busy = (fl >> 1) & 1, done = 0, err = 0;
+        bool put = id == B_PUT;
+        uint32_t len = (uint32_t)rdVal(ops[4], T_WORD);
+        const Operand &loc = ops[5];
+        uint32_t leo = 0; uint8_t *lm = isMem(loc.area) ? res(loc.area, loc.off, leo) : nullptr;
+        bool locOk = lm && len && leo + len <= resLimit(loc.area);
+        if (busy) {
+          int i = -1;
+          if (jobs) for (int k = 0; k < PG_MAX_JOBS; k++) if (jobs[k].state && jobs[k].ia == ia && jobs[k].io == io) { i = k; break; }
+          if (i < 0) { busy = 0; err = 1; status = 9; }
+          else if (jobs[i].state == 3) {
+            busy = 0; status = 0; done = 1;
+            if (!put) { if (locOk) memcpy(lm + leo, jobs[i].data, len); else { done = 0; err = 1; status = 8; } }
+            jobs[i].state = 0;
+          } else if (jobs[i].state == 4) { busy = 0; err = 1; status = jobs[i].status; jobs[i].state = 0; }
+        } else if (en && !(fl & 1)) {
+          if (len < 1 || len > PG_MAX_LEN) { err = 1; status = 6; }
+          else if (!locOk) { err = 1; status = 8; }
+          else {
+            if (!jobs) jobs = (Job *)calloc(PG_MAX_JOBS, sizeof(Job));
+            int i = -1;
+            if (jobs) for (int k = 0; k < PG_MAX_JOBS; k++) if (!jobs[k].state) { i = k; break; }
+            if (i < 0) { err = 1; status = 7; }
+            else {
+              Job &j = jobs[i];
+              j.ia = ia; j.io = (uint16_t)io; j.put = put; j.conn = (uint16_t)rdVal(ops[0], T_WORD); j.area = (uint8_t)rdVal(ops[1], T_BYTE);
+              j.db = (uint16_t)rdVal(ops[2], T_WORD); j.off = (uint16_t)rdVal(ops[3], T_WORD); j.len = (uint8_t)len; j.status = 0;
+              if (put) memcpy(j.data, lm + leo, len);
+              j.state = 1; busy = 1; status = 0;
+            }
+          }
+        }
+        fl = (en ? 1 : 0) | (busy ? 2 : 0);
+        writeRaw(ia, io, 1, fl); writeRaw(ia, io + 2, 2, status);
+        wrBool(ops[6], busy); wrBool(ops[7], err); wrVal(ops[8], (double)status, T_WORD);
+        return push(done);
       }
     }
     // EN/ENO dobozok

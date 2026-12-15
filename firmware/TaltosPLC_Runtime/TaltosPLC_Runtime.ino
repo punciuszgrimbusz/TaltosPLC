@@ -34,7 +34,7 @@
 #include "esp_random.h"
 #endif
 
-#define TPLC_FW_VERSION "0.4.3"
+#define TPLC_FW_VERSION "0.5.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -146,6 +146,41 @@ static volatile uint8_t tcpPanelSt[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
 #if TPLC_NET
 struct HpConn { WiFiClient c; uint32_t ip, nextMs, okMs; uint8_t fails; uint16_t tid; };   // a hálózati taszk kapcsolatai
 #endif
+// --- Eszközök közti kommunikáció (fw 0.5.0) – Modbus a gerinc, a PROFIBUS/PROFINET az ihlet:
+//  TáltosBus-eszköz: a PLC Modbus RTU slave az RS485-ön (a programkép 'MBS1' függeléke szerint, a loop-ban, a ciklushatáron);
+//  TáltosNet-szerver: Modbus TCP (502) a hálózati taszkban, a kérés a postafiókon át a ciklushatáron fut;
+//  TáltosNet-master: a hozzá kötött slave PLC-k ('MBT1') ciklikus lekérdezése a hálózati taszkban (a PLC a kliens);
+//  PUT/GET ('PGC1'): a GET/PUT utasítás kérései RS485-ön (a tmb::Master soron kívüli kérése) vagy TCP-n (hálózati taszk).
+// A hálózati réteg (WiFiClient / WiFiServer) az Arduino-ESP32 3.x-ben a NetworkClient/NetworkServer neve: bármely lwIP-
+// interfészen működik, így a vezetékes Ethernet (W5500, ETH.h) később csak a netUp() feltételét bővíti.
+static tmb::Server mbs;
+static volatile uint8_t mbsNetFlags = 0;           // a hálózati taszknak: a szerver jelzői (bit0 TCP)
+static bool mbsUartOn = false;
+struct MbsFrame { uint16_t n; uint8_t b[260]; };
+static MbsFrame *mbsFrames = nullptr;              // 2 beérkezett keret (kupacon, csak TáltosBus-eszköz módban)
+static volatile uint8_t mbsHead = 0, mbsTail = 0;
+static uint8_t mbsLastTx[264]; static uint16_t mbsLastTxN = 0;   // a saját válasz visszhangja (RE → GND) ne legyen kérés
+// TáltosNet-master: partnerek és tételek ('MBT1'); a beolvasott I-bájtok árnyéka és a kimenő Q-kép (spinlock alatt)
+struct TcpPart { uint8_t ip[4]; uint16_t port, per, st; uint8_t unit; char name[27]; };
+struct TcpItem { uint8_t p, fc, qty; uint16_t reg, off; };
+static TcpPart tcpParts[4];
+static TcpItem tcpItems[16];
+static uint8_t tcpPartN = 0, tcpItemN = 0;
+static uint16_t tcpTmo = 500;
+static volatile uint32_t tcpGen = 0;
+static volatile uint8_t tcpPartSt[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+static uint8_t tcpShadow[64], tcpMask[64], tcpQ[64];
+static bool tcpRun = false;
+// PUT/GET: kapcsolatok ('PGC1') és a hálózati taszknak átadott kérések (a VM jobs[] indexével)
+struct PgConn { uint16_t id, port, tmo; uint8_t kind, unit, ip[4]; char name[27]; };
+static PgConn pgConns[8];
+static uint8_t pgConnN = 0;
+struct PgXfer { volatile uint8_t st; uint8_t conn, len, pduLen; uint16_t status; uint32_t epoch; uint8_t pdu[8 + 200], data[200]; };   // st: 0 szabad, 1 a hálózatnak, 2 kész
+static PgXfer *pgx = nullptr;
+static uint32_t pgEpoch = 1, pgRtuEpoch = 0;
+static int8_t pgRtuJob = -1;
+static uint32_t pgOk = 0, pgErr = 0;
+static uint8_t mbsTcpClients = 0;
 
 // --------------------------------------------------------------------------
 // Lábak (GPIO) kezelése
@@ -158,7 +193,8 @@ enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4,
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
-// feldolgozása, 4 válasz/fájl küldése, 5 alvás, 6 HMI-panelek TCP-n (0.4.2); útvonal: 1 /, 2 hello, 3 nonce, 4 login, 5 logout, 6 hmi.json, 7 state,
+// feldolgozása, 4 válasz/fájl küldése, 5 alvás, 6 HMI-panelek TCP-n (0.4.2), 7 TáltosNet-szerver, 8 TáltosNet-master,
+// 9 PUT/GET TCP-n (0.5.0); útvonal: 1 /, 2 hello, 3 nonce, 4 login, 5 logout, 6 hmi.json, 7 state,
 // 8 read, 9 write, 10 egyéb.
 struct Crumbs { uint32_t magic; uint8_t loopSt, netSt, path, pad; uint32_t loopMs, netMs; };
 static const uint32_t CRUMB_MAGIC = 0x434D5242;
@@ -202,6 +238,21 @@ static void diagAdd(uint8_t type, uint8_t a, uint16_t b, uint32_t c, uint32_t d)
   diagBuf[diagSeq % DIAG_N] = r; diagSeq = diagSeq + 1;
 #if TPLC_NET
   taskEXIT_CRITICAL(&diagMux);
+#endif
+}
+
+// a TáltosNet-master adatai (loop ↔ hálózati taszk) – 0.5.0
+#if TPLC_NET
+static portMUX_TYPE tcpMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
+static void tcpLock() {
+#if TPLC_NET
+  taskENTER_CRITICAL(&tcpMux);
+#endif
+}
+static void tcpUnlock() {
+#if TPLC_NET
+  taskEXIT_CRITICAL(&tcpMux);
 #endif
 }
 
@@ -334,6 +385,13 @@ static void readInputs() {
   }
   if (mb) mb->apply(vm.I, SIZE_I);   // Modbus-adatok és állapotbájtok (a háttérben beolvasott utolsó értékek)
   for (uint8_t i = 0; i < tcpPanelN; i++) if (tcpPanels[i].st < SIZE_I) vm.I[tcpPanels[i].st] = tcpPanelSt[i];   // HMI-panelek TCP-n (0.4.2)
+  if (tcpItemN) {   // TáltosNet-master (0.5.0): a slave PLC-ktől jött adatok és a partnerek állapotbájtja
+    tcpLock();
+    for (uint8_t b = 0; b < 64 && b < SIZE_I; b++) if (tcpMask[b]) vm.I[b] = tcpShadow[b];
+    for (uint8_t i = 0; i < tcpPartN; i++) if (tcpParts[i].st < SIZE_I) vm.I[tcpParts[i].st] = tcpPartSt[i];
+    tcpUnlock();
+  }
+  if (mbs.on() && mbs.st < SIZE_I) vm.I[mbs.st] = mbs.status(monoMs());   // a Modbus-szerver felügyelete (0.5.0)
 }
 
 static void writeOutputs(bool allOff) {
@@ -501,8 +559,10 @@ static void aixPoll() {
 
 // Modbus RTU: a soros port és a tételek beállítása a programkép 'MBR1' függeléke alapján
 static void mbSetup() {
-  if (mbUartOn) { Serial1.end(); mbUartOn = false; }
-  if (!info.mbCount) { if (mb) { free(mb); mb = nullptr; } return; }
+  if (mbsUartOn) Serial1.onReceive(NULL);
+  if (mbUartOn || mbsUartOn) { Serial1.end(); mbUartOn = false; mbsUartOn = false; }
+  pgRtuJob = -1;
+  if (!info.mbTab) { if (mb) { free(mb); mb = nullptr; } return; }   // nincs 'MBR1': az RS485 nem vezérlő (lehet eszköz, lásd mbsSetup)
   if (!mb) mb = (tmb::Master *)malloc(sizeof(tmb::Master));
   if (!mb) return;
   mb->init(info.mbTab, info.mbCount, info.mbBaud, info.mbFmt, info.mbTimeout);
@@ -527,6 +587,126 @@ static void mbPoll() {
   }
 }
 
+// TáltosBus-eszköz: a soros port megszakításából (UART-taszk) – a keret végét a hardveres RX-időtúllépés (≈ 3,5 karakter
+// csend) jelzi; a keret a sorba kerül, a loop dolgozza fel a ciklushatáron
+static void mbsOnRx() {
+  if (!mbsFrames) { while (Serial1.available() > 0) Serial1.read(); return; }
+  uint8_t h = mbsHead, nx = (uint8_t)((h + 1) % 2);
+  MbsFrame &f = mbsFrames[h];
+  uint16_t n = 0;
+  while (Serial1.available() > 0) { int c = Serial1.read(); if (c < 0) break; if (n < sizeof f.b) f.b[n++] = (uint8_t)c; }
+  if (!n || nx == mbsTail) return;              // tele a sor: a keret elveszik (a master megismétli)
+  f.n = n; mbsHead = nx;
+}
+static void mbsSetup() {
+  mbs.init(info.mbsTab, info.mbsCount, info.dbdTab, info.dbdCount);
+  mbsNetFlags = mbs.flags;
+  mbsHead = mbsTail = 0;
+  if (!(mbs.flags & tmb::Server::F_RTU) || mbUartOn) return;
+  if (!mbsFrames) mbsFrames = (MbsFrame *)malloc(sizeof(MbsFrame) * 2);
+  if (!mbsFrames) return;
+  uint32_t cfg = mbs.fmt == 1 ? SERIAL_8E1 : mbs.fmt == 2 ? SERIAL_8O1 : mbs.fmt == 3 ? SERIAL_8N2 : SERIAL_8N1;
+  Serial1.setRxBufferSize(512);
+  Serial1.begin(tmb::BAUDS[mbs.baudIdx & 7], cfg, mbs.rx, mbs.tx);
+  if (mbs.de != 0xFF) { Serial1.setPins(mbs.rx, mbs.tx, -1, mbs.de); Serial1.setMode(UART_MODE_RS485_HALF_DUPLEX); }
+  Serial1.setRxTimeout(4);                      // ≈ 3,5 karakternyi csend = a keret vége (Modbus RTU)
+  Serial1.onReceive(mbsOnRx, true);
+  mbsUartOn = true;
+}
+// a beérkezett RTU-keretek feldolgozása – a loop-ban, a ciklusok között (konzisztens memóriakép)
+static void mbsPoll() {
+  if (!mbsUartOn || !mbsFrames) return;
+  while (mbsTail != mbsHead) {
+    MbsFrame &f = mbsFrames[mbsTail];
+    bool echo = f.n == mbsLastTxN && memcmp(f.b, mbsLastTx, f.n) == 0;
+    if (!echo) {
+      VmMem mem;
+      uint16_t r = mbs.rtu(f.b, f.n, mbsLastTx, mem, monoMs());
+      if (r) { mbsLastTxN = r; Serial1.write(mbsLastTx, r); } else mbsLastTxN = 0;
+    } else mbsLastTxN = 0;
+    mbsTail = (uint8_t)((mbsTail + 1) % 2);
+  }
+}
+// TáltosNet-master: a 'MBT1' függelék (partnerek 38 bájtosan, tételek 8 bájtosan)
+static void tcpSetup() {
+  TcpPart tp[4]; TcpItem ti[16];
+  uint8_t np = info.mbtParts > 4 ? 4 : info.mbtParts, ni = info.mbtItems > 16 ? 16 : info.mbtItems;
+  for (uint8_t i = 0; i < np; i++) {
+    const uint8_t *e = info.mbtTab + i * 38; TcpPart &p = tp[i];
+    memcpy(p.ip, e, 4); p.port = e[4] | (e[5] << 8); p.unit = e[6]; p.per = e[8] | (e[9] << 8); p.st = e[10] | (e[11] << 8);
+    memcpy(p.name, e + 12, 26); p.name[26] = 0;
+    if (!p.port) p.port = 502;
+    if (p.per < 20) p.per = 20;
+  }
+  for (uint8_t i = 0; i < ni; i++) { const uint8_t *e = info.mbtItemTab + i * 8; TcpItem &t = ti[i]; t.p = e[0]; t.fc = e[1]; t.reg = e[2] | (e[3] << 8); t.qty = e[4]; t.off = e[6] | (e[7] << 8); }
+  tcpLock();
+  memcpy(tcpParts, tp, sizeof tp); memcpy(tcpItems, ti, sizeof ti); tcpPartN = np; tcpItemN = ni; tcpTmo = info.mbtTimeout ? info.mbtTimeout : 500;
+  memset(tcpMask, 0, sizeof tcpMask); memset(tcpShadow, 0, sizeof tcpShadow);
+  for (uint8_t i = 0; i < ni; i++) if (ti[i].fc == 3 || ti[i].fc == 4) for (uint16_t b = ti[i].off; b < ti[i].off + ti[i].qty * 2 && b < 64; b++) tcpMask[b] = 1;
+  for (uint8_t i = 0; i < 4; i++) tcpPartSt[i] = 0xFF;
+  tcpGen = tcpGen + 1;
+  tcpUnlock();
+}
+// PUT/GET-kapcsolatok ('PGC1')
+static void pgSetup() {
+  pgConnN = info.pgcCount > 8 ? 8 : info.pgcCount;
+  for (uint8_t i = 0; i < pgConnN; i++) {
+    const uint8_t *e = info.pgcTab + i * 38; PgConn &c = pgConns[i];
+    c.id = e[0] | (e[1] << 8); c.kind = e[2]; c.unit = e[3]; memcpy(c.ip, e + 4, 4); c.port = e[8] | (e[9] << 8); c.tmo = e[10] | (e[11] << 8);
+    memcpy(c.name, e + 12, 26); c.name[26] = 0;
+    if (!c.port) c.port = 502;
+    if (c.tmo < 100) c.tmo = 1000;
+  }
+  pgEpoch++; pgRtuJob = -1;
+}
+// a ciklus után: a kimenő Q-kép a TáltosNet-masternek (írni csak RUN-ban)
+static void tcpSyncQ() {
+  if (!tcpItemN) return;
+  tcpLock(); memcpy(tcpQ, vm.Q, sizeof tcpQ); tcpRun = state == ST_RUN; tcpUnlock();
+}
+static int pgConnIdx(uint16_t id) { for (uint8_t i = 0; i < pgConnN; i++) if (pgConns[i].id == id) return i; return -1; }
+static bool netUp();
+// PUT/GET: a VM kéréseinek továbbítása és lezárása – a loop-ban, a ciklusok között
+static void pgDispatch() {
+  if (!vm.jobs) return;
+  if (pgx) for (int i = 0; i < PG_MAX_JOBS; i++) {
+    if (pgx[i].st != 2) continue;
+    if (pgx[i].epoch == pgEpoch) { vm.jobDone(i, pgx[i].status, pgx[i].data, pgx[i].len); if (pgx[i].status) pgErr++; else pgOk++; }
+    pgx[i].st = 0;
+  }
+  if (mb && mb->jobState == 3) {
+    if (pgRtuJob >= 0 && pgRtuEpoch == pgEpoch) { vm.jobDone(pgRtuJob, mb->jobStatus, mb->jobResp, mb->jobRespLen); if (mb->jobStatus) pgErr++; else pgOk++; }
+    mb->jobState = 0; pgRtuJob = -1;
+  }
+  for (int i = 0; i < PG_MAX_JOBS; i++) {
+    Job &j = vm.jobs[i];
+    if (j.state != 1) continue;
+    int ci = pgConnIdx(j.conn);
+    if (ci < 0) { vm.jobDone(i, 3); pgErr++; continue; }
+    const PgConn &c = pgConns[ci];
+    uint8_t pdu[8 + PG_MAX_LEN];
+    pdu[0] = j.put ? tmb::FC_PUT : tmb::FC_GET; pdu[1] = j.area; pdu[2] = j.db >> 8; pdu[3] = (uint8_t)j.db; pdu[4] = j.off >> 8; pdu[5] = (uint8_t)j.off; pdu[6] = j.len;
+    uint8_t n = 7; if (j.put) { memcpy(pdu + 7, j.data, j.len); n = (uint8_t)(7 + j.len); }
+    if (c.kind == 1) {
+      if (!mb) { vm.jobDone(i, 3); pgErr++; continue; }
+      if (pgRtuJob >= 0 || mb->jobState) continue;   // egyszerre egy RS485-ös kérés; ez a következő körben megy
+      if (mb->jobPut(c.unit, pdu, n)) { j.state = 2; pgRtuJob = (int8_t)i; pgRtuEpoch = pgEpoch; }
+      continue;
+    }
+#if TPLC_NET
+    if (!netUp()) { vm.jobDone(i, 3); pgErr++; continue; }
+    if (!pgx) pgx = (PgXfer *)calloc(PG_MAX_JOBS, sizeof(PgXfer));
+    if (!pgx || pgx[i].st) continue;
+    PgXfer &x = pgx[i];
+    x.conn = (uint8_t)ci; memcpy(x.pdu, pdu, n); x.pduLen = n; x.len = 0; x.status = 0; x.epoch = pgEpoch;
+    j.state = 2;
+    __sync_synchronize();
+    x.st = 1;
+#else
+    vm.jobDone(i, 3); pgErr++;
+#endif
+  }
+}
 // a programkép 'HPT1' függelékéből panelenként a változótábla (a régi táblák felszabadítása után) – csak a loop taszkból
 static void ptabLoad() {
   for (uint8_t i = 0; i < ptabN; i++) { free(ptabs[i]); ptabs[i] = nullptr; }
@@ -594,7 +774,10 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   aixSetup();
   ptabLoad();
   mbSetup();
+  mbsSetup();
   hpSetup();
+  tcpSetup();
+  pgSetup();
   hasProg = true;
   return true;
 }
@@ -643,6 +826,8 @@ static NetCfg netCfg;
 static const uint16_t NETCFG_LEN = 1 + 33 + 65 + 33 + 65;
 static volatile bool netReloadUsers = false, netReloadTags = false, netApplyReq = false;
 static uint8_t netStatus = 0;   // 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
+// van-e IP-hálózat (WiFi-állomás vagy saját hozzáférési pont) – a vezetékes Ethernet (W5500) majd itt bővíti
+static bool netUp() { return netStatus == 2 || netStatus == 3; }
 // Jelzők (/net.cfg 0. bájt): bit0 WiFi be, bit1 saját hálózat tartaléknak (ha a megadott hálózat nem érhető el),
 // bit4 saját hálózat mindig (0.3.1). Saját hálózat neve: a gépnév, ha nem az alapértelmezett, különben TaltosPLC-xxxx.
 static const uint8_t NF_WIFI = 1, NF_AP_FALLBACK = 2, NF_AP_ALWAYS = 16;
@@ -734,7 +919,7 @@ static void netStateText(char *out, size_t n) {
 // így a HMI mindig teljes ciklus utáni állapotot lát, és az írás a következő ciklus elején hat.
 static portMUX_TYPE mbMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint8_t mbState = 0;   // 0 üres, 1 vár, 3 feldolgozás alatt, 2 kész, 4 elhagyott
-static volatile uint8_t mbKind = 0;    // a munka fajtája: 0 = webes HMI (netCore.job), 1 = HMI-panel TCP-n (hpJob)
+static volatile uint8_t mbKind = 0;    // a munka fajtája: 0 = webes HMI (netCore.job), 1 = HMI-panel TCP-n (hpJob), 2 = TáltosNet-szerver (mbsTcpJob)
 static SemaphoreHandle_t mbSem = nullptr;
 // a munka átadása a loop-nak és várakozás az eredményre (legfeljebb 2 s) – csak a hálózati taszkból
 static bool mailboxRun(uint8_t kind) {
@@ -774,11 +959,15 @@ static void hpJob() {
   io->readVals(0, n, hpVals);
   hpRegs = n;
 }
+// TáltosNet-szerver (0.5.0): a beérkezett Modbus TCP kérés PDU-ja és a válasz – a postafiókon át, a ciklushatáron
+static uint8_t mbsReq[256], mbsResp[260];
+static uint16_t mbsReqN = 0, mbsRespN = 0;
+static void mbsTcpJob() { VmMem mem; mbsRespN = mbs.process(mbsReq, mbsReqN, mbsResp, mem, monoMs()); }
 static void serviceMailbox() {
   if (mbState != 1) return;
   taskENTER_CRITICAL(&mbMux); bool go = mbState == 1; if (go) mbState = 3; taskEXIT_CRITICAL(&mbMux);
   if (!go) return;
-  if (mbKind == 1) hpJob(); else netDoJob(netCore.job);
+  if (mbKind == 1) hpJob(); else if (mbKind == 2) mbsTcpJob(); else netDoJob(netCore.job);
   bool give = false;
   taskENTER_CRITICAL(&mbMux); if (mbState == 3) { mbState = 2; give = true; } else mbState = 0; taskEXIT_CRITICAL(&mbMux);
   if (give) xSemaphoreGive(mbSem);
@@ -942,10 +1131,11 @@ static uint8_t hpN = 0;
 static uint16_t hpTmo = 500;
 static uint32_t hpGenSeen = 0;
 // egy Modbus TCP kérés–válasz; 0 = rendben, különben állapotkód (1 időtúllépés, 2 hibás keret, 0x80|kód kivétel)
-static uint8_t hpXfer(HpConn &h, const uint8_t *pdu, uint16_t len, uint8_t *resp, uint16_t want) {
+// (unit: a Modbus TCP egységazonosító, tmo: időtúllépés ms; respLen: a válasz-PDU tényleges hossza)
+static uint8_t mbXfer(HpConn &h, const uint8_t *pdu, uint16_t len, uint8_t *resp, uint16_t want, uint8_t unit, uint16_t tmo, uint16_t *respLen) {
   static uint8_t f[7 + 250];
   h.tid++;
-  f[0] = h.tid >> 8; f[1] = (uint8_t)h.tid; f[2] = 0; f[3] = 0; f[4] = (uint8_t)((len + 1) >> 8); f[5] = (uint8_t)(len + 1); f[6] = 1;
+  f[0] = h.tid >> 8; f[1] = (uint8_t)h.tid; f[2] = 0; f[3] = 0; f[4] = (uint8_t)((len + 1) >> 8); f[5] = (uint8_t)(len + 1); f[6] = unit;
   memcpy(f + 7, pdu, len);
   while (h.c.available() > 0) h.c.read();
   if (h.c.write(f, 7 + len) != (size_t)(7 + len)) return tmb::ST_TIMEOUT;
@@ -953,7 +1143,7 @@ static uint8_t hpXfer(HpConn &h, const uint8_t *pdu, uint16_t len, uint8_t *resp
   uint16_t got = 0, need = 7;
   static uint8_t r[7 + 256];
   while (got < need) {
-    if (millis() - t0 > hpTmo || !h.c.connected()) return got ? tmb::ST_BADFRAME : tmb::ST_TIMEOUT;
+    if (millis() - t0 > tmo || !h.c.connected()) return got ? tmb::ST_BADFRAME : tmb::ST_TIMEOUT;
     int a = h.c.available();
     if (a <= 0) { vTaskDelay(1); continue; }
     while (a-- > 0 && got < need) r[got++] = (uint8_t)h.c.read();
@@ -965,21 +1155,27 @@ static uint8_t hpXfer(HpConn &h, const uint8_t *pdu, uint16_t len, uint8_t *resp
   }
   const uint8_t *p = r + 7; uint16_t pl = (uint16_t)(need - 7);
   if (pl >= 2 && p[0] == (pdu[0] | 0x80)) return (uint8_t)(0x80 | (p[1] & 0x7F));
-  if (pl != want || p[0] != pdu[0]) return tmb::ST_BADFRAME;
+  if ((want && pl != want) || p[0] != pdu[0]) return tmb::ST_BADFRAME;
   if (resp) memcpy(resp, p, pl);
+  if (respLen) *respLen = pl;
   return tmb::ST_OK;
+}
+static uint8_t hpXfer(HpConn &h, const uint8_t *pdu, uint16_t len, uint8_t *resp, uint16_t want) { return mbXfer(h, pdu, len, resp, want, 1, hpTmo, nullptr); }
+// kapcsolódás a partnerhez (fix IP, vagy a neve alapján mDNS-sel); false = nem érhető el
+static bool mbConnect(HpConn &h, const uint8_t *ip4, const char *name, uint16_t port) {
+  if (h.c.connected()) return true;
+  h.c.stop();
+  uint32_t ip = (uint32_t)ip4[0] | ((uint32_t)ip4[1] << 8) | ((uint32_t)ip4[2] << 16) | ((uint32_t)ip4[3] << 24);
+  if (!ip && name[0]) { netMarkBusy(); IPAddress a = MDNS.queryHost(name, 1000); ip = (uint32_t)a; }   // <név>.local
+  if (!ip) return false;
+  h.ip = ip;
+  if (!h.c.connect(IPAddress(ip), port, 1000)) return false;
+  h.c.setNoDelay(true);
+  return true;
 }
 static uint8_t hpRound(uint8_t i) {
   HpConn &h = hpc[i]; const TcpPanel &p = hpCfg[i];
-  if (!h.c.connected()) {
-    h.c.stop();
-    uint32_t ip = (uint32_t)p.ip[0] | ((uint32_t)p.ip[1] << 8) | ((uint32_t)p.ip[2] << 16) | ((uint32_t)p.ip[3] << 24);
-    if (!ip && p.name[0]) { netMarkBusy(); IPAddress a = MDNS.queryHost(p.name, 1000); ip = (uint32_t)a; }   // <név>.local
-    if (!ip) return tmb::ST_TIMEOUT;
-    h.ip = ip;
-    if (!h.c.connect(IPAddress(ip), p.port, 1000)) return tmb::ST_TIMEOUT;
-    h.c.setNoDelay(true);
-  }
+  if (!mbConnect(h, p.ip, p.name, p.port)) return tmb::ST_TIMEOUT;
   uint8_t pdu[6 + 2 * tmb::PANEL_CHUNK + 1], resp[2 + 42];
   pdu[0] = 3; pdu[1] = 0; pdu[2] = 0; pdu[3] = 0; pdu[4] = 21;
   uint8_t st = hpXfer(h, pdu, 5, resp, 44);
@@ -1028,6 +1224,151 @@ static void hpPoll() {
     h.nextMs = millis() + (h.fails >= 3 && hpCfg[i].per < 5000 ? 5000 : hpCfg[i].per);
   }
 }
+// ---------------- TáltosNet (0.5.0): Modbus TCP szerver, master és PUT/GET a hálózati taszkban ----------------
+// Szerver (a PLC az eszköz, mint a PROFINET I-device): 502-es port, legfeljebb 3 kliens; a kérés a postafiókon át a
+// ciklushatáron fut (konzisztens kép), a válasz a kliensnek megy. Ha a postafiók foglalt, 06-os kivétel (foglalt).
+// Biztonság: csak a programképben megadott átadási területek (és, ha engedélyezett, a PUT/GET M/DB-írása) érhetők el;
+// programletöltés, RUN/STOP, felhasználók, WiFi hálózatról továbbra sincs.
+struct MbsCli { WiFiClient c; uint32_t lastMs; uint16_t got; uint8_t b[7 + 256]; };
+static WiFiServer *mbsSrv = nullptr;
+static MbsCli *mbsCli = nullptr;
+static const uint8_t MBS_CLIENTS = 3;
+static void mbsTcpPoll() {
+  bool want = (mbsNetFlags & tmb::Server::F_TCP) && netUp();
+  if (!want) {
+    if (mbsSrv) { for (uint8_t i = 0; i < MBS_CLIENTS; i++) mbsCli[i].c.stop(); mbsSrv->end(); delete mbsSrv; mbsSrv = nullptr; }
+    mbsTcpClients = 0;
+    return;
+  }
+  if (!mbsCli) { mbsCli = new MbsCli[MBS_CLIENTS]; if (!mbsCli) return; }
+  if (!mbsSrv) { mbsSrv = new WiFiServer(tmb::MB_TCP_PORT); if (!mbsSrv) return; mbsSrv->begin(); mbsSrv->setNoDelay(true); }
+  WiFiClient nc = mbsSrv->accept();
+  if (nc) {
+    int slot = -1; uint32_t oldest = 0;
+    for (uint8_t i = 0; i < MBS_CLIENTS; i++) if (!mbsCli[i].c.connected()) { slot = i; break; }
+    if (slot < 0) for (uint8_t i = 0; i < MBS_CLIENTS; i++) if (millis() - mbsCli[i].lastMs >= oldest) { oldest = millis() - mbsCli[i].lastMs; slot = i; }   // tele: a legrégebben hallgató helyére
+    MbsCli &k = mbsCli[slot];
+    k.c.stop(); k.c = nc; k.c.setNoDelay(true); k.got = 0; k.lastMs = millis();
+  }
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < MBS_CLIENTS; i++) {
+    MbsCli &k = mbsCli[i];
+    if (!k.c.connected()) { k.got = 0; continue; }
+    if (millis() - k.lastMs > 60000) { k.c.stop(); k.got = 0; continue; }   // 60 s tétlenség: bontjuk
+    n++;
+    int a = k.c.available();
+    while (a-- > 0) {
+      int c = k.c.read(); if (c < 0) break;
+      k.b[k.got++] = (uint8_t)c; k.lastMs = millis();
+      if (k.got < 7) continue;
+      uint16_t l = (uint16_t)(k.b[4] << 8 | k.b[5]);
+      if (k.b[2] || k.b[3] || l < 2 || l > 254) { k.c.stop(); k.got = 0; break; }   // nem Modbus TCP
+      if (k.got < 6 + l) continue;
+      memcpy(mbsReq, k.b + 7, l - 1); mbsReqN = (uint16_t)(l - 1);
+      uint8_t out[7 + 260];
+      uint16_t r;
+      if (mailboxRun(2) && mbsRespN) { r = mbsRespN; memcpy(out + 7, mbsResp, r); }
+      else { out[7] = (uint8_t)(mbsReq[0] | 0x80); out[8] = 6; r = 2; }   // 06: az eszköz foglalt
+      memcpy(out, k.b, 5); out[4] = (uint8_t)((r + 1) >> 8); out[5] = (uint8_t)(r + 1); out[6] = k.b[6];
+      k.c.write(out, 7 + r);
+      k.got = 0;
+    }
+  }
+  mbsTcpClients = n;
+}
+// TáltosNet-master: a hozzá kötött slave PLC-k ciklikus lekérdezése (a PLC a kliens, mint a PROFINET IO-controller)
+static HpConn *mtc = nullptr;
+static TcpPart mtCfg[4];
+static TcpItem mtItem[16];
+static uint8_t mtN = 0, mtIN = 0;
+static uint16_t mtTmo = 500;
+static uint32_t mtGenSeen = 0;
+static uint8_t mtRound(uint8_t i) {
+  HpConn &h = mtc[i]; const TcpPart &p = mtCfg[i];
+  if (!mbConnect(h, p.ip, p.name, p.port)) return tmb::ST_TIMEOUT;
+  uint8_t in[64]; uint8_t inMask[64]; memset(inMask, 0, sizeof inMask);
+  uint8_t q[64]; bool run;
+  tcpLock(); memcpy(q, tcpQ, sizeof q); run = tcpRun; tcpUnlock();
+  uint8_t pdu[6 + 250], resp[2 + 250];
+  for (uint8_t k = 0; k < mtIN; k++) {
+    const TcpItem &t = mtItem[k];
+    if (t.p != i || !t.qty) continue;
+    if (t.fc == 3 || t.fc == 4) {
+      pdu[0] = t.fc; pdu[1] = t.reg >> 8; pdu[2] = (uint8_t)t.reg; pdu[3] = 0; pdu[4] = t.qty;
+      uint8_t st = mbXfer(h, pdu, 5, resp, (uint16_t)(2 + t.qty * 2), p.unit, mtTmo, nullptr);
+      if (st) return st;
+      if (resp[1] != t.qty * 2) return tmb::ST_BADFRAME;
+      for (uint16_t b = 0; b < t.qty * 2u && t.off + b < 64; b++) { in[t.off + b] = resp[2 + b]; inMask[t.off + b] = 1; }
+    } else if ((t.fc == 16 || t.fc == 6) && run) {
+      if (t.off + t.qty * 2u > 64) continue;
+      uint16_t len;
+      if (t.fc == 6) { pdu[0] = 6; pdu[1] = t.reg >> 8; pdu[2] = (uint8_t)t.reg; pdu[3] = q[t.off]; pdu[4] = q[t.off + 1]; len = 5; }
+      else { pdu[0] = 16; pdu[1] = t.reg >> 8; pdu[2] = (uint8_t)t.reg; pdu[3] = 0; pdu[4] = t.qty; pdu[5] = (uint8_t)(t.qty * 2); memcpy(pdu + 6, q + t.off, t.qty * 2); len = (uint16_t)(6 + t.qty * 2); }
+      uint8_t st = mbXfer(h, pdu, len, nullptr, 5, p.unit, mtTmo, nullptr);
+      if (st) return st;
+    }
+  }
+  // a kör minden olvasása sikerült: egyszerre kerül az árnyékba (a program egy kör adatait látja együtt)
+  tcpLock(); for (uint8_t b = 0; b < 64; b++) if (inMask[b]) tcpShadow[b] = in[b]; tcpUnlock();
+  return tmb::ST_OK;
+}
+static void mtPoll() {
+  if (tcpGen != mtGenSeen) {
+    tcpLock();
+    mtGenSeen = tcpGen; memcpy(mtCfg, tcpParts, sizeof mtCfg); memcpy(mtItem, tcpItems, sizeof mtItem); mtN = tcpPartN; mtIN = tcpItemN; mtTmo = tcpTmo;
+    tcpUnlock();
+    if (mtc) for (uint8_t i = 0; i < 4; i++) mtc[i].c.stop();
+    if (mtN && !mtc) mtc = new HpConn[4];
+    if (mtc) for (uint8_t i = 0; i < 4; i++) { mtc[i].nextMs = 0; mtc[i].fails = 0; mtc[i].ip = 0; mtc[i].okMs = 0; }
+  }
+  if (!mtN || !mtc) return;
+  bool up = netUp();
+  for (uint8_t i = 0; i < mtN; i++) {
+    HpConn &h = mtc[i];
+    if ((int32_t)(millis() - h.nextMs) < 0) continue;
+    uint8_t st = up ? mtRound(i) : tmb::ST_TIMEOUT;
+    if (st != tmb::ST_OK) h.c.stop();
+    // felügyeleti idő (a frissítési idő háromszorosa, legalább 1 s): egy-egy elmaradt kör még nem hiba
+    if (st == tmb::ST_OK) h.okMs = millis();
+    else if ((st == tmb::ST_TIMEOUT || st == tmb::ST_BADFRAME) && tcpPartSt[i] == tmb::ST_OK && millis() - h.okMs < tmb::panelWd(mtCfg[i].per)) { h.nextMs = millis() + mtCfg[i].per; continue; }
+    if (tcpPartSt[i] != st) { static DiagRate rt = { 0, 0 }; if (diagRateOk(rt)) diagAdd(DE_MODBUS, (uint8_t)(0x40 | i), st, tcpPartSt[i], h.ip); }
+    tcpPartSt[i] = st;
+    if (st == tmb::ST_TIMEOUT) { if (h.fails < 255) h.fails++; } else h.fails = 0;
+    h.nextMs = millis() + (h.fails >= 3 && mtCfg[i].per < 5000 ? 5000 : mtCfg[i].per);
+  }
+}
+// PUT/GET TCP-n: a loop által átadott kérések (pgx) végrehajtása; kapcsolatonként egy TCP-kapcsolat, amely megmarad
+static HpConn *pgc = nullptr;
+static uint32_t pgcKey[8];
+static void pgPoll() {
+  if (!pgx) return;
+  for (uint8_t i = 0; i < PG_MAX_JOBS; i++) {
+    PgXfer &x = pgx[i];
+    if (x.st != 1) continue;
+    if (!pgc) { pgc = new HpConn[8]; for (uint8_t k = 0; k < 8; k++) pgcKey[k] = 0; }
+    uint16_t status = 3; uint8_t len = 0;
+    if (pgc && x.conn < 8 && netUp()) {
+      const PgConn c = pgConns[x.conn];
+      HpConn &h = pgc[x.conn];
+      uint32_t key = ((uint32_t)c.ip[0] | ((uint32_t)c.ip[1] << 8) | ((uint32_t)c.ip[2] << 16) | ((uint32_t)c.ip[3] << 24)) ^ ((uint32_t)c.port << 1) ^ c.id ^ x.epoch;
+      if (pgcKey[x.conn] != key) { h.c.stop(); pgcKey[x.conn] = key; }   // új letöltés / más partner: új kapcsolat
+      if (mbConnect(h, c.ip, c.name, c.port)) {
+        static uint8_t resp[2 + 250]; uint16_t rl = 0;
+        uint8_t st = mbXfer(h, x.pdu, x.pduLen, resp, 0, c.unit, c.tmo, &rl);
+        if (st == tmb::ST_OK) {
+          bool get = x.pdu[0] == tmb::FC_GET;
+          if (get && rl == 2 + x.pdu[6] && resp[1] == x.pdu[6]) { memcpy(x.data, resp + 2, resp[1]); len = resp[1]; status = 0; }
+          else if (!get && rl == 7 && memcmp(resp, x.pdu, 7) == 0) status = 0;
+          else status = 2;
+        } else status = st & 0x80 ? tmb::pgExcStatus(st & 0x7F) : st;
+        if (st && !(st & 0x80)) h.c.stop();
+      } else h.c.stop();
+    }
+    x.len = len; x.status = status;
+    __sync_synchronize();
+    x.st = 2;
+  }
+}
 static volatile uint32_t netBeatMs = 0;      // a hálózati taszk életjele (0.3.8)
 static TaskHandle_t netTaskH = nullptr;
 static void netTask(void *) {
@@ -1036,6 +1377,9 @@ static void netTask(void *) {
     CRUMB_NET(1); netPoll();
     CRUMB_NET(2); if (web) web->handleClient();
     CRUMB_NET(6); hpPoll();
+    CRUMB_NET(7); mbsTcpPoll();
+    CRUMB_NET(8); mtPoll();
+    CRUMB_NET(9); pgPoll();
     CRUMB_NET(5); vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -1078,7 +1422,7 @@ static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      const size_t oN = 180; uint8_t *o = rbuf;
+      const size_t oN = 216; uint8_t *o = rbuf;   // 0.5.0: 216 bájt (@180..183 nulla: ott a HMI-panel 'THMI' jele áll)
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
@@ -1094,6 +1438,12 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
         o[145] = mb->n; o[146] = mb->lastErrItem; o[147] = mb->lastErr;
         putU32(o + 164, mb->cOk); putU32(o + 168, mb->cTimeout); putU32(o + 172, mb->cBad); putU32(o + 176, mb->cExc);
       }
+      {   // 0.5.0: eszközök közti kommunikáció – Modbus-szerver (TáltosBus-eszköz / TáltosNet-szerver), TáltosNet-master, PUT/GET
+        putU32(o + 184, mbs.cReq); putU32(o + 188, mbs.cExc); putU32(o + 192, mbs.cPg); putU32(o + 212, mbs.cBad);
+        o[196] = mbs.flags; o[197] = mbsTcpClients; o[198] = mbs.on() ? mbs.status(monoMs()) : 0xFF;
+        o[199] = tcpPartN; for (uint8_t i = 0; i < 4; i++) o[200 + i] = tcpPartSt[i];
+        putU32(o + 204, pgOk); putU32(o + 208, pgErr);
+      }
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
@@ -1103,7 +1453,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     }
     case C_STOP: goStop(); saveAutorun(false); reply(cmd, S_OK); break;
     case C_RUN: if (goRun()) { saveAutorun(true); reply(cmd, S_OK); } else reply(cmd, S_NOPROG); break;
-    case C_MEMRESET: vm.memReset(); retainClear(); reply(cmd, S_OK); break;
+    case C_MEMRESET: vm.memReset(); retainClear(); pgEpoch++; reply(cmd, S_OK); break;
 
     case C_DL_BEGIN: {
       if (n < 4) { reply(cmd, S_BADARG); break; }
@@ -1460,7 +1810,7 @@ void loop() {
   }
   CRUMB_LOOP(1); pollSerial();
   CRUMB_LOOP(2); serviceMailbox();
-  CRUMB_LOOP(3); if (hasProg) { aixPoll(); mbPoll(); }
+  CRUMB_LOOP(3); if (hasProg) { aixPoll(); mbPoll(); mbsPoll(); pgDispatch(); tcpSyncQ(); }
   CRUMB_LOOP(4);
   uint32_t now = monoMs();   // a PLC ideje (TON, TP, órajel-memória, ciklus): monoton, lásd monoUs
   // a watchdog „etetése” 100 ms-onként elég (3 s a határ) – így nem lassítja a ciklust

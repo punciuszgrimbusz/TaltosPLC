@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.4.3');
+  assert.strictEqual(info.firmware, '0.5.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -544,6 +544,71 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.ok(near(fl(8), -19), `XY-MD02 #2: −20,5 + 1,5 = ${fl(8)}`);
     assert.strictEqual(fl(12), 0, 'kikapcsolt skálázás → nincs érték');
     console.log('  ok  Modbus: skálázott valós értékek a %MD-ben (firmware-VM)');
+    await f.link.close(); await sleep(50);
+  })();
+
+  // fw 0.5.0: TáltosBus – a PLC mint master egy másik PLC-hez (a buszon a szimulált társ-PLC, tmb::Server), PUT/GET RS485-ön
+  await (async () => {
+    const sol = T.createSolution('S');
+    const a = T.createPlc('taltos-c6c', 'PLC_1'), b = T.createPlc('taltos-c6c', 'PLC_2');
+    sol.devices.push(a, b);
+    b.device.mbServer = { tcp: false, rtu: true, unit: 5, putget: true, wdMs: 0, statusAddr: '', areas: [{ name: 'Ki', dir: 'out', words: 4, addr: '%MW0' }, { name: 'Be', dir: 'in', words: 4, addr: '%MW8' }] };
+    b.device.mbLink = { master: a.id, conn: 'rtu', periodMs: 50 };
+    T.normalizeSolution(sol); T.assignLinkAddrs(sol, a, b);
+    const L = b.device.mbLink;
+    a.device.conns = [{ id: 1, name: 'K1', conn: 'rtu', partner: b.id }];
+    a.blocks[0].networks = [
+      T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'PUT', inst: 'P1', pins: { ID: '1', ADDR_1: 'P#M20.0 BYTE 4', SD_1: 'P#M60.0 BYTE 4', STATUS: '%MW2' } }, { t: 'O', k: 'S', op: '%M1.0' }]),
+      T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.1' }, { t: 'B', k: 'GET', inst: 'G1', pins: { ID: '1', ADDR_1: 'P#M8.0 BYTE 16', RD_1: 'P#M40.0 BYTE 16', STATUS: '%MW4' } }, { t: 'O', k: '=', op: '%M1.1' }]),
+      T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.2' }, { t: 'B', k: 'GET', inst: 'G2', pins: { ID: '1', ADDR_1: 'P#DB9.DBX0.0 BYTE 2', RD_1: 'P#M70.0 BYTE 2', STATUS: '%MW6', ERROR: '%M1.2' } }]),
+    ];
+    const ra = T.compileProject(a, T.plcContext(sol, a)); assert.ok(ra.ok, JSON.stringify(ra.errors));
+    assert.strictEqual(ra.minFirmware, '0.5.0');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MBS_PEER: '5' });
+    await sleep(100); await f.link.download(ra.image); await sleep(400);
+    const ia = +/\d+/.exec(L.iAddr)[0], qa = +/\d+/.exec(L.qAddr)[0], sa = +/\d+/.exec(L.statusAddr)[0];
+    let [ib] = await f.link.read([{ area: 0, off: ia, len: 8 }]);
+    assert.deepStrictEqual(Array.from(ib), [1, 2, 3, 4, 5, 6, 7, 8], 'a slave kiadott területe a master %IW-jében (STOP-ban is)');
+    let [st] = await f.link.read([{ area: 0, off: sa, len: 1 }]); assert.strictEqual(st[0], 0, 'kapcsolat állapota rendben');
+    await f.link.run();
+    await f.link.write(1, qa, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+    await f.link.write(2, 60, [0xDE, 0xAD, 0xBE, 0xEF]);
+    await f.link.writeBit(2, 0, 0, 1); await sleep(300);
+    await f.link.writeBit(2, 0, 1, 1); await f.link.writeBit(2, 0, 2, 1); await sleep(400);
+    const [m] = await f.link.read([{ area: 2, off: 0, len: 80 }]);
+    assert.strictEqual((m[2] << 8) | m[3], 0, 'PUT STATUS 0'); assert.strictEqual(m[1] & 1, 1, 'PUT DONE (S tekercs tartja)');
+    assert.strictEqual((m[4] << 8) | m[5], 0, 'GET STATUS 0');
+    assert.deepStrictEqual(Array.from(m.slice(40, 48)), [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88], 'a master Q-képe a slave fogadott területén (M8..15)');
+    assert.deepStrictEqual(Array.from(m.slice(52, 56)), [0xDE, 0xAD, 0xBE, 0xEF], 'PUT → a slave M20..23, GET-tel visszaolvasva');
+    assert.strictEqual((m[6] << 8) | m[7], 5, 'nem létező DB → STATUS 5 (hibás cím)');
+    const inf = await f.link.info();
+    assert.ok(inf.comm && inf.comm.pgOk >= 2 && inf.comm.pgErr >= 1, JSON.stringify(inf.comm));
+    console.log(`  ok  TáltosBus: PLC–PLC ciklikus adatcsere (8 bájt ki/be), PUT/GET RS485-ön, hibás cím → 5; ${inf.comm.pgOk} sikeres PUT/GET`);
+    await f.link.close(); await sleep(50);
+  })();
+
+  // fw 0.5.0: TáltosBus-eszköz – a PLC a slave (Modbus RTU szerver az átadási területekkel, PUT/GET engedéllyel)
+  await (async () => {
+    const p = T.createPlc('taltos-c6c', 'PLC_2');
+    p.device.mbServer = { tcp: false, rtu: true, unit: 5, putget: true, wdMs: 500, statusAddr: '%IB44', areas: [{ name: 'Ki', dir: 'out', words: 2, addr: '%MW100' }, { name: 'Be', dir: 'in', words: 2, addr: '%MW200' }] };
+    const r = T.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
+    const hb = T.readImageHeader(r.image); assert.ok(hb.mbServer && hb.mbServer.unit === 5 && hb.mbServer.wins.length === 2, JSON.stringify(hb.mbServer));
+    const reqs = ['0510000200020412345678', '050300000004', '0541020000006402', '0542020000009602aabb', '050300090001', '070300000001', '050600000001'];
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MBS_REQ: reqs.join(';') });
+    let err = ''; f.p.stderr.on('data', (d) => { err += d; });
+    await sleep(100); await f.link.download(r.image);
+    await f.link.write(2, 100, [0xAB, 0xCD, 0x00, 0x01]);
+    await sleep(1200);
+    const tx = err.split('\n').filter((l) => l.startsWith('MBSTX ')).map((l) => l.slice(6, -4));   // CRC nélkül
+    assert.deepStrictEqual(tx, ['051000020002', '050308abcd00011234' + '5678', '054102abcd', '0542020000009602', '058302', '058602'], tx.join(' '));
+    const [m] = await f.link.read([{ area: 2, off: 150, len: 2 }, { area: 2, off: 200, len: 4 }].slice(0, 1));
+    assert.deepStrictEqual(Array.from(m), [0xAA, 0xBB], 'PUT a %MW150-be');
+    const [ib] = await f.link.read([{ area: 0, off: 44, len: 1 }]); assert.strictEqual(ib[0], 0, 'a master a felügyeleti időn belül kérdezett');
+    await sleep(700);
+    const [ib2] = await f.link.read([{ area: 0, off: 44, len: 1 }]); assert.strictEqual(ib2[0], 1, 'felügyeleti idő lejárt → 1');
+    const inf = await f.link.info();
+    assert.ok(inf.comm.server.flags === 6 && inf.comm.server.requests === 6 && inf.comm.server.exc === 2 && inf.comm.server.putget === 2, JSON.stringify(inf.comm));
+    console.log('  ok  TáltosBus-eszköz: 03/16 az átadási területeken, GET/PUT, kivételek (02, 06 írásvédett), más cím néma, felügyeleti idő');
     await f.link.close(); await sleep(50);
   })();
 
