@@ -2881,6 +2881,12 @@
             else { loc = { kind: 'mem', type: T.BYTE, area: AREA.D, offset: di.base + lp.off, bit: 0 }; llen = lp.len; }
           } else if (lp.off + lp.len > AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a terület kilóg a memóriaterületből.`, ln);
           else { loc = { kind: 'mem', type: T.BYTE, area: lp.area, offset: lp.off, bit: 0 }; llen = lp.len; }
+        } else if ((() => { const w = parseOperandRaw(ltxt, ctx); return !w.error && w.arr && w.kind === 'mem'; })()) {
+          // egész tömb (TIA: Variant a tömbre) – a terület az első elemtől az utolsóig, Bool-tömb nélkül
+          const w = parseOperandRaw(ltxt, ctx);
+          if (w.type === T.BOOL) err(ni, el, `${b.title}: a(z) ${ln} lábra Bool-tömb nem köthető (bájtos terület kell).`, ln);
+          else if (w.area === AREA.L) err(ni, el, `${b.title}: a(z) ${ln} lábra ideiglenes (Temp) tömb nem köthető – a kérés több cikluson át tart.`, ln);
+          else { loc = { kind: 'mem', type: T.BYTE, area: w.area, offset: w.offset, bit: 0 }; llen = TYPE_SIZE[w.type] * w.arr.n; }
         } else {
           const o = operandFor(ni, el, ltxt, 0, ln, { writable: isGet });
           if (o && o.kind !== 'mem') err(ni, el, `${b.title}: a(z) ${ln} lábra memóriacím kell (nem állandó).`, ln);
