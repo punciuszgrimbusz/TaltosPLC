@@ -18,6 +18,12 @@ const EXTRA = {
   tpanel7: { chip: 'ESP32-S3', profiles: [], src: 'TaltosHMI-panel7.merged.bin', file: 'TaltosHMI-panel7.bin', name: 'Táltos HMI-panel 7"', sketch: 'TaltosHMI_Panel', ver: 'THP_FW_VERSION', panel: true },
 };
 
+// Táltos IO-N távoli I/O (a CI 'remote-io' feladata fordítja)
+const AVR = {
+  uno: { name: 'Táltos IO-N – Arduino Uno', file: 'TaltosIO-N_uno.hex' },
+  nano: { name: 'Táltos IO-N – Arduino Nano', file: 'TaltosIO-N_nano.hex' },
+};
+
 function trimImage(buf) {
   let end = buf.length;
   while (end > 0 && buf[end - 1] === 0xFF) end--;
@@ -52,9 +58,21 @@ function main(inDir, outDir) {
     manifest.boards[key] = { chip: b.chip, profiles: b.profiles, file: b.file, offset: 0, size: img.length, md5: crypto.createHash('md5').update(img).digest('hex'), name: b.name, version: ver, panel: !!b.panel };
     console.log(`${key}: ${img.length} bájt (${b.name} ${ver})`);
   }
+  // Táltos IO-N (Arduino Uno / Nano, AVR): Intel HEX – a Studio STK500-as feltöltője (avrflash.js) tölti fel
+  const tio = fs.readFileSync(path.join(__dirname, '..', 'firmware', 'TaltosIO_Nano', 'tio_slave.h'), 'utf8');
+  const fwv = parseInt((tio.match(/FW = (0x[0-9A-Fa-f]+)/) || [])[1] || '0', 16);
+  for (const [key, b] of Object.entries(AVR)) {
+    const src = path.join(inDir, b.file);
+    if (!fs.existsSync(src)) { console.log(`avr/${key}: nincs (${b.file}) – kimarad`); continue; }
+    const hex = fs.readFileSync(src);
+    fs.writeFileSync(path.join(outDir, b.file), hex);
+    manifest.avr = manifest.avr || {};
+    manifest.avr[key] = { name: b.name, file: b.file, size: hex.length, md5: crypto.createHash('md5').update(hex).digest('hex'), version: `${fwv >> 8}.${fwv & 0xFF}` };
+    console.log(`avr/${key}: ${hex.length} bájt (${b.name})`);
+  }
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   console.log('manifest.json kész, firmware ' + version);
 }
 
 if (require.main === module) main(process.argv[2] || 'firmware-bin', process.argv[3] || 'site/firmware');
-module.exports = { trimImage, BOARDS, EXTRA };
+module.exports = { trimImage, BOARDS, EXTRA, AVR };

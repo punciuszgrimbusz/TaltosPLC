@@ -4980,6 +4980,8 @@
             master ? h('button', { class: 'btn', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Címek automatikus kiosztása') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
+            tdd && tdd.id === 'taltos-io-n' ? h('button', { class: 'btn', id: 'nv-io-fw', title: 'A Táltos IO-N firmware az Arduino Unóra / Nanóra, USB-n (Arduino IDE nélkül).', onclick: () => ioFirmware(d) }, 'Firmware feltöltése (USB)…') : null,
+            tdd && tdd.id === 'taltos-io-n' ? h('button', { class: 'btn', id: 'nv-io-setup', title: 'Slave-cím, sebesség, felügyeleti idő beírása a modulba és élő I/O-próba, USB-n.', onclick: () => ioSetup(d) }, 'Beállítás és I/O-próba (USB)…') : null,
             master ? h('button', { class: 'btn', id: 'nv-fd-unlink', title: 'Az eszköz leválik a PLC RS485-buszáról, de a projektben (a vásznon) megmarad.', onclick: () => disconnectField(d) }, 'Leválasztás a hálózatról') : null,
             h('button', { class: 'btn warn', id: 'nv-fd-del', onclick: () => deleteField(d) }, 'Törlés a projektből…'))),
         tdd ? h('div', {},
@@ -5288,6 +5290,202 @@
   }
   async function findPortAgain(vid) {
     try { const ports = await navigator.serial.getPorts(); return ports.find((p) => (p.getInfo().usbVendorId || 0) === vid) || ports[0] || null; } catch (e) { return null; }
+  }
+  // ==================================================================
+  // Táltos IO-N (Arduino Uno / Nano): firmware feltöltése és beállítás USB-n (avrflash.js)
+  // ==================================================================
+  const IO_BOARD_KEY = 'taltosplc.ion.board';
+  const d0Warn = () => h('div', { class: 'io-warn' }, h('b', {}, '⚠ Előtte húzd ki a D0 (RX) vezetéket!'), ' Az RS485-modul a D0-ra kötött kimenetével „lefogja” az USB-s adatot – a feltöltés és a beállítás csak nélküle megy. Utána kösd vissza.');
+  async function pickSerial(addLog) {
+    try { return await navigator.serial.requestPort({ filters: USB_FILTERS }); }
+    catch (e) {
+      if (e.name === 'NotFoundError') { try { return await navigator.serial.requestPort(); } catch (e2) { addLog('Nem választottál portot.'); return null; } }
+      throw e;
+    }
+  }
+  function ioFirmware(dev) {
+    const A = window.TPLC_AVR;
+    let man = null, busy = false, closeFn = null, customImg = null, customName = '';
+    const sel = h('select', { id: 'io-fw-board', style: { minWidth: '240px' } },
+      Object.entries(A.BOARDS).map(([k, b]) => h('option', { value: k, selected: k === (localStorage.getItem(IO_BOARD_KEY) || 'uno') }, b.name)),
+      h('option', { value: '@file' }, 'Saját .hex fájl…'));
+    const custom = h('input', { type: 'file', accept: '.hex', style: { display: 'none' } });
+    const verLine = h('div', { class: 'hint' }, 'Firmware-lista betöltése…');
+    const bar = h('div'), phase = h('div', { class: 'hint', style: { minHeight: '18px' } }, '');
+    const logBox = h('pre', { class: 'fw-log', id: 'io-fw-log' });
+    const addLog = (m) => { logBox.textContent += m + '\n'; logBox.scrollTop = logBox.scrollHeight; };
+    const goBtn = h('button', { class: 'btn pri', id: 'io-fw-go' }, 'Feltöltés');
+    const setupBtn = h('button', { class: 'btn', style: { display: 'none' }, onclick: () => { if (closeFn) closeFn(null); ioSetup(dev); } }, 'Beállítás és I/O-próba…');
+    const closeBtn = h('button', { class: 'btn', onclick: () => { if (!busy && closeFn) closeFn(null); } }, 'Bezárás');
+    const progress = (f, ph) => { bar.style.width = Math.round(f * 100) + '%'; if (ph) phase.textContent = ph + (f > 0 && f < 1 ? ' ' + Math.round(f * 100) + '%' : ''); };
+    sel.addEventListener('change', () => { if (sel.value === '@file') custom.click(); else localStorage.setItem(IO_BOARD_KEY, sel.value); });
+    custom.addEventListener('change', async () => {
+      const f = custom.files[0]; if (!f) return;
+      try { customImg = A.parseHex(await f.text()); customName = f.name; addLog(`Kiválasztott fájl: ${f.name} (${customImg.length} bájt).`); }
+      catch (e) { customImg = null; addLog('Hibás .hex fájl: ' + e.message); }
+    });
+    goBtn.onclick = async () => {
+      if (!('serial' in navigator)) { addLog('Ez a böngésző nem támogatja az USB (Web Serial) kapcsolatot. Használd a Chrome-ot, az Edge-et vagy az asztali alkalmazást.'); return; }
+      let img, bauds = [115200, 57600], label;
+      try {
+        if (sel.value === '@file') {
+          if (!customImg) { custom.click(); return; }
+          img = customImg; label = customName;
+        } else {
+          const b = A.BOARDS[sel.value], m = man && man.m.avr && man.m.avr[sel.value];
+          bauds = b.bauds;
+          if (!m) { addLog('A kész firmware nem érhető el (nincs internet, vagy még nem készült el). Válassz egy .hex fájlt (Arduino IDE: Vázlat → Lefordított bináris exportálása).'); return; }
+          addLog(`Firmware letöltése: ${m.file} (${m.version})…`);
+          const raw = await fwFetch(man.base, m.file, true);
+          if (m.md5 && window.TPLC_FLASH && window.TPLC_FLASH.md5Hex(raw) !== m.md5) throw new Error('A letöltött firmware sérült (MD5 eltérés). Próbáld újra.');
+          img = A.parseHex(new TextDecoder().decode(raw)); label = `${b.name}, ${m.version}`;
+        }
+      } catch (e) { addLog('Hiba: ' + e.message); return; }
+      busy = true; goBtn.disabled = closeBtn.disabled = sel.disabled = true; setupBtn.style.display = 'none';
+      try {
+        const port = await pickSerial(addLog); if (!port) return;
+        if (S.link && port === S.port) { addLog('Ez a PLC portja – az Arduinót a saját USB-kábelén csatlakoztasd.'); return; }
+        addLog(`Feltöltés: ${label} (${img.length} bájt)`);
+        const r = await A.flashWebSerial(port, img, { bauds, log: addLog, onProgress: progress });
+        progress(1, 'Kész!');
+        addLog('Siker! Most kösd vissza a D0-t. A modul az RS485-ön a beállított címen és sebességen válaszol (gyárilag 1-es cím, 9600 baud).');
+        log('ok', `Táltos IO-N firmware feltöltve (${label}${r.oldBootloader ? ', régi bootloader' : ''})`);
+        toast('Az Arduino firmware-e feltöltve.', 'ok');
+        setupBtn.style.display = ''; setupBtn.className = 'btn pri'; goBtn.className = 'btn';
+      } catch (e) {
+        progress(0, 'Sikertelen');
+        addLog('HIBA: ' + e.message);
+        if (/Failed to open|already open|InvalidState/i.test(e.message)) addLog('A port foglalt – zárd be az Arduino IDE soros monitorát vagy a másik Studio-ablakot.');
+        log('err', 'IO-N firmware-feltöltés: ' + e.message);
+      } finally { busy = false; goBtn.disabled = closeBtn.disabled = sel.disabled = false; }
+    };
+    const body = h('div', {},
+      h('p', { style: { marginTop: 0 } }, 'A Táltos IO-N firmware-t a Studio közvetlenül USB-n tölti fel az Arduinóra – Arduino IDE nem kell.'),
+      d0Warn(),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '8px' } }, h('b', {}, 'Lap:'), sel, custom),
+      h('div', { class: 'hint' }, 'Nanónál az új és a régi bootloadert is kipróbálja. Ha a bootloader nem válaszol: nyomd meg a lap RESET gombját közvetlenül a Feltöltés után.'),
+      verLine,
+      h('div', { class: 'progress' }, bar), phase, logBox,
+      h('div', { class: 'mf', style: { padding: '10px 0 0', borderTop: 'none' } }, closeBtn, setupBtn, goBtn));
+    modal('Firmware feltöltése – ' + (dev ? dev.name : 'Táltos IO-N'), body, [], { width: '640px', noEsc: true, onOpen: (m, c) => { closeFn = c; } });
+    fwManifest().then((m) => {
+      man = m;
+      const a = m && m.m.avr;
+      verLine.textContent = a ? `Elérhető: ${Object.values(a).map((x) => x.name.replace('Táltos IO-N – ', '') + ' ' + x.version).join(', ')}` + (m.base === 'desktop' ? ' · az alkalmazásba csomagolva' : '')
+        : 'A kész firmware nem érhető el – válassz egy .hex fájlt („Saját .hex fájl…”).';
+    });
+  }
+
+  // Beállítás és I/O-próba USB-n (a modul a 248-as szervizcímen válaszol)
+  function ioSetup(dev) {
+    const A = window.TPLC_AVR;
+    const master = dev && dev.master ? plcs().find((p) => p.id === dev.master) : null;
+    const bus = master ? Object.assign(T.modbusDefaults(master.device.profile), master.device.modbus || {}) : null;
+    let conn = null, closeFn = null, live = false, dqMask = 0, stop = false, queue = Promise.resolve();
+    const logBox = h('pre', { class: 'fw-log', style: { height: '90px' } });
+    const addLog = (m) => { logBox.textContent += m + '\n'; logBox.scrollTop = logBox.scrollHeight; };
+    const infoBox = h('div', { class: 'hint', id: 'io-info' }, 'Még nincs kapcsolat.');
+    const num = (id, v, min, max) => h('input', { id, type: 'number', min, max, value: v, style: { width: '90px' } });
+    const fSlave = num('io-slave', dev ? dev.slave : 1, 1, 247);
+    const fBaud = h('select', { id: 'io-baud' }, T.MB_BAUDS.filter((b) => b >= 9600).map((b) => h('option', { value: b, selected: b === (bus ? +bus.baud : 9600) }, b + ' baud')));
+    const fWd = num('io-wd', 1000, 0, 60000), fFilt = num('io-filt', 5, 0, 50);
+    const fDiInv = h('input', { type: 'checkbox', id: 'io-diinv', checked: true }), fDqInv = h('input', { type: 'checkbox', id: 'io-dqinv' });
+    const writeBtn = h('button', { class: 'btn', id: 'io-write', disabled: true }, 'Beírás a modulba');
+    const connBtn = h('button', { class: 'btn pri', id: 'io-conn' }, 'Kapcsolódás USB-n');
+    const liveBox = h('div', { class: 'io-live', id: 'io-live' });
+    const liveBtn = h('button', { class: 'btn', id: 'io-livebtn', disabled: true }, 'Élő I/O-próba indítása');
+    const run = (fn) => (queue = queue.then(fn, fn));   // egyszerre egy Modbus-kérés
+    const fill = (info) => {
+      const c = info.cfg;
+      infoBox.textContent = `Táltos IO-N – ${info.board}, firmware ${info.fw} · ${info.nDi} DI / ${info.nDq} DQ / ${info.nAi} AI · most: cím ${c.slave}, ${c.baud} baud, felügyelet ${c.wdMs} ms`;
+      fWd.value = c.wdMs; fFilt.value = c.filterMs; fDiInv.checked = c.diInv === 0xFF; fDqInv.checked = c.dqInv === 0xFF;
+      if (dev && c.slave !== +dev.slave) addLog(`Figyelem: a modul címe ${c.slave}, a projektben ${dev.slave} – a „Beírás” a projekt szerintire állítja.`);
+      if (bus && c.baud !== +bus.baud) addLog(`Figyelem: a modul ${c.baud} baudon fut, a PLC buszán ${bus.baud} – a „Beírás” átállítja.`);
+    };
+    const close = async () => {
+      stop = true; live = false;
+      if (conn) { const c = conn; conn = null; await run(async () => { try { await c.mb.writeReg(1, 0); } catch (e) { /* */ } }); await c.io.close(); }
+    };
+    connBtn.onclick = async () => {
+      if (!('serial' in navigator)) { addLog('Ez a böngésző nem támogatja az USB (Web Serial) kapcsolatot.'); return; }
+      connBtn.disabled = true;
+      try {
+        if (conn) await close();
+        stop = false;
+        const port = await pickSerial(addLog); if (!port) return;
+        if (S.link && port === S.port) { addLog('Ez a PLC portja – az Arduinót a saját USB-kábelén csatlakoztasd.'); return; }
+        addLog('A port megnyitása újraindítja az Arduinót – kb. 2 s…');
+        conn = await A.connectModule(port, { bauds: [bus ? +bus.baud : 9600], log: addLog });
+        fill(conn.info);
+        writeBtn.disabled = liveBtn.disabled = false;
+        const nDq = conn.info.nDq;
+        liveBuilt = false; dqMask = 0;
+        liveBox.replaceChildren(h('div', { class: 'hint' }, `${conn.info.nDi} bemenet, ${nDq} kimenet – indítsd az élő próbát.`));
+      } catch (e) { addLog('HIBA: ' + e.message); conn = null; }
+      finally { connBtn.disabled = false; }
+    };
+    writeBtn.onclick = () => run(async () => {
+      if (!conn) return;
+      const R = A.CFG_REGS, c = conn.info.cfg;
+      const want = { wdMs: +fWd.value, filterMs: +fFilt.value, diInv: fDiInv.checked ? 0xFF : 0, dqInv: fDqInv.checked ? 0xFF : 0, slave: +fSlave.value, baud100: +fBaud.value / 100 };
+      if (!(want.slave >= 1 && want.slave <= 247)) { addLog('A cím 1…247 lehet.'); return; }
+      if (want.wdMs && (want.wdMs < 100 || want.wdMs > 60000)) { addLog('A felügyeleti idő 0 (ki) vagy 100…60000 ms.'); return; }
+      try {
+        for (const k of ['wdMs', 'filterMs', 'diInv', 'dqInv', 'slave']) if (want[k] !== (k === 'slave' ? c.slave : c[k])) await conn.mb.writeReg(R[k], want[k]);
+        const baudChanged = want.baud100 * 100 !== c.baud;
+        if (baudChanged) await conn.mb.writeReg(R.baud100, want.baud100);   // utolsóként: utána a régi sebességen már nem válaszol
+        addLog(`Beírva (EEPROM): cím ${want.slave}, ${want.baud100 * 100} baud, felügyelet ${want.wdMs} ms.`);
+        toast('A modul beállítása elmentve.', 'ok');
+        if (dev && +dev.slave !== want.slave) { mutate(() => { dev.slave = want.slave; }); addLog(`A projektben is ${want.slave} lett a cím.`); }
+        if (baudChanged) { addLog('A sebesség változott – a kapcsolatot bontom; újra a „Kapcsolódás”-sal éred el.'); const cc = conn; conn = null; live = false; writeBtn.disabled = liveBtn.disabled = true; await cc.io.close(); }
+        else { conn.info = await A.readInfo(conn.mb); fill(conn.info); }
+      } catch (e) { addLog('HIBA: ' + e.message); }
+    });
+    // az élő kép egyszer épül fel, utána csak a lámpák és az értékek frissülnek (a kattintás nem vész el)
+    let liveBuilt = false;
+    const renderLive = (io) => {
+      const n = conn ? conn.info : { nDi: 8, nDq: 8, nAi: 2 };
+      if (!liveBuilt) {
+        liveBuilt = true;
+        liveBox.replaceChildren(
+          h('div', {}, h('b', {}, 'Bemenetek: '), Array.from({ length: n.nDi }, (_, k) => h('span', { class: 'io-lamp', 'data-di': k }, 'DI' + k))),
+          h('div', {}, h('b', {}, 'Analóg: '), Array.from({ length: n.nAi }, (_, k) => h('span', { class: 'io-ai', 'data-ai': k }, ''))),
+          h('div', {}, h('b', {}, 'Kimenetek: '), Array.from({ length: n.nDq }, (_, k) => h('label', { class: 'io-dq' }, h('input', { type: 'checkbox', 'data-dq': k, onchange: (e) => { dqMask = e.target.checked ? dqMask | (1 << k) : dqMask & ~(1 << k); } }), 'DQ' + k))),
+          h('div', { class: 'hint', 'data-st': 1 }, ''));
+      }
+      liveBox.querySelectorAll('[data-di]').forEach((el) => el.classList.toggle('on', !!((io.di >> +el.dataset.di) & 1)));
+      liveBox.querySelectorAll('[data-ai]').forEach((el) => { const v = io.ai[+el.dataset.ai]; el.textContent = `AI${el.dataset.ai} = ${v} (${(v * 5 / 27648).toFixed(2).replace('.', ',')} V)`; });
+      liveBox.querySelector('[data-st]').textContent = io.status & 1 ? '⚠ Felügyeleti idő lejárt – kimenetek 0.' : 'A próba alatt a Studio 300 ms-onként írja a kimeneteket (így a felügyelet nem old ki). Leállításkor és bezáráskor minden kimenet 0.';
+    };
+    liveBtn.onclick = async () => {
+      if (live) { live = false; liveBtn.textContent = 'Élő I/O-próba indítása'; liveBox.querySelectorAll('[data-dq]').forEach((el) => { el.checked = false; }); await run(async () => { dqMask = 0; if (conn) try { await conn.mb.writeReg(1, 0); } catch (e) { /* */ } }); return; }
+      live = true; liveBtn.textContent = 'Élő I/O-próba leállítása';
+      let fails = 0;
+      while (live && !stop && conn) {
+        await run(async () => {
+          if (!conn) return;
+          try { await conn.mb.writeReg(1, dqMask); const io = await A.readIo(conn.mb); fails = 0; if (live) renderLive(io); }
+          catch (e) { if (++fails >= 3) { addLog('A modul nem válaszol: ' + e.message); live = false; } }
+        });
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      liveBtn.textContent = 'Élő I/O-próba indítása';
+    };
+    const body = h('div', {},
+      h('p', { style: { marginTop: 0 } }, 'A modul USB-n is Modbus-eszköz: a Studio a 248-as szervizcímen éri el, a beállított címtől és sebességtől függetlenül (a sebességet magától megkeresi).'),
+      d0Warn(),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', margin: '8px 0' } }, connBtn, infoBox),
+      h('div', { class: 'io-form' },
+        h('label', {}, 'Slave-cím (TáltosBus)'), fSlave,
+        h('label', {}, 'Sebesség'), fBaud,
+        h('label', { title: 'Ennyi ideig nincs kimeneti írás a PLC-től (STOP, busz-szakadás) → minden kimenet 0. 0 = ki (nem ajánlott).' }, 'Felügyeleti idő (ms)'), fWd,
+        h('label', {}, 'Bemeneti szűrés (ms)'), fFilt,
+        h('label', {}, 'Bemenetek'), h('label', { class: 'chk' }, fDiInv, ' GND-re kötve = 1 (nyomógomb, optós modul)'),
+        h('label', {}, 'Kimenetek'), h('label', { class: 'chk' }, fDqInv, ' aktív alacsony relémodul (invertálás)')),
+      h('div', { style: { display: 'flex', gap: '8px', margin: '8px 0' } }, writeBtn, liveBtn),
+      liveBox, logBox,
+      h('div', { class: 'mf', style: { padding: '10px 0 0', borderTop: 'none' } }, h('button', { class: 'btn', id: 'io-close', onclick: async () => { await close(); if (closeFn) closeFn(null); } }, 'Bezárás')));
+    modal('Beállítás és I/O-próba USB-n – ' + (dev ? dev.name : 'Táltos IO-N'), body, [], { width: '680px', noEsc: true, onOpen: (m, c) => { closeFn = c; } });
   }
   // preselect: a lista előre kiválasztott eleme (pl. 'tpanel7' a HMI-panel tulajdonságaiból)
   function firmwareHelp(preselect) {

@@ -5,7 +5,7 @@
 // húzva a bemenetek %I, a kimenetek %Q címet kapnak (pl. %I20.0 = DI0, %Q10.0 = DQ0).
 // Bekötés, regisztertérkép: README.md (ugyanebben a mappában). A protokollmag: tio_slave.h.
 //
-// Feltöltés: Arduino IDE → Eszközök → Alaplap: „Arduino Nano” (régi Nanónál Processzor: „ATmega328P (Old Bootloader)”)
+// Feltöltés: a Studióból (hálózati nézet → IO-N → „Firmware feltöltése (USB)…”), vagy Arduino IDE → Eszközök → Alaplap: „Arduino Nano” (régi Nanónál Processzor: „ATmega328P (Old Bootloader)”)
 // vagy „Arduino Uno”. FONTOS: feltöltés előtt az RS485-modul RO vezetékét (→ D0) húzd ki, különben a feltöltés elakad.
 //
 // ---- Beállítások (gyári értékek) ------------------------------------------------------------------------------------

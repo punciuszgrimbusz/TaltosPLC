@@ -17,7 +17,7 @@
 //       bit2 = a beállítás az EEPROM-ból jön (Modbuson átírták)
 //    4  DI, Modbus-bitsorrend (bit k = DIk) – idegen masterekhez (SCADA, Home Assistant)
 //    5  a kimenetek tényleges állapota, Modbus-bitsorrend (bit k = DQk)
-//    8  azonosító 'TI' (0x5449)    9 firmware-verzió (0x0100 = 1.0)    10 lap: 1 = Nano, 2 = Uno
+//    8  azonosító 'TI' (0x5449)    9 firmware-verzió (0x0101 = 1.1)    10 lap: 1 = Nano, 2 = Uno
 //    11 DI-k száma << 8 | DQ-k száma    12 AI-k száma
 //    16 jó keretek, 17 CRC-hibás keretek, 18 kivételek, 19 felügyeleti kioldások (mind 16 bites, körbeforduló)
 //  Tartóregiszterek (03 olvasás, 06/16 írás):
@@ -28,14 +28,17 @@
 //    0x0105 DI-szűrés ms (0…50)   0x0106 DQ-invertálás maszkja (aktív alacsony relémodulhoz)
 //    A 0x0101–0x0106 írása az EEPROM-ba ment; a cím és a sebesség a válasz elküldése után lép életbe.
 //  Tekercsek (01 olvasás, 05/15 írás): 0..nDQ-1 = DQ;  diszkrét bemenetek (02): 0..nDI-1 = DI.
-//  Üzenetszórás (slave 0): csak írás, válasz nélkül.
+//  Üzenetszórás (slave 0): csak írás, válasz nélkül. Szervizcím (248): mindig válaszol – USB-n a Studio beállítójához.
 #pragma once
 #include <stdint.h>
 #include <string.h>
 
 namespace tio {
 
-static const uint16_t ID = 0x5449, FW = 0x0100;
+static const uint16_t ID = 0x5449, FW = 0x0101;
+// szervizcím (1.1-től): erre a modul a saját címétől függetlenül válaszol – a Studio ezen éri el USB-n (pont–pont kapcsolat).
+// A PLC a buszon 1…247-et használ, így a buszon soha nem kérdezi.
+static const uint8_t SERVICE_ADDR = 248;
 static const uint8_t EX_FUNC = 1, EX_ADDR = 2, EX_VALUE = 3;
 static const uint16_t BAUDS100[8] = { 12, 24, 48, 96, 192, 384, 576, 1152 };   // a 0x0102 regiszter értékei
 
@@ -147,7 +150,7 @@ struct Slave {
   uint16_t handle(const uint8_t *q, uint16_t n, uint8_t *r, uint32_t ms) {
     nowMs = ms;
     if (n < 4) return 0;
-    if (q[0] != cfg.slave && q[0] != 0) return 0;
+    if (q[0] != cfg.slave && q[0] != 0 && q[0] != SERVICE_ADDR) return 0;
     uint16_t c = crc16(q, (uint16_t)(n - 2));
     if (q[n - 2] != (c & 0xFF) || q[n - 1] != (c >> 8)) { cCrc++; return 0; }
     const bool bcast = q[0] == 0;
@@ -155,7 +158,8 @@ struct Slave {
     auto W = [&](uint16_t k) { return (uint16_t)(q[k] << 8 | q[k + 1]); };
     uint16_t k = 0;
     uint8_t ex = 0;
-    r[k++] = cfg.slave; r[k++] = fc;
+    const uint8_t me = q[0] == SERVICE_ADDR ? SERVICE_ADDR : cfg.slave;   // a válasz azon a címen, amin kérdeztek
+    r[k++] = me; r[k++] = fc;
     if (bcast && (fc == 1 || fc == 2 || fc == 3 || fc == 4)) return 0;   // üzenetszórásra olvasás nincs
     switch (fc) {
       case 1: case 2: {                                                  // tekercsek / diszkrét bemenetek
@@ -217,7 +221,7 @@ struct Slave {
       }
       default: ex = EX_FUNC;
     }
-    if (ex) { cExc++; k = 0; r[k++] = cfg.slave; r[k++] = (uint8_t)(fc | 0x80); r[k++] = ex; }
+    if (ex) { cExc++; k = 0; r[k++] = me; r[k++] = (uint8_t)(fc | 0x80); r[k++] = ex; }
     else cOk++;
     if (bcast) return 0;
     uint16_t cc = crc16(r, k); r[k++] = (uint8_t)cc; r[k++] = (uint8_t)(cc >> 8);
