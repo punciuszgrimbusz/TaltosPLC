@@ -4507,7 +4507,7 @@
       out += `<path class="nv-eth${s ? ' sel' : ''}" d="${path}"/><path class="nv-hit" data-wire="${d.id}" data-wk="pwire" d="${path}"/>`;
       out += `<text class="nv-eth-l" x="${Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2}" y="${my - 5}" text-anchor="middle">Modbus TCP · ${d.conn === 'eth' ? 'Ethernet' : 'WiFi'}</text>`;
     }
-    if (temp) out += `<path class="nv-temp" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
+    if (temp) out += `<path class="nv-temp${temp.eth ? ' eth' : ''}" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
     svg.innerHTML = out;
     svg.querySelectorAll('.nv-hit').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: el.dataset.wk || 'wire', id: el.dataset.wire }; renderEditor(); }));
     svg.querySelectorAll('.nv-bus-t').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: 'bus', id: el.dataset.busPlc }; renderEditor(); }));
@@ -4544,7 +4544,9 @@
   function startWireDrag(e, port) {
     e.preventDefault(); e.stopPropagation();
     const a = canvasPt(e);
-    const mv = (ev) => { const p = canvasPt(ev); drawWires({ x1: a.x, y1: a.y, x2: p.x, y2: p.y }); };
+    // Ethernet/WiFi-port (Modbus TCP): zöld húzott vonal, RS485: lila
+    const eth = /^plcnet:|:net$/.test(port.dataset.port || "");
+    const mv = (ev) => { const p = canvasPt(ev); drawWires({ x1: a.x, y1: a.y, x2: p.x, y2: p.y, eth }); };
     const up = (ev) => {
       window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
