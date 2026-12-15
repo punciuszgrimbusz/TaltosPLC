@@ -271,8 +271,12 @@
     let reader = null, stop = false;
     const fl = new EspFlasher({ write: (b) => writer.write(b), setSignals: (s) => port.setSignals(s) }, { log });
     const readLoop = (async () => {
-      while (!stop && port.readable) {
-        reader = port.readable.getReader();
+      let gaps = 0;
+      while (!stop) {
+        // keretezési hiba (RESET-kor) után a port.readable átmenetileg null lehet: várunk rá, nem lépünk ki
+        const rs = port.readable;
+        if (!rs) { if (++gaps > 200) break; await sleep(25); continue; }
+        reader = rs.getReader();
         try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (value) fl.feed(value); } }
         catch (e) { /* port bezárva */ }
         finally { try { reader.releaseLock(); } catch (e) { /* */ } }

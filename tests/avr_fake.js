@@ -79,26 +79,42 @@ class FakeBoard {
   }
 }
 
-// Web Serial-szerű ál-port egy ál-laphoz
+// Web Serial-szerű ál-port egy ál-laphoz. errOnReset: a RESET-kor (DTR) az olvasható folyam keretezési hibával megszakad,
+// a port.readable rövid ideig null, majd új folyam jön – a közben érkező bájtokat (mint a böngésző) pufferben tartja.
 class FakePort {
-  constructor(board) { this.board = board; this.opened = 0; this.signals = []; this.readable = null; this.writable = null; }
+  constructor(board) { this.board = board; this.opened = 0; this.signals = []; this._open = false; this._rs = null; this._ctl = null; this._pend = []; this._gapUntil = 0; this.writable = null; }
   getInfo() { return { usbVendorId: 0x2341 }; }
+  get readable() {
+    if (!this._open || Date.now() < this._gapUntil) return null;
+    if (!this._rs) {
+      this._rs = new ReadableStream({ start: (c) => { this._ctl = c; } });
+      const p = this._pend; this._pend = []; if (p.length) this._ctl.enqueue(Uint8Array.from(p));
+    }
+    return this._rs;
+  }
+  push(b) { if (this._ctl && this._rs) { try { this._ctl.enqueue(Uint8Array.from(b)); return; } catch (e) { /* */ } } this._pend.push(...b); }
   async open({ baudRate }) {
     const err = (name, m) => { const e = new Error("Failed to execute 'open' on 'SerialPort': " + m); e.name = name; return e; };
-    if (this.readable) throw err('InvalidStateError', 'The port is already open.');
+    if (this._open) throw err('InvalidStateError', 'The port is already open.');
     if (this.busyElsewhere) throw err('NetworkError', 'Failed to open serial port.');   // más program tartja nyitva
-    this.baud = baudRate; this.opened++;
-    this.board.reset();   // a megnyitás a DTR miatt újraindítja a lapot
-    let ctl;
-    this.readable = new ReadableStream({ start: (c) => { ctl = c; } });
-    this.push = (b) => { try { ctl.enqueue(Uint8Array.from(b)); } catch (e) { /* bezárva */ } };
+    this.baud = baudRate; this.opened++; this._open = true; this._rs = null; this._ctl = null; this._pend = [];
+    if (!this.noDtr) this.board.reset();   // a megnyitás a DTR miatt újraindítja a lapot (noDtr: nincs automatikus RESET)
     this.writable = new WritableStream({ write: (chunk) => { this.board.input(Array.from(chunk), this.baud, (b) => setTimeout(() => this.push(b), 1)); } });
-    this.ctl = () => ctl;
   }
-  async setSignals(s) { this.signals.push(s); if (s.dataTerminalReady === true) this.board.reset(); }
+  breakStream() {
+    if (!this._rs) return;
+    const e = new Error('Framing error'); e.name = 'FramingError';
+    try { this._ctl.error(e); } catch (x) { /* */ }
+    this._rs = null; this._ctl = null; this._gapUntil = Date.now() + 40;
+  }
+  async setSignals(s) {
+    this.signals.push(s);
+    if (s.dataTerminalReady === true && !this.noDtr) { this.board.reset(); if (this.errOnReset) this.breakStream(); }
+  }
   async close() {
-    if ((this.readable && this.readable.locked) || (this.writable && this.writable.locked)) { const e = new Error("Failed to execute 'close' on 'SerialPort': Cannot cancel a locked stream"); e.name = 'InvalidStateError'; throw e; }
-    try { this.ctl().close(); } catch (e) { /* */ } this.readable = null; this.writable = null;
+    if ((this._rs && this._rs.locked) || (this.writable && this.writable.locked)) { const e = new Error("Failed to execute 'close' on 'SerialPort': Cannot cancel a locked stream"); e.name = 'InvalidStateError'; throw e; }
+    try { if (this._ctl) this._ctl.close(); } catch (e) { /* */ }
+    this._open = false; this._rs = null; this._ctl = null; this.writable = null;
   }
 }
 

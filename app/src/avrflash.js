@@ -150,16 +150,22 @@
     await openRaw(port, baud);
     const writer = port.writable.getWriter();
     let reader = null, stop = false;
+    const stats = { bytes: 0, errors: [], restarts: 0, gaps: 0 };
+    // Az olvasó ciklus a nem végzetes hibák (keretezési hiba, megszakítás – a RESET-kor gyakori) után új olvasót kér; ha a
+    // port.readable átmenetileg null, vár rá (nem lép ki), így a RESET utáni válasz sem vész el.
     const loop = (async () => {
-      while (!stop && port.readable) {
-        reader = port.readable.getReader();
-        try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (value) sink(value); } }
-        catch (e) { /* bezárva / keretezési hiba */ }
+      while (!stop) {
+        const rs = port.readable;
+        if (!rs) { stats.gaps++; if (stats.gaps > 200) break; await sleep(25); continue; }
+        reader = rs.getReader();
+        try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (value && value.length) { stats.bytes += value.length; sink(value); } } }
+        catch (e) { if (!stop && stats.errors.length < 8) stats.errors.push((e && e.name) || String(e)); }
         finally { try { reader.releaseLock(); } catch (e) { /* */ } }
-        if (!stop) await sleep(20);
+        if (!stop) { stats.restarts++; await sleep(10); }
       }
     })();
     return {
+      stats,
       write: (b) => writer.write(b),
       setSignals: (s) => port.setSignals(s),
       close: async () => {
@@ -172,30 +178,61 @@
     };
   }
 
+  // A kiválasztott port leírása a naplóhoz (gyártó / USB-soros illesztő), hogy látszódjon, jó portot nyitottunk-e
+  const USB_CHIPS = { 0x2341: 'eredeti Arduino (16U2)', 0x2A03: 'eredeti Arduino (16U2)', 0x1A86: 'CH340 (klón)', 0x0403: 'FTDI', 0x10C4: 'CP210x', 0x303A: 'ESP32 (nem Arduino!)' };
+  function portLabel(port) {
+    let i = {}; try { i = port.getInfo() || {}; } catch (e) { /* */ }
+    if (!i.usbVendorId) return 'nem USB-s port (pl. Bluetooth vagy beépített COM) – valószínűleg nem az Arduino!';
+    const hx = (x) => (x || 0).toString(16).padStart(4, '0').toUpperCase();
+    return `USB ${hx(i.usbVendorId)}:${hx(i.usbProductId)}` + (USB_CHIPS[i.usbVendorId] ? ` – ${USB_CHIPS[i.usbVendorId]}` : '');
+  }
+  function browserName(ua) { const m = /(Edg|Chrome|Firefox|Electron)\/(\d+)/.exec(ua); return m ? (m[1] === 'Edg' ? 'Edge' : m[1]) + ' ' + m[2] : 'böngésző'; }
+
   // Feltöltés egy kiválasztott portra. img: a parseHex eredménye; bauds: a próbálandó sebességek
   async function flashWebSerial(port, img, opts) {
     opts = opts || {};
     const log = opts.log || (() => {}), progress = opts.onProgress || (() => {});
     if (img.length > MAX_APP) throw new AvrError(`A firmware (${img.length} bájt) nem fér el a bootloader mellett.`);
     const bauds = opts.bauds || [115200, 57600];
+    log('Port: ' + portLabel(port) + (typeof navigator !== 'undefined' && navigator.userAgent ? ' · ' + browserName(navigator.userAgent) : ''));
     for (let bi = 0; bi < bauds.length; bi++) {
-      const baud = bauds[bi];
+      const baud = bauds[bi], last = bi === bauds.length - 1;
       let stk = null;
-      const io = await openPort(port, baud, (b) => stk && stk.feed(b));
+      let io = await openPort(port, baud, (b) => stk && stk.feed(b));
       stk = new Stk500(io, { log });
       try {
         progress(0, 'Bootloader indítása…');
         log(`Újraindítás és kapcsolódás a bootloaderhez (${baud} baud)…`);
-        let ok = false;
-        // Több időzítéssel próbálkozunk (optiboot / régi bootloader, eredeti 16U2 / CH340 USB-soros illesztő)
+        let ok = false, sigErr = null;
+        // 1) RESET a DTR/RTS-sel, több időzítéssel (optiboot / régi bootloader, eredeti 16U2 / CH340 USB-soros illesztő)
         const SETTLE = [100, 400, 50, 800];
-        for (let a = 0; a < SETTLE.length && !ok; a++) { await stk.reset(SETTLE[a]); ok = await stk.sync(2, 400); }
+        for (let a = 0; a < SETTLE.length && !ok; a++) {
+          try { await stk.reset(SETTLE[a]); } catch (e) { if (!sigErr) { sigErr = e; log('A böngésző nem tudta állítani a DTR/RTS jelet: ' + e.message); } await sleep(SETTLE[a]); }
+          ok = await stk.sync(2, 400);
+        }
+        // 2) RESET a port bezárásával és újranyitásával (a meghajtó nyitáskor maga állítja a DTR-t)
+        for (const settle of [150, 450]) {
+          if (ok) break;
+          await io.close(); await sleep(300);
+          io = await openPort(port, baud, (b) => stk && stk.feed(b)); stk.io = io;
+          await sleep(settle); stk.rx.drain();
+          ok = await stk.sync(2, 400);
+        }
+        // 3) kézi RESET (az utolsó sebességen): a felhasználó nyomja meg a lap RESET gombját
+        if (!ok && last && opts.manualMs !== 0) {
+          log('Automatikus újraindítás nem sikerült. Nyomd meg MOST a lap RESET gombját (10 másodpercig várok)…');
+          progress(0, 'Nyomd meg a RESET gombot!');
+          const until = Date.now() + (opts.manualMs || 10000);
+          while (!ok && Date.now() < until) ok = await stk.sync(1, 450);
+        }
         if (!ok) {
           const rx = stk.rx;
+          const st = io.stats || {};
+          if (st.errors && st.errors.length) log(`Olvasási hibák a porton: ${st.errors.join(', ')} (újraindított olvasó: ${st.restarts})`);
           log(rx.total ? `A lap ${rx.total} bájtot küldött, de nem bootloader-választ: ${rx.first.map((x) => x.toString(16).padStart(2, '0')).join(' ')}${rx.total > 16 ? ' …' : ''}`
             : `${baud} baudon egyetlen bájt sem jött a laptól.`);
-          if (bi < bauds.length - 1) { log(`${baud} baudon nem válaszol – ${bauds[bi + 1]} baudon próbálom (régi bootloader).`); continue; }
-          throw new AvrError('A bootloader nem válaszol. Ellenőrizd: a D0-ra kötött RS485-modul ki van húzva? Jó lapot választottál? Ha nem megy, nyomd meg a RESET gombot közvetlenül a feltöltés indítása után.');
+          if (!last) { log(`${baud} baudon nem válaszol – ${bauds[bi + 1]} baudon próbálom (régi bootloader).`); continue; }
+          throw new AvrError('A bootloader nem válaszol. Ellenőrizd: jó portot választottál (lásd fent a „Port:” sort)? A D0-ra semmi sincs kötve? Jó lapot választottál? Ha az Arduino IDE-vel sem megy a feltöltés, a lapon nincs bootloader, vagy az USB-soros illesztő hibás.');
         }
         const sig = await stk.signature();
         log('Aláírás: ' + sig.map((x) => x.toString(16).padStart(2, '0').toUpperCase()).join(' ') + (sig.every((x, i) => x === SIG_328P[i]) ? ' (ATmega328P)' : ''));
@@ -266,5 +303,5 @@
     throw new AvrError('A modul nem válaszol USB-n. Ellenőrizd: fent van a Táltos IO-N firmware (1.1 vagy újabb)? A D0-ra kötött RS485-modul ki van húzva?');
   }
 
-  return { parseHex, Stk500, RxBuf, MbClient, flashWebSerial, connectModule, readInfo, readIo, CFG_REGS, BOARDS, SIG_328P, SERVICE_ADDR, MAX_APP, AvrError, crc16, frame };
+  return { portLabel, parseHex, Stk500, RxBuf, MbClient, flashWebSerial, connectModule, readInfo, readIo, CFG_REGS, BOARDS, SIG_328P, SERVICE_ADDR, MAX_APP, AvrError, crc16, frame };
 });
