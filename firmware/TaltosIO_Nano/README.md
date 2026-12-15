@@ -91,13 +91,28 @@ MAX485-ös modulnál: `RO → D0`, `DI → D1`, `DE` és `RE` összekötve `→ 
 
 ## Feltöltés
 
+### A Studióból (ajánlott, Chrome vagy Edge)
+
+1. **Húzd ki a D0-ra menő vezetéket** (az RS485 modul RO/RXD kimenetét). Az USB és a busz ugyanazt a soros portot használja.
+2. Eszközök és hálózatok → kattints az IO-N modulra → **„Firmware feltöltése (USB)…”**.
+3. Válaszd ki a lapot (Uno vagy Nano; a régi bootloaderes Nanót a Studio magától felismeri), majd válaszd ki az Arduino
+   soros portját. A Studio a firmware-csomagból tölti le a `.hex`-et, feltölti és visszaolvasva ellenőrzi.
+4. Utána **„Beállítás és I/O-próba (USB)…”**: slave-cím, sebesség, felügyeleti idő, invertálás, szűrés átírása, és élő
+   I/O-próba (bemenetek lámpái, analóg értékek, kimenetek kapcsolása). Bezáráskor a kimenetek kikapcsolnak.
+5. A D0 vezetéket vissza.
+
+A Studio a **248-as szervizcímen** éri el a modult, így akkor is megtalálja, ha nem tudod a slave-címét (firmware 1.1-től).
+A busz master ne használja a 248-as címet.
+
+### Arduino IDE-vel
+
 1. Arduino IDE → nyisd meg a `TaltosIO_Nano.ino`-t (a `tio_slave.h` legyen mellette, ugyanabban a mappában).
 2. Eszközök → Alaplap: **Arduino Nano** (a legtöbb kínai Nanónál Processzor: **ATmega328P (Old Bootloader)**), vagy
    **Arduino Uno**.
 3. **Húzd ki a D0-ra menő vezetéket** (az RS485 modul RO/RXD kimenetét), különben a modul „lefogja” az USB-s feltöltést.
 4. Feltöltés, utána a vezetéket vissza.
 
-A GitHub Actions minden építésnél lefordítja a `.hex` fájlokat is (Nano, régi bootloaderes Nano, Uno; `remote-io-avr` artifact).
+A GitHub Actions minden építésnél lefordítja a `.hex` fájlokat is (Nano, régi bootloaderes Nano, Uno; `firmware-remote-io-avr` artifact), és a Pages-en a firmware-csomagba is bekerülnek.
 
 ## Beállítások
 

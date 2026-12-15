@@ -43,6 +43,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `app/src/render.js` | LAD és FBD SVG-rajzolás ugyanabból a fából (`window.TPLC_RENDER`) |
 | `app/src/link.js` | PLC-kommunikáció (Web Serial), `PlcLink` kérés/válasz |
 | `app/src/flasher.js` | beépített firmware-feltöltő: ESP ROM-bootloader protokoll (SLIP, SYNC, FLASH_DEFL_*, MD5), `window.TPLC_FLASH` |
+| `app/src/avrflash.js` | AVR-feltöltő (Arduino Uno/Nano, STK500 v1, Intel HEX) + USB-s Modbus-kliens az IO-N beállításához, `window.TPLC_AVR` |
 | `app/src/ui.js` | teljes felület (keretrendszer nélkül, `h()` DOM-építő) |
 | `app/src/examples.js` | példaprojektek |
 | `app/src/hmi.js` | HMI-objektumok rajzolása és futtatása (tervező, előnézet és a PLC-n futó oldal közös kódja), SHA-256, kihívás–válasz (`window.TPLC_HMI`) |
@@ -239,6 +240,16 @@ alapból be, Nanón ki (régi bootloader). Studio: beépített leíró `taltos-i
 **Bitnevek a leíróban** (`pt.bits`, csak Word): a `fieldDeviceTags` a szó után bitenként Bool-változót is felvesz
 (k. bit = `%I(n + k>>3).(k&7)`), így `IO_N_1_DI0` = %I20.0, `IO_N_1_DQ0` = %Q10.0. Teszt: `tests/ui_remote_io.py`, `tests/tio_link.test.cpp` (a slave
 és a `tmb::Master` együtt), `core.test.js`; CI: `remote-io` job (arduino-cli, arduino:avr – nano, nano régi bootloader, uno → .hex).
+**Feltöltés és beállítás a Studióból** (Studio 0.6.1, IO-N fw 1.1 – a felhasználó kérésére, 2026-12-15): hálózati nézet → IO-N
+tulajdonságai → „Firmware feltöltése (USB)…” (`ioFirmware`: lapválasztás Uno/Nano – Nanónál 115200, majd 57600 = régi bootloader –,
+vagy saját .hex; a hex a firmware-csomag manifestjének `avr` részéből, MD5-tel; `TPLC_AVR.flashWebSerial`: DTR/RTS-reset, STK500 v1,
+aláírás 1E 95 0F, oldalanként írás + visszaolvasás; a PLC saját portjára nem tölt) és „Beállítás és I/O-próba (USB)…” (`ioSetup`).
+Az Uno/Nano USB-je és a busz ugyanaz a UART, ezért a D0 (RO) vezetéket ki kell húzni – a UI figyelmeztet (`d0Warn`).
+**Szervizcím 248** (`SERVICE_ADDR`): a modul a saját címe mellett erre is válaszol (a válaszban 248), így a Studio USB-n ismeretlen
+slave-címmel is eléri (`connectModule`: a port nyitása újraindítja a lapot, ~2,2 s várakozás, sebességkeresés 9600…115200); a
+0x0101..0x0106 írása (a sebesség utolsóként), a slave-cím változásakor a projektbeli `dev.slave` is követi; élő I/O-próba 300 ms-onként
+(HR1 írás + IR0..5), bezáráskor DQ = 0. Teszt: `tests/avrflash.test.js` (`tests/avr_fake.js`: ál-bootloader + ál-modul, Node és
+böngésző közös), `tests/ui_io_flash.py`. **Valódi lapon még nem próbált.**
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
@@ -472,12 +483,12 @@ változó index, határ, hibás index), `firmware_protocol.test.js`, `tests/ui_a
 
 ## Tesztek (minden változtatás után)
 ```
-node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js
+node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

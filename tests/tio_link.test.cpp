@@ -62,6 +62,8 @@ static void unit() {
   n = ask(s, { 1, 6, 0x01, 0x01, 0, 5 }); CHECK(n == 8 && R[0] == 1 && s.cfg.slave == 5, "új slave-cím (a válasz még a régiről)");
   n = ask(s, { 1, 4, 0, 0, 0, 1 }); CHECK(n == 0, "a régi címen már nem válaszol");
   n = ask(s, { 5, 4, 0, 0, 0, 1 }); CHECK(n == 7 && R[0] == 5, "az új címen igen");
+  n = ask(s, { 248, 4, 0, 8, 0, 1 }); CHECK(n == 7 && R[0] == 248 && W16(3) == 0x5449, "szervizcím (248): a saját címtől függetlenül válaszol");
+  n = ask(s, { 248, 7, 0, 0, 0, 1 }); CHECK(n == 5 && R[0] == 248 && R[1] == 0x87, "szervizcím: a kivétel is a 248-as címről");
   n = ask(s, { 0, 6, 0, 1, 0, 0 }, 3000); CHECK(n == 0 && s.outputs(3001) == 0, "üzenetszórás: ír, nem válaszol");
   n = ask(s, { 0, 4, 0, 0, 0, 1 }); CHECK(n == 0, "üzenetszórásra olvasás nincs");
   // Uno: 6 kimenet
