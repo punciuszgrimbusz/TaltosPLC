@@ -584,6 +584,8 @@ body.start-mode #app { visibility: hidden; }
 .nv-wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .nv-wires .nv-hit { stroke: transparent; stroke-width: 12; fill: none; pointer-events: stroke; cursor: pointer; }
 .nv-bus2 { stroke: #8a4fd8; stroke-width: 5; fill: none; stroke-linecap: round; }
+.nv-bus2.sel { stroke: #e0a020; stroke-width: 7; }
+.nv-bus-t { pointer-events: all; cursor: pointer; }
 .nv-wire { stroke: #8a4fd8; stroke-width: 3; fill: none; }
 .nv-wire.sel { stroke: #e0a020; stroke-width: 5; }
 .nv-temp { stroke: #8a4fd8; stroke-width: 2; stroke-dasharray: 6 4; fill: none; }

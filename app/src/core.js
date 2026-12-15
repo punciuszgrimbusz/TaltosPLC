@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.5.13';
+  const VERSION = '0.5.14';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
