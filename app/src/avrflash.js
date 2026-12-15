@@ -28,7 +28,7 @@
 
   // Lapok: a Studio a manifestben ezek közül adja a .hex-et
   const BOARDS = {
-    uno: { name: 'Arduino Uno', bauds: [115200], file: 'TaltosIO-N_uno.hex' },
+    uno: { name: 'Arduino Uno', bauds: [115200, 57600], file: 'TaltosIO-N_uno.hex' },   // 57600: régi bootloaderes klónok
     nano: { name: 'Arduino Nano', bauds: [115200, 57600], file: 'TaltosIO-N_nano.hex', hint: 'új (optiboot) és régi bootloader is – a Studio mindkettőt kipróbálja' },
   };
 
@@ -63,8 +63,8 @@
 
   // ---- Bejövő bájtok puffere időtúllépéssel -----------------------------------------------------------------------------
   class RxBuf {
-    constructor() { this.q = []; this.waiter = null; }
-    feed(bytes) { for (const x of bytes) this.q.push(x); if (this.waiter) { const w = this.waiter; this.waiter = null; w(); } }
+    constructor() { this.q = []; this.waiter = null; this.total = 0; this.first = []; }
+    feed(bytes) { for (const x of bytes) { this.q.push(x); this.total++; if (this.first.length < 16) this.first.push(x); } if (this.waiter) { const w = this.waiter; this.waiter = null; w(); } }
     drain() { this.q.length = 0; }
     async read(n, ms) {
       const end = Date.now() + ms;
@@ -90,18 +90,24 @@
       return r.slice(1, 1 + nData);
     }
     // újraindítás: a DTR (és RTS) le, majd fel – az Arduino lapon egy kondenzátor ebből RESET-impulzust csinál
-    async reset() {
-      await this.io.setSignals({ dataTerminalReady: false, requestToSend: false });
+    // A jeleket külön hívásban állítjuk (előbb RTS, aztán DTR): Windows usbser.sys alatt a közös hívás nem mindig jut ki.
+    // settleMs: a RESET után ennyit várunk az első szinkron előtt (az optiboot indításkor villogtat, közben a UART-ja
+    // csak 3 bájtot tart meg – a túl korai, sűrű kérésektől hibás keretet lát, és a bootloader kilép).
+    async reset(settleMs) {
+      await this.io.setSignals({ requestToSend: false });
+      await this.io.setSignals({ dataTerminalReady: false });
       await sleep(250);
-      await this.io.setSignals({ dataTerminalReady: true, requestToSend: true });
-      await sleep(50);
+      await this.io.setSignals({ requestToSend: true });
+      await this.io.setSignals({ dataTerminalReady: true });
+      await sleep(settleMs === undefined ? 50 : settleMs);
       this.rx.drain();
     }
-    async sync(tries) {
+    // Egyszerre csak egy kérés van úton: a következő csak a válasz idejének lejárta után megy ki
+    async sync(tries, ms) {
       for (let i = 0; i < (tries || 10); i++) {
         this.rx.drain();
         await this.io.write(Uint8Array.from([STK.GET_SYNC, STK.EOP]));
-        const r = await this.rx.read(2, 200);
+        const r = await this.rx.read(2, ms || 200);
         if (r && r[0] === STK.INSYNC && r[1] === STK.OK) { await sleep(20); this.rx.drain(); return true; }
       }
       return false;
@@ -181,8 +187,13 @@
         progress(0, 'Bootloader indítása…');
         log(`Újraindítás és kapcsolódás a bootloaderhez (${baud} baud)…`);
         let ok = false;
-        for (let a = 0; a < 3 && !ok; a++) { await stk.reset(); ok = await stk.sync(8); }
+        // Több időzítéssel próbálkozunk (optiboot / régi bootloader, eredeti 16U2 / CH340 USB-soros illesztő)
+        const SETTLE = [100, 400, 50, 800];
+        for (let a = 0; a < SETTLE.length && !ok; a++) { await stk.reset(SETTLE[a]); ok = await stk.sync(2, 400); }
         if (!ok) {
+          const rx = stk.rx;
+          log(rx.total ? `A lap ${rx.total} bájtot küldött, de nem bootloader-választ: ${rx.first.map((x) => x.toString(16).padStart(2, '0')).join(' ')}${rx.total > 16 ? ' …' : ''}`
+            : `${baud} baudon egyetlen bájt sem jött a laptól.`);
           if (bi < bauds.length - 1) { log(`${baud} baudon nem válaszol – ${bauds[bi + 1]} baudon próbálom (régi bootloader).`); continue; }
           throw new AvrError('A bootloader nem válaszol. Ellenőrizd: a D0-ra kötött RS485-modul ki van húzva? Jó lapot választottál? Ha nem megy, nyomd meg a RESET gombot közvetlenül a feltöltés indítása után.');
         }

@@ -6,19 +6,30 @@ const A = typeof module === 'object' && module.exports ? require('../app/src/avr
 // beállított sebességen válaszol. A bootloader ~1 s-ig vár, aztán a firmware fut.
 class FakeBoard {
   constructor(o) {
-    Object.assign(this, { bootBaud: 115200, sig: [0x1E, 0x95, 0x0F], fwBaud: 9600, bootMs: 300, firmware: true }, o || {});
+    // ledMs: optiboot-szerű indulás – ennyi ideig villog a LED, közben a UART csak 3 bájtot tart meg (2 FIFO + léptetőregiszter),
+    // a többi elvész; strict: hibás keret (nem 0x20 a vége) → a bootloader kilép (watchdog), a firmware indul
+    Object.assign(this, { bootBaud: 115200, sig: [0x1E, 0x95, 0x0F], fwBaud: 9600, bootMs: 300, firmware: true, ledMs: 0, strict: false }, o || {});
     this.flash = new Uint8Array(0x8000).fill(0xFF);
     this.addr = 0; this.inProg = false; this.rx = []; this.resetAt = 0;
     this.regs = { slave: 1, baud100: 96, wdMs: 1000, diInv: 0xFF, filterMs: 5, dqInv: 0 };
     this.ir = { 0: 0x0500, 1: 1234, 2: 27648, 3: 2, 4: 5, 5: 0, 8: 0x5449, 9: 0x0101, 10: 2, 11: 0x0806, 12: 2 };
     this.dq = 0; this.writes = [];
   }
-  reset() { this.resetAt = Date.now(); this.rx = []; this.inProg = false; }
-  get inBoot() { return Date.now() - this.resetAt < this.bootMs; }
+  reset() { this.resetAt = Date.now(); this.rx = []; this.inProg = false; this.held = []; clearTimeout(this.ledT); }
+  get inBoot() { return Date.now() - this.resetAt < this.bootMs + this.ledMs; }
   // bájtok a gazdától
   input(bytes, baud, out) {
     // a bootloader minden érvényes kérésre újraindítja a saját időzítőjét (optiboot: watchdog), így írás közben nem lép ki
-    if (this.inBoot) { if (baud !== this.bootBaud) return; this.resetAt = Date.now(); this.rx.push(...bytes); this.stk(out); return; }
+    if (this.inBoot) {
+      if (baud !== this.bootBaud) return;
+      const since = Date.now() - this.resetAt;
+      if (since < this.ledMs) {   // még villog: legfeljebb 3 bájt marad meg
+        for (const x of bytes) if (this.held.length < 3) this.held.push(x);
+        if (!this.ledT) this.ledT = setTimeout(() => { this.ledT = null; const h = this.held; this.held = []; this.resetAt = Date.now() - this.ledMs; this.rx.push(...h); this.stk(out); }, this.ledMs - since);
+        return;
+      }
+      this.resetAt = Date.now() - this.ledMs; this.rx.push(...bytes); this.stk(out); return;
+    }
     if (!this.firmware || baud !== this.fwBaud) return;
     this.rx.push(...bytes);
     setTimeout(() => this.modbus(out), 5);
@@ -29,9 +40,9 @@ class FakeBoard {
     for (;;) {
       if (!r.length) return;
       const c = r[0];
-      const need = { 0x30: 2, 0x50: 2, 0x51: 2, 0x75: 2, 0x55: 4 }[c] || (c === 0x64 || c === 0x74 ? (r.length >= 4 ? (c === 0x64 ? 5 + r[2] : 5) : 9999) : 1);
+      const need = { 0x30: 2, 0x50: 2, 0x51: 2, 0x75: 2, 0x55: 4 }[c] || (c === 0x64 || c === 0x74 ? (r.length >= 4 ? (c === 0x64 ? 5 + r[2] : 5) : 9999) : (this.strict ? 2 : 1));
       const m = take(need); if (!m) return;
-      if (m[m.length - 1] !== 0x20) { out([0x15]); continue; }
+      if (m[m.length - 1] !== 0x20) { if (this.strict) { this.resetAt = -1e12; this.rx = []; return; } out([0x15]); continue; }
       if (c === 0x30 || c === 0x50 || c === 0x51) out([0x14, 0x10]);
       else if (c === 0x75) out([0x14, ...this.sig, 0x10]);
       else if (c === 0x55) { this.addr = (m[1] | (m[2] << 8)) * 2; out([0x14, 0x10]); }

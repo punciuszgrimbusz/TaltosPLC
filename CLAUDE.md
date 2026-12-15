@@ -255,6 +255,11 @@ böngésző közös), `tests/ui_io_flash.py`. **Valódi lapon még nem próbált
 pl. sikertelen PLC-kapcsolódás után); az `autoReconnect` csak azonos gyártójú portot próbál (`findPortAgain(vid, true)`) és az
 Arduino-ablakok alatt (`avrBusy`) szünetel; az `avrflash.js` `openRaw` az oldal által nyitva hagyott portot bezárja és újranyitja,
 a `NetworkError`-t (más program) és a zárolt portot külön üzenettel magyarázza.
+**Bootloader-szinkron** (Studio 0.6.3, a felhasználó hibajelentése, 2026-12-15: szűz Unón „A bootloader nem válaszol”): a RESET
+DTR/RTS-e külön hívásokban (RTS, majd DTR); RESET után változó várakozás (100/400/50/800 ms) és egyszerre csak egy GET_SYNC úton
+(400 ms) – az optiboot induláskor villog, közben a UART-ja csak 3 bájtot tart meg, és hibás keretre (nem 0x20 a vége) kilép a
+firmware-be; az Uno is próbálja az 57600-at (régi bootloaderes klónok); sikertelen szinkronnál a napló kiírja, jött-e bájt a laptól.
+Az ál-lap (`avr_fake.js`) `ledMs`/`strict` opciója ezt utánozza.
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
