@@ -253,6 +253,10 @@ Alt+Le/F4): bemenet / kimenet / memória, bájt + bit, „Első szabad”, I/Q-n
 **Operandus-választó** (`attachSuggest`): üres mezőnél / a ▾ gombbal (`.op-dd`) / Le nyíllal felül a lokális és PLC-változók, alattuk az
 adatblokkok mappaként (`data-folder`); belépés kattintással, Enterrel vagy → nyíllal (a mező `"DB".` lesz, csak a DB elemei látszanak,
 ◂ vissza / Backspace / ←); gépeléskor mindenben keres. Teszt: `tests/ui_grid.py`.
+**Rendszerváltozók rejtve** (Studio 0.6.7, a felhasználó kérésére, 2026-12-16): a bekapcsolt rendszer-/órajel-memória változói
+(`isSysTag`: név a `sysTagDefs`-ből és a jelenlegi bájtnak megfelelő cím) a PLC-változók táblájában nem látszanak (tájékoztató sor
+„Megjelenítés” gombbal, `S.showSysTags`), a modellben (`plc.tags`) és a fordításban változatlanul ott vannak; a rejtett sorokat a táblázat-
+modul nem másolja és nem törli (`spec.skip`). Az operandus-választóban külön csoport: „Rendszer- és órajel-memória” (a PLC-változók után).
 
 ### Táltos IO-N – Arduino Nano/Uno távoli I/O (Studio 0.5.17 – a felhasználó kérésére, 2026-12-15)
 Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni
