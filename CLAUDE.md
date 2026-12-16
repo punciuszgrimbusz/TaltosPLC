@@ -271,8 +271,8 @@ görget, a sebesség a távolsággal nő; a tábla végén ideiglenes alsó kit�
 Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni
 Nanóival/Unóival – a hosszabb távú terv egy ESP32-C3-as „Táltos IO”. Firmware: `firmware/TaltosIO_Nano` (`TaltosIO_Nano.ino`
 + hardver nélküli protokollmag `tio_slave.h`, bekötés és regisztertérkép a `README.md`-ben). Nano: 8 DI (D3–D10, felhúzó,
-alapból invertált) / 8 DQ (D11, D12, A0–A5) / 2 AI (A6, A7); Uno: A4/A5 az AI, ezért 6 DQ (`ARDUINO_AVR_UNO`). RS485: hardveres
-Serial (D0/D1), DE/RE a D2-n (automatikus modulnál nincs bekötve); D13 = állapot-LED. **Felügyeleti idő** (alap 1000 ms,
+alapból invertált) / 6 DQ (A0–A5) / 2 AI (A6, A7); Uno: A4/A5 az AI, ezért 4 DQ (`ARDUINO_AVR_UNO`). RS485 (fw 1.2-től): szoftveres
+soros port D11/D12, DE/RE a D2-n (automatikus modulnál nincs bekötve); D13 = állapot-LED. **Felügyeleti idő** (alap 1000 ms,
 HR 0x0103): ennyi ideig nincs kimeneti írás → kimenetek 0 (a PLC STOP-ban nem ír, így STOP → kimenetek 0); csak kimeneti írás
 indítja újra, olvasás nem. Regiszterek: IR0 DI **S7-bájtsorrendben** (magas bájt = DI0..7 → %IWn-ből %In.k), IR1/2 AI 0..27648,
 IR3 modulállapot, IR4/5 Modbus-bitsorrendű DI/DQ, IR8.. azonosító 'TI'; HR0 DQ (S7), HR1 DQ (Modbus), 0x0101..0x0106 beállítás
@@ -319,6 +319,13 @@ A firmware-képet nem módosítjuk (a gyári alap a vázlat `TIO_SLAVE`/`TIO_BAU
 **Diagnosztikai fájl `modbus` része** (Studio 0.7.2, 2026-12-16 – a felhasználó naplójából nem derült ki, melyik tétel melyik eszköz):
 `diagModbus()` – busz (lábak, sebesség, formátum, időtúllépés) és a PLC tételei sorszámmal (előbb a kézi, utána a terepi tételek,
 eszköznévvel, slave, fc, reg, db, címek), valamint a `plcContext` hibái; a C_INFO „utolsó hibás tétel” ehhez a sorszámhoz igazodik.
+**Busz a D11/D12-n** (IO-N fw 1.2, Studio 0.7.3 – a felhasználó kérésére, 2026-12-16): valódi Unón a busz a D0-n nem ment – az USB-illesztő
+(16U2/CH340) 1 kΩ-on át húzza a D0-t, az automatikus RS485-modul gyenge kimenete ezt nem győzi, a felhasználó pedig csak USB-ről tud
+táplálni. Ezért a busz `SoftwareSerial`-en (RX D11 ← a modul kimenete/RO, TX D12 → DI, DE továbbra is D2), legfeljebb 38400 baud
+(`Slave.maxBaud100` = 384, `MAX_BAUD100`; a 0x0102 írása fölötte kivétel 3); a DQ-k: Nano A0–A5 (6), Uno A0–A3 (4). Az USB (D0/D1)
+közben is Modbus-slave (9600 fix, külön `Framer`; `serve()` a kérés portján válaszol), így a D0-t soha nem kell kihúzni, és a Studio
+(`connectModule` előbb 9600-on keres; `ioSetup` 1.2-től sebességváltáskor nem bont). A régi bekötés: `#define TIO_BUS_HW 1`.
+A modulok TXD/RXD felirata gyártónként mást jelent – a felhasználóé: „RX” = kimenet; a UI funkció szerint (RO/DI) nevezi meg.
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`
