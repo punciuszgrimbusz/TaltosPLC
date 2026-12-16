@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.5.1');
+  assert.strictEqual(info.firmware, '0.6.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -621,7 +621,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const http = (m, pth, tok, body) => L2.netSim(m, pth, tok, body);
     let ni = await L2.netInfo();
     assert.strictEqual(ni.users, 0); assert.strictEqual(ni.hmi, false); assert.strictEqual(ni.wifi, false);
-    assert.strictEqual((await http('G', '/api/hello')).body, 'TaltosPLC\n0\n0');
+    assert.strictEqual((await http('G', '/api/hello')).body, 'TaltosPLC\n0\n0\n0');
     assert.strictEqual((await http('P', '/api/nonce', '', 'admin')).code, 403, 'felhasználó nélkül tiltott');
     assert.strictEqual((await http('G', '/')).body.indexOf('Nincs HMI') >= 0, true);
     // program: HmiStart (M10.0) → Motor (Q0.0); Alapjel (MW20)
@@ -741,6 +741,76 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // újraindítás után: felhasználók, HMI és beállítás megmarad, a munkamenetek nem
     f.p.kill('SIGKILL'); await sleep(100);
     console.log('  ok  hálózati HMI: felhasználók, kihívás–válasz bejelentkezés, jogosultságok, írási fehérlista, zárolás, beállítás');
+  })();
+
+  // 0.6.0: mérnöki hozzáférés hálózaton – programletöltés, RUN/STOP, megfigyelés és firmware-frissítés WiFin (POST /api/eng)
+  await (async () => {
+    const H = require('../app/src/hmi.js');
+    const LINK = require('../app/src/link.js');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')) });
+    let err = ''; f.p.stderr.on('data', (d) => { err += d; });
+    const L2 = f.link;
+    await sleep(100);
+    // a böngésző fetch-e helyett: a kérés a firmware hálózati magjához megy (C_NET_SIM)
+    const calls = [];
+    const fakeFetch = async (url, o) => {
+      const u = new URL(url); calls.push(u.pathname);
+      assert.strictEqual(o.targetAddressSpace, 'local', 'https oldalról a helyi hálózat jelölése (LNA)');
+      const r = await L2.netSim(o.method === 'POST' ? 'P' : 'G', u.pathname, (o.headers || {})['X-Taltos-Token'] || '', o.body || '');
+      return { status: r.code, text: async () => r.body };
+    };
+    const mk = (name, pw, role) => { const salt = H.hex(Uint8Array.from({ length: 16 }, (_, i) => (i * 29 + role) & 255)); return { name, saltHex: salt, hashHex: H.passHash(salt, pw), role }; };
+    await L2.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2)]));
+    const open = (user, pass) => LINK.openHttp('192.168.4.1', { user, pass, fetch: fakeFetch, loginResponse: H.loginResponse, local: true });
+    await assert.rejects(() => open('mernok', 'Titok123'), (e) => e.engOff === true, 'alapból KI');
+    await L2.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltos-plc-1', apPass: 'apjelszo1' }), { eng: true })));
+    assert.strictEqual((await L2.netInfo()).eng, true);
+    assert.strictEqual((await L2.netSim('G', '/api/hello', '', '')).body, 'TaltosPLC\n1\n0\n1000');
+    await assert.rejects(() => open('kezelo', 'kezel123'), /mérnök szerepkörű/);
+    await assert.rejects(() => open('mernok', 'rossz'), (e) => e.auth === true);
+    const NL = await open('mernok', 'Titok123');
+    assert.strictEqual(NL.kind, 'net'); assert.strictEqual(NL.chunk, 1000);
+    // ugyanaz, mint USB-n: info, letöltés (1000 bájtos részekben), RUN, írás, olvasás
+    const pr = T.createProject(); pr.device.pins = [];
+    pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
+    for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
+    const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.6.0');
+    await NL.download(rc.image); await NL.run();
+    await NL.writeBit(2, 10, 0, 1);
+    await sleep(30);
+    const [q] = await NL.read([{ area: 1, off: 0, len: 1 }]); assert.strictEqual(q[0] & 1, 1, '%M10.0 → %Q0.0 WiFin át');
+    inf = await NL.info(); assert.strictEqual(inf.crc, rc.crc); assert.strictEqual(inf.state, 'RUN');
+    const big = await NL.read([{ area: 2, off: 0, len: 900 }]); assert.strictEqual(big[0].length, 900);
+    assert.strictEqual((await NL.netInfo()).eng, true, 'a hálózati állapot olvasható');
+    // ami csak USB-n állítható: WiFi, felhasználók, hálózatkeresés
+    await assert.rejects(() => NL.netSet(T.encodeNetCfg({ wifi: false, host: 'x' })), /csak USB-n/);
+    await assert.rejects(() => NL.usersSet(T.encodeUsers([mk('tamado', 'x12345', 3)])), /csak USB-n/);
+    await assert.rejects(() => NL.netScan(true), /csak USB-n/);
+    await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');
+    // firmware-frissítés: hibás CRC → elutasítva; nem ESP-kép → elutasítva; jó kép → kész, újraindulás 1,5 s múlva
+    const app = Uint8Array.from({ length: 2600 }, (_, i) => (i * 7) & 255); app[0] = 0xE9;
+    const c = T.crc32(app, 0) ^ 1;
+    await NL.simple(T.CMD.OTA_BEGIN, [app.length & 255, app.length >> 8, 0, 0, c & 255, (c >> 8) & 255, (c >> 16) & 255, c >>> 24]);
+    for (let o = 0; o < app.length; o += 1000) await NL.simple(T.CMD.OTA_DATA, [o & 255, o >> 8, 0, 0, ...app.subarray(o, o + 1000)]);
+    await assert.rejects(() => NL.simple(T.CMD.OTA_END, []), /CRC/);
+    const notEsp = app.slice(); notEsp[0] = 0;
+    await assert.rejects(() => NL.ota(notEsp), /Hibás paraméter/);
+    assert.ok(!/OTA_RESTART/.test(err));
+    let prog = 0;
+    await NL.ota(app, (x) => { prog = x; });
+    assert.strictEqual(prog, 1);
+    await sleep(1700);
+    assert.ok(/OTA_RESTART/.test(err), 'sikeres frissítés után újraindul');
+    const dg = await L2.diagLog(0);
+    assert.ok(dg.recs.some((r) => r.type === 15 && r.a === 1) && dg.recs.some((r) => r.type === 15 && r.a === 3 && r.c === app.length) && dg.recs.some((r) => r.type === 15 && r.a === 4), 'napló: letöltés, OTA kész, OTA-hiba');
+    // a mérnöki hozzáférés USB-n kikapcsolva: a munkamenet megszűnik, a következő kérés elutasítva
+    await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('ap', { host: 'taltos-plc-1', keepApPass: true })));
+    await assert.rejects(() => NL.info(), /ki van kapcsolva/);
+    await NL.close();
+    assert.ok(calls.includes('/api/logout'));
+    f.p.kill('SIGKILL'); await sleep(50);
+    console.log('  ok  mérnöki hozzáférés WiFin: bekapcsolás USB-n, csak mérnök, letöltés/RUN/olvasás, USB-s parancsok tiltva, OTA (CRC, ESP-kép, újraindulás)');
   })();
 
   console.log('\nFirmware-protokoll teszt: minden rendben.');

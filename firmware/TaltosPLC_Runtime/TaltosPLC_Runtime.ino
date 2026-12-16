@@ -33,8 +33,12 @@
 #include <WebServer.h>
 #include "esp_random.h"
 #endif
+// Firmware-frissítés hálózaton (OTA, fw 0.6.0): a másik alkalmazás-partícióba ír (Default partíciós séma: app0/app1)
+#if !defined(TPLC_SIM)
+#include "esp_ota_ops.h"
+#endif
 
-#define TPLC_FW_VERSION "0.5.1"
+#define TPLC_FW_VERSION "0.6.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -189,13 +193,14 @@ static uint8_t mbsTcpClients = 0;
 // DRAM-ja szűkös), a Studio C_DIAG_LOG-gal olvassa és fájlba menti. Minden bejegyzés két időalappal: millis() és a
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
-                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14 };
+                        DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14,
+                        DE_ENG = 15 };   // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba)
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
 // feldolgozása, 4 válasz/fájl küldése, 5 alvás, 6 HMI-panelek TCP-n (0.4.2), 7 TáltosNet-szerver, 8 TáltosNet-master,
 // 9 PUT/GET TCP-n (0.5.0); útvonal: 1 /, 2 hello, 3 nonce, 4 login, 5 logout, 6 hmi.json, 7 state,
-// 8 read, 9 write, 10 egyéb.
+// 8 read, 9 write, 10 egyéb, 11 /api/eng (mérnöki hozzáférés, 0.6.0).
 struct Crumbs { uint32_t magic; uint8_t loopSt, netSt, path, pad; uint32_t loopMs, netMs; };
 static const uint32_t CRUMB_MAGIC = 0x434D5242;
 struct DiagRec { uint32_t ms, tick; uint8_t type, a; uint16_t b; uint32_t c, d; };   // 20 bájt
@@ -831,6 +836,15 @@ static bool netUp() { return netStatus == 2 || netStatus == 3; }
 // Jelzők (/net.cfg 0. bájt): bit0 WiFi be, bit1 saját hálózat tartaléknak (ha a megadott hálózat nem érhető el),
 // bit4 saját hálózat mindig (0.3.1). Saját hálózat neve: a gépnév, ha nem az alapértelmezett, különben TaltosPLC-xxxx.
 static const uint8_t NF_WIFI = 1, NF_AP_FALLBACK = 2, NF_AP_ALWAYS = 16;
+// bit5 (0.6.0): mérnöki hozzáférés hálózaton – programletöltés, RUN/STOP, megfigyelés, OTA a Studióból WiFin, csak mérnök
+// szerepkörű felhasználóval. Alapból KI, és csak USB-n kapcsolható be (fizikai hozzáférés kell hozzá, mint a WiFi-beállításhoz).
+static const uint8_t NF_ENG = 32;
+// egy mérnöki kérés legnagyobb adatrésze (a Studio ennyit küld egyszerre; a /api/hello is ezt jelzi, 0 = kikapcsolva)
+#if defined(TPLC_SIM)
+static const uint16_t ENG_CHUNK = 1000;   // a PC-s tesztben a C_NET_SIM soros kerete szab határt
+#else
+static const uint16_t ENG_CHUNK = 4096;
+#endif
 // WiFi-keresés (C_NET_SCAN): 0 nincs, 1 kérve, 2 fut, 3 kész, 4 sikertelen
 struct ScanNet { int8_t rssi; uint8_t enc, ch; char ssid[33]; };
 static const int SCAN_MAX = 16;
@@ -883,6 +897,7 @@ static void netLoadCfg() {
     netCfg.ssid[32] = netCfg.pass[64] = netCfg.host[32] = netCfg.apPass[64] = 0;
     if (!netCfg.host[0]) strcpy(netCfg.host, "taltosplc");
   }
+  netCore.engMax = (netCfg.flags & NF_ENG) ? ENG_CHUNK : 0;
 }
 static bool hostOk(const char *h) {
   size_t l = strlen(h);
@@ -919,13 +934,14 @@ static void netStateText(char *out, size_t n) {
 // így a HMI mindig teljes ciklus utáni állapotot lát, és az írás a következő ciklus elején hat.
 static portMUX_TYPE mbMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint8_t mbState = 0;   // 0 üres, 1 vár, 3 feldolgozás alatt, 2 kész, 4 elhagyott
-static volatile uint8_t mbKind = 0;    // a munka fajtája: 0 = webes HMI (netCore.job), 1 = HMI-panel TCP-n (hpJob), 2 = TáltosNet-szerver (mbsTcpJob)
+static volatile uint8_t mbKind = 0;    // a munka fajtája: 0 = webes HMI (netCore.job), 1 = HMI-panel TCP-n (hpJob), 2 = TáltosNet-szerver (mbsTcpJob),
+                                       // 3 = mérnöki parancs (engJob, 0.6.0)
 static SemaphoreHandle_t mbSem = nullptr;
-// a munka átadása a loop-nak és várakozás az eredményre (legfeljebb 2 s) – csak a hálózati taszkból
-static bool mailboxRun(uint8_t kind) {
+// a munka átadása a loop-nak és várakozás az eredményre (alapból legfeljebb 2 s) – csak a hálózati taszkból
+static bool mailboxRun(uint8_t kind, uint32_t waitMs = 2000) {
   taskENTER_CRITICAL(&mbMux); bool idle = mbState == 0; if (idle) { mbState = 1; mbKind = kind; } taskEXIT_CRITICAL(&mbMux);
   if (!idle) return false;
-  if (xSemaphoreTake(mbSem, pdMS_TO_TICKS(2000)) == pdTRUE) { taskENTER_CRITICAL(&mbMux); mbState = 0; taskEXIT_CRITICAL(&mbMux); return true; }
+  if (xSemaphoreTake(mbSem, pdMS_TO_TICKS(waitMs)) == pdTRUE) { taskENTER_CRITICAL(&mbMux); mbState = 0; taskEXIT_CRITICAL(&mbMux); return true; }
   bool done = false;
   taskENTER_CRITICAL(&mbMux);
   if (mbState == 1) mbState = 0; else if (mbState == 3) mbState = 4; else if (mbState == 2) { done = true; mbState = 0; }
@@ -963,11 +979,12 @@ static void hpJob() {
 static uint8_t mbsReq[256], mbsResp[260];
 static uint16_t mbsReqN = 0, mbsRespN = 0;
 static void mbsTcpJob() { VmMem mem; mbsRespN = mbs.process(mbsReq, mbsReqN, mbsResp, mem, monoMs()); }
+static void engJob();
 static void serviceMailbox() {
   if (mbState != 1) return;
   taskENTER_CRITICAL(&mbMux); bool go = mbState == 1; if (go) mbState = 3; taskEXIT_CRITICAL(&mbMux);
   if (!go) return;
-  if (mbKind == 1) hpJob(); else if (mbKind == 2) mbsTcpJob(); else netDoJob(netCore.job);
+  if (mbKind == 1) hpJob(); else if (mbKind == 2) mbsTcpJob(); else if (mbKind == 3) engJob(); else netDoJob(netCore.job);
   bool give = false;
   taskENTER_CRITICAL(&mbMux); if (mbState == 3) { mbState = 2; give = true; } else mbState = 0; taskEXIT_CRITICAL(&mbMux);
   if (give) xSemaphoreGive(mbSem);
@@ -997,13 +1014,32 @@ static void netRnd(uint8_t *p, size_t n) {
 static WebServer *web = nullptr;
 static bool apOn = false, mdnsOn = false;
 static uint32_t netStartMs = 0;
+static int engHandle(const char *tok, const char *hex, size_t hlen, const char *&out);
 static void webHandle() {
-  char m = web->method() == HTTP_POST ? 'P' : web->method() == HTTP_GET ? 'G' : 0;
+  HTTPMethod hm = web->method();
+  char m = hm == HTTP_POST ? 'P' : hm == HTTP_GET ? 'G' : hm == HTTP_OPTIONS ? 'O' : 0;
   web->sendHeader("X-Content-Type-Options", "nosniff");
   web->sendHeader("X-Frame-Options", "DENY");
   web->sendHeader("Referrer-Policy", "no-referrer");
   web->sendHeader("Cache-Control", "no-store");
-  if (!m) { web->send(405, "text/plain", "Nem tamogatott metodus"); return; }
+  // A Studio (más eredetű oldal: GitHub Pages, asztali alkalmazás) csak bekapcsolt mérnöki hozzáféréskor érheti el az API-t
+  // (CORS, 0.6.0); különben a böngésző – mint eddig – csak a PLC saját HMI-oldalának engedi olvasni a válaszokat.
+  if ((netCfg.flags & NF_ENG) && !strncmp(web->uri().c_str(), "/api/", 5)) {
+    String o = web->header("Origin");
+    if (o.length() && tnet::corsOk(o.c_str())) {
+      web->sendHeader("Access-Control-Allow-Origin", o);
+      web->sendHeader("Vary", "Origin");
+      if (m == 'O') {
+        web->sendHeader("Access-Control-Allow-Methods", "GET, POST");
+        web->sendHeader("Access-Control-Allow-Headers", "X-Taltos-Token, Content-Type");
+        web->sendHeader("Access-Control-Allow-Private-Network", "true");
+        web->sendHeader("Access-Control-Max-Age", "600");
+        web->send(204, "text/plain", "");
+        return;
+      }
+    }
+  }
+  if (!m || m == 'O') { web->send(405, "text/plain", "Nem tamogatott metodus"); return; }
   // biztonsági szelep (0.3.8): kevés szabad memóriánál a PLC nem szolgál ki (a ciklus fontosabb, mint a HMI)
   if (ESP.getFreeHeap() < 24576) {
     static uint32_t lastLog = 0;
@@ -1019,9 +1055,17 @@ static void webHandle() {
     const char *u = web->uri().c_str();
     static const char *P[] = { "/", "/api/hello", "/api/nonce", "/api/login", "/api/logout", "/hmi.json", "/api/state", "/api/read", "/api/write" };
     uint8_t pc = 10; for (uint8_t i = 0; i < 9; i++) if (!strcmp(u, P[i])) { pc = i + 1; break; }
+    if (!strcmp(u, "/api/eng")) pc = 11;
     crumbs.path = pc;
   }
   CRUMB_NET(3);
+  if (m == 'P' && !strcmp(web->uri().c_str(), "/api/eng")) {
+    const char *out = "";
+    int code = engHandle(tok.c_str(), body.c_str(), body.length(), out);
+    CRUMB_NET(4);
+    web->send(code, "text/plain; charset=utf-8", String(out));
+    return;
+  }
   netCore.handle(m, web->uri().c_str(), tok.c_str(), body.c_str(), body.length(), netResp, loopIO);
   if (netResp.file) {
     File f = LittleFS.open(netResp.file, "r");
@@ -1051,8 +1095,8 @@ static void netApply() {
   netStartMs = millis(); netStatus = 1;
   if (!web) {
     web = new WebServer(80);
-    static const char *hk[] = { "X-Taltos-Token" };
-    web->collectHeaders(hk, 1);
+    static const char *hk[] = { "X-Taltos-Token", "Origin" };
+    web->collectHeaders(hk, 2);
     web->onNotFound(webHandle);
     web->begin();
   }
@@ -1394,6 +1438,7 @@ enum Cmd : uint8_t {
   C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
   C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
   C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F, C_DIAG_LOG = 0x50,
+  C_OTA_BEGIN = 0x60, C_OTA_DATA = 0x61, C_OTA_END = 0x62,   // 0.6.0: firmware-frissítés (hálózaton és USB-n is)
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
 
@@ -1406,7 +1451,15 @@ static uint8_t tx[2200];
 // közös válaszpuffer: a soros parancsok egymás után, ugyanabban a taszkban futnak (a klasszikus ESP32 DRAM-ja szűkös)
 static uint8_t rbuf[2100];
 
+// Mérnöki parancs hálózatról (0.6.0): a válasz nem a soros portra megy, hanem ide (parancskód + adat, keret nélkül)
+static uint8_t *capBuf = nullptr;
+static uint16_t capN = 0, capMax = 0;
 static void sendFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
+  if (capBuf) {
+    if ((uint32_t)n + 1 > capMax) { capBuf[0] = cmd; capBuf[1] = S_ERR; capN = 2; return; }
+    capBuf[0] = cmd; if (n) memcpy(capBuf + 1, p, n); capN = n + 1;
+    return;
+  }
   uint16_t len = n + 1;
   tx[0] = 0xA5; tx[1] = 0x5A; tx[2] = len & 0xFF; tx[3] = len >> 8; tx[4] = cmd;
   if (n) memcpy(tx + 5, p, n);
@@ -1419,6 +1472,29 @@ static void reply(uint8_t cmd, uint8_t st) { sendFrame(cmd | 0x80, &st, 1); }
 static void putU32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 static uint32_t getU32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 
+// ---- Firmware-frissítés (OTA, 0.6.0): az új alkalmazás-kép a nem futó partícióba kerül, a régi megmarad (a LittleFS-en
+// tárolt program, a WiFi- és a felhasználói beállítás érintetlen). A kép épségét az ESP-IDF a végén ellenőrzi (ellenőrzőösszeg,
+// SHA-256, lapkatípus); csak ezután vált a rendszerbetöltő az új partícióra. A frissítés idejére a CPU STOP-ban van, és
+// frissítés után is STOP-ban indul (a Studio kérésre RUN-ba kapcsolja).
+static bool otaActive = false;
+static uint32_t otaSize = 0, otaGot = 0, otaCrc = 0, otaRestartAt = 0;
+#if defined(TPLC_SIM)
+static uint8_t *otaSim = nullptr;   // a PC-s tesztben a kép a memóriába kerül
+#else
+static esp_ota_handle_t otaH = 0;
+static const esp_partition_t *otaPart = nullptr;
+#endif
+static void otaAbort() {
+  if (!otaActive) return;
+  otaActive = false;
+#if defined(TPLC_SIM)
+  free(otaSim); otaSim = nullptr;
+#else
+  esp_ota_abort(otaH); otaH = 0;
+#endif
+}
+
+static int engHandle(const char *tok, const char *hex, size_t hlen, const char *&out);
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
@@ -1552,6 +1628,73 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     }
     case C_FORCE_CLEAR: memset(vm.forceMask, 0, sizeof vm.forceMask); reply(cmd, S_OK); break;
 
+    // ---- firmware-frissítés (0.6.0): BEGIN méret u32, CRC32 u32; DATA eltolás u32 + adat (sorban); END → ellenőrzés, átváltás,
+    //      újraindítás 1,5 s múlva (hogy a válasz még kimenjen)
+    case C_OTA_BEGIN: {
+      if (n < 8) { reply(cmd, S_BADARG); break; }
+      otaAbort();
+      uint32_t sz = getU32(p);
+#if defined(TPLC_SIM)
+      if (sz < 1024 || sz > 0x200000) { reply(cmd, S_BADARG); break; }
+      otaSim = (uint8_t *)malloc(sz);
+      if (!otaSim) { reply(cmd, S_ERR); break; }
+#else
+      otaPart = esp_ota_get_next_update_partition(nullptr);
+      if (!otaPart) { reply(cmd, S_FLASH); break; }   // nincs második alkalmazás-partíció (más partíciós séma)
+      if (sz < 1024 || sz > otaPart->size) { reply(cmd, S_BADARG); break; }
+#endif
+      goStop(); saveAutorun(false);
+#if !defined(TPLC_SIM)
+      if (esp_ota_begin(otaPart, OTA_WITH_SEQUENTIAL_WRITES, &otaH) != ESP_OK) { reply(cmd, S_FLASH); break; }
+#endif
+      otaActive = true; otaSize = sz; otaGot = 0; otaCrc = getU32(p + 4);
+      diagAdd(DE_ENG, 2, 0, sz, 0);
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_OTA_DATA: {
+      if (!otaActive || n < 5 || getU32(p) != otaGot || otaGot + (n - 4) > otaSize) { reply(cmd, S_BADARG); break; }
+      if (otaGot == 0 && p[4] != 0xE9) { otaAbort(); reply(cmd, S_BADARG); break; }   // nem ESP-alkalmazáskép
+      uint16_t len = n - 4;
+#if defined(TPLC_SIM)
+      memcpy(otaSim + otaGot, p + 4, len);
+#else
+      if (esp_ota_write(otaH, p + 4, len) != ESP_OK) { diagAdd(DE_ENG, 4, 1, otaGot, 0); otaAbort(); reply(cmd, S_FLASH); break; }
+#endif
+      otaGot += len;
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_OTA_END: {
+      if (!otaActive || otaGot != otaSize) { otaAbort(); reply(cmd, S_BADARG); break; }
+      uint8_t st = S_OK;
+#if defined(TPLC_SIM)
+      if (crc32Upd(0, otaSim, otaSize) != otaCrc) st = S_CRC;
+      otaAbort();
+#else
+      // a CRC-t visszaolvasva számoljuk: a flash-re valóban az került-e, amit a Studio küldött
+      { uint32_t c = 0; static uint8_t rb[1024];
+        for (uint32_t o = 0; o < otaSize && st == S_OK; o += sizeof rb) {
+          uint32_t k = otaSize - o < sizeof rb ? otaSize - o : sizeof rb;
+          if (esp_partition_read(otaPart, o, rb, k) != ESP_OK) st = S_FLASH; else c = crc32Upd(c, rb, k);
+          if ((o & 0xFFFF) == 0) esp_task_wdt_reset();
+        }
+        if (st == S_OK && c != otaCrc) st = S_CRC; }
+      if (st != S_OK) otaAbort();
+      else {
+        otaActive = false;
+        esp_err_t e = esp_ota_end(otaH);   // a kép ellenőrzése (fejléc, ellenőrzőösszeg, SHA-256, lapkatípus)
+        otaH = 0;
+        if (e != ESP_OK) st = S_CRC;
+        else if (esp_ota_set_boot_partition(otaPart) != ESP_OK) st = S_FLASH;
+      }
+#endif
+      diagAdd(DE_ENG, st == S_OK ? 3 : 4, st, otaSize, 0);
+      if (st == S_OK) otaRestartAt = millis() + 1500;
+      reply(cmd, st);
+      break;
+    }
+
     // ---- HMI-fájlok feltöltése (csak USB-n): id 1 = hmi.json, 2 = hmi.tags, 3 = hmi.html.gz
     case C_FILE_BEGIN: {
       static const char *TMP = "/up.tmp";
@@ -1606,7 +1749,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       memcpy(c.ssid, p + 1, 32); memcpy(c.pass, p + 34, 64); memcpy(c.host, p + 99, 32); memcpy(c.apPass, p + 132, 64);
       if (c.flags & 4) memcpy(c.pass, netCfg.pass, sizeof c.pass);
       if (c.flags & 8) memcpy(c.apPass, netCfg.apPass, sizeof c.apPass);
-      c.flags &= NF_WIFI | NF_AP_FALLBACK | NF_AP_ALWAYS;
+      c.flags &= NF_WIFI | NF_AP_FALLBACK | NF_AP_ALWAYS | NF_ENG;
       if (!c.host[0]) strcpy(c.host, "taltosplc");
       if (!hostOk(c.host) || ((c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)) && strlen(c.apPass) < 8) ||
           ((c.flags & NF_WIFI) && !c.ssid[0] && !(c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)))) { reply(cmd, S_BADARG); break; }
@@ -1616,6 +1759,8 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       if (!f || f.write(b, sizeof b) != sizeof b) { if (f) f.close(); reply(cmd, S_FLASH); break; }
       f.close();
       netCfg = c;
+      netCore.engMax = (c.flags & NF_ENG) ? ENG_CHUNK : 0;
+      if (!(c.flags & NF_ENG)) netCore.clearSessions();   // kikapcsoláskor a meglévő mérnöki munkamenetek is megszűnnek
       netApplyReq = true;
 #if !TPLC_NET
       netStatus = !(c.flags & NF_WIFI) ? 0 : (!c.ssid[0] || (c.flags & NF_AP_ALWAYS)) ? 3 : 1;   // a PC-s tesztben: ki / AP / kapcsolódik
@@ -1710,6 +1855,14 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       uint8_t tl = p[2 + pl]; if (tl > 63 || 3u + pl + tl > n) { reply(cmd, S_BADARG); break; }
       memcpy(tok, p + 3 + pl, tl);
       const uint8_t *body = p + 3 + pl + tl; uint16_t bl = n - (3 + pl + tl);
+      if (p[0] == 'P' && !strcmp(path, "/api/eng")) {   // mérnöki parancs (0.6.0): a válasz szöveg (hex vagy hibaüzenet)
+        const char *out = "";
+        int code = engHandle(tok, (const char *)body, bl, out);
+        uint8_t *o = rbuf; size_t l = strlen(out); if (l > sizeof rbuf - 3) l = sizeof rbuf - 3;
+        o[0] = S_OK; o[1] = code & 0xFF; o[2] = code >> 8; memcpy(o + 3, out, l);
+        sendFrame(cmd | 0x80, o, 3 + l);
+        break;
+      }
       netCore.handle((char)p[0], path, tok, (const char *)body, bl, netResp, loopIO);
       uint8_t *o = rbuf;
       o[0] = S_OK; o[1] = netResp.code & 0xFF; o[2] = netResp.code >> 8;
@@ -1722,6 +1875,58 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
 #endif
     default: reply(cmd, S_UNKNOWN); break;
   }
+}
+
+// ---- Mérnöki hozzáférés hálózaton (0.6.0): a Studio ugyanazokat a parancsokat küldi HTTP-n (POST /api/eng, a törzs a
+// parancskód + adat hexában), mint USB-n; a válasz is ugyanaz (parancskód | 0x80 + adat, hexában). Feltételek: a /net.cfg-ben
+// bekapcsolt mérnöki hozzáférés (csak USB-n állítható) és mérnök szerepkörű bejelentkezés. A WiFi-, a felhasználó-beállítás és
+// a hálózatkeresés hálózatról nem érhető el – így hálózaton át senki nem zárhatja ki a jogos tulajdonost, és nem nyithat új kaput.
+static bool engCmdOk(uint8_t c) {
+  switch (c) {
+    case C_INFO: case C_STOP: case C_RUN: case C_MEMRESET: case C_DL_BEGIN: case C_DL_DATA: case C_DL_END:
+    case C_READ: case C_WRITE: case C_WRITE_BIT: case C_FORCE: case C_FORCE_CLEAR:
+    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_NET_INFO: case C_DIAG_LOG:
+    case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END: return true;
+    default: return false;
+  }
+}
+static const uint32_t ENG_OUT_MAX = 2200;
+static uint8_t *engReq = nullptr, *engOut = nullptr;
+static char *engTxt = nullptr;
+static uint16_t engReqN = 0, engOutN = 0;
+// a loop-ban (a ciklushatáron) fut: a parancs végrehajtása, a válasz a capBuf-ba
+static void engJob() {
+  capBuf = engOut; capMax = ENG_OUT_MAX; capN = 0;
+  if (engReq[0] == C_DL_BEGIN) diagAdd(DE_ENG, 1, 0, engReqN > 4 ? getU32(engReq + 1) : 0, 0);
+  handleFrame(engReq[0], engReq + 1, engReqN - 1);
+  capBuf = nullptr;
+  engOutN = capN;
+}
+// a hálózati taszkban fut (a PC-s tesztben a C_NET_SIM-ből): visszatérés a HTTP-kód, out = a válasz szövege
+static int engHandle(const char *tok, const char *hex, size_t hlen, const char *&out) {
+  if (!(netCfg.flags & NF_ENG)) { out = "A mérnöki hozzáférés WiFin ki van kapcsolva – USB-n, a Studio WiFi-beállításában kapcsolható be."; return 403; }
+  tnet::Session *s = netCore.session(tok);
+  if (!s) { out = "Bejelentkezés szükséges"; return 401; }
+  if (s->role < tnet::R_ADMIN) { out = "Ehhez mérnök szerepkörű felhasználó kell"; return 403; }
+  if (hlen < 2 || (hlen & 1) || hlen > 2u * (ENG_CHUNK + 16)) { out = "Hibás kérés"; return 400; }
+  if (!engReq) engReq = (uint8_t *)malloc(ENG_CHUNK + 16);
+  if (!engOut) engOut = (uint8_t *)malloc(ENG_OUT_MAX);
+  if (!engTxt) engTxt = (char *)malloc(ENG_OUT_MAX * 2 + 1);
+  if (!engReq || !engOut || !engTxt) { out = "Kevés a szabad memória"; return 503; }
+  engReqN = (uint16_t)(hlen / 2);
+  if (!tnet::fromHex(hex, engReqN, engReq)) { out = "Hibás kérés"; return 400; }
+  if (!engCmdOk(engReq[0])) { out = "Ez a parancs csak USB-n érhető el"; return 403; }
+  engOutN = 0;
+#if TPLC_NET
+  // a hosszabb műveletek (programmentés a flash-re, a firmware-kép ellenőrzése) miatt bővebb várakozás
+  if (!mailboxRun(3, 15000)) { out = "A PLC nem válaszol"; return 503; }
+#else
+  engJob();
+#endif
+  if (!engOutN) { out = "Nincs válasz"; return 500; }
+  tnet::toHex(engOut, engOutN, engTxt);
+  out = engTxt;
+  return 200;
 }
 
 static void pollSerial() {
@@ -1802,6 +2007,16 @@ void setup() {
 
 void loop() {
   clockGuard();
+  // sikeres firmware-frissítés után újraindítás (a válasz addigra kiment)
+  if (otaRestartAt && (int32_t)(millis() - otaRestartAt) >= 0) {
+    otaRestartAt = 0;
+    writeOutputs(true);
+#if defined(TPLC_SIM)
+    fprintf(stderr, "OTA_RESTART\n");
+#else
+    ESP.restart();
+#endif
+  }
   static uint64_t loopEndUs = 0;
   { // a loop két köre közötti szünet (más taszk foglalta a processzort, vagy flash-művelet)
     uint64_t t = monoUs();

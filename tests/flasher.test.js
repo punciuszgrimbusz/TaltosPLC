@@ -193,5 +193,19 @@ async function test(name, fn) {
       assert.deepStrictEqual(L.sent[L.sent.length - 1], [0, 0], 'a végén DTR=0, RTS=0 van kint');
     });
   }
+  await test('OTA: az alkalmazás-kép kivágása az összefésült képből (hossz az ESP-fejlécből)', async () => {
+    // 2 szegmens (10 + 7 bájt), SHA-256 hozzáfűzve: 24 + 18 + 7 = 49 + 8 = 57 → +1 → 64-re kerekítve = 64, + 32 = 96
+    const app = new Uint8Array(96).fill(0x11);
+    app.set([0xE9, 2, 2, 0x20, 0, 0, 0, 0], 0); app[23] = 1;
+    app.set([0, 0, 0, 0, 10, 0, 0, 0], 24); app.set([0, 0, 0, 0, 7, 0, 0, 0], 42);
+    const merged = new Uint8Array(F.APP_OFFSET + 80).fill(0xFF);   // a vége levágva (0xFF)
+    merged[0] = 0xE9; merged[0x8000] = 0xAA; merged[0x8001] = 0x50; merged.set(app.subarray(0, 80), F.APP_OFFSET);
+    const out = F.appImage(merged);
+    assert.strictEqual(out.length, 96);
+    assert.deepStrictEqual(Array.from(out.subarray(0, 80)), Array.from(app.subarray(0, 80)));
+    assert.ok(out.subarray(80).every((b) => b === 0xFF), 'a levágott vég 0xFF-fel pótolva');
+    assert.strictEqual(F.appImage(app).length, 96, 'önálló alkalmazás-kép is jó');
+    assert.throws(() => F.appImage(new Uint8Array(100)), /Nem ESP/);
+  });
   console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
 })();

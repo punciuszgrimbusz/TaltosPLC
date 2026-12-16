@@ -1,0 +1,95 @@
+# Online kapcsolat WiFin (Studio 0.8.0, fw 0.6.0): a Studio a PC-n futó firmware-rel HTTP-n beszél (tests/hmi_bridge.js --eng):
+# kapcsolódás (rossz jelszó, kezelő → elutasítva, mérnök → rendben), letöltés + RUN, megfigyelés, a WiFi-beállítás WiFin tiltva,
+# firmware-frissítés (OTA) fájlból, újraindulás után visszakapcsolódás és RUN.
+# Futtatás: python3 tests/ui_netconn.py [kimeneti_mappa]
+import sys, os, subprocess, struct
+from playwright.sync_api import sync_playwright
+
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
+os.makedirs(out, exist_ok=True)
+here = os.path.dirname(os.path.abspath(__file__))
+fails = []
+def ok(c, m):
+    print(('  ok  ' if c else '  HIBA ') + m)
+    if not c: fails.append(m)
+
+br = subprocess.Popen(['node', os.path.join(here, 'hmi_bridge.js'), '--eng'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+line = br.stdout.readline().strip()
+port = int(line.split()[1]) if line.startswith('PORT') else None
+ok(port is not None, 'teszthíd elindult (%s)' % line)
+base = 'http://127.0.0.1:%d' % port
+# ál-firmware (ESP-alkalmazáskép: 1 szegmens, SHA-256 nélkül) a frissítéshez
+seg = bytes((i * 5) & 255 for i in range(3000))
+img = bytearray([0xE9, 1, 2, 0x20]) + bytes(20) + struct.pack('<II', 0x42000020, len(seg)) + seg
+while (len(img) + 1) % 16: img.append(0)
+img.append(0xEF)
+binf = os.path.join(out, 'ota_test.bin')
+open(binf, 'wb').write(bytes(img))
+errors = []
+
+def connect(pg, user, pw):
+    pg.click('button.tb:has-text("WiFi")'); pg.wait_for_timeout(300)
+    pg.fill('#net-addr', '127.0.0.1:%d' % port); pg.fill('#net-user', user); pg.fill('#net-pass2', pw)
+    pg.click('.modal .btn.pri:has-text("Kapcsolódás")'); pg.wait_for_timeout(1500)
+
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        pg = b.new_page(viewport={'width': 1500, 'height': 900})
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.goto(base + '/studio'); pg.wait_for_timeout(800)
+        pg.evaluate("""() => { const p = window.TPLC.createProject(); p.device.pins = [];
+          p.tags = [{ name: 'Start', type: 'Bool', addr: '%M10.0' }, { name: 'Motor', type: 'Bool', addr: '%Q0.0' }];
+          p.blocks[0].networks = [window.TPLC.newNetwork([{ t: 'C', k: 'NO', op: '"Start"' }, { t: 'O', k: '=', op: '"Motor"' }])];
+          window.TaltosStudio.loadProject(p, ''); }""")
+        pg.wait_for_timeout(500)
+        pg.click('.target button:has-text("ESP32")'); pg.wait_for_timeout(300)
+        ok(pg.locator('button.tb:has-text("WiFi")').count() == 1, 'eszköztár: WiFi-kapcsolódás gomb')
+        connect(pg, 'mernok', 'rossz')
+        ok(pg.locator('.modal .mh:has-text("Nem sikerült")').count() == 1 and 'Hibás' in pg.locator('.modal').inner_text(), 'rossz jelszó: hibaüzenet')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        connect(pg, 'kezelo', 'jelszo123')
+        ok('mérnök szerepkörű' in pg.locator('.modal').inner_text(), 'kezelő szerepkörrel elutasítva')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        connect(pg, 'mernok', 'Titok123')
+        st = pg.locator('#status').inner_text() if pg.locator('#status').count() else pg.locator('body').inner_text()
+        ok('WiFi: 127.0.0.1' in st, 'állapotsor: WiFi-kapcsolat (%s)' % st.split('\n')[0][:80])
+        saved = pg.evaluate("() => localStorage.getItem('taltosplc.net.v1')")
+        ok(saved and '127.0.0.1' in saved and 'Titok123' not in saved, 'cím és név megjegyezve, a jelszó nem')
+        # letöltés WiFin + RUN
+        pg.keyboard.press('Control+l'); pg.wait_for_timeout(600)
+        pg.click('.modal .btn.pri:has-text("Betöltés")'); pg.wait_for_timeout(3500)
+        logt = pg.evaluate("() => document.body.innerText")
+        ok('Letöltés kész' in logt, 'letöltés WiFin kész')
+        pg.wait_for_timeout(1500)
+        # online állapot a kártyán
+        ok('RUN' in pg.locator('body').inner_text(), 'CPU RUN (a letöltés után)')
+        # megfigyelés: Start = 1 (WiFin írva) → Motor = 1
+        r = pg.evaluate("""async () => { const r = await fetch('/api/hello'); return r.text(); }""")
+        ok(r.split('\n')[3] == '1000', '/api/hello: mérnöki hozzáférés jelezve (%s)' % r.replace('\n', '|'))
+        # firmware-frissítés WiFin, fájlból (online kártya)
+        pg.locator('button:has-text("Online eszközök")').first.click(); pg.wait_for_timeout(400)
+        btn = pg.locator('button:visible:has-text("Firmware-frissítés WiFin")')
+        ok(btn.count() >= 1, 'online kártya: Firmware-frissítés WiFin gomb')
+        btn.first.click(); pg.wait_for_timeout(500)
+        pg.set_input_files('#ota-file', binf)
+        pg.check('#ota-run')
+        pg.screenshot(path=os.path.join(out, 'netconn_ota.png'))
+        pg.click('.modal .btn.pri:has-text("Frissítés")')
+        pg.wait_for_timeout(14000)
+        logt = pg.evaluate("() => document.body.innerText")
+        ok('Firmware elküldve és ellenőrizve' in logt, 'OTA: a kép elküldve és ellenőrizve')
+        ok('A PLC új firmware-rel fut' in logt, 'OTA után visszakapcsolódás WiFin')
+        ok('CPU: RUN.' in logt, 'OTA után RUN kérésre')
+        pg.screenshot(path=os.path.join(out, 'netconn_after.png'))
+        b.close()
+finally:
+    br.kill()
+    try:
+        rest = br.stdout.read()
+    except Exception:
+        rest = ''
+ok('OTA_RESTART' in rest, 'a firmware újraindult a frissítés után')
+ok(not errors, 'nincs JavaScript-hiba: %s' % errors[:3])
+print('\nUI WiFi-kapcsolat teszt: ' + ('minden rendben.' if not fails else '%d HIBA' % len(fails)))
+sys.exit(1 if fails else 0)

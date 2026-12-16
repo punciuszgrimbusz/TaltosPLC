@@ -321,5 +321,32 @@
     await fl.hardReset(info.usbVendorId === 0x303A);
   }
 
-  return { rebootPort, EspFlasher, FlashError, flashWebSerial, slipEncode, SlipDecoder, md5Hex, zlibCompress, checksum, CMD, CHIP_IDS };
+  // Firmware-frissítés hálózaton (OTA, fw 0.6.0): az összefésült (0x0-tól kezdődő) képből az alkalmazás-rész kivágása.
+  // Az alkalmazás a 0x10000-es címen kezdődik (Default partíciós séma); a hossza az ESP-képformátumból: 24 bájtos fejléc
+  // (1. bájt = szegmensek száma, 23. = SHA-256 hozzáfűzve), szegmensenként 8 bájt + adat, utána az ellenőrzőösszeg 16 bájtra
+  // kerekítve, végül (ha jelzi) a 32 bájtos SHA-256. A levágott (0xFF) végű képnél a hiányzó rész 0xFF-fel pótolva.
+  const APP_OFFSET = 0x10000;
+  function appImage(merged, offset) {
+    const off = offset === undefined ? APP_OFFSET : offset;
+    // összefésült kép: a 0x8000-es címen a partíciós tábla (AA 50), a 0x10000-esen az alkalmazás
+    if (merged.length > off && merged[off] === 0xE9 && merged[0x8000] === 0xAA && merged[0x8001] === 0x50) merged = merged.subarray(off);
+    else if (merged[0] !== 0xE9) throw new FlashError('Nem ESP-alkalmazáskép');
+    const segs = merged[1];
+    if (!segs || segs > 16) throw new FlashError('Hibás ESP-képfejléc');
+    let pos = 24;
+    for (let i = 0; i < segs; i++) {
+      if (pos + 8 > merged.length) throw new FlashError('Csonka ESP-kép');
+      const len = merged[pos + 4] | (merged[pos + 5] << 8) | (merged[pos + 6] << 16) | (merged[pos + 7] << 24);
+      if (len < 0 || len > 0x400000) throw new FlashError('Hibás szegmens az ESP-képben');
+      pos += 8 + len;
+    }
+    pos = (pos + 16) & ~15;              // ellenőrzőösszeg: a vége 16 bájtra igazítva
+    if (merged[23] === 1) pos += 32;     // SHA-256
+    if (pos > 0x400000) throw new FlashError('Túl nagy ESP-kép');
+    const out = new Uint8Array(pos).fill(0xFF);
+    out.set(merged.subarray(0, Math.min(pos, merged.length)));
+    return out;
+  }
+
+  return { rebootPort, EspFlasher, FlashError, flashWebSerial, slipEncode, SlipDecoder, md5Hex, zlibCompress, checksum, appImage, APP_OFFSET, CMD, CHIP_IDS };
 });
