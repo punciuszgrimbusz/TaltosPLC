@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.6.1');
+  assert.strictEqual(info.firmware, '0.7.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -761,13 +761,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
     const mk = (name, pw, role) => { const salt = H.hex(Uint8Array.from({ length: 16 }, (_, i) => (i * 29 + role) & 255)); return { name, saltHex: salt, hashHex: H.passHash(salt, pw), role }; };
     await L2.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2)]));
+    const http2 = (m, pth, tok, body) => L2.netSim(m, pth, tok, body);
     const open = (user, pass) => LINK.openHttp('192.168.4.1', { user, pass, fetch: fakeFetch, loginResponse: H.loginResponse, local: true });
     await assert.rejects(() => open('mernok', 'Titok123'), (e) => e.engOff === true, 'alapból KI');
     await L2.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltos-plc-1', apPass: 'apjelszo1' }), { eng: true })));
     assert.strictEqual((await L2.netInfo()).eng, true);
     const hl = (await L2.netSim('G', '/api/hello', '', '')).body;
     assert.ok(hl.startsWith('TaltosPLC\n1\n0\n1000\ntaltos-plc-1\nSIM-C6\n'), hl);
-    assert.deepStrictEqual(LINK.parseHello(hl), { users: true, hmi: false, engMax: 1000, host: 'taltos-plc-1', chip: 'SIM-C6', firmware: hl.split('\n')[6] });
+    assert.deepStrictEqual(LINK.parseHello(hl), { users: true, hmi: false, engMax: 1000, host: 'taltos-plc-1', chip: 'SIM-C6', firmware: hl.split('\n')[6], open: false });
     // elérhető eszköz keresése és LED villogtatása (fw 0.6.1) – bejelentkezés nélkül
     const pr0 = await LINK.probe('192.168.4.1', { fetch: fakeFetch, local: true });
     assert.ok(pr0 && pr0.host === 'taltos-plc-1' && pr0.engMax === 1000 && pr0.base === 'http://192.168.4.1', JSON.stringify(pr0));
@@ -788,7 +789,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.6.1');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.7.0');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -796,10 +797,50 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     inf = await NL.info(); assert.strictEqual(inf.crc, rc.crc); assert.strictEqual(inf.state, 'RUN');
     const big = await NL.read([{ area: 2, off: 0, len: 900 }]); assert.strictEqual(big[0].length, 900);
     assert.strictEqual((await NL.netInfo()).eng, true, 'a hálózati állapot olvasható');
-    // ami csak USB-n állítható: WiFi, felhasználók, hálózatkeresés
-    await assert.rejects(() => NL.netSet(T.encodeNetCfg({ wifi: false, host: 'x' })), /csak USB-n/);
-    await assert.rejects(() => NL.usersSet(T.encodeUsers([mk('tamado', 'x12345', 3)])), /csak USB-n/);
-    await assert.rejects(() => NL.netScan(true), /csak USB-n/);
+    // 0.7.0: WiFi, felhasználók, hálózatkeresés, OTA, megbízható gépek listája – WiFin csak megbízható (USB-n párosított) gépről
+    await assert.rejects(() => NL.netSet(T.encodeNetCfg({ wifi: false, host: 'x' })), /megbízható gépről/);
+    await assert.rejects(() => NL.usersSet(T.encodeUsers([mk('tamado', 'x12345', 3)])), /megbízható gépről/);
+    await assert.rejects(() => NL.netScan(true), /megbízható gépről/);
+    await assert.rejects(() => NL.trustList(), /megbízható gépről/);
+    await assert.rejects(() => NL.ota(Uint8Array.from([0xE9, 1, 2, 3])), /megbízható gépről/, 'OTA csak megbízható gépről');
+    const tId = Uint8Array.from([0xA1, 0xB2, 0xC3, 0xD4]), tKey = Uint8Array.from({ length: 32 }, (_, i) => (i * 13 + 7) & 255);
+    const trust = { id: H.hex(tId), key: H.hex(tKey), name: 'Laptop' };
+    await assert.rejects(() => NL.trustAdd(tId, 'Tamado', tKey), /csak USB-n/, 'új megbízható gép hálózatról soha');
+    // párosítás USB-n (fizikai hozzáférés); a lista a kulcsot nem adja ki
+    await L2.trustAdd(tId, 'Laptop', tKey);
+    await L2.trustAdd(Uint8Array.from([1, 2, 3, 4]), 'Tanári gép', Uint8Array.from({ length: 32 }, () => 9));
+    assert.deepStrictEqual(await L2.trustList(), [{ id: 'a1b2c3d4', name: 'Laptop' }, { id: '01020304', name: 'Tanári gép' }]);
+    await L2.trustAdd(tId, 'Laptop (új)', tKey);   // azonos azonosító: csere
+    assert.strictEqual((await L2.trustList()).length, 2);
+    // nyers aláírt kérések: rossz kulcs, visszajátszás, elavult sorszám, módosított adat, ismeretlen azonosító
+    { const n0 = (await http2('P', '/api/nonce', '', 'mernok')).body.split('\n');
+      const tk = (await http2('P', '/api/login', '', `mernok\n${n0[0]}\n${H.loginResponse(n0[0], n0[1], 'Titok123')}`)).body.split('\n')[0];
+      const b1 = LINK.signEng(trust, tk, 5, Uint8Array.from([T.CMD.TRUST_LIST]), false);
+      let r = await http2('P', '/api/eng', tk, b1); assert.strictEqual(r.code, 200, r.body); assert.ok(r.body.startsWith('d300'), r.body);
+      assert.strictEqual((await http2('P', '/api/eng', tk, b1)).code, 403, 'visszajátszás');
+      assert.match((await http2('P', '/api/eng', tk, LINK.signEng(trust, tk, 4, Uint8Array.from([T.CMD.TRUST_LIST]), false))).body, /Elavult/);
+      assert.match((await http2('P', '/api/eng', tk, LINK.signEng(Object.assign({}, trust, { key: H.hex(new Uint8Array(32)) }), tk, 9, Uint8Array.from([T.CMD.TRUST_LIST]), false))).body, /Hibás aláírás/);
+      const tamper = LINK.signEng(trust, tk, 10, Uint8Array.from([T.CMD.NET_SCAN, 1]), false).replace(/01$/, '00');
+      assert.match((await http2('P', '/api/eng', tk, tamper)).body, /Hibás aláírás/, 'módosított adat');
+      assert.match((await http2('P', '/api/eng', tk, LINK.signEng(Object.assign({}, trust, { id: 'deadbeef' }), tk, 11, Uint8Array.from([T.CMD.TRUST_LIST]), false))).body, /nem megbízható/);
+      assert.match((await http2('P', '/api/eng', 'x'.repeat(32), b1)).body, /Bejelentkezés/, 'más munkamenet tokenjével');
+      // titkosított kérés: a WiFi-jelszó nem látszik a hálózaton
+      const cfgB = T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltos-plc-1', keepApPass: true }), { eng: true }));
+      const enc = LINK.signEng(trust, tk, 12, Uint8Array.from([T.CMD.NET_SET, ...cfgB]), true);
+      assert.ok(!enc.endsWith(H.hex(Uint8Array.from([T.CMD.NET_SET, ...cfgB]))), 'titkosítva');
+      r = await http2('P', '/api/eng', tk, enc); assert.strictEqual(r.code, 200, r.body); assert.strictEqual(r.body, 'c000'); }
+    // a Studio kapcsolata a kulccsal: minden kérés aláírva
+    NL.setTrust(trust);
+    assert.strictEqual(NL.trusted, true);
+    assert.deepStrictEqual((await NL.trustList()).map((x) => x.id), ['a1b2c3d4', '01020304']);
+    const scW = await NL.netScan(true); assert.strictEqual(scW.state, 3, 'hálózatkeresés WiFin');
+    await NL.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('both', { ssid: 'Tanya', pass: 'titkos-wifi', host: 'taltos-plc-1', keepApPass: true }), { eng: true })));
+    let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
+    await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
+    assert.strictEqual((await L2.netInfo()).users, 3);
+    assert.strictEqual((await NL.info()).firmware, '0.7.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    await NL.trustDel('01020304');
+    assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');
     // firmware-frissítés: hibás CRC → elutasítva; nem ESP-kép → elutasítva; jó kép → kész, újraindulás 1,5 s múlva
     const app = Uint8Array.from({ length: 2600 }, (_, i) => (i * 7) & 255); app[0] = 0xE9;
@@ -817,13 +858,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.ok(/OTA_RESTART/.test(err), 'sikeres frissítés után újraindul');
     const dg = await L2.diagLog(0);
     assert.ok(dg.recs.some((r) => r.type === 15 && r.a === 1) && dg.recs.some((r) => r.type === 15 && r.a === 3 && r.c === app.length) && dg.recs.some((r) => r.type === 15 && r.a === 4), 'napló: letöltés, OTA kész, OTA-hiba');
+    // visszavonás USB-n: a gép kulcsa nem él tovább – a nem védett parancs még megy (aláírás nélkül), a védett nem
+    let lost = 0; NL.onTrustLost = () => { lost++; };
+    await L2.trustDel('all');
+    assert.deepStrictEqual(await L2.trustList(), []);
+    assert.ok((await NL.info()).firmware, 'info visszavont kulccsal is (aláírás nélkül)');
+    assert.strictEqual(NL.trusted, false); assert.strictEqual(lost, 1);
+    await assert.rejects(() => NL.netScan(true), /megbízható gépről/);
+    // védelem nélküli (oktatási) mód (0.7.0): név/jelszó nélkül mérnökként be, beállítás megbízható gép nélkül is; visszakapcsolva vége
+    await L2.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltos-plc-1', keepApPass: true }), { open: true })));
+    assert.strictEqual((await L2.netInfo()).open, true);
+    assert.strictEqual(LINK.parseHello((await L2.netSim('G', '/api/hello', '', '')).body).open, true);
+    const OL = await open('', '');
+    assert.strictEqual(OL.hello.open, true); assert.strictEqual(OL.chunk, 1000, 'mérnöki hozzáférés a nyitott móddal jár');
+    assert.strictEqual((await OL.netScan(true)).state, 3, 'beállítás megbízható gép nélkül');
+    await L2.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltos-plc-1', keepApPass: true }), { eng: true })));
+    await assert.rejects(() => OL.info(), /Bejelentkezés|Hibás név/, 'a védelem visszakapcsolásakor a nyitott munkamenet megszűnik');
+    await OL.close();
+    await assert.rejects(() => open('', ''), (e) => e.auth === true, 'teljes védelemnél név/jelszó nélkül nem');
     // a mérnöki hozzáférés USB-n kikapcsolva: a munkamenet megszűnik, a következő kérés elutasítva
     await L2.netSet(T.encodeNetCfg(T.netCfgFromMode('ap', { host: 'taltos-plc-1', keepApPass: true })));
     await assert.rejects(() => NL.info(), /ki van kapcsolva/);
     await NL.close();
     assert.ok(calls.includes('/api/logout'));
     f.p.kill('SIGKILL'); await sleep(50);
-    console.log('  ok  mérnöki hozzáférés WiFin: bekapcsolás USB-n, csak mérnök, letöltés/RUN/olvasás, USB-s parancsok tiltva, OTA (CRC, ESP-kép, újraindulás)');
+    console.log('  ok  mérnöki hozzáférés WiFin: bekapcsolás USB-n, csak mérnök, letöltés/RUN/olvasás, USB-s parancsok tiltva, OTA (CRC, ESP-kép, újraindulás); megbízható gépek (párosítás USB-n, aláírás, visszajátszás, titkosítás, visszavonás)');
   })();
 
   console.log('\nFirmware-protokoll teszt: minden rendben.');

@@ -454,6 +454,27 @@ is rájuk várt. Most `fetchT`: minden kérés időkorláttal (a PlcLink korlát
 bontáskor előbb minden kérés megszakad, a kijelentkezés nem blokkol; hálózati hibánál egyszer azonnal újra; a hibaablakban „Újrapróbálás”.
 Teszt: `tests/ui_netconn.py` (keresés, LED, USB-választás, nem válaszoló PLC → megszakadt → magától visszakapcsolódik), `firmware_protocol.test.js`.
 
+### Megbízható gépek és védelmi szint (Studio 0.9.0, fw 0.7.0 – a felhasználó kérésére, 2026-12-16)
+A WiFi- és a felhasználó-beállítás, a hálózatkeresés, a **firmware-frissítés (OTA)** és a megbízható gépek listája/visszavonása
+hálózaton csak **megbízható gépről** megy (`engCmdOk` 2-es szint; 1 = elég a mérnöki munkamenet, 0 = csak USB). **Párosítás csak
+USB-n**: a Studio véletlen 4 bájtos azonosítót + 256 bites kulcsot állít elő (`LINK.trustStore`, `localStorage`
+`taltosplc.trust.v1`, a PLC MAC-címe szerint – böngészőnként / az asztali alkalmazásban külön), `C_TRUST_ADD` (0x52: id[4] név[24]
+kulcs[32], hálózatról soha), `C_TRUST_LIST` (0x53: db, db×(id név) – kulcs nélkül), `C_TRUST_DEL` (0x54: id, FF×4 = mind); PLC:
+`/trust.bin` (`'TTR1' db db×60`, legfeljebb 8), a hálózati taszk a `netReloadTrust` jelzésre tölti újra. **Aláírt kérés** (POST
+/api/eng törzse): `S:<id hex8>:<sorszám>:<titkosítva 0/1>:<HMAC hex64>:<adat hex>`, HMAC-SHA256(kulcs, token ":" id ":" sorszám ":"
+titk ":" adat-hex) – a token a PLC véletlen munkamenet-azonosítója, a sorszámnak munkamenetenként nőnie kell (`Session.seq`) →
+visszajátszás és ellopott token ellen; titkosítás (NET_SET, USERS_SET): XOR a SHA256(kulcs "E:" token ":" sorszám ":" blokk)
+kulcsfolyammal (`tnet::Core::openSigned`, `LINK.signEng` – bitre azonos). Megbízható gépnél a Studio minden kérést aláír; visszavont
+kulcsnál (403 „nem megbízható”) a transport eldobja a kulcsot és aláírás nélkül megy tovább (`onTrustLost`). Kapcsolódáskor
+`attachTrust` (NET_INFO → MAC → kulcs → TRUST_LIST próba). Napló: `DE_ENG` a = 5 felvéve / 6 visszavonva.
+**Védelmi szint** (TIA-hozzáférési szintek mintájára): `/net.cfg` jelzők **bit6** `NF_OPEN` = védelem nélküli (oktatási) mód, alapból
+KI. Bekapcsolva: bármilyen név/jelszó mérnökként lép be (`Core.open`, a nonce sem kell), a mérnöki hozzáférés vele jár (`engMax`),
+megbízható gép nem kell; `/api/hello` 8. sora `open` (`parseHello`), név nélkül a Studio „oktatas” néven lép be. Visszakapcsoláskor a
+munkamenetek megszűnnek. Studio: **„Hálózati és biztonsági beállítások”** ablak (`HE.netDialog(fül)`, fülek WiFi / HMI-felhasználók /
+Megbízható gépek / Védelem; régen „WiFi és felhasználók”), WiFin megbízható gépről vagy nyitott módban is megnyílik; állapotsor
+„megbízható gép” / „VÉDELEM NÉLKÜL”. Teszt: `firmware_protocol.test.js`, `tests/ui_wifi.py` (párosítás, nyitott mód),
+`tests/ui_netconn.py` (`hmi_bridge.js --eng` `/__pair`: párosítás a tesztben). **Valódi lapon még nem próbált.**
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
@@ -465,7 +486,7 @@ ha a firmware ≥ 0.3.0. Firmware: WiFi (STA, 30 s sikertelenség után WPA2-es 
 `WebServer` külön FreeRTOS-taszkban; a VM-et csak a `loop()` éri el: postafiók (`serviceMailbox`) a ciklushatáron → konzisztens kép.
 HTTP API: `GET /`, `GET /api/hello`, `POST /api/nonce`, `POST /api/login`; tokennel (`X-Taltos-Token`): `/api/logout`,
 `/hmi.json`, `/api/state`, `/api/read` („3,5,12” → hex), `/api/write` („idx=hex”).
-**Biztonság** (ezt ne gyengítsd): felhasználó nélkül a hálózati HMI zárva; felhasználó és WiFi **csak USB-n** állítható
+**Biztonság** (ezt ne gyengítsd): felhasználó nélkül a hálózati HMI zárva; felhasználó és WiFi **csak USB-n** (fw 0.7.0-tól WiFin megbízható gépről is) állítható
 (`C_NET_SET` 0x40, `C_NET_INFO` 0x41, `C_USERS_SET` 0x42); programletöltés, RUN/STOP, HMI-fájl hálózaton csak a USB-n bekapcsolt
 mérnöki hozzáféréssel és mérnök szerepkörrel (fw 0.6.0, lásd fent). A PLC csak
 `H = SHA256(hex(só) + ":" + jelszó)`-t tárol; belépés: `R = SHA256(nonce + ":" + hex(H))`, egyszer használható, 60 s-os nonce

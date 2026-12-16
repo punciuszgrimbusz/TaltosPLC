@@ -49,11 +49,11 @@ try:
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
         ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'online kapcsolat a PC-s firmware-rel')
         fwv = pg.evaluate('() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.firmware')
-        ok(fwv == '0.6.1', 'firmware-verzió: %s' % fwv)
-        pg.click('#tree .ti:has-text("WiFi (online)")'); pg.wait_for_timeout(700)
+        ok(fwv == '0.7.0', 'firmware-verzió: %s' % fwv)
+        pg.click('#tree .ti:has-text("Hálózat és biztonság (online)")'); pg.wait_for_timeout(700)
         live = lambda: pg.locator('#net-live').inner_text()
         ok('WiFi kikapcsolva' in live(), 'élő állapot: WiFi kikapcsolva (alapállapot)')
-        ok(pg.locator('.wf-mode.on').inner_text() == 'Ki', 'mód: Ki')
+        ok(pg.locator('#net-modes .wf-mode.on').inner_text() == 'Ki', 'mód: Ki')
 
         # saját hálózat
         pg.click('.wf-mode[data-mode="ap"]'); pg.wait_for_timeout(150)
@@ -61,8 +61,12 @@ try:
         ok(pg.locator('#net-apname').inner_text() == 'taltos-plc-1', 'a saját hálózat neve a gépnévből: %s' % pg.locator('#net-apname').inner_text())
         pg.fill('#net-appass', 'rovid'); pg.click('#net-save'); pg.wait_for_timeout(300)
         ok('legalább 8' in pg.locator('.toast').last.inner_text(), 'rövid AP-jelszó elutasítva')
+        # Védelem fül (0.7.0): alapból teljes védelem, a mérnöki hozzáférés választható, alapból ki
+        pg.click('#net-tab-sec'); pg.wait_for_timeout(150)
+        ok(pg.locator('#net-levels .wf-mode.on').inner_text().startswith('Teljes védelem'), 'védelmi szint: alapból teljes védelem')
         ok(pg.locator('#net-eng').is_enabled() and not pg.locator('#net-eng').is_checked(), 'mérnöki hozzáférés WiFin: választható, alapból ki (fw 0.6.0)')
         pg.check('#net-eng')
+        pg.click('.wf-tabs button[data-t="wifi"]'); pg.wait_for_timeout(150)
         pg.fill('#net-appass', 'tanya2026'); pg.click('#net-save'); pg.wait_for_timeout(2200)
         ok(pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).eng'), 'mérnöki hozzáférés bekapcsolva a firmware-ben')
         aps = ' '.join(pg.locator('#net-apstate').inner_text().split())
@@ -70,6 +74,28 @@ try:
         ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
         ok(ni['wifi'] and ni['apAlways'] and ni['ssid'] == '' and ni['host'] == 'taltos-plc-1', 'a firmware-ben: WiFi be, saját hálózat mindig, nincs SSID')
         pg.screenshot(path=f'{out}/wifi_01_ap.png')
+        # megbízható gépek (0.7.0): párosítás USB-n, a kulcs a böngészőben, a PLC csak a nevet listázza
+        pg.click('#net-tab-trust'); pg.wait_for_timeout(800)
+        ok('Még nincs megbízható gép' in pg.locator('#trust-list').inner_text(), 'megbízható gépek: üres lista')
+        pg.fill('#trust-name', 'Tanari laptop'); pg.click('#trust-add'); pg.wait_for_timeout(1200)
+        tl = pg.locator('#trust-list').inner_text()
+        ok('Tanari laptop' in tl and 'ez a gép' in tl, 'párosítás USB-n: a lista ezt a gépet mutatja (%s)' % tl.replace('\n', ' | '))
+        st = pg.evaluate("() => JSON.parse(localStorage.getItem('taltosplc.trust.v1') || '{}')")
+        ok(len(st) == 1 and len(list(st.values())[0]['key']) == 64, 'a kulcs a böngésző tárolójában (PLC MAC szerint)')
+        lst = pg.evaluate('async () => window.TaltosStudio.S.link.trustList()')
+        ok(len(lst) == 1 and 'key' not in lst[0], 'a PLC a kulcsot nem adja vissza')
+        pg.screenshot(path=f'{out}/wifi_01b_trust.png')
+        # védelem nélküli (oktatási) mód: megerősítés után be, utána vissza teljes védelemre
+        pg.click('#net-tab-sec'); pg.wait_for_timeout(150)
+        pg.click('#net-levels .wf-mode[data-level="open"]'); pg.wait_for_timeout(100)
+        ok('BÁRKI' in pg.locator('#net-level-info').inner_text() and pg.locator('#net-eng').is_disabled(), 'oktatási mód: figyelmeztetés, mérnöki hozzáférés vele jár')
+        pg.click('#net-sec-save'); pg.wait_for_timeout(300)
+        pg.click('.modal .btn.pri:has-text("Kikapcsolom a védelmet")'); pg.wait_for_timeout(2200)
+        ok(pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).open'), 'védelem nélküli mód a firmware-ben')
+        pg.screenshot(path=f'{out}/wifi_01c_open.png')
+        pg.click('#net-levels .wf-mode[data-level="full"]'); pg.click('#net-sec-save'); pg.wait_for_timeout(2200)
+        ok(not pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).open'), 'vissza teljes védelemre')
+        pg.click('.wf-tabs button[data-t="wifi"]'); pg.wait_for_timeout(150)
 
         # meglévő hálózat a keresésből
         pg.click('.wf-mode[data-mode="sta"]'); pg.wait_for_timeout(150)
@@ -119,7 +145,7 @@ try:
         import json
         d = json.load(open(path, encoding='utf-8'))
         texts = [e.get('szoveg') or e.get('text') for e in d['esemenyek']]
-        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.6.1', 'diagnosztikai fájl: fejléc, PLC-adatok')
+        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.7.0', 'diagnosztikai fájl: fejléc, PLC-adatok')
         ok(any(t and t.startswith('Indulás') for t in texts), 'indulás-esemény a fájlban')
         ok(len(d['mintak']) >= 2 and len(d['mintakOszlopai']) == len(d['mintak'][0]), 'Studio-minták a fájlban (%d)' % len(d['mintak']))
         ok(d['eszkoz']['nev'] == 'PLC_1' and len(d['studioNaplo']) > 0, 'eszközadatok és Studio-napló a fájlban')
