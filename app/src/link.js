@@ -10,6 +10,40 @@
 })(typeof self !== 'undefined' ? self : this, function (TPLC) {
   'use strict';
   const { CMD, frame, FrameParser } = TPLC;
+  // SHA-256 a hmi.js-ből (böngészőben window.TPLC_HMI, Node-ban require) – a megbízható gép aláírásához
+  let HMI = null;
+  const sha256 = (b) => { if (!HMI) HMI = typeof module === 'object' && module.exports ? require('./hmi.js') : self.TPLC_HMI; return HMI.sha256(b); };
+  const utf8 = (s) => new TextEncoder().encode(s);
+  function hmac32(key, msg) {
+    const k = new Uint8Array(64); k.set(key);
+    const ip = new Uint8Array(64 + msg.length), op = new Uint8Array(96);
+    for (let i = 0; i < 64; i++) { ip[i] = k[i] ^ 0x36; op[i] = k[i] ^ 0x5c; }
+    ip.set(msg, 64); op.set(sha256(ip), 64);
+    return sha256(op);
+  }
+  // Megbízható gép aláírt mérnöki kérése (fw 0.7.0): „S:<azonosító>:<sorszám>:<titkosítva>:<HMAC>:<adat hex>”.
+  // HMAC-SHA256(kulcs, token ":" azonosító ":" sorszám ":" titkosítva ":" adat-hex); titkosítva az adat a kulcsból, a tokenből és a
+  // sorszámból képzett SHA-256 kulcsfolyammal XOR-olva (a WiFi-jelszó ne menjen nyíltan a hálózaton). trust: { id: hex8, key: hex64 }
+  function signEng(trust, token, seq, data, encrypt) {
+    const key = bytesOf(trust.key);
+    let d = data;
+    if (encrypt) {
+      d = new Uint8Array(data);
+      for (let o = 0, blk = 0; o < d.length; o += 32, blk++) {
+        const pre = utf8('E:' + token + ':' + seq + ':' + blk), m = new Uint8Array(32 + pre.length);
+        m.set(key); m.set(pre, 32);
+        const ks = sha256(m);
+        for (let j = 0; j < 32 && o + j < d.length; j++) d[o + j] ^= ks[j];
+      }
+    }
+    const dh = hexOf(d), e = encrypt ? '1' : '0';
+    const mac = hexOf(hmac32(key, utf8(token + ':' + trust.id + ':' + seq + ':' + e + ':' + dh)));
+    return 'S:' + trust.id + ':' + seq + ':' + e + ':' + mac + ':' + dh;
+  }
+  // a hálózaton csak megbízható gépről elérhető parancsok (a firmware engCmdOk 2-es szintje); titkosítva megy a WiFi- és a
+  // felhasználó-beállítás
+  const TRUST_CMDS = new Set([CMD.NET_SET, CMD.USERS_SET, CMD.NET_SCAN, CMD.OTA_BEGIN, CMD.OTA_DATA, CMD.OTA_END, CMD.TRUST_LIST, CMD.TRUST_DEL]);
+  const SECRET_CMDS = new Set([CMD.NET_SET, CMD.USERS_SET]);
 
   const STATUS_TEXT = { 0: 'OK', 1: 'Hiba', 2: 'Hibás paraméter', 3: 'Nincs program a PLC-ben', 4: 'Hibás programkép (CRC)', 5: 'Flash írási hiba', 6: 'Ismeretlen parancs' };
 
@@ -139,6 +173,26 @@
     identify() { return this.simple(CMD.IDENT, [], 1500); }
     deleteFile(id) { return this.simple(CMD.FILE_DEL, [id], 3000); }
     netSet(cfgBytes) { return this.simple(CMD.NET_SET, Array.from(cfgBytes), 3000); }
+    // ---- megbízható gépek (fw 0.7.0): felvenni csak USB-n; listázni és visszavonni USB-n és megbízható gépről WiFin is ----
+    // id: 4 bájt, key: 32 bájt (Uint8Array), name: legfeljebb 24 bájt
+    trustAdd(id, name, key) {
+      let nm = String(name || ''); while (utf8(nm).length > 24) nm = nm.slice(0, -1);   // legfeljebb 24 bájt, karakterhatáron
+      const p = new Uint8Array(60); p.set(id.subarray(0, 4)); p.set(utf8(nm), 4); p.set(key.subarray(0, 32), 28);
+      return this.simple(CMD.TRUST_ADD, p, 3000);
+    }
+    async trustList() {
+      const r = await this.simple(CMD.TRUST_LIST, [], 2000);
+      const out = [];
+      for (let i = 0; i < r[1]; i++) {
+        const e = r.slice(2 + i * 28, 2 + (i + 1) * 28), z = e.indexOf(0, 4);
+        out.push({ id: hexOf(e.slice(0, 4)), name: new TextDecoder().decode(e.slice(4, z >= 0 ? z : 28)) });
+      }
+      return out;
+    }
+    trustDel(idHex) { return this.simple(CMD.TRUST_DEL, idHex === 'all' ? [255, 255, 255, 255] : Array.from(bytesOf(idHex)), 3000); }
+    // WiFin: a megbízható gép kulcsa ({ id: hex8, key: hex64, name } vagy null) – ezzel írja alá a kéréseket
+    setTrust(t) { this.t.trust = t || null; }
+    get trusted() { return !!(this.t && this.t.trust); }
     usersSet(bytes) { return this.simple(CMD.USERS_SET, Array.from(bytes), 3000); }
     async netInfo() {
       const r = await this.simple(CMD.NET_INFO, [], 1500);
@@ -148,7 +202,7 @@
         status: ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hozzáférési pont'][r[1]] || '?', statusCode: r[1],
         ip: ip(2), apIp: ip(6), rssi: (r[10] << 24) >> 24, mac: Array.from(r.slice(11, 17), (x) => x.toString(16).padStart(2, '0')).join(':'),
         users: r[17], hmi: !!r[18], hmiPage: !!r[19], sessions: r[20], failedLogins: r[21] | (r[22] << 8), locked: !!r[23],
-        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), apAlways: !!(r[24] & 16), eng: !!(r[24] & 32), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
+        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), apAlways: !!(r[24] & 16), eng: !!(r[24] & 32), open: !!(r[24] & 64), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
         // 0.3.1-től: a saját hálózat neve, a rá csatlakozott eszközök, a keresés állapota, AP bekapcsolva
         apName: r.length >= 132 ? str(96, 33) : '', apClients: r.length >= 132 ? r[129] : 0, scanState: r.length >= 132 ? r[130] : 0,
         apOn: r.length >= 132 ? !!r[131] : r[1] === 3, extended: r.length >= 132,
@@ -277,7 +331,7 @@
   function parseHello(text) {
     const l = String(text || '').split('\n');
     if (l[0] !== 'TaltosPLC') return null;
-    return { users: l[1] === '1', hmi: l[2] === '1', engMax: +(l[3] || 0), host: l[4] || '', chip: l[5] || '', firmware: l[6] || '' };
+    return { users: l[1] === '1', hmi: l[2] === '1', engMax: +(l[3] || 0), host: l[4] || '', chip: l[5] || '', firmware: l[6] || '', open: l[7] === '1' };   // 8. sor (fw 0.7.0): védelem nélkül
   }
   // Elérhető eszköz keresése egy címen (mint a TIA „Accessible devices”): nyilvános /api/hello, bejelentkezés nélkül.
   // Eredmény: { addr, base, ms, users, hmi, engMax, host, chip, firmware } vagy null (nem TaltosPLC / nem válaszol).
@@ -312,12 +366,13 @@
     const engMax = hi.engMax;
     if (!engMax) { const e = new NetError('A PLC-n nincs bekapcsolva a mérnöki hozzáférés WiFin (vagy a firmware régebbi a 0.6.0-snál).'); e.engOff = true; throw e; }
     if (!hi.users) throw new NetError('A PLC-n nincs felhasználó beállítva.');
-    let token = '';
+    let token = '', seq = 0;
     async function login() {
-      const n = await call('/api/nonce', { method: 'POST', body: opts.user });
+      const user = opts.user || (hi.open ? 'oktatas' : '');   // védelem nélkül (oktatási mód) bármilyen név belép
+      const n = await call('/api/nonce', { method: 'POST', body: user });
       if (n.status !== 200) throw new NetError(n.text || 'Bejelentkezési hiba');
       const [nonce, salt] = n.text.split('\n');
-      const l = await call('/api/login', { method: 'POST', body: opts.user + '\n' + nonce + '\n' + lr(nonce, salt, opts.pass) });
+      const l = await call('/api/login', { method: 'POST', body: user + '\n' + nonce + '\n' + lr(nonce, salt, opts.pass || '') });
       if (l.status !== 200) { const e = new NetError(l.text || 'Hibás név vagy jelszó'); e.auth = true; throw e; }
       const [tok, role] = l.text.split('\n');
       if (+role < 3) { call('/api/logout', { method: 'POST', headers: { 'X-Taltos-Token': tok } }, 1500).catch(() => {}); const e = new NetError('Ehhez mérnök szerepkörű felhasználó kell (ez: ' + (+role === 2 ? 'kezelő' : 'megfigyelő') + ').'); e.auth = true; throw e; }
@@ -327,17 +382,19 @@
     let link = null;
     const stats = { retries: 0, timeouts: 0, relogins: 0 };
     const transport = {
-      kind: 'net', chunk: engMax, minTimeout: 5000, base, stats,
+      kind: 'net', chunk: engMax, minTimeout: 5000, base, stats, trust: null,
       write: async (frameBytes, tmo) => {
         // A5 5A len(2) cmd adat crc(2) → cmd + adat
         const len = frameBytes[2] | (frameBytes[3] << 8);
-        const body = hexOf(frameBytes.subarray(4, 4 + len));
+        const data = frameBytes.subarray(4, 4 + len), cmd = data[0];
+        // megbízható gépnél (fw 0.7.0) minden kérés aláírva, új sorszámmal (az újrapróbálás is), a titkos adat titkosítva
+        const bodyOf = () => transport.trust ? signEng(transport.trust, token, ++seq, data, SECRET_CMDS.has(cmd)) : hexOf(data);
         // a HTTP-kérés a PlcLink időkorlátja előtt megszakad (különben a válaszra váró kérés tovább foglalná a kapcsolatot)
         const t = Math.max(1500, (tmo || 5000) - 300);
         let r;
         for (let tries = 0; ; tries++) {
           try {
-            r = await call('/api/eng', { method: 'POST', headers: { 'X-Taltos-Token': token, 'Content-Type': 'text/plain' }, body }, t);
+            r = await call('/api/eng', { method: 'POST', headers: { 'X-Taltos-Token': token, 'Content-Type': 'text/plain' }, body: bodyOf() }, t);
           } catch (e) {
             if (e.timeout) stats.timeouts++;
             // egyszeri hálózati hiba (pl. a böngésző egy elavult kapcsolatot használt): egyszer azonnal újra – az összes
@@ -346,6 +403,13 @@
             throw e;
           }
           if (r.status === 401 && tries === 0) { stats.relogins++; await login(); continue; }   // lejárt munkamenet (30 perc tétlenség)
+          // a PLC-n visszavonták ezt a gépet (vagy MRES-szerűen törölték a listát): a kulcs nem él tovább, a nem védett parancs
+          // aláírás nélkül megy – a védett 403-at kap („csak megbízható gépről”)
+          if (r.status === 403 && transport.trust && /nem megbízható/.test(r.text || '') && tries < 2) {
+            transport.trust = null; stats.trustLost = true;
+            if (link && link.onTrustLost) try { link.onTrustLost(); } catch (e) { /* */ }
+            continue;
+          }
           break;
         }
         if (r.status !== 200) { const e = new NetError(r.text || ('HTTP ' + r.status)); e.status = r.status; throw e; }
@@ -367,6 +431,22 @@
     return link;
   }
 
+  // Megbízható gépek kulcsai ezen a gépen (fw 0.7.0): a böngésző (vagy az asztali alkalmazás) saját tárolójában, PLC-nként
+  // (a PLC MAC-címe szerint): { id: hex8, key: hex64, name, at }. A kulcsot a Studio véletlenszerűen állítja elő, és USB-n adja
+  // át a PLC-nek – hálózaton soha nem utazik. Másik böngésző / az asztali alkalmazás külön gépnek számít.
+  const TRUST_KEY = 'taltosplc.trust.v1';
+  const trustStore = {
+    all() { try { return JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(TRUST_KEY)) || '{}'); } catch (e) { return {}; } },
+    get(mac) { const t = mac && this.all()[String(mac).toLowerCase()]; return t && /^[0-9a-f]{8}$/.test(t.id) && /^[0-9a-f]{64}$/.test(t.key) ? t : null; },
+    set(mac, t) { const a = this.all(); a[String(mac).toLowerCase()] = t; try { localStorage.setItem(TRUST_KEY, JSON.stringify(a)); } catch (e) { /* */ } },
+    del(mac) { const a = this.all(); delete a[String(mac).toLowerCase()]; try { localStorage.setItem(TRUST_KEY, JSON.stringify(a)); } catch (e) { /* */ } },
+    // új kulcs ehhez a géphez (crypto.getRandomValues)
+    make(name) {
+      const r = new Uint8Array(36); (typeof crypto !== 'undefined' ? crypto : require('crypto').webcrypto).getRandomValues(r);
+      return { id: hexOf(r.subarray(0, 4)), key: hexOf(r.subarray(4, 36)), name: String(name || '').slice(0, 24), at: Date.now() };
+    },
+  };
+
   // Kapcsolódás után megvárjuk, amíg a PLC válaszol (az ESP újraindulhat a port megnyitásakor)
   async function waitForPlc(link, tries) {
     let lastErr = null;
@@ -376,5 +456,5 @@
     throw lastErr || new PlcError('Nem válaszol a PLC');
   }
 
-  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, STATUS_TEXT };
+  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, signEng, TRUST_CMDS, trustStore, STATUS_TEXT };
 });

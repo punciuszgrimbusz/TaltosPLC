@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.8.1';
+  const VERSION = '0.9.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2586,8 +2586,8 @@
   function encodeNetCfg(c) {
     const out = new Uint8Array(1 + 33 + 65 + 33 + 65);
     // bit0 WiFi be, bit1 saját hálózat tartaléknak, bit2/3 jelszó változatlan, bit4 saját hálózat mindig (fw 0.3.1),
-    // bit5 mérnöki hozzáférés WiFin: programletöltés, online, firmware-frissítés (fw 0.6.0)
-    out[0] = (c.wifi ? 1 : 0) | (c.apFallback ? 2 : 0) | (c.keepPass ? 4 : 0) | (c.keepApPass ? 8 : 0) | (c.apAlways ? 16 : 0) | (c.eng ? 32 : 0);
+    // bit5 mérnöki hozzáférés WiFin: programletöltés, online, firmware-frissítés (fw 0.6.0), bit6 védelem nélküli (oktatási) mód (fw 0.7.0)
+    out[0] = (c.wifi ? 1 : 0) | (c.apFallback ? 2 : 0) | (c.keepPass ? 4 : 0) | (c.keepApPass ? 8 : 0) | (c.apAlways ? 16 : 0) | (c.eng ? 32 : 0) | (c.open ? 64 : 0);
     const put = (str, at, max) => { const b = new TextEncoder().encode(str || ''); if (b.length > max) throw new Error('Túl hosszú: ' + str); out.set(b, at); };
     put(c.ssid, 1, 32); put(c.pass, 34, 64); put(c.host, 99, 32); put(c.apPass, 132, 64);
     return out;
@@ -4865,6 +4865,7 @@
     READ: 0x20, WRITE: 0x21, WRITE_BIT: 0x22, FORCE: 0x23, FORCE_CLEAR: 0x24,
     FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33,
     NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, DIAG_LOG: 0x50, USERS_SET: 0x42, NET_SIM: 0x4F, IDENT: 0x51,   // fw 0.6.1: LED villogtatása
+    TRUST_ADD: 0x52, TRUST_LIST: 0x53, TRUST_DEL: 0x54,   // fw 0.7.0: megbízható gépek (felvenni csak USB-n)
     OTA_BEGIN: 0x60, OTA_DATA: 0x61, OTA_END: 0x62,   // fw 0.6.0: firmware-frissítés (WiFin és USB-n)
   };
   function frame(cmd, payload) {

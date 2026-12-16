@@ -82,10 +82,38 @@ try:
         # megfigyelés: Start = 1 (WiFin írva) → Motor = 1
         r = pg.evaluate("""async () => { const r = await fetch('/api/hello'); return r.text(); }""")
         ok(r.split('\n')[3] == '1000', '/api/hello: mérnöki hozzáférés jelezve (%s)' % r.replace('\n', '|'))
-        # firmware-frissítés WiFin, fájlból (online kártya)
+        # 0.7.0: a WiFi-beállítás és a firmware-frissítés WiFin csak megbízható gépről
         pg.locator('button:has-text("Online eszközök")').first.click(); pg.wait_for_timeout(400)
         btn = pg.locator('button:visible:has-text("Firmware-frissítés WiFin")')
         ok(btn.count() >= 1, 'online kártya: Firmware-frissítés WiFin gomb')
+        btn.first.click(); pg.wait_for_timeout(500)
+        ok(pg.locator('.modal .mh:has-text("csak megbízható gépről")').count() == 1, 'nem párosított gép: OTA WiFin tiltva, magyarázattal')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        ok('nincs párosítva' in pg.evaluate("() => document.body.innerText"), 'napló: a gép nincs párosítva')
+        # párosítás „USB-n” (a teszthíd a firmware USB-s parancsával veszi fel a kulcsot), a kulcs a böngésző tárolójába
+        pr = pg.evaluate("""async () => { const t = window.TPLC_LINK.trustStore.make('Teszt laptop');
+          const r = await fetch('/__pair', { method: 'POST', body: t.id + ' ' + t.key + ' Teszt_laptop' });
+          window.TPLC_LINK.trustStore.set('54:32:04:11:a3:f2', t); return r.status; }""")
+        ok(pr == 200, 'párosítás USB-n (teszthíd)')
+        pg.evaluate("() => window.TaltosStudio.S.link.close()")
+        pg.wait_for_function("() => !!window.TaltosStudio.S.link && window.TaltosStudio.S.link.trusted", timeout=30000)
+        st = pg.locator('#status').inner_text() if pg.locator('#status').count() else pg.locator('body').inner_text()
+        ok('megbízható gép' in st, 'visszakapcsolódás után: megbízható gép (állapotsor)')
+        # WiFi és felhasználók WiFin: a Megbízható gépek fül listázza ezt a gépet, új gép felvétele nem kínált
+        pg.evaluate("() => { window.TaltosStudio.HE.netDialog('trust'); }"); pg.wait_for_timeout(1200)
+        tl = pg.locator('#trust-list').inner_text() if pg.locator('#trust-list').count() else ''
+        ok('Teszt_laptop' in tl and 'ez a gép' in tl, 'megbízható gépek WiFin: lista, „ez a gép” (%s)' % tl.replace('\n', ' | ')[:100])
+        ok(pg.locator('#trust-add').count() == 0, 'WiFin új gép nem párosítható')
+        pg.screenshot(path=os.path.join(out, 'netconn_trust.png'))
+        pg.click('.wf-tabs button[data-t="wifi"]'); pg.wait_for_timeout(200)
+        pg.fill('#net-host', 'taltos-plc-2')
+        pg.click('#net-save'); pg.wait_for_timeout(300)
+        pg.locator('.modal .btn.pri:text-is("Mentés")').last.click(); pg.wait_for_timeout(1200)
+        ok('gépnév: taltos-plc-2' in pg.evaluate("() => document.body.innerText"), 'WiFi-beállítás WiFin, megbízható gépről (gépnév mentve)')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+        if pg.locator('.modal').count(): pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+        # firmware-frissítés WiFin, fájlból (online kártya)
+        btn = pg.locator('button:visible:has-text("Firmware-frissítés WiFin")')
         btn.first.click(); pg.wait_for_timeout(500)
         pg.set_input_files('#ota-file', binf)
         pg.check('#ota-run')

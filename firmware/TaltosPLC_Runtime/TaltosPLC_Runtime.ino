@@ -38,7 +38,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.6.1"
+#define TPLC_FW_VERSION "0.7.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -194,7 +194,7 @@ static uint8_t mbsTcpClients = 0;
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
                         DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14,
-                        DE_ENG = 15 };   // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba)
+                        DE_ENG = 15 };   // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba, 0.7.0: 5 megbízható gép felvéve, 6 visszavonva – b = 1 hálózatról, c = azonosító)
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
@@ -831,14 +831,14 @@ static bool goRun() {
 // Hálózati HMI: fájlok, beállítások, a PLC-memória elérése a ciklushatáron
 // --------------------------------------------------------------------------
 static tnet::Core netCore;
-static const char *NET_FILE = "/net.cfg", *USERS_FILE = "/users.bin";
+static const char *NET_FILE = "/net.cfg", *USERS_FILE = "/users.bin", *TRUST_FILE = "/trust.bin";   // trust.bin: megbízható gépek (0.7.0)
 static const char *HMI_FILES[4] = { nullptr, "/hmi.json", "/hmi.tags", "/hmi.html.gz" };
 static const uint32_t HMI_MAX[4] = { 0, 98304, 4096, 196608 };
 // net.cfg: jelzők (bit0 WiFi be, bit1 tartalék hozzáférési pont), SSID, jelszó, gépnév, AP-jelszó
 struct NetCfg { uint8_t flags; char ssid[33], pass[65], host[33], apPass[65]; };
 static NetCfg netCfg;
 static const uint16_t NETCFG_LEN = 1 + 33 + 65 + 33 + 65;
-static volatile bool netReloadUsers = false, netReloadTags = false, netApplyReq = false;
+static volatile bool netReloadUsers = false, netReloadTags = false, netApplyReq = false, netReloadTrust = false;
 static uint8_t netStatus = 0;   // 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
 // van-e IP-hálózat (WiFi-állomás vagy saját hozzáférési pont) – a vezetékes Ethernet (W5500) majd itt bővíti
 static bool netUp() { return netStatus == 2 || netStatus == 3; }
@@ -848,12 +848,19 @@ static const uint8_t NF_WIFI = 1, NF_AP_FALLBACK = 2, NF_AP_ALWAYS = 16;
 // bit5 (0.6.0): mérnöki hozzáférés hálózaton – programletöltés, RUN/STOP, megfigyelés, OTA a Studióból WiFin, csak mérnök
 // szerepkörű felhasználóval. Alapból KI, és csak USB-n kapcsolható be (fizikai hozzáférés kell hozzá, mint a WiFi-beállításhoz).
 static const uint8_t NF_ENG = 32;
+// bit6 (0.7.0): védelem nélküli (oktatási) mód – alapból KI; bekapcsolva bárki mérnökként lép be, a mérnöki hozzáférés és minden
+// beállítás (WiFi, felhasználók, OTA) megbízható gép nélkül is elérhető. Bekapcsolni USB-n vagy megbízható gépről lehet.
+static const uint8_t NF_OPEN = 64;
 // egy mérnöki kérés legnagyobb adatrésze (a Studio ennyit küld egyszerre; a /api/hello is ezt jelzi, 0 = kikapcsolva)
 #if defined(TPLC_SIM)
 static const uint16_t ENG_CHUNK = 1000;   // a PC-s tesztben a C_NET_SIM soros kerete szab határt
 #else
 static const uint16_t ENG_CHUNK = 4096;
 #endif
+static void netSecApply() {
+  netCore.open = (netCfg.flags & NF_OPEN) != 0;
+  netCore.engMax = (netCfg.flags & (NF_ENG | NF_OPEN)) ? ENG_CHUNK : 0;
+}
 // WiFi-keresés (C_NET_SCAN): 0 nincs, 1 kérve, 2 fut, 3 kész, 4 sikertelen
 struct ScanNet { int8_t rssi; uint8_t enc, ch; char ssid[33]; };
 static const int SCAN_MAX = 16;
@@ -891,6 +898,12 @@ static void netLoadUsers() {
   if (readWholeFile(USERS_FILE, b, sizeof b - 1, n)) netCore.loadUsers(b, n); else netCore.userCount = 0;
   netCore.clearSessions();
 }
+// megbízható gépek (0.7.0): a hálózati taszk a saját példányát a fájlból tölti (módosításkor a netReloadTrust jelzi)
+static const uint16_t TRUST_FILE_MAX = 5 + tnet::MAX_TRUST * tnet::TRUST_REC;
+static void netLoadTrust() {
+  uint8_t b[TRUST_FILE_MAX + 1]; uint32_t n = 0;
+  if (!(readWholeFile(TRUST_FILE, b, sizeof b - 1, n) && netCore.loadTrust(b, n))) netCore.trustCount = 0;
+}
 static void netLoadTags() {
   static uint8_t b[6 + 512 * 6 + 1]; uint32_t n = 0;
   if (!(readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && netCore.loadTags(b, n))) { netCore.tagCount = 0; netCore.hmiLoaded = false; }
@@ -910,7 +923,7 @@ static void netLoadCfg() {
     netCfg.ssid[32] = netCfg.pass[64] = netCfg.host[32] = netCfg.apPass[64] = 0;
     if (!netCfg.host[0]) strcpy(netCfg.host, "taltosplc");
   }
-  netCore.engMax = (netCfg.flags & NF_ENG) ? ENG_CHUNK : 0;
+  netSecApply();
   netSetIdent();
 }
 static bool hostOk(const char *h) {
@@ -1038,7 +1051,7 @@ static void webHandle() {
   web->sendHeader("Cache-Control", "no-store");
   // A Studio (más eredetű oldal: GitHub Pages, asztali alkalmazás) csak bekapcsolt mérnöki hozzáféréskor érheti el az API-t
   // (CORS, 0.6.0); különben a böngésző – mint eddig – csak a PLC saját HMI-oldalának engedi olvasni a válaszokat.
-  if ((netCfg.flags & NF_ENG) && !strncmp(web->uri().c_str(), "/api/", 5)) {
+  if ((netCfg.flags & (NF_ENG | NF_OPEN)) && !strncmp(web->uri().c_str(), "/api/", 5)) {
     String o = web->header("Origin");
     if (o.length() && tnet::corsOk(o.c_str())) {
       web->sendHeader("Access-Control-Allow-Origin", o);
@@ -1063,6 +1076,7 @@ static void webHandle() {
   }
   if (netReloadUsers) { netReloadUsers = false; netLoadUsers(); }
   if (netReloadTags) { netReloadTags = false; netLoadTags(); }
+  if (netReloadTrust) { netReloadTrust = false; netLoadTrust(); }
   String body = m == 'P' ? web->arg("plain") : String();
   String tok = web->header("X-Taltos-Token");
   {
@@ -1453,6 +1467,7 @@ enum Cmd : uint8_t {
   C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
   C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F, C_DIAG_LOG = 0x50,
   C_IDENT = 0x51,                                            // 0.6.1: LED villogtatása (az eszköz azonosítása)
+  C_TRUST_ADD = 0x52, C_TRUST_LIST = 0x53, C_TRUST_DEL = 0x54,   // 0.7.0: megbízható gépek (felvenni csak USB-n)
   C_OTA_BEGIN = 0x60, C_OTA_DATA = 0x61, C_OTA_END = 0x62,   // 0.6.0: firmware-frissítés (hálózaton és USB-n is)
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
@@ -1764,7 +1779,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       memcpy(c.ssid, p + 1, 32); memcpy(c.pass, p + 34, 64); memcpy(c.host, p + 99, 32); memcpy(c.apPass, p + 132, 64);
       if (c.flags & 4) memcpy(c.pass, netCfg.pass, sizeof c.pass);
       if (c.flags & 8) memcpy(c.apPass, netCfg.apPass, sizeof c.apPass);
-      c.flags &= NF_WIFI | NF_AP_FALLBACK | NF_AP_ALWAYS | NF_ENG;
+      c.flags &= NF_WIFI | NF_AP_FALLBACK | NF_AP_ALWAYS | NF_ENG | NF_OPEN;
       if (!c.host[0]) strcpy(c.host, "taltosplc");
       if (!hostOk(c.host) || ((c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)) && strlen(c.apPass) < 8) ||
           ((c.flags & NF_WIFI) && !c.ssid[0] && !(c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)))) { reply(cmd, S_BADARG); break; }
@@ -1774,9 +1789,9 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       if (!f || f.write(b, sizeof b) != sizeof b) { if (f) f.close(); reply(cmd, S_FLASH); break; }
       f.close();
       netCfg = c;
-      netCore.engMax = (c.flags & NF_ENG) ? ENG_CHUNK : 0;
+      { bool wasOpen = netCore.open; netSecApply(); if (wasOpen && !netCore.open) netCore.clearSessions(); }   // a védelem visszakapcsolásakor a nyitott munkamenetek megszűnnek
       netSetIdent();
-      if (!(c.flags & NF_ENG)) netCore.clearSessions();   // kikapcsoláskor a meglévő mérnöki munkamenetek is megszűnnek
+      if (!(c.flags & (NF_ENG | NF_OPEN))) netCore.clearSessions();   // kikapcsoláskor a meglévő mérnöki munkamenetek is megszűnnek
       netApplyReq = true;
 #if !TPLC_NET
       netStatus = !(c.flags & NF_WIFI) ? 0 : (!c.ssid[0] || (c.flags & NF_AP_ALWAYS)) ? 3 : 1;   // a PC-s tesztben: ki / AP / kapcsolódik
@@ -1848,6 +1863,40 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       sendFrame(cmd | 0x80, o, 3 + k * 36);
       break;
     }
+    // ---- megbízható gépek (0.7.0). TRUST_ADD (csak USB-n): azonosító[4] név[24] kulcs[32] – azonos azonosítónál csere;
+    //      TRUST_LIST: válasz db, db×(azonosító[4] név[24]) – a kulcsot soha nem adja ki; TRUST_DEL: azonosító[4] (FF×4 = mind)
+    case C_TRUST_ADD: case C_TRUST_DEL: {
+      if ((cmd == C_TRUST_ADD && n != tnet::TRUST_REC) || (cmd == C_TRUST_DEL && n != 4)) { reply(cmd, S_BADARG); break; }
+      if (cmd == C_TRUST_ADD && capBuf) { reply(cmd, S_ERR); break; }   // hálózatról soha (az engCmdOk sem engedi)
+      static uint8_t tb[TRUST_FILE_MAX + 1]; uint32_t tn = 0;
+      if (!readWholeFile(TRUST_FILE, tb, sizeof tb - 1, tn)) tn = 0;
+      size_t sz = tn;
+      if (cmd == C_TRUST_ADD) {
+        char nm[25] = { 0 }; memcpy(nm, p + 4, 24);
+        if (!tnet::Core::trustFileAdd(tb, sz, p, nm, p + 28)) { reply(cmd, S_ERR); break; }   // megtelt (legfeljebb 8)
+      } else tnet::Core::trustFileDel(tb, sz, p);
+      File f = LittleFS.open(TRUST_FILE, "w");
+      if (!f || f.write(tb, sz) != sz) { if (f) f.close(); reply(cmd, S_FLASH); break; }
+      f.close();
+      diagAdd(DE_ENG, cmd == C_TRUST_ADD ? 5 : 6, capBuf ? 1 : 0, getU32(p), 0);
+#if TPLC_NET
+      netReloadTrust = true;
+#else
+      netLoadTrust();
+#endif
+      reply(cmd, S_OK);
+      break;
+    }
+    case C_TRUST_LIST: {
+      static uint8_t tb[TRUST_FILE_MAX + 1]; uint32_t tn = 0;
+      uint8_t *o = rbuf; o[0] = S_OK; o[1] = 0;
+      if (readWholeFile(TRUST_FILE, tb, sizeof tb - 1, tn) && tnet::Core::checkTrust(tb, tn)) {
+        o[1] = tb[4];
+        for (uint8_t i = 0; i < tb[4]; i++) memcpy(o + 2 + i * 28, tb + 5 + i * tnet::TRUST_REC, 28);
+      }
+      sendFrame(cmd | 0x80, o, 2 + o[1] * 28);
+      break;
+    }
     // ---- HMI-felhasználók (csak USB-n): 'TUS1' db, db×(név[16] só[16] hash[32] szerep)
     case C_USERS_SET: {
       if (!tnet::Core::checkUsers(p, n)) { reply(cmd, S_BADARG); break; }
@@ -1898,13 +1947,17 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
 // parancskód + adat hexában), mint USB-n; a válasz is ugyanaz (parancskód | 0x80 + adat, hexában). Feltételek: a /net.cfg-ben
 // bekapcsolt mérnöki hozzáférés (csak USB-n állítható) és mérnök szerepkörű bejelentkezés. A WiFi-, a felhasználó-beállítás és
 // a hálózatkeresés hálózatról nem érhető el – így hálózaton át senki nem zárhatja ki a jogos tulajdonost, és nem nyithat új kaput.
-static bool engCmdOk(uint8_t c) {
+// 0.7.0: a WiFi- és felhasználó-beállítás, a hálózatkeresés, a firmware-frissítés és a megbízható gépek listája/visszavonása
+// hálózaton csak USB-n párosított megbízható gépről (aláírt kéréssel) mehet; új megbízható gépet felvenni csak USB-n lehet.
+// Visszatérés: 0 tiltott, 1 mérnöki munkamenettel, 2 csak megbízható gépről.
+static uint8_t engCmdOk(uint8_t c) {
   switch (c) {
     case C_INFO: case C_STOP: case C_RUN: case C_MEMRESET: case C_DL_BEGIN: case C_DL_DATA: case C_DL_END:
     case C_READ: case C_WRITE: case C_WRITE_BIT: case C_FORCE: case C_FORCE_CLEAR:
-    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT:
-    case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END: return true;
-    default: return false;
+    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT: return 1;
+    case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END:
+    case C_NET_SET: case C_USERS_SET: case C_NET_SCAN: case C_TRUST_LIST: case C_TRUST_DEL: return 2;
+    default: return 0;
   }
 }
 static const uint32_t ENG_OUT_MAX = 2200;
@@ -1921,18 +1974,28 @@ static void engJob() {
 }
 // a hálózati taszkban fut (a PC-s tesztben a C_NET_SIM-ből): visszatérés a HTTP-kód, out = a válasz szövege
 static int engHandle(const char *tok, const char *hex, size_t hlen, const char *&out) {
-  if (!(netCfg.flags & NF_ENG)) { out = "A mérnöki hozzáférés WiFin ki van kapcsolva – USB-n, a Studio WiFi-beállításában kapcsolható be."; return 403; }
+  const bool openMode = (netCfg.flags & NF_OPEN) != 0;
+  if (!(netCfg.flags & (NF_ENG | NF_OPEN))) { out = "A mérnöki hozzáférés WiFin ki van kapcsolva – USB-n, a Studio WiFi-beállításában kapcsolható be."; return 403; }
   tnet::Session *s = netCore.session(tok);
   if (!s) { out = "Bejelentkezés szükséges"; return 401; }
   if (s->role < tnet::R_ADMIN) { out = "Ehhez mérnök szerepkörű felhasználó kell"; return 403; }
-  if (hlen < 2 || (hlen & 1) || hlen > 2u * (ENG_CHUNK + 16)) { out = "Hibás kérés"; return 400; }
+  bool signedReq = hlen >= 2 && hex[0] == 'S' && hex[1] == ':';
+  if (hlen < 2 || hlen > 2u * (ENG_CHUNK + 16) + (signedReq ? 100u : 0u) || (!signedReq && (hlen & 1))) { out = "Hibás kérés"; return 400; }
   if (!engReq) engReq = (uint8_t *)malloc(ENG_CHUNK + 16);
   if (!engOut) engOut = (uint8_t *)malloc(ENG_OUT_MAX);
   if (!engTxt) engTxt = (char *)malloc(ENG_OUT_MAX * 2 + 1);
   if (!engReq || !engOut || !engTxt) { out = "Kevés a szabad memória"; return 503; }
-  engReqN = (uint16_t)(hlen / 2);
-  if (!tnet::fromHex(hex, engReqN, engReq)) { out = "Hibás kérés"; return 400; }
-  if (!engCmdOk(engReq[0])) { out = "Ez a parancs csak USB-n érhető el"; return 403; }
+  int trustIdx = -1;
+  if (signedReq) {   // megbízható gép aláírt (és esetleg titkosított) kérése (0.7.0)
+    int code = netCore.openSigned(s, tok, hex, hlen, engReq, ENG_CHUNK + 16, engReqN, trustIdx, out);
+    if (code) return code;
+  } else {
+    engReqN = (uint16_t)(hlen / 2);
+    if (!tnet::fromHex(hex, engReqN, engReq)) { out = "Hibás kérés"; return 400; }
+  }
+  uint8_t lvl = engCmdOk(engReq[0]);
+  if (!lvl) { out = "Ez a parancs csak USB-n érhető el"; return 403; }
+  if (lvl == 2 && trustIdx < 0 && !openMode) { out = "Ez a beállítás WiFin csak megbízható gépről érhető el – a gépet egyszer USB-n párosítsd (Hálózati és biztonsági beállítások → Megbízható gépek)."; return 403; }
   engOutN = 0;
 #if TPLC_NET
   // a hosszabb műveletek (programmentés a flash-re, a firmware-kép ellenőrzése) miatt bővebb várakozás
@@ -2008,7 +2071,7 @@ void setup() {
   }
   // hálózati HMI: felhasználók, HMI-változók, WiFi-beállítás
   netCore.begin(netNow, netRnd);
-  netLoadCfg(); netLoadUsers(); netLoadTags();
+  netLoadCfg(); netLoadUsers(); netLoadTags(); netLoadTrust();
 #if TPLC_NET
   mbSem = xSemaphoreCreateBinary();
   netApplyReq = true;

@@ -43,6 +43,13 @@ process.on('exit', () => p.kill());
     req.on('data', (c) => { body += c; });
     req.on('end', async () => {
       try {
+        // csak tesztben: megbízható gép párosítása „USB-n” (fw 0.7.0) – törzs: azonosító hex8 + kulcs hex64, szóközzel
+        if (ENG && req.url.split('?')[0] === '/__pair') {
+          const [id, key, name] = body.split(' ');
+          await L.trustAdd(H.unhex(id), name || 'Tesztgep', H.unhex(key));
+          res.writeHead(200); res.end('OK');
+          return;
+        }
         if (ENG && req.url.split('?')[0] === '/studio') {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(fs.readFileSync(path.join(__dirname, '..', 'dist', 'TaltosPLC.html')));
