@@ -950,26 +950,32 @@ class VM {
     auto fitInt = [&](double v) -> double { if (!isReal && hasRng && (v < lo || v > hi)) eno = 0; return wrapT(dt, v); };
     switch (id) {
       case B_ADD: case B_SUB: case B_MUL: case B_DIV: case B_MOD: case B_MIN: case B_MAX: {
-        double a = rdVal(ops[0], dt), b = rdVal(ops[1], dt), r = 0;
-        if (isReal) {
-          if (id == B_ADD) r = fr(a + b); else if (id == B_SUB) r = fr(a - b);
-          else if (id == B_MUL) r = fr(a * b);
-          else if (id == B_DIV) { r = fr(a / b); if (!isfinite(r)) eno = 0; }
-          else if (id == B_MIN) r = a < b ? a : b; else if (id == B_MAX) r = a > b ? a : b;
-          else return die("MOD nem Real");
-        } else {
-          if (id == B_ADD) r = fitInt(a + b);
-          else if (id == B_SUB) r = fitInt(a - b);
-          else if (id == B_MUL) {
-            double exact = a * b;
-            if (dt == T_INT) r = fitInt(exact);
-            else if (exact < lo || exact > hi) { eno = 0; r = (double)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)b); }
-            else r = exact;
-          } else if (id == B_DIV) { if (b == 0) { eno = 0; r = 0; } else r = fitInt(trunc(a / b)); }
-          else if (id == B_MOD) { if (b == 0) { eno = 0; r = 0; } else r = wrapT(dt, (double)((int64_t)a % (int64_t)b)); }
-          else if (id == B_MIN) r = a < b ? a : b; else r = a > b ? a : b;
+        // bővíthető (ADD, MUL, MIN, MAX): IN1..INn, OUT – balról jobbra, lépésenként (mint a JS VM)
+        if (n < 3) return die("Hibas operandusszam");
+        uint8_t ni = n - 1;
+        double r = rdVal(ops[0], dt);
+        for (uint8_t q = 1; q < ni; q++) {
+          double a = r, b = rdVal(ops[q], dt);
+          if (isReal) {
+            if (id == B_ADD) r = fr(a + b); else if (id == B_SUB) r = fr(a - b);
+            else if (id == B_MUL) r = fr(a * b);
+            else if (id == B_DIV) { r = fr(a / b); if (!isfinite(r)) eno = 0; }
+            else if (id == B_MIN) r = a < b ? a : b; else if (id == B_MAX) r = a > b ? a : b;
+            else return die("MOD nem Real");
+          } else {
+            if (id == B_ADD) r = fitInt(a + b);
+            else if (id == B_SUB) r = fitInt(a - b);
+            else if (id == B_MUL) {
+              double exact = a * b;
+              if (dt == T_INT) r = fitInt(exact);
+              else if (exact < lo || exact > hi) { eno = 0; r = (double)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)b); }
+              else r = exact;
+            } else if (id == B_DIV) { if (b == 0) { eno = 0; r = 0; } else r = fitInt(trunc(a / b)); }
+            else if (id == B_MOD) { if (b == 0) { eno = 0; r = 0; } else r = wrapT(dt, (double)((int64_t)a % (int64_t)b)); }
+            else if (id == B_MIN) r = a < b ? a : b; else r = a > b ? a : b;
+          }
         }
-        wrVal(ops[2], r, dt); break;
+        wrVal(ops[ni], r, dt); break;
       }
       case B_NEG: { double a = rdVal(ops[0], dt); wrVal(ops[1], isReal ? -a : fitInt(-a), dt); break; }
       case B_ABS: { double a = rdVal(ops[0], dt); wrVal(ops[1], isReal ? fabs(a) : fitInt(fabs(a)), dt); break; }
@@ -981,7 +987,7 @@ class VM {
       }
       case B_SQR: { double a = rdVal(ops[0], T_REAL); wrVal(ops[1], fr(a * a), T_REAL); break; }
       case B_SQRT: { double a = rdVal(ops[0], T_REAL); if (a < 0) eno = 0; wrVal(ops[1], fr(sqrt(a)), T_REAL); break; }
-      case B_MOVE: { double a = rdVal(ops[0], dt); wrVal(ops[1], a, dt); break; }
+      case B_MOVE: { double a = rdVal(ops[0], dt); for (uint8_t q = 1; q < n; q++) wrVal(ops[q], a, dt); break; }
       case B_CONV: {
         double a = rdVal(ops[0], dt), r;
         double lo2 = 0, hi2 = 0; rangeOf(dt2, lo2, hi2);
@@ -1022,9 +1028,11 @@ class VM {
         break;
       }
       case B_AND_W: case B_OR_W: case B_XOR_W: {
-        uint32_t a = toU32(rdVal(ops[0], dt)), b = toU32(rdVal(ops[1], dt));
-        uint32_t r = id == B_AND_W ? (a & b) : id == B_OR_W ? (a | b) : (a ^ b);
-        wrVal(ops[2], wrapT(dt, (double)r), dt); break;
+        if (n < 3) return die("Hibas operandusszam");
+        uint8_t ni = n - 1;
+        uint32_t r = toU32(rdVal(ops[0], dt));
+        for (uint8_t q = 1; q < ni; q++) { uint32_t b = toU32(rdVal(ops[q], dt)); r = id == B_AND_W ? (r & b) : id == B_OR_W ? (r | b) : (r ^ b); }
+        wrVal(ops[ni], wrapT(dt, (double)r), dt); break;
       }
       case B_INV: { uint32_t a = toU32(rdVal(ops[0], dt)); wrVal(ops[1], wrapT(dt, (double)(~a)), dt); break; }
       case B_SHR: case B_SHL: case B_ROR: case B_ROL: {

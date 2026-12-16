@@ -510,6 +510,19 @@ fogad (`MAX_BOX_OPS`, a dekódolás a nem beágyazott `runBox`-ban, hogy ne a re
 mindkét VM 0x7FC00000 bitmintával írja (`wrReal`). Nincs: RUNTIME (nincs LReal), GET_ERROR, -(PT)- (a példány nem tárolja a PT-t).
 Teszt: `core.test.js`, `cross_check.js` (az új utasítások véletlen programokban is), `firmware_protocol.test.js`, `tests/ui_instr.py`.
 
+### Bővíthető be- és kimenetek (Studio 0.7.0, fw 0.5.1 – a felhasználó kérésére, 2026-12-16; TIA „Insert input / Insert output”)
+A `varPins` most az **ADD, MUL, MIN, MAX, AND, OR, XOR** (IN1..INn, 2–16) és a **MOVE** (OUT1..OUTn, 1–16; OUT2-től üresen is
+maradhat) dobozra is vonatkozik; a `varPins.seq` adja a lábsorozatokat (`[előtag, kezdőszám]`, SWITCH-nél IN + DEST), `unit` a
+felirathoz. Mag: `varPinIndex`, `insertVarPin(el, at)`, `removeVarPin(el, at)` – a lábak operandusai, a `pinNets`, a SWITCH `cmps`
+és a CALCULATE képletének `INk` hivatkozásai is átszámozódnak. VM (JS és C++ azonosan): balról jobbra, lépésenként ugyanaz a
+művelet, mint két bemenetnél (egész túlcsordulás lépésenként körbefordul, ENO 0); a Real MIN/MAX mindkét VM-ben `a < b ? a : b`.
+`minFirmware` 0.5.1, ha bármelyik ilyen doboz az alapnál több lábat használ (`FW051_EXPAND`); a régi kétbemenetes kép változatlan.
+Szerkesztő: sárga ✱ jel az utolsó bővíthető láb alatt (`data-addpin`, LAD és FBD), jobb klikk a lábon: beszúrás alá/fölé, törlés
+(`pinMenuItems`); utasításcserénél (ADD → MUL) a lábszám marad. **SR/RS és más Bool bemenet** (TIA-ban rögzített lábszám): jobb klikk
+a lábon → „VAGY-/ÉS-feltétel hozzáadása” (`addPinCondition`, a láb elé kötött logika: párhuzamos ág / soros érintkező). **FBD ÉS/VAGY
+kapu** bővítése (`addGateInput`): ÉS = új érintkező sorba (`addAfter`), VAGY = új ág. Teszt: `core.test.js`, `cross_check.js`
+(XADD/XAND/XMOVE), `tests/ui_expand.py`.
+
 ### Tömbök (Studio 0.5.9, fw 0.4.1 – a felhasználó kérésére, 2026-12-14)
 Egydimenziós tömb: típusszöveg `Array[alsó..felső] of Elemtípus` (`parseVarType` → `{ type: elem, arr: { lo, hi, n } }`, -32768..32767,
 legfeljebb `ARRAY_MAX` = 4096 elem, elem: Bool…Time). Globális és példány-DB-ben, FB Static-ban és Temp-ben (OB/FC Temp is);
@@ -550,7 +563,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

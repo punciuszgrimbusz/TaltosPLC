@@ -466,6 +466,27 @@
     S('rect', { x, y: py - 10, width: 16, height: 20, rx: 4, class: 'slot pin-slot', 'data-pinslot': el.id + '|' + p.n }, g);
   }
 
+  // TIA „Bemenet beszúrása” jel (sárga csillag a doboz utolsó bővíthető lába alatt): kattintásra új láb
+  function addPinMark(g, x, y, key, title) {
+    const m = S('g', { class: 'addpin', 'data-addpin': key }, g);
+    S('rect', { x: x - 6, y: y - 6, width: 12, height: 12, rx: 2, class: 'addpin-hit' }, m);
+    txt(m, x, y + 4, '✱', 'addpin-star');
+    S('title', {}, m).textContent = title;
+    return m;
+  }
+  const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // A bővíthető doboz jelének helye: melyik oldalon, melyik sor után (null = nem bővíthető vagy elérte a maximumot)
+  function varPinMark(el, b, left, right) {
+    if (!b || b.isCall || !b.varPins || !b.varPins.seq || el.k === 'CALL') return null;
+    if ((b.n || 0) >= b.varPins.max) return null;
+    const side = left.some((p) => !p.flow && T.varPinIndex(el, p.n) >= 0) ? 'in' : 'out';
+    const rows = side === 'in' ? left : right;
+    let last = -1;
+    rows.forEach((p, i) => { if (!p.flow && T.varPinIndex(el, p.n) >= 0) last = i; });
+    if (last < 0) return null;
+    return { side, row: last, key: el.id + '|' + (b.n || 0), title: capFirst(b.varPins.unit) + ' beszúrása (kattints; jobb klikk egy lábon: beszúrás / törlés)' };
+  }
+
   function layoutBoxLad(el, ctx, opt) {
     const G = boxGeometry(el, ctx);
     const { b, left, right, rows, BW } = G;
@@ -556,6 +577,8 @@
             else opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start' });
           }
         });
+        const vm = varPinMark(el, b, left, right);
+        if (vm) addPinMark(gg, vm.side === 'in' ? bx + 9 : bx + BW - 9, y + ry + (vm.side === 'in' ? LO.offs[vm.row] : vm.row * 26) + 12, vm.key, vm.title);
         if (b.bottom) memText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
         // Időzítő / számláló belső értéke online módban
         if (ctx.monitor && ctx.monitor.valid && b.inst && !b.isCall && ctx.monitor.instOffset) {
@@ -660,7 +683,9 @@
     if (!terms.length) return cur;
     const inputs = (cur ? [cur] : []).concat(terms);
     if (inputs.length === 1) return inputs[0];
-    return { kind: 'gate', op: '&', inputs };
+    // „Bemenet beszúrása”: az új érintkező az utolsó tag után kerül a sorba
+    const lt = terms[terms.length - 1];
+    return { kind: 'gate', op: '&', inputs, addAfter: lt && lt.el ? lt.el.id : null };
   }
 
   // FBD jelértékek (monitorozás)
@@ -760,6 +785,9 @@
       S('rect', { x: x + gx, y: y + gy0, width: FW, height: gh, rx: 2, class: 'box-r' + (sig ? ' on' : '') }, gg);
       txt(gg, x + gx + FW / 2, y + gy0 + 16, n.op === 'NOT' ? '1' : n.op, 'box-title');
       if (n.op === 'NOT') S('circle', { cx: x + gx + FW + 4, cy: y + oy, r: 4, class: 'neg' }, gg);
+      // TIA: az ÉS / VAGY doboz bővíthető (Insert input) – ÉS: új érintkező sorba, VAGY: új ág
+      const gk = n.op === '&' && n.addAfter ? 'and|' + n.addAfter : n.op === '>=1' && n.el ? 'or|' + n.el.id : null;
+      if (gk) addPinMark(g, x + gx + 9, y + pinYs[pinYs.length - 1] + shift + 7, gk, 'Bemenet beszúrása (' + (n.op === '&' ? 'ÉS: új érintkező sorba' : 'VAGY: új párhuzamos ág') + ')');
       wire(g, x + gx + FW + (n.op === 'NOT' ? 8 : 0), y + oy, x + w, y + oy, sig);
     } };
   }
@@ -898,6 +926,8 @@
           else opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start' });
         }
       });
+      const vm = !inlineCmp && varPinMark(el, b, lrows, right);
+      if (vm) addPinMark(gg, vm.side === 'in' ? X + 9 : X + BW - 9, y + lshift + ry + (vm.side === 'in' ? FO.offs[vm.row] : vm.row * 26) + 12, vm.key, vm.title);
       if (b.bottom) memText(gg, X + BW / 2, Y + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
     } };
   }

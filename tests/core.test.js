@@ -981,4 +981,43 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
   const old = E.normalizeProject(JSON.parse(JSON.stringify({ format: 'taltosplc-project', version: 1, type: 'plc', device: { profile: 'esp32c6-supermini', pins: [] }, tags: [], blocks: [] })));
   assert.ok(old.device.mbServer && !old.device.mbServer.tcp && !old.device.mbServer.rtu && Array.isArray(old.device.conns));
 });
+test('bővíthető be- és kimenetek (Insert input/output, 0.7.0)', () => {
+  const B = (k, pins, x) => Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: '', pins }, x || {});
+  // beszúrás / törlés átszámozással; CALCULATE képlete és SWITCH összehasonlításai követik
+  const calc = B('CALCULATE', { IN1: '1', IN2: '2', OUT: '%MW0' }, { n: 2, expr: 'IN1 * 10 + IN2' });
+  assert.ok(E.insertVarPin(calc, 0));
+  assert.deepStrictEqual([calc.n, calc.pins.IN1, calc.pins.IN2, calc.pins.IN3, calc.expr], [3, undefined, '1', '2', 'IN2 * 10 + IN3']);
+  assert.ok(E.removeVarPin(calc, 0)); assert.strictEqual(calc.expr, 'IN1 * 10 + IN2');
+  const sw = B('SWITCH', { K: '%MW0', IN0: '1', IN1: '5', DEST0: 'A', DEST1: 'B', ELSE: 'C' }, { n: 2, cmps: ['==', '>='] });
+  assert.ok(E.insertVarPin(sw, 1));
+  assert.deepStrictEqual([sw.n, sw.pins.IN2, sw.pins.DEST2, sw.pins.IN1, sw.cmps], [3, '5', 'B', undefined, ['==', '==', '>=']]);
+  assert.strictEqual(E.varPinIndex(sw, 'DEST2'), 2); assert.strictEqual(E.varPinIndex(sw, 'ELSE'), -1);
+  const add = B('ADD', { IN1: '1', IN2: '2', OUT: '%MW0' });
+  assert.ok(!E.removeVarPin(add, 0), 'ADD: legalább 2 bemenet');
+  for (let i = 0; i < 14; i++) assert.ok(E.insertVarPin(add));
+  assert.ok(!E.insertVarPin(add), 'ADD: legfeljebb 16 bemenet');
+  // fordítás + VM: ADD/MUL/MIN/MAX/AND/OR/XOR n bemenettel, MOVE n kimenettel; túlcsordulás → ENO = 0
+  const p = E.createProject();
+  p.blocks[0].networks = [
+    E.newNetwork([B('ADD', { IN1: '1', IN2: '2', IN3: '3', IN4: '4', OUT: '%MW0' }, { n: 4 })]),
+    E.newNetwork([B('MUL', { IN1: '2', IN2: '3', IN3: '-4', OUT: '%MW2' }, { n: 3 })]),
+    E.newNetwork([B('MIN', { IN1: '7', IN2: '-3', IN3: '5', OUT: '%MW4' }, { n: 3 })]),
+    E.newNetwork([B('MAX', { IN1: '1.5', IN2: '9.25', IN3: '-2.0', OUT: '%MD8' }, { n: 3, dt: 'Real' })]),
+    E.newNetwork([B('OR_W', { IN1: '16#0001', IN2: '16#0010', IN3: '16#0100', OUT: '%MW12' }, { n: 3 })]),
+    E.newNetwork([B('XOR_W', { IN1: '16#00FF', IN2: '16#0F0F', IN3: '16#0001', OUT: '%MW14' }, { n: 3 })]),
+    E.newNetwork([B('MOVE', { IN: '42', OUT1: '%MW16', OUT3: '%MW18' }, { n: 3 })]),
+    E.newNetwork([B('ADD', { IN1: '30000', IN2: '30000', IN3: '-30000', OUT: '%MW20' }, { n: 3 }), { t: 'O', k: '=', op: '%M30.0' }]),
+  ];
+  const r = E.compileProject(p);
+  assert.ok(r.ok, JSON.stringify(r.errors)); assert.strictEqual(r.minFirmware, '0.5.1');
+  const vm = new E.VM(); vm.load(r.image); vm.scan(0, true);
+  const w = (o) => { const v = (vm.mem[2][o] << 8) | vm.mem[2][o + 1]; return v > 32767 ? v - 65536 : v; };
+  assert.deepStrictEqual([w(0), w(2), w(4), w(12), w(14), w(16), w(18)], [10, -24, -3, 0x111, 0xFF1, 42, 42]);
+  assert.strictEqual(new DataView(vm.mem[2].buffer, vm.mem[2].byteOffset).getFloat32(8), 9.25);
+  assert.strictEqual(w(20), 30000, 'lépésenként körbefordul: 60000 → -5536, -35536 → 30000');
+  assert.strictEqual(vm.mem[2][30] & 1, 0, 'túlcsordulás → ENO = 0');
+  // két bemenetnél marad a régi kép (régi firmware is futtatja)
+  p.blocks[0].networks = [E.newNetwork([B('ADD', { IN1: '1', IN2: '2', OUT: '%MW0' }, { n: 2 })]), E.newNetwork([B('MOVE', { IN: '1', OUT1: '%MW2' })])];
+  assert.strictEqual(E.compileProject(p).minFirmware, '0.2.0');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
