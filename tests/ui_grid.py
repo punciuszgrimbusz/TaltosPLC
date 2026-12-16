@@ -58,6 +58,24 @@ with sync_playwright() as p:
     ok(tags()[:4] == ['BE_1=%I0.0', 'BE_2=%I0.1', 'BE_3=%I0.2', 'BE_4=%I0.3'], 'sorszámozott másolatok, lépő címmel: %s' % tags())
     ok(S('return S.project.tags[2].comment') == 'elso bemenet', 'a megjegyzés is másolódott')
 
+    # --- kitöltés az ablak aljáig: automatikus görgetés a tábla végén túl is
+    pg.click(cell(3, 'name')); pg.keyboard.press('Enter'); pg.wait_for_timeout(100)
+    n0 = S('return S.project.tags.length')
+    fb = pg.locator('.g-fill').bounding_box()
+    eb = pg.locator('#editor').bounding_box()
+    st0 = S('return document.getElementById("editor").scrollTop')
+    pg.mouse.move(fb['x'] + 4, fb['y'] + 4); pg.mouse.down()
+    pg.mouse.move(fb['x'] + 4, eb['y'] + eb['height'] - 4, steps=8); pg.wait_for_timeout(1500)
+    st1 = S('return document.getElementById("editor").scrollTop')
+    lbl = pg.locator('.g-fill-label').inner_text()
+    pg.mouse.up(); pg.wait_for_timeout(400)
+    added = S('return S.project.tags.length') - n0
+    ok(st1 > st0 + 100, 'az ablak aljánál tovább görget: %s → %s' % (st0, st1))
+    ok(added > 15, 'görgetés közben a kitöltés is nő: +%s (%s)' % (added, lbl))
+    ok(S('return document.getElementById("editor").style.paddingBottom') == '', 'a görgetéshez adott hely elengedéskor eltűnik')
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(300)
+    ok(S('return S.project.tags.length') == n0, 'visszavonás')
+
     # --- sorok kijelölése, másolás / beillesztés
     pg.click(f'#editor tr[data-gk="tags"][data-gi="1"] td.num')
     pg.click(f'#editor tr[data-gk="tags"][data-gi="2"] td.num', modifiers=['Shift'])
