@@ -264,6 +264,8 @@ kártyák és az alsó panel határa húzható (`initSplitters`: `body`-ba tett 
 változói `--tree-w`, `--cards-w`, `--insp-h`; korlátok, dupla kattintás = alapméret, `localStorage` `taltosplc.layout.v1`; a kezdőlap
 (`#start`, z 50) eltakarja őket). A `withSuggest` mezők (HMI-tervező változója, tulajdonságok, megfigyelőtábla) kattintásra is lenyitják a
 változólistát. Teszt: `tests/ui_layout.py`.
+Studio 0.6.10 (a felhasználó kérésére): a kitöltő fogantyú húzásakor a szerkesztő alja/teteje közelében (vagy azon túl) automatikusan
+görget, a sebesség a távolsággal nő; a tábla végén ideiglenes alsó kitöltés (`#editor` padding-bottom, elengedéskor törlődik) ad helyet.
 
 ### Táltos IO-N – Arduino Nano/Uno távoli I/O (Studio 0.5.17 – a felhasználó kérésére, 2026-12-15)
 Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni

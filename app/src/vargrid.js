@@ -435,10 +435,22 @@
         label.textContent = n ? `+${n}: ${nm[0]}${n > 1 ? ' … ' + nm[n - 1] : ''}` : '';
         Object.assign(label.style, { left: (tdr.right + 8) + 'px', top: Math.min(window.innerHeight - 24, lastY - 10) + 'px', display: n ? '' : 'none' });
       };
+      // automatikus görgetés a szerkesztő alja / teteje közelében (vagy azon túl); a sebesség a távolsággal nő.
+      // A tábla vége után ideiglenes alsó kitöltés (padding) ad helyet, hogy a görgetés a meglévő sorokon túl is menjen.
+      const pad0 = ed.style.paddingBottom;
+      let extra = 0;
       const auto = () => {
         const er = ed.getBoundingClientRect();
-        if (lastY > er.bottom - 24) { ed.scrollTop += 18; upd(); }
-        else if (lastY < er.top + 40) { ed.scrollTop -= 18; upd(); }
+        const bot = Math.min(er.bottom, window.innerHeight);
+        const zone = 36;
+        if (lastY > bot - zone) {
+          const step = Math.min(60, 6 + Math.round((lastY - (bot - zone)) / 2));
+          if (ed.scrollTop + ed.clientHeight + step > ed.scrollHeight) { extra += step; ed.style.paddingBottom = extra + 'px'; }
+          ed.scrollTop += step; upd();
+        } else if (lastY < er.top + zone) {
+          const step = Math.min(60, 6 + Math.round((er.top + zone - lastY) / 2));
+          ed.scrollTop -= step; upd();
+        }
       };
       const onMove = (ev) => { lastY = ev.clientY; upd(); };
       const onUp = () => {
@@ -446,6 +458,7 @@
         document.removeEventListener('mouseup', onUp, true);
         clearInterval(timer);
         ghost.remove(); label.remove();
+        ed.style.paddingBottom = pad0;
         const n = fillDrag.n;
         fillDrag = null;
         if (n > 0) fillRows(key, i, n);
@@ -453,7 +466,7 @@
       };
       document.addEventListener('mousemove', onMove, true);
       document.addEventListener('mouseup', onUp, true);
-      timer = setInterval(auto, 60);
+      timer = setInterval(auto, 40);
       upd();
     }
     function fillRows(key, i, n) {
