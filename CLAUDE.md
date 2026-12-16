@@ -312,6 +312,10 @@ ilyenkor kilépett, és többé semmit sem olvasott. Most vár az új folyamra (
 megvalósítása új és hiányos. `serialBrowser()` (UA alapján: Chromium-alapú / asztali = rendben), `browserWarn()` sáv az USB-s ablakokban
 (IO-N feltöltés és beállítás, firmware-telepítő), `confirmSerialBrowser()` munkamenetenként egyszer rákérdez a PLC-kapcsolódás és a
 panel-letöltés előtt („Folytatás így is” / „Mégse”). Teszt: `tests/ui_io_flash.py` (Firefox UA).
+**Cím feltöltéskor** (Studio 0.7.1, a felhasználó kérésére, 2026-12-16): a feltöltő ablakban „Feltöltés után beállítás: cím + sebesség”
+(alap: a projektbeli `dev.slave` és a master buszának sebessége, bekapcsolva; saját .hex-nél kimarad) – a sikeres feltöltés után az
+`ioWriteAddr` USB-n a szervizcímen (`connectModule`) beírja a címet, majd a sebességet az EEPROM-ba, és a projekt `dev.slave`-je követi.
+A firmware-képet nem módosítjuk (a gyári alap a vázlat `TIO_SLAVE`/`TIO_BAUD`-ja marad).
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`

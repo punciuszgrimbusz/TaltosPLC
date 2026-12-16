@@ -5632,6 +5632,18 @@
       throw e;
     }
   }
+  // a frissen feltöltött modulba USB-n (szervizcím) beírja a slave-címet és a sebességet; true = sikerült
+  async function ioWriteAddr(port, slave, baud, addLog) {
+    const A = window.TPLC_AVR, R = A.CFG_REGS;
+    const conn = await A.connectModule(port, { bauds: [9600, baud], log: addLog });
+    try {
+      const c = conn.info.cfg;
+      if (c.slave !== slave) await conn.mb.writeReg(R.slave, slave);
+      if (c.baud !== baud) await conn.mb.writeReg(R.baud100, baud / 100);   // utolsóként: utána a régi sebességen már nem válaszol
+      addLog(c.slave === slave && c.baud === baud ? `A modul címe már ${slave}, sebessége ${baud} baud – nem kellett átírni.` : `Beírva (EEPROM): cím ${slave}, ${baud} baud.`);
+      return true;
+    } finally { await conn.io.close(); }
+  }
   function ioFirmware(dev) {
     const A = window.TPLC_AVR;
     let man = null, busy = false, closeFn = null, customImg = null, customName = '';
@@ -5639,6 +5651,14 @@
       Object.entries(A.BOARDS).map(([k, b]) => h('option', { value: k, selected: k === (localStorage.getItem(IO_BOARD_KEY) || 'uno') }, b.name)),
       h('option', { value: '@file' }, 'Saját .hex fájl…'));
     const custom = h('input', { type: 'file', accept: '.hex', style: { display: 'none' } });
+    // cím és sebesség: feltöltés után a Studio USB-n (szervizcím 248) beírja a modul EEPROM-jába
+    const master = dev && dev.master ? plcs().find((p) => p.id === dev.master) : null;
+    const bus = master ? Object.assign(T.modbusDefaults(master.device.profile), master.device.modbus || {}) : null;
+    const cfgOn = h('input', { type: 'checkbox', id: 'io-fw-cfg', checked: true });
+    const fSlave = h('input', { id: 'io-fw-slave', type: 'number', min: 1, max: 247, value: dev && dev.slave ? dev.slave : 1, style: { width: '80px' } });
+    const fBaud = h('select', { id: 'io-fw-baud' }, T.MB_BAUDS.filter((b) => b >= 9600).map((b) => h('option', { value: b, selected: b === (bus ? +bus.baud : 9600) }, b + ' baud')));
+    const syncCfg = () => { fSlave.disabled = fBaud.disabled = !cfgOn.checked; };
+    cfgOn.addEventListener('change', syncCfg);
     const verLine = h('div', { class: 'hint' }, 'Firmware-lista betöltése…');
     const bar = h('div'), phase = h('div', { class: 'hint', style: { minHeight: '18px' } }, '');
     const logBox = h('pre', { class: 'fw-log', id: 'io-fw-log' });
@@ -5655,6 +5675,7 @@
     });
     goBtn.onclick = async () => {
       if (!('serial' in navigator)) { addLog('Ez a böngésző nem támogatja az USB (Web Serial) kapcsolatot. Használd a Chrome-ot, az Edge-et vagy az asztali alkalmazást.'); return; }
+      if (cfgOn.checked && !(+fSlave.value >= 1 && +fSlave.value <= 247)) { addLog('A slave-cím 1…247 lehet.'); return; }
       let img, bauds = [115200, 57600], label;
       try {
         if (sel.value === '@file') {
@@ -5670,15 +5691,24 @@
           img = A.parseHex(new TextDecoder().decode(raw)); label = `${b.name}, ${m.version}`;
         }
       } catch (e) { addLog('Hiba: ' + e.message); return; }
-      busy = true; goBtn.disabled = closeBtn.disabled = sel.disabled = true; setupBtn.style.display = 'none';
+      busy = true; goBtn.disabled = closeBtn.disabled = sel.disabled = cfgOn.disabled = fSlave.disabled = fBaud.disabled = true; setupBtn.style.display = 'none';
       try {
         const port = await pickSerial(addLog); if (!port) return;
         if (S.link && port === S.port) { addLog('Ez a PLC portja – az Arduinót a saját USB-kábelén csatlakoztasd.'); return; }
         addLog(`Feltöltés: ${label} (${img.length} bájt)`);
         const r = await A.flashWebSerial(port, img, { bauds, log: addLog, onProgress: progress });
         progress(1, 'Kész!');
-        addLog('Siker! Most kösd vissza a D0-t. A modul az RS485-ön a beállított címen és sebességen válaszol (gyárilag 1-es cím, 9600 baud).');
         log('ok', `Táltos IO-N firmware feltöltve (${label}${r.oldBootloader ? ', régi bootloader' : ''})`);
+        let cfgDone = false;
+        if (cfgOn.checked && sel.value !== '@file') {
+          phase.textContent = 'Cím és sebesség beírása…';
+          try { cfgDone = await ioWriteAddr(port, +fSlave.value, +fBaud.value, addLog); }
+          catch (e) { addLog('A cím beírása nem sikerült: ' + e.message + ' – a „Beállítás és I/O-próba…” ablakban később is megadhatod.'); }
+          if (cfgDone && dev && +dev.slave !== +fSlave.value) { mutate(() => { dev.slave = +fSlave.value; }); addLog(`A projektben is ${fSlave.value} lett a cím.`); }
+          phase.textContent = 'Kész!';
+        }
+        addLog(cfgDone ? `Siker! Most kösd vissza a D0-t. A modul címe az RS485-ön: ${fSlave.value}, sebessége ${fBaud.value} baud.`
+          : 'Siker! Most kösd vissza a D0-t. A modul az RS485-ön a beállított címen és sebességen válaszol (gyárilag 1-es cím, 9600 baud).');
         toast('Az Arduino firmware-e feltöltve.', 'ok');
         setupBtn.style.display = ''; setupBtn.className = 'btn pri'; goBtn.className = 'btn';
       } catch (e) {
@@ -5686,13 +5716,16 @@
         addLog('HIBA: ' + e.message);
         log('err', 'IO-N firmware-feltöltés: ' + e.message);
         if (!serialBrowser().ok) addLog('Tipp: ' + serialBrowser().name + ' böngészőben az Arduino-feltöltés nem megy – próbáld Chrome-ban vagy Edge-ben.');
-      } finally { busy = false; goBtn.disabled = closeBtn.disabled = sel.disabled = false; }
+      } finally { busy = false; goBtn.disabled = closeBtn.disabled = sel.disabled = cfgOn.disabled = false; syncCfg(); }
     };
     const body = h('div', {},
       browserWarn(),
       h('p', { style: { marginTop: 0 } }, 'A Táltos IO-N firmware-t a Studio közvetlenül USB-n tölti fel az Arduinóra – Arduino IDE nem kell.'),
       d0Warn(),
       h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '8px' } }, h('b', {}, 'Lap:'), sel, custom),
+      h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '8px' } },
+        h('label', { class: 'chk' }, cfgOn, ' Feltöltés után beállítás:'), h('span', {}, 'cím'), fSlave, fBaud),
+      h('div', { class: 'hint' }, 'A címet és a sebességet a feltöltés után USB-n írja a modulba (EEPROM). Saját .hex fájlnál ez kimarad. Egy buszon minden eszköz címe különböző legyen.'),
       h('div', { class: 'hint' }, 'Nanónál az új és a régi bootloadert is kipróbálja. Ha a bootloader nem válaszol: nyomd meg a lap RESET gombját közvetlenül a Feltöltés után.'),
       verLine,
       h('div', { class: 'progress' }, bar), phase, logBox,
