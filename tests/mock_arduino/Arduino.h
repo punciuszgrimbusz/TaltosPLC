@@ -41,7 +41,7 @@ struct HardwareSerial {
   size_t setRxBufferSize(size_t n) { return n; }
 };
 extern HardwareSerial Serial1;
-struct EspC { const char *getChipModel() { return "ESP32-C6"; } uint16_t getChipRevision() { return 2; } uint32_t getFreeHeap() { return 0; } uint32_t getMinFreeHeap() { return 0; } };
+struct EspC { const char *getChipModel() { return "ESP32-C6"; } uint16_t getChipRevision() { return 2; } uint32_t getFreeHeap() { return 0; } uint32_t getMinFreeHeap() { return 0; } void restart() {} };
 extern EspC ESP;
 
 // esp_timer (óravédő)

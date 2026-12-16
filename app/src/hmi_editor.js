@@ -527,10 +527,13 @@
     const bars = (rssi) => { const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1; return h('span', { class: 'wf-bars', title: rssi + ' dBm' }, [1, 2, 3, 4].map((i) => h('i', { class: i <= n ? 'on' : '' }))); };
     async function netDialog(tab) {
       if (!S.link) { toast('A WiFi és a felhasználók csak USB-kapcsolaton állíthatók be: előbb Online kapcsolat.', 'err', 6000); return; }
+      if (S.link.kind === 'net') { toast('A WiFi, a mérnöki hozzáférés és a felhasználók biztonsági okból csak USB-n állíthatók be – WiFin nem.', 'err', 7000); return; }
       if (S.plc && T.versionLess(S.plc.firmware, '0.3.0')) { toast(`A PLC firmware-e (${S.plc.firmware}) még nem tud hálózatot – telepítsd a 0.3.0-s vagy újabb firmware-t.`, 'err', 7000); return; }
       let ni;
       try { ni = await S.link.netInfo(); } catch (e) { toast('Nem sikerült lekérdezni: ' + e.message, 'err'); return; }
       const fw031 = ni.extended;   // keresés és „mindkettő” mód: firmware 0.3.1-től
+      const fw060 = S.plc && !T.versionLess(S.plc.firmware, '0.6.0');   // mérnöki hozzáférés WiFin (programletöltés, OTA)
+      const engCb = h('input', { type: 'checkbox', id: 'net-eng', checked: !!ni.eng, disabled: !fw060 });
       let mode = T.wifiModeOf(ni);
       const ssid = h('input', { value: ni.ssid, id: 'net-ssid', maxlength: 32, placeholder: 'pl. Tanya-WiFi', autocomplete: 'off' });
       const pass = h('input', { type: 'password', id: 'net-pass', maxlength: 64, placeholder: ni.hasPass ? '(változatlan)' : 'WiFi-jelszó', autocomplete: 'new-password' });
@@ -621,13 +624,17 @@
       const wifiPane = h('div', { class: 'wf-pane', id: 'net-pane-wifi' },
         h('div', { class: 'wf-h' }, 'WiFi-mód'), modeBar, staBox, apBox,
         h('div', { class: 'net-grid', style: { marginTop: '8px' } }, h('span', { title: 'A PLC neve a hálózaton: http://<gépnév>.local' }, 'Gépnév'), host),
+        h('div', { class: 'wf-box', style: { marginTop: '8px' } },
+          h('label', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start' }, title: fw060 ? '' : 'Firmware 0.6.0 kell hozzá' }, engCb,
+            h('span', {}, h('b', {}, 'Mérnöki hozzáférés WiFin'), ' – programletöltés, RUN/STOP, megfigyelés és firmware-frissítés a Studióból, USB nélkül. Csak ',
+              h('b', {}, 'mérnök'), ' szerepkörű felhasználóval; a WiFi és a felhasználók beállítása ezután is csak USB-n lehetséges.' + (fw060 ? '' : ' (Firmware 0.6.0-tól.)')))),
         h('div', { class: 'btns' }, h('button', { class: 'btn pri', id: 'net-save', onclick: () => saveNet() }, 'Mentés a PLC-re')),
-        h('p', { class: 'hint' }, 'Biztonság: a PLC-t ne tedd ki közvetlenül az internetre (port-továbbítás). Távoli eléréshez VPN-t használj (pl. a router WireGuard-szervere). Programot letölteni és RUN/STOP-ot váltani csak USB-n lehet.'));
+        h('p', { class: 'hint' }, 'Biztonság: a PLC-t ne tedd ki közvetlenül az internetre (port-továbbítás). Távoli eléréshez VPN-t használj (pl. a router WireGuard-szervere). Mérnöki hozzáférés nélkül programot letölteni és RUN/STOP-ot váltani csak USB-n lehet; bekapcsolva csak erős jelszavú mérnök felhasználóval, megbízható hálózaton használd.'));
       const userPane = h('div', { class: 'wf-pane', id: 'net-pane-users', style: { display: 'none' } },
         h('p', { class: 'hint', style: { marginTop: 0 } }, 'A PLC csak a jelszavak sóval képzett hash-ét tárolja, a jelszó nem olvasható vissza. Mentéskor a teljes lista felülírja a PLC-n lévőt, és minden bejelentkezés megszűnik. Felhasználó nélkül a hálózati HMI zárva marad.'),
         ulist,
         h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => addUser(null) }, '+ Felhasználó'), h('button', { class: 'btn pri', id: 'net-users-save', onclick: () => saveUsers() }, 'Felhasználók mentése a PLC-re')),
-        h('p', { class: 'hint' }, 'Szerepkörök: a megfigyelő csak néz, a kezelő kezelheti a HMI-t, a mérnök is (később: beállítások).'));
+        h('p', { class: 'hint' }, 'Szerepkörök: a megfigyelő csak néz, a kezelő kezelheti a HMI-t; a mérnök is, és ha a WiFi fülön be van kapcsolva a mérnöki hozzáférés, a Studióból WiFin programot tölthet le és firmware-t frissíthet.'));
       const tabs = h('div', { class: 'wf-tabs' });
       const showTab = (t) => { wifiPane.style.display = t === 'wifi' ? '' : 'none'; userPane.style.display = t === 'users' ? '' : 'none'; for (const b of tabs.children) b.classList.toggle('on', b.dataset.t === t); };
       tabs.append(h('button', { 'data-t': 'wifi', onclick: () => showTab('wifi') }, 'WiFi'), h('button', { 'data-t': 'users', id: 'net-tab-users', onclick: () => showTab('users') }, 'HMI-felhasználók'));
@@ -645,6 +652,7 @@
         if (needSta && found && !found.open && !pass.value && !keepsOld) { toast(`A(z) ${found.ssid} jelszóval védett – add meg a WiFi-jelszót.`, 'err'); pass.focus(); return; }
         if (needAp && !(apPass.value.length >= 8 || (ni.hasApPass && !apPass.value))) { toast('A saját hálózat jelszava legalább 8 karakter legyen.', 'err'); return; }
         const cfg = T.netCfgFromMode(mode, { ssid: ssid.value.trim(), pass: pass.value, host: h1, apPass: apPass.value });
+        cfg.eng = fw060 && engCb.checked && mode !== 'off';
         cfg.keepPass = !pass.value && ni.hasPass && cfg.ssid === ni.ssid && !!cfg.ssid;
         cfg.keepApPass = !apPass.value && ni.hasApPass;
         try {
@@ -653,7 +661,7 @@
           ni.ssid = cfg.ssid; ni.hasPass = cfg.ssid ? (cfg.keepPass || !!pass.value) : false; ni.hasApPass = needAp ? true : ni.hasApPass;
           pass.value = ''; apPass.value = '';
           toast('WiFi-beállítás elmentve – az állapot fent frissül.', 'ok');
-          log('ok', `WiFi (${S.project.device.name}): ${T.WIFI_MODES[mode]}` + (needSta ? `, hálózat: ${cfg.ssid}` : '') + (needAp ? `, saját hálózat: ${apNamePreview()}` : '') + `, gépnév: ${h1}`);
+          log('ok', `WiFi (${S.project.device.name}): ${T.WIFI_MODES[mode]}` + (needSta ? `, hálózat: ${cfg.ssid}` : '') + (needAp ? `, saját hálózat: ${apNamePreview()}` : '') + `, gépnév: ${h1}` + (fw060 ? `, mérnöki hozzáférés WiFin: ${cfg.eng ? 'BE' : 'ki'}` : ''));
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
       }
       async function saveUsers() {

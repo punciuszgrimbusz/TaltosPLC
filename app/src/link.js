@@ -1,6 +1,6 @@
 /*
  * TaltosPLC Studio - kommunikáció a PLC-vel (protokoll-kliens)
- * A szállítóréteg cserélhető: Web Serial (USB), később TCP/WiFi, tesztben folyamat-cső.
+ * A szállítóréteg cserélhető: Web Serial (USB), HTTP (WiFi, mérnöki hozzáférés – fw 0.6.0), tesztben folyamat-cső.
  * Licenc: MIT
  */
 (function (root, factory) {
@@ -19,6 +19,9 @@
     // transport: { write(Uint8Array): Promise, close(): Promise }  -- az adatokat a feed()-del kapjuk
     constructor(transport) {
       this.t = transport;
+      this.kind = transport.kind || 'usb';                  // 'usb' | 'net'
+      this.chunk = transport.chunk || 0;                    // egy kérés legnagyobb adatrésze (0 = a parancs saját alapja)
+      this.minTimeout = transport.minTimeout || 0;          // hálózaton lassabb a válasz
       this.queue = Promise.resolve();
       this.pending = null;
       this.parser = new FrameParser((cmd, payload) => this._onFrame(cmd, payload));
@@ -40,7 +43,7 @@
         const timer = setTimeout(() => {
           if (this.pending && this.pending.timer === timer) this.pending = null;
           reject(new PlcError('Nem válaszol a PLC (időtúllépés)'));
-        }, timeoutMs || 1500);
+        }, Math.max(timeoutMs || 1500, this.minTimeout));
         this.pending = { cmd, resolve, reject, timer };
         Promise.resolve(this.t.write(frame(cmd, payload || []))).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
       });
@@ -83,7 +86,7 @@
     async download(image, onProgress) {
       const n = image.length;
       await this.simple(CMD.DL_BEGIN, [n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, n >>> 24], 3000);
-      const CH = 128;
+      const CH = Math.min(this.chunk || 128, 1024);
       for (let off = 0; off < n; off += CH) {
         const part = image.subarray(off, Math.min(n, off + CH));
         await this.simple(CMD.DL_DATA, [off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF, off >>> 24, ...part], 2000);
@@ -109,7 +112,7 @@
     async uploadFile(id, bytes, onProgress) {
       const n = bytes.length;
       await this.simple(CMD.FILE_BEGIN, [id, n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, n >>> 24], 3000);
-      const CH = 512;
+      const CH = Math.min(this.chunk || 512, 1024);
       for (let off = 0; off < n; off += CH) {
         const part = bytes.subarray(off, Math.min(n, off + CH));
         await this.simple(CMD.FILE_DATA, [off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF, off >>> 24, ...part], 3000);
@@ -117,6 +120,19 @@
       }
       const c = TPLC.crc32(bytes, 0);
       await this.simple(CMD.FILE_END, [c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, c >>> 24], 5000);
+    }
+    // firmware-frissítés (fw 0.6.0): az alkalmazás-kép (nem az összefésült, 0x10000-tól kezdődő rész) a PLC másik partíciójába;
+    // siker után a PLC 1,5 s múlva újraindul (STOP-ban)
+    async ota(app, onProgress) {
+      const n = app.length, c = TPLC.crc32(app, 0);
+      await this.simple(CMD.OTA_BEGIN, [n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, n >>> 24, c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, c >>> 24], 8000);
+      const CH = Math.min(this.chunk || 1024, 4096);
+      for (let off = 0; off < n; off += CH) {
+        const part = app.subarray(off, Math.min(n, off + CH));
+        await this.simple(CMD.OTA_DATA, [off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF, off >>> 24, ...part], 8000);
+        if (onProgress) onProgress(Math.min(1, (off + part.length) / n));
+      }
+      await this.simple(CMD.OTA_END, [], 20000);
     }
     deleteFile(id) { return this.simple(CMD.FILE_DEL, [id], 3000); }
     netSet(cfgBytes) { return this.simple(CMD.NET_SET, Array.from(cfgBytes), 3000); }
@@ -129,7 +145,7 @@
         status: ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hozzáférési pont'][r[1]] || '?', statusCode: r[1],
         ip: ip(2), apIp: ip(6), rssi: (r[10] << 24) >> 24, mac: Array.from(r.slice(11, 17), (x) => x.toString(16).padStart(2, '0')).join(':'),
         users: r[17], hmi: !!r[18], hmiPage: !!r[19], sessions: r[20], failedLogins: r[21] | (r[22] << 8), locked: !!r[23],
-        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), apAlways: !!(r[24] & 16), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
+        wifi: !!(r[24] & 1), apFallback: !!(r[24] & 2), apAlways: !!(r[24] & 16), eng: !!(r[24] & 32), hasPass: !!r[25], hasApPass: !!r[26], host: str(27, 33), ssid: str(60, 33),
         // 0.3.1-től: a saját hálózat neve, a rá csatlakozott eszközök, a keresés állapota, AP bekapcsolva
         apName: r.length >= 132 ? str(96, 33) : '', apClients: r.length >= 132 ? r[129] : 0, scanState: r.length >= 132 ? r[130] : 0,
         apOn: r.length >= 132 ? !!r[131] : r[1] === 3, extended: r.length >= 132,
@@ -216,6 +232,77 @@
     return link;
   }
 
+  // --- HTTP szállítóréteg (WiFi, fw 0.6.0): ugyanazok a parancsok POST /api/eng-en, hexában, mérnöki bejelentkezéssel ---
+  // opts: { user, pass, fetch (tesztben), loginResponse(nonce, saltHex, pass), local (LNA: https oldalról helyi címre) }
+  class NetError extends PlcError {}
+  function hexOf(b) { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16); return s; }
+  function bytesOf(s) { const o = new Uint8Array(s.length >> 1); for (let i = 0; i < o.length; i++) o[i] = parseInt(s.substr(i * 2, 2), 16); return o; }
+  function netBase(addr) {
+    let a = String(addr || '').trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(a)) a = 'http://' + a;
+    return a;
+  }
+  async function openHttp(addr, opts) {
+    const base = netBase(addr);
+    const f = opts.fetch || ((u, o) => fetch(u, o));
+    const lr = opts.loginResponse || ((typeof self !== 'undefined' && self.TPLC_HMI) ? self.TPLC_HMI.loginResponse : null);
+    if (!lr) throw new PlcError('Hiányzik a bejelentkezés kódja (hmi.js)');
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const fo = (o) => Object.assign({ cache: 'no-store' }, ctl ? { signal: ctl.signal } : {}, opts.local ? { targetAddressSpace: 'local' } : {}, o);
+    async function call(path, init) {
+      let r;
+      try { r = await f(base + path, fo(init)); } catch (e) {
+        if (e && e.name === 'AbortError') throw new NetError('Kapcsolat bontva');
+        const ne = new NetError('A PLC nem érhető el a hálózaton (' + base + ')'); ne.unreachable = true; throw ne;
+      }
+      return { status: r.status, text: await r.text() };
+    }
+    // nyilvános: van-e felhasználó, be van-e kapcsolva a mérnöki hozzáférés (4. sor, fw 0.6.0)
+    const hello = await call('/api/hello', { method: 'GET' });
+    const hl = hello.text.split('\n');
+    if (hello.status !== 200 || hl[0] !== 'TaltosPLC') throw new NetError('Ezen a címen nem TaltosPLC válaszol (' + base + ')');
+    const engMax = +(hl[3] || 0);
+    if (!engMax) { const e = new NetError('A PLC-n nincs bekapcsolva a mérnöki hozzáférés WiFin (vagy a firmware régebbi a 0.6.0-snál).'); e.engOff = true; throw e; }
+    if (hl[1] !== '1') throw new NetError('A PLC-n nincs felhasználó beállítva.');
+    let token = '';
+    async function login() {
+      const n = await call('/api/nonce', { method: 'POST', body: opts.user });
+      if (n.status !== 200) throw new NetError(n.text || 'Bejelentkezési hiba');
+      const [nonce, salt] = n.text.split('\n');
+      const l = await call('/api/login', { method: 'POST', body: opts.user + '\n' + nonce + '\n' + lr(nonce, salt, opts.pass) });
+      if (l.status !== 200) { const e = new NetError(l.text || 'Hibás név vagy jelszó'); e.auth = true; throw e; }
+      const [tok, role] = l.text.split('\n');
+      if (+role < 3) { call('/api/logout', { method: 'POST', headers: { 'X-Taltos-Token': tok } }).catch(() => {}); const e = new NetError('Ehhez mérnök szerepkörű felhasználó kell (ez: ' + (+role === 2 ? 'kezelő' : 'megfigyelő') + ').'); e.auth = true; throw e; }
+      token = tok;
+    }
+    await login();
+    let link = null;
+    const transport = {
+      kind: 'net', chunk: engMax, minTimeout: 5000, base,
+      write: async (frameBytes) => {
+        // A5 5A len(2) cmd adat crc(2) → cmd + adat
+        const len = frameBytes[2] | (frameBytes[3] << 8);
+        const body = hexOf(frameBytes.subarray(4, 4 + len));
+        let r;
+        for (let tries = 0; ; tries++) {
+          r = await call('/api/eng', { method: 'POST', headers: { 'X-Taltos-Token': token, 'Content-Type': 'text/plain' }, body });
+          if (r.status === 401 && tries === 0) { await login(); continue; }   // lejárt munkamenet (30 perc tétlenség)
+          break;
+        }
+        if (r.status !== 200) { const e = new NetError(r.text || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+        const b = bytesOf(r.text.trim());
+        if (b.length) link.feed(TPLC.frame(b[0], b.subarray(1)));
+      },
+      close: async () => {
+        try { if (token) await call('/api/logout', { method: 'POST', headers: { 'X-Taltos-Token': token } }); } catch (e) { /* */ }
+        if (ctl) ctl.abort();
+      },
+    };
+    link = new PlcLink(transport);
+    link.base = base;
+    return link;
+  }
+
   // Kapcsolódás után megvárjuk, amíg a PLC válaszol (az ESP újraindulhat a port megnyitásakor)
   async function waitForPlc(link, tries) {
     let lastErr = null;
@@ -225,5 +312,5 @@
     throw lastErr || new PlcError('Nem válaszol a PLC');
   }
 
-  return { PlcLink, PlcError, openWebSerial, releaseLines, waitForPlc, STATUS_TEXT };
+  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, netBase, releaseLines, waitForPlc, STATUS_TEXT };
 });

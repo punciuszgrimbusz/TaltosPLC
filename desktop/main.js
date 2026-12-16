@@ -28,7 +28,9 @@ function createWindow() {
     const list = (known.length ? known : portList).map((p) => ({ portId: p.portId, portName: p.portName, displayName: p.displayName || p.portName }));
     win.webContents.send('choose-port', list);
   });
-  ses.setPermissionCheckHandler((wc, permission) => permission === 'serial' || permission === 'clipboard-sanitized-write' || permission === 'fileSystem');
+  // helyi hálózat (WiFi-s online kapcsolat a PLC-vel, Studio 0.8.0): újabb Chromiumban engedélyhez kötött
+  const LOCAL_NET = new Set(['local-network', 'local-network-access', 'loopback-network']);
+  ses.setPermissionCheckHandler((wc, permission) => permission === 'serial' || permission === 'clipboard-sanitized-write' || permission === 'fileSystem' || LOCAL_NET.has(permission));
   ses.setDevicePermissionHandler((details) => details.deviceType === 'serial');
 
   // Nem mentett változások kilépéskor

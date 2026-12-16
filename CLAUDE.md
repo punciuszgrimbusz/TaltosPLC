@@ -417,6 +417,27 @@ TCP-cél a gépnév szerint; `mbServe` a JS-szerver. Teszt: `core.test.js`, `cro
 (`TPLC_MBS_PEER=cím` – társ-PLC a buszon; `TPLC_MBS_REQ="hex;…"` – a PLC slave, válaszai „MBSTX” sorként a stderr-en),
 `tests/ui_comm.py`. A TCP-ág (WiFi) PC-n nem fut (fw_sim-ben nincs hálózat), valódi lapon kell kipróbálni.
 
+### Programletöltés és online kapcsolat WiFin, OTA (Studio 0.8.0, fw 0.6.0 – a felhasználó kérésére, 2026-12-16: kiégett az USB-leválasztója)
+**Mérnöki hozzáférés** (TIA: PG/PC-interfész USB helyett hálózaton): `/net.cfg` jelzők **bit5** (`NF_ENG`), alapból KI, **csak USB-n**
+kapcsolható be (WiFi és felhasználók ablak → „Mérnöki hozzáférés WiFin”, `encodeNetCfg` `eng`, `netInfo().eng`). Bekapcsolva a Studio
+`POST /api/eng`-en ugyanazokat a soros parancsokat küldi (törzs: parancskód + adat hexában, válasz: parancskód|0x80 + adat hexában),
+**csak mérnök (3) szerepkörű** munkamenettel (`X-Taltos-Token`); fehérlista `engCmdOk`: INFO, RUN/STOP/MRES, DL_*, READ/WRITE/FORCE,
+FILE_* (HMI), NET_INFO, DIAG_LOG, OTA_* – a NET_SET, USERS_SET, NET_SCAN hálózatról 403 (így hálózaton át senki nem zárhatja ki a
+tulajdonost, és nem nyithat új kaput). Végrehajtás a postafiókon át (`mbKind` 3, `engJob`, 15 s várakozás), a válasz a `sendFrame`
+helyett a `capBuf`-ba kerül. `/api/hello` 4. sora = `engMax` (egy kérés legnagyobb adatrésze, 4096; fw_sim-ben 1000; 0 = ki) – a
+Studio ebből választja a darabméretet (`link.chunk`). **CORS** csak bekapcsolt mérnöki hozzáféréskor és csak `/api/`-ra, eredet-fehérlista
+`tnet::corsOk` (GitHub Pages, `null`/`file://` = asztali alkalmazás, localhost), OPTIONS-előkérés kezelve. Kikapcsoláskor a munkamenetek
+törlődnek. **Böngésző**: https oldalról (Pages) a `http://192.168.4.1` elérése Chrome-ban a helyi hálózat engedélyével megy
+(Local Network Access: `fetch(…, { targetAddressSpace: 'local' })` – a `link.js` `openHttp` `local` opciója); az Electron engedélykezelője
+a `local-network` engedélyt megadja. Studio: eszköztár „WiFi” gomb / PLC → „Online kapcsolat WiFin…” (Ctrl+Shift+K), `connectNet`,
+`LINK.openHttp` (bejelentkezés kihívás–válasszal, lejárt munkamenetnél újra), cím + név a `localStorage` `taltosplc.net.v1`-ben (jelszó
+nem), megszakadáskor `autoReconnectNet`. **OTA** (`C_OTA_BEGIN/DATA/END` 0x60–0x62, USB-n is): méret + CRC32, sorban küldött darabok,
+`esp_ota_begin(…, OTA_WITH_SEQUENTIAL_WRITES)` a másik alkalmazás-partícióba (Default séma: app0/app1, 1,25 MB), a végén visszaolvasott
+CRC + `esp_ota_end` (ESP-képellenőrzés) + `esp_ota_set_boot_partition`, 1,5 s múlva újraindulás STOP-ban (autorun törölve). Studio:
+„Firmware-frissítés WiFin…” (`otaDialog`): a manifest összefésült képéből `TPLC_FLASH.appImage` vágja ki az alkalmazást (0x10000, hossz az
+ESP-fejlécből), vagy fájl; utána visszakapcsolódik és kérésre RUN. Napló: `DE_ENG` (15). Teszt: `firmware_protocol.test.js`,
+`flasher.test.js`, `tests/ui_netconn.py` (`hmi_bridge.js --eng`: a Studio a `/studio` címen, az API ugyanott). **Valódi lapon még nem próbált.**
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
@@ -428,8 +449,9 @@ ha a firmware ≥ 0.3.0. Firmware: WiFi (STA, 30 s sikertelenség után WPA2-es 
 `WebServer` külön FreeRTOS-taszkban; a VM-et csak a `loop()` éri el: postafiók (`serviceMailbox`) a ciklushatáron → konzisztens kép.
 HTTP API: `GET /`, `GET /api/hello`, `POST /api/nonce`, `POST /api/login`; tokennel (`X-Taltos-Token`): `/api/logout`,
 `/hmi.json`, `/api/state`, `/api/read` („3,5,12” → hex), `/api/write` („idx=hex”).
-**Biztonság** (ezt ne gyengítsd): felhasználó nélkül a hálózati HMI zárva; felhasználó, WiFi, HMI-fájl **csak USB-n** állítható
-(`C_NET_SET` 0x40, `C_NET_INFO` 0x41, `C_USERS_SET` 0x42); programletöltés, RUN/STOP hálózaton nincs. A PLC csak
+**Biztonság** (ezt ne gyengítsd): felhasználó nélkül a hálózati HMI zárva; felhasználó és WiFi **csak USB-n** állítható
+(`C_NET_SET` 0x40, `C_NET_INFO` 0x41, `C_USERS_SET` 0x42); programletöltés, RUN/STOP, HMI-fájl hálózaton csak a USB-n bekapcsolt
+mérnöki hozzáféréssel és mérnök szerepkörrel (fw 0.6.0, lásd fent). A PLC csak
 `H = SHA256(hex(só) + ":" + jelszó)`-t tárol; belépés: `R = SHA256(nonce + ":" + hex(H))`, egyszer használható, 60 s-os nonce
 (ismeretlen névre hamis só). Szerepkörök: 1 megfigyelő, 2 kezelő, 3 mérnök. Olvasás/írás csak a HMI-változótáblán át, írás
 csak az írható jelzésű M/D változóra (a firmware a `loadTags`-ben és a feladatnál is ellenőriz). 5 hibás próba → 60 s zár; **írási gyakoriság-korlát** (fw 0.3.5) munkamenetenként 5/s, 0.3.6-tól 8 egymás után, a fölösleg
@@ -577,7 +599,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
@@ -627,6 +649,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    szoba hőmérséklet- és páraszabályozása a C6-tal. Következő: MB_MASTER-szerű utasítás, Modbus TCP, MQTT.
    ✓ 0.6.0 / fw 0.5.0 (2026-12-15): eszközök közti kommunikáció – TáltosBus (RTU) és TáltosNet (TCP, WiFin) master–slave, PUT/GET.
    Következő: valódi lapos TCP-teszt, W5500-as Ethernet a `netUp()` mögé, MQTT.
+   ✓ 0.8.0 / fw 0.6.0 (2026-12-16): programletöltés, online kapcsolat és firmware-frissítés (OTA) WiFin, mérnöki hozzáféréssel.
    ✓ 0.5.0 (2026-12-10): eszközleírók (.tdd, GSD-szerű) + leíró-szerkesztő, terepi eszközök a hálózati nézetben (húzás,
    bekötés, címkiosztás). Következő: online slave-cím átírása a PLC-n át (a leíró `config.slaveReg`-je), Modbus TCP.
    ✓ 0.4.0 (2026-12-08): TIA-szerű projektkezelés – kezdőlap, üres projekt, eszközkatalógus korlátokkal, több PLC egy

@@ -9,6 +9,8 @@
 //  - a hálózatról CSAK a letöltött HMI-ben szereplő változók olvashatók, és csak az írhatónak jelöltek
 //    (M vagy DB terület) írhatók – a program, a RUN/STOP, a kimenetek közvetlenül nem érhetők el
 //  - sikertelen bejelentkezések után zárolás, munkamenet-lejárat, korlátozott kérésméret
+//  - mérnöki hozzáférés (0.6.0, programletöltés WiFin): csak ha USB-n bekapcsolták, és csak mérnök szerepkörrel; a végrehajtás a
+//    firmware-ben (engHandle) van, a mag csak a munkamenetet adja és a /api/hello-ban jelzi, hogy elérhető-e
 // Licenc: MIT
 #pragma once
 #include <stdint.h>
@@ -77,6 +79,17 @@ inline bool fromHex(const char *s, size_t nBytes, uint8_t *out) {
   }
   return true;
 }
+// A Studio oldalai, amelyek bekapcsolt mérnöki hozzáféréskor (CORS) olvashatják az API válaszait: a GitHub Pages-en futó webes
+// változat, az asztali alkalmazás (file:// → „null” vagy „file://”) és a helyi fejlesztői kiszolgáló. Más weboldal nem.
+inline bool corsOk(const char *o) {
+  if (!strcmp(o, "https://punciuszgrimbusz.github.io") || !strcmp(o, "null") || !strcmp(o, "file://")) return true;
+  static const char *loc[] = { "http://localhost", "http://127.0.0.1" };
+  for (const char *p : loc) {
+    size_t l = strlen(p);
+    if (!strncmp(o, p, l) && (o[l] == 0 || o[l] == ':')) return true;
+  }
+  return false;
+}
 // időben állandó összehasonlítás (nem árulja el, hányadik karakternél tér el)
 inline bool ctEq(const char *a, const char *b, size_t n) { uint8_t d = 0; for (size_t i = 0; i < n; i++) d |= (uint8_t)(a[i] ^ b[i]); return d == 0; }
 
@@ -124,6 +137,7 @@ struct Core {
   uint32_t (*now)() = nullptr;
   void (*rnd)(uint8_t *, size_t) = nullptr;
   Job job;                                              // statikus: a hálózati taszk egyszerre egy kérést szolgál ki
+  uint16_t engMax = 0;                                  // mérnöki hozzáférés: egy kérés legnagyobb adatrésze (0 = kikapcsolva)
 
   void begin(uint32_t (*nowFn)(), void (*rndFn)(uint8_t *, size_t)) {
     now = nowFn; rnd = rndFn; rnd(secret, sizeof secret);
@@ -233,7 +247,8 @@ struct Core {
     }
     if (method == 'G' && !strcmp(path, "/api/hello")) {
       // nyilvános: csak annyit árul el, hogy van-e beállított felhasználó és HMI
-      snprintf(r.body, sizeof r.body, "TaltosPLC\n%u\n%u", userCount ? 1 : 0, hmiLoaded ? 1 : 0);
+      // 0.6.0: 4. sor = mérnöki hozzáférés (0 = ki, különben egy kérés legnagyobb adatrésze bájtban)
+      snprintf(r.body, sizeof r.body, "TaltosPLC\n%u\n%u\n%u", userCount ? 1 : 0, hmiLoaded ? 1 : 0, (unsigned)engMax);
       r.len = (uint16_t)strlen(r.body); return;
     }
     if (method == 'P' && !strcmp(path, "/api/nonce")) {

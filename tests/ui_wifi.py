@@ -49,7 +49,7 @@ try:
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
         ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'online kapcsolat a PC-s firmware-rel')
         fwv = pg.evaluate('() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.firmware')
-        ok(fwv == '0.5.0', 'firmware-verzió: %s' % fwv)
+        ok(fwv == '0.6.0', 'firmware-verzió: %s' % fwv)
         pg.click('#tree .ti:has-text("WiFi (online)")'); pg.wait_for_timeout(700)
         live = lambda: pg.locator('#net-live').inner_text()
         ok('WiFi kikapcsolva' in live(), 'élő állapot: WiFi kikapcsolva (alapállapot)')
@@ -61,7 +61,10 @@ try:
         ok(pg.locator('#net-apname').inner_text() == 'taltos-plc-1', 'a saját hálózat neve a gépnévből: %s' % pg.locator('#net-apname').inner_text())
         pg.fill('#net-appass', 'rovid'); pg.click('#net-save'); pg.wait_for_timeout(300)
         ok('legalább 8' in pg.locator('.toast').last.inner_text(), 'rövid AP-jelszó elutasítva')
+        ok(pg.locator('#net-eng').is_enabled() and not pg.locator('#net-eng').is_checked(), 'mérnöki hozzáférés WiFin: választható, alapból ki (fw 0.6.0)')
+        pg.check('#net-eng')
         pg.fill('#net-appass', 'tanya2026'); pg.click('#net-save'); pg.wait_for_timeout(2200)
+        ok(pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).eng'), 'mérnöki hozzáférés bekapcsolva a firmware-ben')
         aps = ' '.join(pg.locator('#net-apstate').inner_text().split())
         ok('Saját hálózat: taltos-plc-1 · 192.168.4.1' in aps, 'élő állapot: saját hálózat fut (%s)' % pg.locator('#net-apstate').inner_text())
         ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
@@ -116,7 +119,7 @@ try:
         import json
         d = json.load(open(path, encoding='utf-8'))
         texts = [e.get('szoveg') or e.get('text') for e in d['esemenyek']]
-        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.5.0', 'diagnosztikai fájl: fejléc, PLC-adatok')
+        ok(d['tipus'] == 'TaltosPLC diagnosztikai napló' and d['plc']['firmware'] == '0.6.0', 'diagnosztikai fájl: fejléc, PLC-adatok')
         ok(any(t and t.startswith('Indulás') for t in texts), 'indulás-esemény a fájlban')
         ok(len(d['mintak']) >= 2 and len(d['mintakOszlopai']) == len(d['mintak'][0]), 'Studio-minták a fájlban (%d)' % len(d['mintak']))
         ok(d['eszkoz']['nev'] == 'PLC_1' and len(d['studioNaplo']) > 0, 'eszközadatok és Studio-napló a fájlban')
