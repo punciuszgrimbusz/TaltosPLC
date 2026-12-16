@@ -887,13 +887,13 @@
         const loc = lay && lay.locals.get(String(v.name || '').toLowerCase());
         const offTxt = loc ? (loc.type === T.T.BOOL ? `${loc.offset}.${loc.bit}` : `${loc.offset}.0`) : '';
         const isArr = !!(T.parseVarType(v.type) || {}).arr;
-        rows.push(h('tr', { 'data-if': sn + ':' + i },
+        rows.push(h('tr', { 'data-if': sn + ':' + i, 'data-gk': 'if:' + b.id + ':' + sn, 'data-gi': i },
           h('td', { class: 'num' }, sn === 'Temp' ? 'L' : isFB ? 'DI' : 'L'),
-          arrNameCell(b, v, h('input', { value: v.name, onchange: (e) => setV(sn, i, 'name', e.target.value.trim()) })),
-          h('td', {}, typeSelect(v.type, (t) => setV(sn, i, 'type', t), sn === 'Static' || sn === 'Temp')),
-          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : isArr ? arrSummary(b, v, v.default) : h('input', { value: v.default || '', placeholder: 'alapérték', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
+          arrNameCell(b, v, h('input', { value: v.name, 'data-c': 'name', onchange: (e) => setV(sn, i, 'name', e.target.value.trim()) })),
+          h('td', {}, cellC(typeSelect(v.type, (t) => setV(sn, i, 'type', t), sn === 'Static' || sn === 'Temp'), 'type')),
+          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : isArr ? arrSummary(b, v, v.default) : h('input', { value: v.default || '', placeholder: 'alapérték', 'data-c': 'default', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
           h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '' }),
-          h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', onchange: (e) => setV(sn, i, 'comment', e.target.value) })),
+          h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', 'data-c': 'comment', onchange: (e) => setV(sn, i, 'comment', e.target.value) })),
           h('td', { class: 'act', title: offTxt ? 'Eltolás: ' + offTxt : '' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
         rows.push(...arrElemRows(b, v, (ix, k, pt) => [
           h('td', { class: 'num' }, ''),
@@ -909,9 +909,11 @@
       rows.push(h('tr', { class: 'sec' }, h('td', { colspan: 6 }, h('b', {}, 'Return'), h('span', { class: 'hint' }, ' – visszatérési érték (#Ret_Val): '),
         h('select', { onchange: (e) => mutate(() => { b.iface.Return = e.target.value; }) }, ['Void'].concat(types).map((t) => h('option', { value: t, selected: t === b.iface.Return }, t === 'Void' ? 'Void (nincs)' : t))))));
     }
-    wrap.append(h('table', { class: 'grid iface-t' },
+    const table = h('table', { class: 'grid iface-t' },
       h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), isFB ? h('th', {}, 'Alapérték') : null, h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
-      h('tbody', {}, rows)));
+      h('tbody', {}, rows));
+    wrap.append(table);
+    for (const sn of secs) G.attach(table, ifaceGridSpec(b.id, sn));
     return wrap;
   }
   function newVarName(b, sn) {
@@ -996,14 +998,14 @@
       const list = db.vars;
       list.forEach((v, i) => {
         const isArr = !!(T.parseVarType(v.type) || {}).arr;
-        rows.push(h('tr', {},
+        rows.push(h('tr', { 'data-gk': 'db:' + db.id, 'data-gi': i },
           h('td', { class: 'num' }, i + 1),
-          arrNameCell(db, v, h('input', { value: v.name, onchange: (e) => dbVarSet(db, i, 'name', e.target.value.trim()) })),
-          h('td', {}, typeSelect(v.type, (t) => dbVarSet(db, i, 'type', t), true)),
-          h('td', { class: 'num' }, offOf(v.name)),
-          h('td', {}, isArr ? arrSummary(db, v, v.start) : h('input', { value: v.start || '', placeholder: 'kezdőérték', onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
+          arrNameCell(db, v, h('input', { value: v.name, 'data-c': 'name', onchange: (e) => dbVarSet(db, i, 'name', e.target.value.trim()) })),
+          h('td', {}, cellC(typeSelect(v.type, (t) => dbVarSet(db, i, 'type', t), true), 'type')),
+          h('td', { class: 'off' }, offOf(v.name)),
+          h('td', {}, isArr ? arrSummary(db, v, v.start) : h('input', { value: v.start || '', placeholder: 'kezdőérték', 'data-c': 'start', onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
           h('td', { class: 'val', 'data-dbv': v.name }),
-          h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', onchange: (e) => dbVarSet(db, i, 'comment', e.target.value) })),
+          h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', 'data-c': 'comment', onchange: (e) => dbVarSet(db, i, 'comment', e.target.value) })),
           h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
         rows.push(...arrElemRows(db, v, (ix, k, pt) => [
           h('td', { class: 'num' }, ''),
@@ -1014,7 +1016,7 @@
           h('td', { class: 'val', 'data-dbv': v.name, 'data-ai': ix }),
           h('td', {}, ''), h('td', {}, '')]));
       });
-      rows.push(h('tr', { class: 'new' }, h('td', { class: 'num' }, '+'), h('td', { colspan: 7 }, h('input', { placeholder: '<Új változó – írd be a nevét>', onchange: (e) => {
+      rows.push(h('tr', { class: 'new', 'data-gk': 'db:' + db.id, 'data-gi': list.length }, h('td', { class: 'num' }, '+'), h('td', { colspan: 7 }, h('input', { placeholder: '<Új változó – írd be a nevét>', 'data-c': 'name', onchange: (e) => {
         const nm = e.target.value.trim(); if (!nm) return;
         mutate(() => list.push({ name: nm, type: 'Bool', start: '', comment: '' }));
       } }))));
@@ -1022,9 +1024,36 @@
     const hdr = db.instanceOf
       ? h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Alapérték'), h('th', {}, 'Megfigyelt érték'))
       : h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Kezdőérték'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}));
-    ed.append(head, h('div', { class: 'tblwrap' }, h('table', { class: 'grid' }, h('thead', {}, hdr), h('tbody', {}, rows))),
+    const table = h('table', { class: 'grid' }, h('thead', {}, hdr), h('tbody', {}, rows));
+    if (!db.instanceOf) head.insertBefore(G.toolbar('db:' + db.id), head.querySelector('.grow').nextSibling);
+    ed.append(head, h('div', { class: 'tblwrap' }, table),
       h('div', { class: 'tblwrap hint' }, 'A kezdőértékek letöltéskor és memóriatörléskor (MRES) töltődnek be. Az eltolás a DB-n belüli bájt.bit cím (S7 "standard" elrendezés).'));
+    if (!db.instanceOf) G.attach(table, dbGridSpec(db.id));
     updateValueCells();
+  }
+  // a cellát jelölő data-c a választómezőre kerül (a tömbnél a típus gombja mellett is a választó az)
+  function cellC(el, c) { const s = el.tagName === 'SELECT' ? el : el.querySelector('select'); if (s) s.dataset.c = c; return el; }
+  const lcName = (x) => String(x || '').toLowerCase();
+  const validType = (t, allowArr) => { const pt = T.parseVarType(t); return !!pt && (allowArr || !pt.arr); };
+  function dbGridSpec(id) {
+    const db = () => blockById(id) || { vars: [] };
+    return {
+      key: 'db:' + id, list: () => db().vars, tsv: ['name', 'type', 'start', 'comment'], fillCol: 'name',
+      make: () => ({ name: 'Valtozo_1', type: 'Bool', start: '', comment: '' }),
+      usedNames: () => new Set(db().vars.map((v) => lcName(v.name))),
+      fromObj: (o) => ({ name: String(o.name || '').trim(), type: validType(o.type, true) ? o.type : 'Bool', start: o.start !== undefined ? o.start : (o.default || ''), comment: o.comment || '' }),
+    };
+  }
+  function ifaceGridSpec(id, sn) {
+    const b = () => blockById(id);
+    const allowArr = sn === 'Static' || sn === 'Temp';
+    return {
+      key: 'if:' + id + ':' + sn, list: () => { const x = b(); return x && x.iface ? (x.iface[sn] = x.iface[sn] || []) : []; },
+      tsv: ['name', 'type', 'default', 'comment'], fillCol: 'name',
+      make: () => ({ name: newVarName(b(), sn), type: sn === 'Input' || sn === 'Output' ? 'Bool' : 'Int', default: '', comment: '' }),
+      usedNames: () => { const set = new Set(); const x = b(); for (const k of Object.keys((x && x.iface) || {})) if (Array.isArray(x.iface[k])) x.iface[k].forEach((v) => set.add(lcName(v.name))); return set; },
+      fromObj: (o) => ({ name: String(o.name || '').trim(), type: validType(o.type, allowArr) ? o.type : (sn === 'Input' || sn === 'Output' ? 'Bool' : 'Int'), default: o.default !== undefined ? o.default : (o.start || ''), comment: o.comment || '' }),
+    };
   }
   function dbVarSet(db, i, f, v) {
     const old = db.vars[i][f];
@@ -1518,7 +1547,7 @@
   // ---------- operandus szerkesztése ----------
   let opEd = null;
   function closeOpEditor() {
-    closeSuggest(); if (opEd) { opEd.input.remove(); opEd = null; } $$('.popup').forEach((p) => p.remove()); }
+    closeSuggest(); if (opEd) { opEd.input.remove(); if (opEd.dd) opEd.dd.remove(); opEd = null; } $$('.popup').forEach((p) => p.remove()); }
   function fieldGet(el, key) {
     if (key === 'op') return el.op || '';
     if (key === 'mem') return el.mem || '';
@@ -1601,8 +1630,10 @@
   let suggestBox = null;
   function closeSuggest() { if (suggestBox) { suggestBox.el.remove(); suggestBox = null; } }
   // input: a szerkesztőmező; opts.want: elvárt típus; opts.onPick(text, move): kiválasztás
+  // Hierarchikus (TIA-szerű, Studio 0.6.6): a teljes lista felül a lokális és a PLC-változókat mutatja, alatta az
+  // adatblokkokat „mappaként” – egy DB-re lépve ("DB".) csak annak elemei látszanak (◂ vissza). Gépeléskor mindenben keres.
   function attachSuggest(input, opts) {
-    let items = [], hi = -1, open = false, touched = false;
+    let items = [], hi = -1, open = false;
     const box = h('div', { class: 'op-suggest' });
     const place = () => {
       const r = input.getBoundingClientRect();
@@ -1610,15 +1641,23 @@
       Object.assign(box.style, { left: Math.max(4, Math.min(r.left, window.innerWidth - 424)) + 'px', top: below ? (r.bottom + 2) + 'px' : '', bottom: below ? '' : (window.innerHeight - r.top + 2) + 'px' });
     };
     const groupName = ['Lokális (blokk-interfész)', 'PLC-változók', 'Adatblokkok'];
+    const pick = (it, move) => {
+      if (it.folder) { input.value = `"${it.folder}".`; input.focus(); const n = input.value.length; input.setSelectionRange(n, n); refresh(false); return; }
+      if (it.back) { input.value = ''; input.focus(); refresh(true); return; }
+      close(); opts.onPick(it.text, move);
+    };
     const render = () => {
       box.innerHTML = '';
       if (!items.length) { hide(); return; }
       let lastG = -1;
       items.forEach((it, i) => {
-        if (it.group !== lastG) { box.append(h('div', { class: 'sg-head' }, groupName[it.group] + (it.group === 2 && it.db ? '' : ''))); lastG = it.group; }
-        box.append(h('div', { class: 'sg-item' + (i === hi ? ' hi' : '') + (it.fits ? '' : ' dim'), 'data-i': i, title: it.comment || '',
-          onmousedown: (e) => { e.preventDefault(); opts.onPick(it.text, 0); close(); } },
-          h('span', { class: 'sg-name' }, it.text), h('span', { class: 'sg-type' }, it.type || ''), h('span', { class: 'sg-addr' }, it.detail || ''), it.comment ? h('span', { class: 'sg-cmt' }, it.comment) : null));
+        if (it.head && it.head !== lastG) { box.append(h('div', { class: 'sg-head' }, it.head)); lastG = it.head; }
+        else if (!it.head && it.group !== lastG) { box.append(h('div', { class: 'sg-head' }, groupName[it.group])); lastG = it.group; }
+        box.append(h('div', { class: 'sg-item' + (i === hi ? ' hi' : '') + (it.fits ? '' : ' dim') + (it.folder ? ' folder' : '') + (it.back ? ' back' : ''), 'data-i': i, title: it.comment || '',
+          'data-folder': it.folder || null,
+          onmousedown: (e) => { e.preventDefault(); pick(it, 0); } },
+          h('span', { class: 'sg-name' }, it.folder ? '▸ ' + it.folder : it.back ? '◂ ' + it.label : (it.inDb ? '.' + it.name + (it.arrLo !== undefined ? `[${it.arrLo}]` : '') : it.text)),
+          h('span', { class: 'sg-type' }, it.type || ''), h('span', { class: 'sg-addr' }, it.detail || ''), it.comment ? h('span', { class: 'sg-cmt' }, it.comment) : null));
       });
       if (!open) { document.body.append(box); open = true; suggestBox = { el: box }; }
       place();
@@ -1627,34 +1666,80 @@
     };
     const hide = () => { if (open) { box.remove(); open = false; if (suggestBox && suggestBox.el === box) suggestBox = null; } };
     const close = () => { hide(); };
+    const dbBlocks = () => (S.compiled && S.compiled.dbs ? Array.from(S.compiled.dbs.values()) : []);
     const refresh = (showAll) => {
-      const q = fold(input.value.trim().replace(/^[#"]+|"$/g, ''));
+      const raw = input.value.trim();
       const all = operandCandidates().map((c) => Object.assign(c, { fits: typeFits(opts.want, c.type) }));
+      const byName = (a, b) => a.name.localeCompare(b.name, 'hu');
+      // egy adatblokk belseje: "DB". vagy "DB".részlet
+      const inDb = /^"([^"]+)"\.(.*)$/.exec(raw);
+      const dbHit = inDb && dbBlocks().find((d) => d.name.toLowerCase() === inDb[1].toLowerCase());
       let list;
-      if (!q || showAll) list = all;
-      else list = all.filter((c) => fold(c.name).includes(q) || fold(c.text).includes(q) || (c.detail && fold(c.detail).replace('%', '') === q.replace('%', '')));
+      if (dbHit) {
+        const q = showAll ? '' : fold(inDb[2].replace(/^"|"$/g, ''));
+        list = all.filter((c) => c.group === 2 && c.db === dbHit.name && (!q || fold(c.name).includes(q)));
+        const fitting = list.filter((c) => c.fits);
+        if (opts.want && fitting.length) list = fitting;
+        list.forEach((c) => { c.inDb = true; c.head = `${dbHit.name} [DB${dbHit.num}]`; const pt = c.text.match(/\[(-?\d+)\]$/); if (pt) c.arrLo = pt[1]; });
+        list.sort((a, b) => (q ? (fold(a.name).startsWith(q) ? 0 : 1) - (fold(b.name).startsWith(q) ? 0 : 1) : 0));
+        items = [{ back: true, label: 'Vissza (minden változó)', group: -1, head: `${dbHit.name} [DB${dbHit.num}]`, fits: true, type: '', detail: '' }].concat(list.slice(0, 300));
+        hi = list.length ? 1 : 0;
+        render();
+        return;
+      }
+      const q = fold(raw.replace(/^[#"]+|"$/g, ''));
+      if (!q || showAll) {
+        // felső szint: lokális + PLC-változók, alattuk az adatblokkok mappaként
+        const flat = all.filter((c) => c.group < 2);
+        const fitting = flat.filter((c) => c.fits);
+        list = (opts.want && fitting.length ? fitting : flat).sort((a, b) => a.group - b.group || byName(a, b));
+        const folders = dbBlocks().map((d) => {
+          const mem = all.filter((c) => c.group === 2 && c.db === d.name);
+          return { folder: d.name, name: d.name, group: 2, type: 'DB', detail: '%DB' + d.num, fits: !opts.want || mem.some((c) => c.fits), n: mem.length,
+            comment: `${mem.length} változó – Enter / → : belépés` };
+        }).filter((f) => f.n > 0).sort(byName);
+        items = list.slice(0, 300).concat(folders);
+        hi = -1;
+        render();
+        return;
+      }
+      list = all.filter((c) => fold(c.name).includes(q) || fold(c.text).includes(q) || (c.detail && fold(c.detail).replace('%', '') === q.replace('%', '')));
       const fitting = list.filter((c) => c.fits);
       if (opts.want && fitting.length) list = fitting;
       const score = (c) => (fold(c.name).startsWith(q) ? 0 : 1);
-      list.sort((a, b) => a.group - b.group || (q ? score(a) - score(b) : 0) || a.name.localeCompare(b.name, 'hu'));
+      list.sort((a, b) => a.group - b.group || score(a) - score(b) || byName(a, b));
+      const folders = dbBlocks().filter((d) => fold(d.name).includes(q)).map((d) => ({ folder: d.name, name: d.name, group: 2, type: 'DB', detail: '%DB' + d.num, fits: true, comment: 'Enter / → : belépés az adatblokkba' }));
       items = list.slice(0, 200);
-      hi = q && !showAll && items.length ? 0 : -1;
+      const gi = items.findIndex((c) => c.group === 2);
+      if (folders.length) items.splice(gi < 0 ? items.length : gi, 0, ...folders);
+      hi = items.length ? 0 : -1;
       render();
     };
-    input.addEventListener('input', () => { touched = true; refresh(false); });
+    input.addEventListener('input', () => refresh(false));
     input.addEventListener('keydown', (e) => {
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !open) { refresh(true); e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (!open) return;
+      const cur = items[hi];
+      const atEnd = input.selectionStart === input.value.length;
       if (e.key === 'ArrowDown') { hi = Math.min(items.length - 1, hi + 1); render(); }
       else if (e.key === 'ArrowUp') { hi = Math.max(0, hi - 1); render(); }
-      else if ((e.key === 'Enter' || e.key === 'Tab') && hi >= 0) { const it = items[hi]; close(); opts.onPick(it.text, e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : 0); }
+      else if (e.key === 'ArrowRight' && cur && cur.folder && atEnd) pick(cur, 0);
+      else if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && /^"[^"]+"\.$/.test(input.value.trim()) && atEnd) { input.value = ''; refresh(true); }
+      else if ((e.key === 'Enter' || e.key === 'Tab') && hi >= 0 && cur) pick(cur, e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : 0);
       else if (e.key === 'Escape') { close(); }
       else return;
       e.preventDefault(); e.stopImmediatePropagation();
     });
     input.addEventListener('blur', () => setTimeout(close, 150));
     if (opts.openNow) setTimeout(() => refresh(true), 0);
-    return { close, refresh };
+    // a lenyíló gomb: a teljes (hierarchikus) lista; ha a mezőben egy DB eleme áll, annak az adatblokknak a tartalma
+    const toggle = () => {
+      if (open) { close(); return; }
+      const m = /^"([^"]+)"\./.exec(input.value.trim());
+      if (m && dbBlocks().some((d) => d.name.toLowerCase() === m[1].toLowerCase())) { input.value = `"${m[1]}".` + input.value.trim().slice(m[0].length); refresh(true); }
+      else refresh(true);
+    };
+    return { close, refresh, toggle, get open() { return open; } };
   }
 
   // A doboz adattípusa igazodik a bekötött változóhoz (pl. DInt változó a CTU CV-jén → a CTU DInt lesz),
@@ -1720,7 +1805,7 @@
       const v = normalizeOperand(input.value, field);
       const old = fieldGet(el, field);
       // egy korábbi szerkesztő késleltetett lezárása ne zárja be az azóta megnyitott újat
-      if (opEd && opEd.input === input) closeOpEditor(); else input.remove();
+      if (opEd && opEd.input === input) closeOpEditor(); else { input.remove(); if (input._dd) input._dd.remove(); }
       if (v !== old) {
         let adapted = null;
         mutate(() => { fieldSet(el, field, v); adapted = adaptBoxType(el, field, v); }, { keepEditor: true });
@@ -1735,7 +1820,13 @@
       }
     };
     if (!plainField(field) && expectedType(el, field) !== null || field === 'op') {
-      attachSuggest(input, { want: expectedType(el, field), openNow: !input.value, onPick: (text, move) => { input.value = text; commit(move); } });
+      const sg = attachSuggest(input, { want: expectedType(el, field), openNow: !input.value, onPick: (text, move) => { input.value = text; commit(move); } });
+      // TIA-szerű lenyíló gomb a mező jobb szélén: a változók listája (felül a PLC-változók, alattuk az adatblokkok)
+      const dd = h('button', { class: 'op-dd', tabindex: '-1', title: 'Változók listája (Le nyíl)', html: triSvg(true),
+        onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); input.focus(); sg.toggle(); } });
+      Object.assign(dd.style, { left: (parseFloat(input.style.left) + w - 2) + 'px', top: input.style.top });
+      ed.append(dd);
+      opEd.dd = dd; input._dd = dd;
     }
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); commit(0); }
@@ -2455,29 +2546,77 @@
   function renderTagEditor(ed) {
     const errs = tagErrors();
     const types = Object.keys(T.TYPE_BY_NAME);
-    const rows = S.project.tags.map((t, i) => h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '', 'data-row': i },
+    const rows = S.project.tags.map((t, i) => h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '', 'data-row': i, 'data-gk': 'tags', 'data-gi': i },
       h('td', { class: 'num' }, i + 1),
       h('td', {}, h('input', { value: t.name, 'data-c': 'name', onchange: (e) => tagSet(i, 'name', e.target.value.trim()) })),
       h('td', {}, h('select', { 'data-c': 'type', onchange: (e) => tagSet(i, 'type', e.target.value) }, types.map((x) => h('option', { value: x, selected: x === t.type }, x)))),
-      h('td', {}, h('input', { value: t.addr, 'data-c': 'addr', onchange: (e) => tagSet(i, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) })),
+      h('td', { class: 'addr-td' }, h('div', { class: 'addr-wrap' }, h('input', { value: t.addr, 'data-c': 'addr', onchange: (e) => tagSet(i, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) }),
+        h('button', { class: 'g-dd', tabindex: '-1', title: 'Bemenet / kimenet / memória választása (Alt+Le)', html: triSvg(true), onmousedown: (e) => e.preventDefault(), onclick: (e) => tagAddrPicker(i, e.currentTarget) }))),
       h('td', { class: 'val', 'data-val': i }),
       h('td', {}, h('input', { value: t.comment || '', 'data-c': 'comment', onchange: (e) => tagSet(i, 'comment', e.target.value) })),
       h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => S.project.tags.splice(i, 1)) }, '✕'))));
-    const newRow = h('tr', { class: 'new' }, h('td', { class: 'num' }, '+'),
-      h('td', { colspan: 6 }, h('input', { placeholder: '<Új változó – írd be a nevét>', onchange: (e) => {
+    const newRow = h('tr', { class: 'new', 'data-gk': 'tags', 'data-gi': S.project.tags.length }, h('td', { class: 'num' }, '+'),
+      h('td', { colspan: 6 }, h('input', { placeholder: '<Új változó – írd be a nevét>', 'data-c': 'name', onchange: (e) => {
         const name = e.target.value.trim();
         if (!name) return;
         mutate(() => S.project.tags.push({ name, type: 'Bool', addr: freeAddress(2, 'Bool'), comment: '' }));
         const r = $(`#editor tr[data-row="${S.project.tags.length - 1}"] input[data-c="addr"]`);
         if (r) r.focus();
       } })));
+    const table = h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Cím'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
+      h('tbody', {}, rows, newRow));
     ed.append(
       h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
-        h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)')),
-      h('div', { class: 'tblwrap' }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Cím'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
-        h('tbody', {}, rows, newRow))));
+        h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)'),
+        h('div', { class: 'grow' }), G.toolbar('tags')),
+      h('div', { class: 'tblwrap' }, table));
+    G.attach(table, tagGridSpec());
     updateValueCells();
+  }
+  // a PLC-változók táblájának leírója a táblázat-modulhoz (vargrid.js)
+  function tagGridSpec() {
+    return {
+      key: 'tags', list: () => S.project.tags, tsv: ['name', 'type', 'addr', 'comment'], fillCol: 'name',
+      make: () => ({ name: 'Valtozo_1', type: 'Bool', addr: freeAddress(2, 'Bool'), comment: '' }),
+      usedNames: () => new Set(S.project.tags.map((t) => String(t.name || '').toLowerCase())),
+      fromObj: (o) => {
+        const type = T.TYPE_BY_NAME[o.type] !== undefined ? o.type : 'Bool';
+        const a = String(o.addr || '').trim();
+        return { name: String(o.name || '').trim(), type, addr: a ? (T.parseAddress(a) || { text: a }).text : freeAddress(2, type), comment: o.comment || '' };
+      },
+      // a cím is lép: Bool bitenként (%I0.7 → %I1.0), a többi a mérete szerint (%MW10 → %MW12)
+      fillExtra: (r, src, k) => {
+        const a = T.parseAddress(src.addr);
+        if (!a || a.area === undefined || a.area > 2) return;
+        const L = 'IQM'[a.area];
+        if (!a.width) { const b = a.offset * 8 + a.bit + k; r.addr = (b >> 3) < T.AREA_SIZE[a.area] ? `%${L}${b >> 3}.${b & 7}` : ''; }
+        else { const off = a.offset + a.width * k; r.addr = off + a.width <= T.AREA_SIZE[a.area] ? `%${L}${{ 1: 'B', 2: 'W', 4: 'D' }[a.width]}${off}` : ''; }
+      },
+    };
+  }
+  // Cím választása: bemenet / kimenet / memória, bájt és bit, a PLC lábai (TIA: a cím cellájának lenyíló ablaka)
+  function tagAddrPicker(i, anchor) {
+    const t = S.project.tags[i];
+    if (!t) return;
+    const pinLabel = (p) => (p.kind === 'AIX' ? `ADS1115 0x${(p.ads || 0x48).toString(16)} cs. ${p.ch}` : `GPIO${p.gpio}`) + ` · ${p.kind}`;
+    const pins = S.project.device.pins.filter((p) => p.addr && T.parseAddress(p.addr)).map((p) => ({ addr: T.parseAddress(p.addr).text, label: pinLabel(p) }));
+    const usedBy = (txt) => {
+      const a = T.parseAddress(txt);
+      if (!a) return '';
+      const lo = a.offset * 8 + (a.width ? 0 : a.bit), hi = a.width ? (a.offset + a.width) * 8 - 1 : lo;
+      const o = S.project.tags.find((x, k) => {
+        if (k === i) return false;
+        const b = T.parseAddress(x.addr);
+        if (!b || b.area !== a.area) return false;
+        const blo = b.offset * 8 + (b.width ? 0 : b.bit), bhi = b.width ? (b.offset + b.width) * 8 - 1 : blo;
+        return blo <= hi && lo <= bhi;
+      });
+      return o ? o.name : '';
+    };
+    G.addrPicker(anchor, { addr: t.addr, type: t.type, pins, usedBy, free: (area, type) => freeAddress(area, type),
+      onSet: (txt) => { tagSet(i, 'addr', txt); const c = $(`#editor tr[data-row="${i}"] input[data-c="addr"]`); if (c) c.value = txt; },
+      onClose: () => { const c = $(`#editor tr[data-row="${i}"] input[data-c="addr"]`); if (c) G.focus(c); } });
   }
   function tagSet(i, f, v) {
     const old = S.project.tags[i][f];
@@ -5796,9 +5935,11 @@
   // Indítás
   // ==================================================================
   let HE = null;
+  let G = null;   // változótáblák táblázatszerű szerkesztése (vargrid.js)
   function init() {
     HE = window.TPLC_HMIED({ h, $, $$, S, T, H: window.TPLC_HMI, mutate, toast, modal, withSuggest, openTab, log,
       renderEditor: () => { renderEditor(); }, renderInsp: () => renderInsp(), symCtx: () => symCtxFor(null) });
+    G = window.TPLC_GRID({ h, S, T, mutate, toast, ctxMenu, undo, redo });
     window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
     window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();

@@ -47,6 +47,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `app/src/ui.js` | teljes felület (keretrendszer nélkül, `h()` DOM-építő) |
 | `app/src/examples.js` | példaprojektek |
 | `app/src/hmi.js` | HMI-objektumok rajzolása és futtatása (tervező, előnézet és a PLC-n futó oldal közös kódja), SHA-256, kihívás–válasz (`window.TPLC_HMI`) |
+| `app/src/vargrid.js` | változótáblák táblázatszerű szerkesztése (navigáció, kitöltés, sorok másolása, címválasztó), `window.TPLC_GRID` |
 | `app/src/hmi_editor.js` | HMI-képernyőtervező, futtatási előnézet, HMI-letöltés, „Hálózat és felhasználók” ablak (`TPLC_HMIED(env)`) |
 | `app/src/hmi_runtime.html` | a PLC által kiszolgált webes HMI-oldal (bejelentkezés + képernyők); a build gzip-eli és a Studióba ágyazza |
 | `firmware/TaltosPLC_Runtime/tplc_net.h` | hálózati mag: felhasználók, munkamenetek, kihívás–válasz, HTTP API, írási fehérlista – PC-n is tesztelhető |
@@ -235,6 +236,23 @@ az „Automatikus címkiosztás” jelölő (`autoAddr`) csak opció, és van eg
 `normalizeSolution`/`normalizeComm` alakítja át (→ `statusFix`, ha volt állapotcím; a skálázás nem rögzül). **Görgetés**: a
 `renderEditor` újrarajzoláskor megtartja a szerkesztő és a belső görgethető részek (`ED_SCROLLERS`) helyzetét, ha a nézet nem
 változott – addig minden jelölő pipálása a lap tetejére ugrott. Teszt: `tests/ui_addr.py`.
+
+### Változótáblák táblázatszerű szerkesztése (Studio 0.6.6 – a felhasználó kérésére, 2026-12-16)
+`app/src/vargrid.js` (`TPLC_GRID(env)`, a ui.js-ben `G`): a PLC-változók, a globális DB és a blokk-interfész táblája Excel/TIA-szerű.
+Sor: `tr[data-gk="kulcs"][data-gi="index"]` (kulcs: `tags`, `db:<id>`, `if:<id>:<szakasz>`; az „új változó” sor is, `data-gi` = hossz),
+cella: `[data-c="mező"]`; leíró: `G.attach(table, spec)` minden rajzoláskor (`tagGridSpec`, `dbGridSpec`, `ifaceGridSpec`: `list()` mindig
+frissen – visszavonás után új objektumok –, `tsv` oszlopok, `make`, `usedNames`, `fromObj`, `fillCol`, `fillExtra`). Két mód: navigáció
+(`data-gm="nav"`, az input `readOnly`; nyilak, Tab, Enter/F2 = szerkesztés, gépelés = felülírás, Del, Insert = sor fölé / Shift+Insert = alá,
+Ctrl+Z/Y, Ctrl+A) és szerkesztés (egérkattintás; Enter = kilépés, Esc = elvetés, Fel/Le = mentés és lépés). A mentés a mező elhagyásával
+(`blur` → a meglévő `onchange`), újrarajzolás után a fókusz visszakerül (`wantFocus`), kivéve ha egy kezelő máshová tette. Sorkijelölés a
+sorszámra kattintva (Shift: tartomány, Shift+Fel/Le); Ctrl+C/X/V a `copy/cut/paste` eseményből: tabulátoros szöveg (Excelbe/-ből is),
+a saját vágólap (`clip`) a teljes sort megtartja; beillesztés az aktuális / kijelölt sor alá, egyedi névvel. Kitöltő fogantyú (`.g-fill`, a név
+cella sarka): lehúzva `nextNames` (BE_1 → BE_2 …, a nullás kitöltés marad, foglalt név kimarad), a PLC-változók címe is lép (Bool bitenként,
+a többi a mérete szerint). Jobb klikk: beszúrás fölé/alá, kivágás, másolás, beillesztés, törlés. A PLC-változók címénél lenyíló (`.g-dd`,
+Alt+Le/F4): bemenet / kimenet / memória, bájt + bit, „Első szabad”, I/Q-nál a lábkiosztás lábai a foglaltsággal (`G.addrPicker`).
+**Operandus-választó** (`attachSuggest`): üres mezőnél / a ▾ gombbal (`.op-dd`) / Le nyíllal felül a lokális és PLC-változók, alattuk az
+adatblokkok mappaként (`data-folder`); belépés kattintással, Enterrel vagy → nyíllal (a mező `"DB".` lesz, csak a DB elemei látszanak,
+◂ vissza / Backspace / ←); gépeléskor mindenben keres. Teszt: `tests/ui_grid.py`.
 
 ### Táltos IO-N – Arduino Nano/Uno távoli I/O (Studio 0.5.17 – a felhasználó kérésére, 2026-12-15)
 Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni
@@ -519,7 +537,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

@@ -695,3 +695,48 @@ details.adv .devform { margin: 6px 0 0; }
 .sysmem details.adv { grid-column: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .adv-addr { display: flex; align-items: center; gap: 10px; }
 .adv-addr input:not([type]) { width: 110px; }
+
+/* Változótáblák táblázatszerű szerkesztése (vargrid.js, Studio 0.6.6) */
+table.grid td.off { text-align: center; color: var(--muted); width: 54px; padding: 0 4px; }
+table.vgrid td { position: relative; }
+table.vgrid td.num { cursor: e-resize; user-select: none; }
+table.vgrid tr[data-gk]:not(.new) td.num:hover { background: var(--sel-bg); }
+table.vgrid td.gcur { outline: 2px solid var(--sel); outline-offset: -2px; }
+table.vgrid td.gnav input, table.vgrid td.gnav select { caret-color: transparent; background: var(--sel-bg); outline: none; cursor: default; }
+table.vgrid td.gnav input::selection { background: transparent; }
+table.vgrid tr.gsel td { background: var(--sel-bg); }
+table.vgrid tr.gsel td.num { background: var(--sel); color: #fff; }
+.g-fill { position: absolute; right: -4px; bottom: -4px; width: 8px; height: 8px; background: var(--sel); border: 1px solid var(--panel); cursor: crosshair; z-index: 3; }
+.g-fill-ghost { position: fixed; z-index: 900; border: 2px dashed var(--sel); background: rgba(47,123,234,.08); pointer-events: none; box-sizing: border-box; }
+.g-fill-label { position: fixed; z-index: 901; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; font-family: var(--mono); font-size: 12px; box-shadow: 0 4px 12px var(--shadow); pointer-events: none; white-space: nowrap; }
+.g-tools { display: inline-flex; gap: 4px; align-items: center; margin-right: 8px; }
+.g-tools .tb { padding: 3px 8px; font-size: 12px; }
+.g-tools .g-help { cursor: help; margin-left: 4px; }
+.addr-wrap { display: flex; align-items: center; }
+.addr-wrap input { flex: 1; min-width: 0; }
+.g-dd { flex: none; width: 22px; height: 27px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+.g-dd:hover { color: var(--sel); background: var(--sel-bg); }
+.addr-pop { position: fixed; z-index: 2000; width: 330px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 22px rgba(0,0,0,.25); padding: 8px 10px; font-size: 13px; }
+.addr-pop .ap-h { font-weight: 700; color: var(--heading); margin-bottom: 6px; }
+.addr-pop .ap-areas { display: flex; gap: 4px; margin-bottom: 8px; }
+.addr-pop .ap-areas .btn { flex: 1; padding: 4px 6px; font-size: 12px; }
+.addr-pop .ap-row { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+.addr-pop .ap-row label { display: flex; align-items: center; gap: 6px; }
+.addr-pop .ap-row input { width: 64px; }
+.addr-pop .ap-prev { font-family: var(--mono); font-size: 12px; padding: 4px 6px; border-radius: 4px; background: var(--panel2); margin-bottom: 6px; }
+.addr-pop .ap-prev.warn { color: #b06d00; }
+.addr-pop .ap-prev.err { color: var(--err); }
+.addr-pop .ap-pins { max-height: 220px; overflow: auto; }
+.addr-pop .ap-ph { font-size: 10.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 2px 4px; }
+.addr-pop .ap-pin { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; width: 100%; text-align: left; border: 0; background: none; padding: 3px 6px; border-radius: 4px; cursor: pointer; color: var(--text); font-size: 12px; }
+.addr-pop .ap-pin b { font-family: var(--mono); }
+.addr-pop .ap-pin .u { color: var(--muted); font-size: 11px; }
+.addr-pop .ap-pin.used .u { color: #b06d00; }
+.addr-pop .ap-pin:hover { background: var(--sel-bg); }
+.addr-pop .ap-pin.on { background: var(--sel-bg); outline: 1px solid var(--sel); }
+.addr-pop .ap-f { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+/* hierarchikus operandus-választó */
+.op-suggest .sg-item.folder .sg-name { color: var(--heading); font-weight: 600; }
+.op-suggest .sg-item.back .sg-name { color: var(--muted); }
+.op-dd { position: absolute; z-index: 21; width: 22px; height: 24px; border: 1px solid var(--sel); border-radius: 0 4px 4px 0; background: var(--panel); color: var(--sel); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.op-dd:hover { background: var(--sel-bg); }
