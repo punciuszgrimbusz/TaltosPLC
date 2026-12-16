@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.6.8';
+  const VERSION = '0.6.9';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1441,10 +1441,12 @@
         limits: ['A lábak 3,3 V-os logikai szintűek – hordozólap nélkül közvetlenül nem köthető rájuk 24 V.', 'Egymagos: bekapcsolt WiFi (webes HMI) mellett a ciklusidő néhány ms-ot ingadozhat.', 'Saját analóg bemenete nincs kivezetve – analóg jelhez ADS1115 kell.', 'Nincs RS485 (Modbus RTU) – ehhez a Táltos C6C kell.', 'Programletöltés, RUN/STOP csak USB-n (biztonsági okból).'] },
       { key: 'taltos-c6c', profile: 'esp32c6-supermini', comm: true, group: 'Táltos PLC', name: 'Táltos C6C', order: 'TPLC-C6C', status: 'tesztlap',
         cores: 1, desc: 'Ipari kommunikációs (C = communication) változat: a Táltos C6 RS485-porttal – Modbus RTU master, terepi eszközök (érzékelők, távadók) az Eszközök és hálózatok nézetben. A GPIO6/7 az RS485-é, ezért 7 digitális bemenete van.',
-        // 2026-12-11: a C6C nyák bemeneti sorához igazított sorrend (a hordozólapon a legkevesebb keresztezés),
-        // folytonos %I0.0–%I0.6: GPIO 14, 18, 19, 20, 21, 0, 17 (a GPIO6/7 az RS485-é)
+        // 2026-12-11: a C6C nyák bemeneti sorához igazított sorrend (a hordozólapon a legkevesebb keresztezés).
+        // 2026-12-16 (Studio 0.6.9, C6C v1.1 nyák): a sorkapcson fordított a sorrend (az első kapocs volt a %I0.6) → megfordítva:
+        // folytonos %I0.0–%I0.6: GPIO 17, 0, 21, 20, 19, 18, 14 (a GPIO6/7 az RS485-é). A régi sorrend: `oldDi` (csak felismeréshez).
+        oldDi: [[14, 18, 19, 20, 21, 0, 17]],
         pins: (prof) => {
-          const di = [14, 18, 19, 20, 21, 0, 17];
+          const di = [17, 0, 21, 20, 19, 18, 14];
           const by = new Map(prof.pins.map((x) => [+x.gpio, x]));
           return di.map((g, i) => Object.assign({}, by.get(g), { addr: '%I0.' + i, comment: 'GND-re kötve = 1' }))
             .concat(prof.pins.filter((x) => x.kind !== 'DI' && x.kind !== 'PFAIL'));
@@ -1496,6 +1498,15 @@
   const COMM_PAIR = { 'esp32c6-supermini': 'taltos-c6c', 'taltos-s3': 'taltos-s3c' };
   // a CPU-típus (hordozólap) tápkimaradás-érzékelő lába – opcionális (0.5.3): nincs az alapkiosztásban, az Eszközkonfigurációban kapcsolható be
   function pfailPinOf(dev) { const c = catalogOf(dev); return c && c.pfail && c.profile === (dev && dev.profile) ? cloneTree(c.pfail) : null; }
+  // A CPU-típus egy korábbi alapértelmezett bemeneti sorrendjét használja-e (pl. C6C a 0.6.9 előtt: a nyákon fordított sorrend).
+  // Csak felismerés: a projektet nem írjuk át magától (a címek jelentése nem változhat csendben) – a UI felajánlja az átállást.
+  function pinsOutdated(dev) {
+    const c = catalogOf(dev);
+    if (!c || !c.oldDi || !dev || c.profile !== dev.profile || !Array.isArray(dev.pins)) return false;
+    const di = dev.pins.filter((x) => x.kind === 'DI');
+    const at = (i) => di.find((x) => normBitAddr(x.addr) === '%I' + (i >> 3) + '.' + (i & 7));
+    return c.oldDi.some((o) => di.length === o.length && o.every((g, i) => { const x = at(i); return x && +x.gpio === g; }));
+  }
   // a katalógustétel alapértelmezett lábkiosztása (a „C” változatnál az RS485 lábai nélkül)
   function catalogPins(c) { const prof = PROFILES[c.profile] || PROFILES['esp32c6-supermini']; return cloneTree(c.pins ? c.pins(prof) : prof.pins); }
 
@@ -4821,7 +4832,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

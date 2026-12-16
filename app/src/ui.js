@@ -2778,6 +2778,9 @@
             hasAix ? h('span', { class: 'i2c-pins' },
               h('select', { id: 'i2c-sda', onchange: (e) => mutate(() => { d.i2c = { sda: +e.target.value, scl: +i2c.scl }; }) }, prof.gpios.map((g) => h('option', { value: g, selected: g === +i2c.sda }, 'GPIO' + g))),
               h('select', { id: 'i2c-scl', onchange: (e) => mutate(() => { d.i2c = { sda: +i2c.sda, scl: +e.target.value }; }) }, prof.gpios.map((g) => h('option', { value: g, selected: g === +i2c.scl }, 'GPIO' + g)))) : null),
+          T.pinsOutdated(d) ? h('div', { class: 'cat-warn', id: 'pins-outdated', style: { display: 'flex', gap: '10px', alignItems: 'center', margin: '8px 0' } },
+            h('span', { style: { flex: 1 } }, 'A bemenetek még a régi sorrendben vannak (%I0.0 = GPIO14). A Táltos C6C nyákján fordított a sorrend: az első bemeneti kapocs (%I0.0) a GPIO17, az utolsó (%I0.6) a GPIO14.'),
+            h('button', { class: 'btn pri', id: 'pins-fix', onclick: () => resetPins(prof) }, 'Átállás a nyák sorrendjére…')) : null,
           h('table', { class: 'grid' },
             h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', { title: 'Bemeneti szűrés (pergésmentesítés), ill. analóg kalibráció' }, 'Szűrés / kalibr.'), h('th', {}, 'Megjegyzés'), h('th', {}))),
             h('tbody', {}, rows)),
@@ -3002,7 +3005,9 @@
       return;
     }
     const pinOf = (a) => (d.pins.find((x) => x.addr === a) || {}).gpio;
+    const outdated = T.pinsOutdated(d);
     const body = h('div', {},
+      outdated ? h('p', { class: 'cat-warn', style: { marginTop: 0 } }, 'Nyák szerinti sorrend: ha a jeladókat a nyák feliratai szerint kötötted be (I0.0 = első kapocs), válaszd a „Csak a kiosztás” gombot – a program címei maradnak, és a nyák szerinti kapcsokat jelentik. Ha a régi Studio-kiosztás szerint kötötted (a vezetékek GPIO szerint maradnak), a „Kiosztás + címek átírása” megtartja a program működését.') : null,
       h('p', { style: { marginTop: 0 } }, 'Az alapértelmezett kiosztásban néhány láb másik címet kap. Ha kéred, a program, a változótábla, a megfigyelőtáblák és a HMI címeit is átírom, hogy ugyanazt a lábat jelentsék:'),
       r.changes ? h('div', { class: 'kv' }, Object.entries(r.map).filter(([, b]) => b).flatMap(([a, b]) => [h('span', {}, `${a} → ${b}`), h('span', {}, 'GPIO' + pinOf(a))])) : null,
       r.gone.length ? h('p', {}, `Megszűnik: ${r.gone.map((a) => a + ' (GPIO' + pinOf(a) + ')').join(', ')}` + (r.used.gone.length ? ` – a program használja: ${r.used.gone.join(', ')}. Átíráskor ezek címe törlődik (nem mutathatnak csendben más lábra) – a fordító jelzi, hol kell új bemenetet választani.` : ' – a program nem használja.')) : null,
@@ -4263,6 +4268,7 @@
       if (fixed) { changed = true; msgs.push(`${d.device.name}: ${fixed} doboz-bemenet érvénytelen forráspontját (pl. a saját logikájába kötve) visszaállítottam a bal sínre.`); }
       if (d.cycleMigrated) { changed = true; msgs.push('A ciklus mostantól szabadon fut (Min. ciklusidő: 0), mint az S7-1200-on – a régi 5 ms-os alapértéket átállítottam. Eszközkonfigurációban módosítható.'); }
       if (d.dbRefsFixed) { changed = true; msgs.push('Javítottam a globális DB-változókra mutató hibás hivatkozásokat (egy korábbi hiba miatt PLC-változóként jöttek létre) – most már a DB változóit használják.'); }
+      if (T.pinsOutdated(d.device)) msgs.push(`${d.device.name}: a Táltos C6C bemenetei még a régi sorrendben vannak (%I0.0 = GPIO14) – a nyákon fordított a sorrend, az első bemeneti kapocs a GPIO17. Átállás: Eszközkonfiguráció → „Átállás a nyák sorrendjére…”.`);
       if (d.pinsMigrated) { changed = true; msgs.push('A projekt a régi lábkiosztást használta – átállítottam az újra: 10 bemenet (%I0.0–%I1.1 = GPIO9, 18, 19, 20, 14, 17, 0, 6, 7, 21), 6 kimenet (%Q0.0–%Q0.5 = GPIO15, 1–5). Részletek: Eszközkonfiguráció.'); }
     }
     if (sol.converted && fileName) { changed = true; msgs.push('A projektfájl a régebbi, egy-PLC-s formátumú – mentéskor az új, több eszközös formátumban kerül a fájlba (ezt a régebbi Studio már nem nyitja meg).'); }

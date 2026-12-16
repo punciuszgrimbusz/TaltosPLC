@@ -138,6 +138,22 @@ with sync_playwright() as p:
     ok(S('return S.project.device.pins.filter(x => x.kind === "DI").length') == 9, 'új kiosztás: 9 DI')
     ok(S('return S.project.tags.map(t => t.name + "=" + t.addr).join(",")') == 'Start=,Stop=%I0.0,Motor=%Q0.0,Lampa=%Q0.1', 'Stop (GPIO18) → %I0.0, a BOOT-os Start címe kiürült')
     ok(S('return S.compiled.ok') is False, 'a fordító jelzi a kiürült címet')
+
+    # 0.6.9: Táltos C6C régi (fordított) bemeneti sorrenddel – betöltéskor nem változik, a Studio felajánlja az átállást
+    pg.evaluate('''() => { const T = window.TPLC; const sol = T.createSolution('C6Cregi'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
+      [14, 18, 19, 20, 21, 0, 17].forEach((g, i) => { plc.device.pins.find(x => x.addr === '%I0.' + i).gpio = g; });
+      plc.tags.push({ name: 'Elso', type: 'Bool', addr: '%I0.0', comment: '' });
+      window.TaltosStudio.loadProject(JSON.parse(JSON.stringify(sol)), 'c6c.taltos'); }'''); pg.wait_for_timeout(300)
+    ok(S('return S.project.device.pins.find(x => x.addr === "%I0.0").gpio') == 14, 'régi C6C: betöltéskor a kiosztás nem változik')
+    pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
+    ok(pg.locator('#pins-outdated').count() == 1, 'régi C6C: figyelmeztetés a nyák sorrendjéről')
+    pg.screenshot(path=f'{out}/dev_05_c6c_order.png')
+    pg.click('#pins-fix'); pg.wait_for_timeout(300)
+    ok('Nyák szerinti sorrend' in pg.locator('.modal').inner_text() and '%I0.0 → %I0.6' in pg.locator('.modal').inner_text(), 'a párbeszéd elmagyarázza a két lehetőséget')
+    pg.click('.modal .btn:has-text("Csak a kiosztás")'); pg.wait_for_timeout(300)
+    ok(S('return S.project.device.pins.filter(x => x.kind === "DI").map(x => x.addr + "=" + x.gpio).join(" ")') == '%I0.0=17 %I0.1=0 %I0.2=21 %I0.3=20 %I0.4=19 %I0.5=18 %I0.6=14', 'átállás: nyák szerinti sorrend')
+    ok(S('return S.project.tags.find(t => t.name === "Elso").addr') == '%I0.0', 'Csak a kiosztás: a program címe marad (= az első nyákkapocs)')
+    ok(pg.locator('#pins-outdated').count() == 0, 'átállás után nincs figyelmeztetés')
     b.close()
 ok(not errors, 'JS-hibák: %s' % (errors or 'nincs'))
 print('\n' + ('MINDEN RENDBEN' if not fails else '%d HIBA' % len(fails)))
