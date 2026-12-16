@@ -316,6 +316,9 @@ panel-letöltés előtt („Folytatás így is” / „Mégse”). Teszt: `tests
 (alap: a projektbeli `dev.slave` és a master buszának sebessége, bekapcsolva; saját .hex-nél kimarad) – a sikeres feltöltés után az
 `ioWriteAddr` USB-n a szervizcímen (`connectModule`) beírja a címet, majd a sebességet az EEPROM-ba, és a projekt `dev.slave`-je követi.
 A firmware-képet nem módosítjuk (a gyári alap a vázlat `TIO_SLAVE`/`TIO_BAUD`-ja marad).
+**Diagnosztikai fájl `modbus` része** (Studio 0.7.2, 2026-12-16 – a felhasználó naplójából nem derült ki, melyik tétel melyik eszköz):
+`diagModbus()` – busz (lábak, sebesség, formátum, időtúllépés) és a PLC tételei sorszámmal (előbb a kézi, utána a terepi tételek,
+eszköznévvel, slave, fc, reg, db, címek), valamint a `plcContext` hibái; a C_INFO „utolsó hibás tétel” ehhez a sorszámhoz igazodik.
 
 ### Natív HMI-panel (Studio 0.5.12, fw 0.4.2, panel-fw 0.1.0 – a felhasználó kérésére, 2026-12-14)
 Külön kezelőpanel (ESP32-S3 7" 800×480 érintőpanel, Waveshare ESP32-S3-Touch-LCD-7), **nem webes**: a `firmware/TaltosHMI_Panel`

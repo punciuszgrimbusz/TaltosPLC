@@ -3606,6 +3606,17 @@
     const count = (t) => ev.filter((e) => e.type === t).length;
     return { esemenyek: ev.length, minta: DG.samples.length, oraugras: count(3), hosszuCiklus: count(4), loopSzunet: count(5), wifi: count(6), remanensMentes: count(7), ujraindulas: DG.reboots, elveszettBejegyzes: DG.lost };
   }
+  // a TáltosBus beállítása és a PLC kéréseinek listája (a C_INFO tétel-sorszámai ehhez igazodnak: előbb a kézi, utána a terepi tételek)
+  function diagModbus() {
+    if (!S.project) return null;
+    try {
+      const mb = S.project.device.modbus || {}, ctx = T.plcContext(S.sol, S.project);
+      const manual = (mb.items || []).map((it) => Object.assign({ eszkoz: '(kézi tétel)' }, it));
+      const field = (ctx.fieldItems || []).map((it) => ({ eszkoz: it.devName || '', slave: it.slave, fc: it.fc, reg: it.reg, qty: it.qty, addr: it.addr, status: it.status, periodMs: it.periodMs }));
+      return { keziTetelekBe: !!mb.enabled, tx: mb.tx, rx: mb.rx, de: mb.de, baud: mb.baud, format: mb.format, timeoutMs: mb.timeoutMs,
+        tetelek: manual.concat(field).map((it, i) => Object.assign({ sorszam: i + 1 }, it)), hibak: (ctx.fieldErrors || []).map((e) => e.msg) };
+    } catch (e) { return { hiba: e.message }; }
+  }
   async function saveDiagFile() {
     let net = null;
     if (S.link && S.plc && !T.versionLess(S.plc.firmware, '0.3.0')) { try { net = await S.link.netInfo(); } catch (e) { /* */ } }
@@ -3617,6 +3628,7 @@
       eszkoz: d ? { nev: d.name, profil: d.profile, gepnev: d.host, minCiklusMs: d.minCycleMs, maxCiklusMs: d.maxCycleMs, remanensM: d.retainM, labak: d.pins } : null,
       program: S.compiled ? { crc: S.compiled.crc.toString(16), meret: S.compiled.image.length, hibak: S.compiled.errors.length } : null,
       hmi: S.project && S.project.hmi ? { kepernyok: S.project.hmi.screens.length } : null,
+      modbus: diagModbus(),
       esemenyek: DG.events.map((e) => (e.src ? e : { sorszam: e.seq, ido: e.wall, uzemidoMs: e.ms, utem: e.tick, szoveg: e.text, nyers: [e.type, e.a, e.b, e.c, e.d] })),
       mintakOszlopai: ['idő (ms, PC)', 'üzemidő (ms)', 'állapot', 'ciklus (µs)', 'max. ciklus (µs)', 'ciklusok', 'óraugrás', 'eltűrt túllépés'],
       mintak: DG.samples,
