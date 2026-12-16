@@ -302,8 +302,9 @@
         { l: 'Célrendszer: Szimulátor', f: () => setTarget('sim'), dis: sim },
         { l: 'Célrendszer: ESP32 (USB / WiFi)', f: () => setTarget('plc'), dis: !sim },
         { l: 'Online kapcsolat USB-n', k: 'Ctrl+K', f: connectPlc, dis: sim || !!S.link },
-        { l: 'Online kapcsolat WiFin…', k: 'Ctrl+Shift+K', f: connectNet, dis: !!S.link },
+        { l: 'Online kapcsolat WiFin (elérhető eszközök)…', k: 'Ctrl+Shift+K', f: () => connectNet(), dis: !!S.link },
         { l: 'Kapcsolat bontása', f: disconnectPlc, dis: !S.link },
+        { l: 'LED villogtatása (a PLC azonosítása)', f: identifyPlc, dis: !S.link },
         '-',
         { l: 'Megfigyelés be/ki', k: 'Ctrl+M', f: toggleMonitor },
         { l: (S.toggleMode ? '✓ ' : '') + 'Kapcsolgatás kattintással', k: 'Ctrl+E', f: () => setToggleMode(!S.toggleMode) },
@@ -370,7 +371,7 @@
         h('button', { class: S.target === 'sim' ? 'on' : '', onclick: () => setTarget('sim') }, 'Szimulátor'),
         h('button', { class: S.target === 'plc' ? 'on' : '', onclick: () => setTarget('plc') }, 'ESP32')),
       S.target === 'plc' ? (S.link ? tb(IC.offline, 'Kapcsolat bontása' + (S.link.kind === 'net' ? ' (WiFi)' : ''), disconnectPlc) : tb(IC.online, 'Online kapcsolat', connectPlc, { title: 'Kapcsolódás az ESP32-höz USB-n (Ctrl+K)' })) : null,
-      S.target === 'plc' && !S.link ? tb(IC.wifi, 'WiFi', connectNet, { title: 'Kapcsolódás a PLC-hez WiFin – programletöltés és online kapcsolat USB nélkül (Ctrl+Shift+K)' }) : null,
+      S.target === 'plc' && !S.link ? tb(IC.wifi, 'WiFi', () => connectNet(), { title: 'Kapcsolódás a PLC-hez WiFin – programletöltés és online kapcsolat USB nélkül (Ctrl+Shift+K)' }) : null,
       tb(IC.monitor, 'Megfigyelés', toggleMonitor, { active: S.monitor, title: 'Megfigyelés be/ki (Ctrl+M)' }),
       h('label', { class: 'tb toggle-chk' + (S.toggleMode ? ' active' : ''), title: 'Bekapcsolva a kattintás nem szerkeszt, hanem az érintkező operandusát kapcsolja be/ki (Ctrl+E)' },
         h('input', { type: 'checkbox', checked: S.toggleMode, onchange: (e) => setToggleMode(e.target.checked) }), h('span', { html: IC.hand }), h('span', {}, 'Kapcsolgatás')),
@@ -3786,7 +3787,7 @@
           h('button', { class: !sim ? 'on' : '', onclick: () => setTarget('plc') }, 'ESP32')),
         !sim ? h('div', { style: { marginTop: '8px', display: 'flex', gap: '6px', flexWrap: 'wrap' } },
           S.link ? h('button', { class: 'btn', onclick: disconnectPlc }, 'Kapcsolat bontása' + (S.link.kind === 'net' ? ' (WiFi)' : '')) : h('button', { class: 'btn pri', onclick: connectPlc }, 'Kapcsolódás USB-n…'),
-          !S.link ? h('button', { class: 'btn', id: 'btn-net-conn', onclick: connectNet }, 'Kapcsolódás WiFin…') : null,
+          !S.link ? h('button', { class: 'btn', id: 'btn-net-conn', onclick: () => connectNet() }, 'Kapcsolódás WiFin…') : h('button', { class: 'btn', onclick: identifyPlc, title: 'Az állapotjelző LED 5 s-ig villog – így látod, melyik PLC-hez kapcsolódtál' }, 'LED villogtatása'),
           S.link && S.link.kind === 'net' ? h('button', { class: 'btn', onclick: otaDialog }, 'Firmware-frissítés WiFin…') : h('button', { class: 'btn', onclick: firmwareHelp }, 'Firmware telepítése (USB)…')) : null),
       h('div', { class: 'sect' }, h('h4', {}, 'CPU kezelőpanel'), cpu),
       h('div', { class: 'sect' }, h('h4', {}, sim ? 'Szimulált bemenetek és kimenetek' : 'Bemenetek és kimenetek (élő)'), ioPanel(sim)));
@@ -3878,6 +3879,8 @@
   function renderStatus() {
     const s = $('#status');
     s.innerHTML = '';
+    // online állapot (TIA: narancs sáv): a felület szélei narancsszínűek, amíg él a kapcsolat a PLC-vel
+    document.body.classList.toggle('plc-online', !!(S.link && S.target === 'plc'));
     if (!S.sol) return;
     const st = cpuState();
     const match = S.compiled && (S.target === 'sim' ? S.sim.vm && S.sim.loadedCrc === S.compiled.crc : S.plc && S.plc.crc === S.compiled.crc);
@@ -3886,7 +3889,7 @@
       h('span', {}, 'Projekt: ' + (S.sol.name || '') + (S.dirty ? ' *' : '') + (S.fileName ? '  (' + S.fileName + ')' : '')),
       S.project ? h('span', {}, 'Aktív: ' + S.project.device.name) : null,
       h('span', { class: 'sp' }),
-      h('span', {}, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ' – WiFi: ' + S.link.base.replace(/^https?:\/\//, '') : ' – USB') : ' – nincs kapcsolat')),
+      h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ' – ● Online, WiFi: ' + S.link.base.replace(/^https?:\/\//, '') : ' – ● Online, USB') : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
       st ? h('span', {}, 'CPU: ' + st) : null,
       (S.target === 'sim' ? S.sim.vm : S.plc) ? h('span', {}, match ? 'Online ≡ offline ✓' : 'Online ≠ offline') : null,
       S.selSlot ? h('span', { style: { color: '#9cc4ff' } }, `▼ Beszúrás: ${S.selSlot.net + 1}. hálózat, kijelölt pont (Esc: mégse)`) : null,
@@ -4098,6 +4101,12 @@
       if (!S.link) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
     } finally { reconnecting = false; }
   }
+  // a kapcsolódott PLC állapotjelző LED-je 5 s-ig villog (fw 0.6.1) – TIA: „Flash LED”
+  async function identifyPlc() {
+    if (!S.link) return;
+    if (S.plc && T.versionLess(S.plc.firmware, '0.6.1')) { toast('A LED villogtatásához 0.6.1-es vagy újabb firmware kell (most: ' + S.plc.firmware + ').', 'err', 6000); return; }
+    try { await S.link.identify(); toast('A PLC LED-je 5 s-ig villog (fehér–kék).', 'ok'); } catch (e) { toast('LED villogtatása: ' + e.message, 'err'); }
+  }
   async function disconnectPlc() {
     if (!S.link) return;
     const l = S.link;
@@ -4133,24 +4142,144 @@
     }
     return h('div', {}, h('p', {}, h('b', {}, e ? e.message : 'Hiba'), addr ? h('span', { class: 'muted' }, ` (${addr})`) : null), items.length ? h('ul', {}, items) : null);
   }
-  async function connectNet() {
+  // Online kapcsolat – TIA „Go online / Extended download” mintájára: interfész választása (USB / WiFi – TáltosNet / Ethernet),
+  // elérhető eszközök keresése a hálózaton (a nyilvános /api/hello-val, bejelentkezés nélkül), LED villogtatása az azonosításhoz,
+  // utána kapcsolódás a kiválasztott PLC-hez. A böngésző nem tud mDNS-t böngészni és UDP-t küldeni, ezért a jelölt címeket
+  // kérdezzük: 192.168.4.1 (a PLC saját hálózata), a projekt PLC-inek gépneve (.local), a korábban használt címek, és kérésre
+  // egy teljes alhálózat (x.y.z.1–254).
+  function netCandidates() {
+    const out = [], seen = new Set();
+    const add = (a, why) => { a = String(a || '').trim(); if (!a || seen.has(a.toLowerCase())) return; seen.add(a.toLowerCase()); out.push({ addr: a, why }); };
+    const all = netSaved(), mine = all[netKeyOf()];
+    if (mine && mine.addr) add(mine.addr, 'legutóbb használt');
+    add('192.168.4.1', 'a PLC saját hálózata');
+    for (const d of (S.sol ? S.sol.devices : [])) if (d.type === 'plc' && d.device && d.device.host) add(d.device.host + '.local', d.device.name + ' gépneve');
+    for (const k of Object.keys(all)) if (all[k] && all[k].addr) add(all[k].addr, 'korábban használt');
+    // ha a Studiót maga a PLC (vagy egy helyi híd) szolgálja ki, az is jelölt
+    if (location.protocol === 'http:' && location.host) add(location.host, 'ez az oldal');
+    return out;
+  }
+  function subnetGuess() {
+    for (const c of netCandidates()) { const m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(c.addr.replace(/:\d+$/, '')); if (m && m[1] !== '192.168.4') return m[1]; }
+    return '192.168.1';
+  }
+  // a PLC a projekt melyik eszköze (gépnév szerint)
+  const plcOfHost = (host) => host && S.sol ? S.sol.devices.find((d) => d.type === 'plc' && d.device && (d.device.host || 'taltosplc') === host) : null;
+  let netFound = [];   // a legutóbbi keresés eredménye (a párbeszéd újranyitásakor is látszik)
+  async function connectNet(iface) {
     if (S.link) return;
     if (!S.project) { toast('Előbb nyiss meg vagy hozz létre egy projektet PLC-vel.', 'err'); return; }
     if (S.target !== 'plc') setTarget('plc');
     const saved = netSaved()[netKeyOf()] || {};
-    const addr = h('input', { id: 'net-addr', value: saved.addr || '192.168.4.1', placeholder: '192.168.4.1 vagy taltos-plc-1.local', autocomplete: 'off', style: { width: '100%' } });
+    const myHost = S.project.device.host || 'taltosplc';
+    const ifSel = h('select', { id: 'net-iface' },
+      h('option', { value: 'wifi' }, 'WiFi – TáltosNet (Modbus TCP / HTTP)'),
+      h('option', { value: 'usb' }, 'USB – soros kapcsolat'),
+      h('option', { value: 'eth', disabled: true }, 'Ethernet – TáltosNet (W5500, tervezett)'));
+    ifSel.value = iface === 'usb' ? 'usb' : 'wifi';
+    const addr = h('input', { id: 'net-addr', value: saved.addr || '192.168.4.1', placeholder: '192.168.4.1 vagy ' + myHost + '.local', autocomplete: 'off', style: { width: '100%' } });
     const user = h('input', { id: 'net-user', value: saved.user || 'admin', maxlength: 16, autocomplete: 'username', style: { width: '100%' } });
     const pass = h('input', { id: 'net-pass2', type: 'password', maxlength: 64, autocomplete: 'current-password', style: { width: '100%' } });
+    const subOn = h('input', { type: 'checkbox', id: 'net-sub-on' });
+    const subIn = h('input', { id: 'net-sub', value: subnetGuess(), style: { width: '110px' }, title: 'Az alhálózat első három száma, pl. 192.168.1' });
+    const scanBtn = h('button', { class: 'btn', id: 'net-scan' }, 'Keresés indítása');
+    const identBtn = h('button', { class: 'btn', id: 'net-ident', disabled: true, title: 'A kiválasztott PLC állapotjelző LED-je 5 s-ig gyorsan villog (fehér–kék) – így látod, melyik eszköz az (firmware 0.6.1-től)' }, 'LED villogtatása');
+    const scanInfo = h('span', { class: 'muted', id: 'net-scan-info' });
+    const tbody = h('tbody');
     const lna = await lnaState();
-    const body = h('div', { class: 'net-conn' },
-      h('p', { style: { marginTop: 0 } }, 'Online kapcsolat a PLC-vel WiFin: programletöltés, RUN/STOP, megfigyelés és firmware-frissítés – USB nélkül, így a PC galvanikusan nem kötődik a PLC-hez.'),
-      h('div', { class: 'net-grid' }, h('span', {}, 'A PLC címe'), addr, h('span', {}, 'Felhasználó (mérnök)'), user, h('span', {}, 'Jelszó'), pass),
-      h('p', { class: 'hint' }, 'Saját hálózatnál (AP) csatlakozz előbb a PLC WiFi-jéhez – ott a cím 192.168.4.1. Otthoni hálózaton a PLC IP-címe vagy ',
-        h('code', {}, (S.project.device.host || 'taltosplc') + '.local'), '. Az első alkalommal a mérnöki hozzáférést USB-n kell bekapcsolni (WiFi és felhasználók ablak).'),
+    let picked = null, scanning = null, closeFn = null;
+    const rowsOf = () => netFound;
+    function pick(r) {
+      picked = r; addr.value = r.addr; identBtn.disabled = false;
+      for (const tr of tbody.children) tr.classList.toggle('sel', tr.dataset.addr === r.addr);
+    }
+    function drawRows() {
+      tbody.innerHTML = '';
+      const list = rowsOf();
+      if (!list.length) { tbody.append(h('tr', {}, h('td', { colspan: 7, class: 'muted' }, scanning ? 'Keresés…' : 'Még nincs találat – indítsd a keresést, vagy írd be a címet lent.'))); return; }
+      for (const r of list) {
+        const pd = plcOfHost(r.host);
+        const tr = h('tr', { 'data-addr': r.addr, class: (picked && picked.addr === r.addr ? 'sel' : '') + (r.host === myHost ? ' mine' : ''),
+          onclick: () => pick(r), ondblclick: () => { pick(r); if (closeFn) closeFn(true); } },
+          h('td', {}, h('span', { class: 'dot ' + (r.engMax ? 'ok' : 'warn'), title: r.engMax ? 'Mérnöki hozzáférés bekapcsolva' : 'A mérnöki hozzáférés ki van kapcsolva – USB-n kapcsold be' })),
+          h('td', {}, h('b', {}, r.host || '(régi firmware)')),
+          h('td', {}, r.chip || 'TaltosPLC'),
+          h('td', {}, h('code', {}, r.base.replace(/^https?:\/\//, ''))),
+          h('td', {}, r.firmware || '< 0.6.1'),
+          h('td', {}, r.engMax ? 'be' : h('span', { style: { color: 'var(--warn, #c77700)' } }, 'ki')),
+          h('td', {}, pd ? pd.device.name + (pd === S.project ? ' (aktív)' : '') : h('span', { class: 'muted' }, '—')));
+        tbody.append(tr);
+      }
+    }
+    async function scan() {
+      if (scanning) return;
+      const cands = netCandidates();
+      if (subOn.checked) {
+        const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(subIn.value.trim());
+        if (!m) { toast('Az alhálózatot így add meg: 192.168.1', 'err'); return; }
+        for (let i = 1; i < 255; i++) { const a = `${m[1]}.${m[2]}.${m[3]}.${i}`; if (!cands.some((c) => c.addr === a)) cands.push({ addr: a, why: 'alhálózat' }); }
+      }
+      scanning = new AbortController();
+      scanBtn.textContent = 'Keresés…'; scanBtn.disabled = true;
+      const found = new Map();
+      let done = 0;
+      const local = location.protocol === 'https:';
+      const upd = () => { scanInfo.textContent = `${done} / ${cands.length} cím megkérdezve, ${found.size} PLC`; };
+      upd();
+      const queue = cands.slice();
+      const worker = async () => {
+        while (queue.length && scanning && !scanning.signal.aborted) {
+          const c = queue.shift();
+          const r = await LINK.probe(c.addr, { local, timeoutMs: c.why === 'alhálózat' ? 1500 : 2500, parent: scanning });
+          done++;
+          // ugyanaz a PLC több címen (IP és .local): egyszer, a gyorsabb címmel
+          if (r) { const key = r.host ? r.host + '|' + r.chip : r.base; const was = found.get(key); if (!was || r.ms < was.ms) found.set(key, r); netFound = Array.from(found.values()); drawRows(); }
+          upd();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(12, cands.length) }, worker));
+      netFound = Array.from(found.values());
+      scanning = null;
+      scanBtn.textContent = 'Keresés indítása'; scanBtn.disabled = false;
+      drawRows();
+      scanInfo.textContent = found.size ? `${found.size} PLC elérhető (${cands.length} cím)` : `Nincs elérhető PLC (${cands.length} cím megkérdezve).`;
+      const mine = netFound.find((r) => r.host === myHost);
+      if (mine && !picked) pick(mine);
+      else if (netFound.length === 1 && !picked) pick(netFound[0]);
+    }
+    scanBtn.onclick = scan;
+    identBtn.onclick = async () => {
+      const a = (picked && picked.addr) || addr.value.trim();
+      if (!a) return;
+      try { await LINK.identify(a, { local: location.protocol === 'https:' }); toast('A PLC LED-je 5 s-ig villog (fehér–kék).', 'ok'); log('info', 'LED villogtatása: ' + a); }
+      catch (e) { toast('LED villogtatása: ' + e.message, 'err', 6000); }
+    };
+    const wifiPart = h('div', { id: 'net-wifi-part' },
+      h('div', { class: 'net-scanbar' }, scanBtn, h('label', { class: 'net-sub' }, subOn, 'Alhálózat átfésülése: ', subIn, '.1–254'), h('span', { class: 'sp' }), identBtn),
+      h('div', { class: 'net-found' }, h('table', { class: 'net-tab' },
+        h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Eszköz (gépnév)'), h('th', {}, 'Típus'), h('th', {}, 'Cím'), h('th', {}, 'Firmware'), h('th', {}, 'Mérnöki hozzáférés'), h('th', {}, 'A projektben'))),
+        tbody)),
+      scanInfo,
+      h('div', { class: 'net-grid', style: { marginTop: '10px' } }, h('span', {}, 'A PLC címe'), addr, h('span', {}, 'Felhasználó (mérnök)'), user, h('span', {}, 'Jelszó'), pass),
+      h('p', { class: 'hint' }, 'A projektben ez a PLC: ', h('b', {}, S.project.device.name), ' (gépnév: ', h('code', {}, myHost), '). Saját hálózatnál (AP) előbb csatlakozz a PLC WiFi-jéhez – ott a cím 192.168.4.1. Az első alkalommal a mérnöki hozzáférést USB-n kell bekapcsolni (WiFi és felhasználók ablak).'),
       lna === 'denied' ? h('div', { class: 'cat-warn' }, 'A böngésző letiltotta a helyi hálózat elérését ennél az oldalnál. Engedélyezd: lakat ikon a címsorban → Webhelybeállítások → Helyi hálózat.') : null,
       h('p', { class: 'hint' }, 'Biztonság: a jelszót a Studio nem menti el; a bejelentkezés kihívás–válasz (a jelszó nem megy át a hálózaton). A PLC-t ne tedd ki az internetre.'));
-    const go = await modal('Kapcsolódás WiFin', body, [{ label: 'Mégse', value: false }, { label: 'Kapcsolódás', value: true, cls: 'pri' }], { enter: true, onOpen: () => setTimeout(() => (saved.addr ? pass : addr).focus(), 40) });
+    const usbPart = h('div', { id: 'net-usb-part' },
+      h('p', {}, 'USB-n a böngésző portválasztója nyílik meg: válaszd ki az ESP32 soros portját. USB-n minden beállítás elérhető (WiFi, felhasználók, mérnöki hozzáférés).'),
+      h('p', { class: 'hint' }, 'Tipp: ha a PLC terepi vezetékekhez is kötve van, USB-leválasztót használj – vagy kapcsolódj WiFin, akkor a PC galvanikusan nem kötődik a PLC-hez.'));
+    const showIface = () => { const w = ifSel.value === 'wifi'; wifiPart.style.display = w ? '' : 'none'; usbPart.style.display = w ? 'none' : ''; };
+    ifSel.onchange = () => { showIface(); if (ifSel.value === 'wifi' && !netFound.length && !scanning) scan(); };
+    showIface();
+    drawRows();
+    const body = h('div', { class: 'net-conn' },
+      h('div', { class: 'net-grid' }, h('span', {}, 'Interfész'), ifSel),
+      h('hr', { class: 'net-hr' }),
+      wifiPart, usbPart);
+    const go = await modal('Online kapcsolat – elérhető eszközök', body, [{ label: 'Mégse', value: false }, { label: 'Kapcsolódás', value: true, cls: 'pri' }],
+      { enter: true, width: '760px', onOpen: (m, cl) => { closeFn = cl; setTimeout(() => { if (ifSel.value === 'wifi') { (saved.addr ? pass : addr).focus(); scan(); } }, 40); } });
+    if (scanning) scanning.abort();
     if (!go) return;
+    if (ifSel.value === 'usb') { await connectPlc(); return; }
     if (!addr.value.trim() || !user.value.trim()) { toast('Add meg a PLC címét és a felhasználónevet.', 'err'); return; }
     await connectNetWith({ addr: addr.value.trim(), user: user.value.trim(), pass: pass.value });
   }
@@ -4164,6 +4293,9 @@
       netCreds = cfg;
       try { const all = netSaved(); all[netKeyOf()] = { addr: cfg.addr, user: cfg.user }; localStorage.setItem(NET_KEY, JSON.stringify(all)); } catch (e) { /* */ }
       log('ok', `Kapcsolódva WiFin (${link.base}): ${info.chip}, firmware ${info.firmware}, CPU ${info.state}.`);
+      // mint a TIA-ban az elvárt és a tényleges eszköz összevetése: más gépnevű PLC-hez kapcsolódtunk?
+      const want = S.project && (S.project.device.host || 'taltosplc'), got = link.hello && link.hello.host;
+      if (got && want && got !== want) log('warn', `A kapcsolódott PLC gépneve (${got}) eltér a projektben beállítottól (${S.project.device.name}: ${want}) – biztosan ezt a PLC-t akarod programozni?`);
       if (!silent) toast(`Kapcsolódva WiFin: ${info.chip} (${info.state})`, 'ok');
       pollLoop();
       renderAll(true);
@@ -4172,7 +4304,9 @@
       if (link) { try { await link.close(); } catch (e2) { /* */ } }
       if (silent) return false;
       log('err', 'WiFi-kapcsolat: ' + e.message);
-      modal('Nem sikerült a WiFi-kapcsolat', netHelp(e, cfg.addr), [{ label: 'OK', value: 1, cls: 'pri' }]);
+      const v = await modal('Nem sikerült a WiFi-kapcsolat', netHelp(e, cfg.addr), [{ label: 'Bezárás', value: 0 }].concat(e.auth || e.engOff ? [{ label: 'Másik eszköz / adatok…', value: 2 }] : [{ label: 'Újrapróbálás', value: 1, cls: 'pri' }]));
+      if (v === 1) return connectNetWith(cfg);
+      if (v === 2) { connectNet(); }
       return false;
     }
   }
@@ -4180,6 +4314,7 @@
   async function autoReconnectNet(maxMs) {
     if (netReconnecting || !netCreds) return false;
     netReconnecting = true;
+    renderStatus();
     try {
       const until = Date.now() + (maxMs || 60000);
       while (!S.link && Date.now() < until) {
@@ -4189,7 +4324,7 @@
       }
       if (!S.link) log('warn', 'Nem sikerült visszakapcsolódni WiFin – kapcsolódj újra (PLC → Online kapcsolat WiFin).');
       return !!S.link;
-    } finally { netReconnecting = false; }
+    } finally { netReconnecting = false; renderStatus(); }
   }
   // Firmware-frissítés WiFin (OTA): az új firmware a PLC másik alkalmazás-partíciójába kerül, a régi csak a sikeres
   // ellenőrzés után cserélődik – megszakadt átvitelnél a PLC a régi firmware-rel indul tovább.

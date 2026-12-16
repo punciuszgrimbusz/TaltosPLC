@@ -462,6 +462,24 @@ table.grid select.filt { width: 86px; }
 .hmi-seg { display: flex; gap: 4px; }
 .net-dlg h4 { margin: 14px 0 6px; }
 .net-dlg .chkl { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+/* Online kapcsolat – elérhető eszközök (0.8.1) */
+.net-scanbar { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+.net-scanbar .sp { flex: 1; }
+.net-sub { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.net-found { max-height: 220px; overflow: auto; border: 1px solid var(--line, #c9d3de); border-radius: 4px; margin-bottom: 4px; }
+.net-tab { width: 100%; border-collapse: collapse; font-size: 12px; }
+.net-tab th { position: sticky; top: 0; background: var(--panel, #eef2f6); text-align: left; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line, #c9d3de); }
+.net-tab td { padding: 4px 6px; border-bottom: 1px solid rgba(128,128,128,.15); cursor: pointer; white-space: nowrap; }
+.net-tab tr.mine td { background: rgba(255,154,31,.10); }
+.net-tab tr.sel td { background: #cfe3ff; }
+body.dark .net-tab tr.sel td { background: #234a78; }
+.net-tab .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #9aa; }
+.net-tab .dot.ok { background: #2fb36b; } .net-tab .dot.warn { background: #e39b1b; }
+.net-hr { border: 0; border-top: 1px solid var(--line, #c9d3de); margin: 10px 0; }
+/* online állapot (TIA-szerű narancs jelzés) */
+body.plc-online #status { background: #d9790f; color: #1a1206; }
+body.plc-online #status .st-online { font-weight: 700; }
+body.plc-online #editor { box-shadow: inset 0 3px 0 #ff9a1f; }
 .net-grid { display: grid; grid-template-columns: 160px 1fr; gap: 6px 10px; align-items: center; }
 .net-users { display: flex; flex-direction: column; gap: 6px; }
 .net-urow { display: grid; grid-template-columns: 1fr 170px 1fr auto; gap: 6px; }

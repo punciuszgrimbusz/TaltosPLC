@@ -138,6 +138,11 @@ struct Core {
   void (*rnd)(uint8_t *, size_t) = nullptr;
   Job job;                                              // statikus: a hálózati taszk egyszerre egy kérést szolgál ki
   uint16_t engMax = 0;                                  // mérnöki hozzáférés: egy kérés legnagyobb adatrésze (0 = kikapcsolva)
+  // 0.6.1: azonosító az elérhető eszközök kereséséhez (a /api/hello 5.–7. sora: gépnév, lapka, firmware) és a LED-villogtatás
+  // kérése (POST /api/ident, nyilvános – mint az ipari CPU-k „LED villogtatása”; legfeljebb másodpercenként egyszer)
+  char ident[80] = { 0 };
+  volatile bool identReq = false;
+  uint32_t identLast = 0;
 
   void begin(uint32_t (*nowFn)(), void (*rndFn)(uint8_t *, size_t)) {
     now = nowFn; rnd = rndFn; rnd(secret, sizeof secret);
@@ -248,8 +253,15 @@ struct Core {
     if (method == 'G' && !strcmp(path, "/api/hello")) {
       // nyilvános: csak annyit árul el, hogy van-e beállított felhasználó és HMI
       // 0.6.0: 4. sor = mérnöki hozzáférés (0 = ki, különben egy kérés legnagyobb adatrésze bájtban)
-      snprintf(r.body, sizeof r.body, "TaltosPLC\n%u\n%u\n%u", userCount ? 1 : 0, hmiLoaded ? 1 : 0, (unsigned)engMax);
+      // 0.6.1: 5.–7. sor = gépnév, lapka, firmware (az elérhető eszközök listájához – a TaltosPLC Studio ebből ismeri fel a PLC-t)
+      snprintf(r.body, sizeof r.body, "TaltosPLC\n%u\n%u\n%u%s%s", userCount ? 1 : 0, hmiLoaded ? 1 : 0, (unsigned)engMax, ident[0] ? "\n" : "", ident);
       r.len = (uint16_t)strlen(r.body); return;
+    }
+    if (method == 'P' && !strcmp(path, "/api/ident")) {
+      uint32_t t = now();
+      if (identLast && t - identLast < 1000) { r.set(429, "Túl gyakori kérés"); return; }
+      identLast = t | 1; identReq = true;
+      r.set(200, "OK"); return;
     }
     if (method == 'P' && !strcmp(path, "/api/nonce")) {
       if (!userCount) { r.set(403, "Nincs felhasználó beállítva – USB-n, a Studióban állítsd be."); return; }
