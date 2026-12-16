@@ -614,6 +614,8 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 - Push a `main` ágra → Actions-építés (tesztek, firmware 4 lapra, Windows exe artifact), majd **GitHub Pages**
   (webes változat + `firmware/` csomag; a felhasználó ezen tesztel). Egyetlen workflow: `build.yml`.
 - `v*` címke → GitHub Release az exe-kkel és a firmware-rel.
+- Minden main-push után a `windows` job GitHub Release-t is ad (`v<desktop/package.json verzió>`, „Latest”; azonos verziónál a fájlok
+  cserélődnek) – állandó link: `releases/latest/download/TaltosPLC-Studio-telepito.exe` (verziószám nélküli másolat; hordozható: `…-hordozhato.exe`).
 - Verziószám: Studio = `core.js` `VERSION` + `desktop/package.json`; firmware = `TPLC_FW_VERSION` (külön emelendő, ha a firmware változik).
 - Hibajelentések: GitHub Issues (`hiba` / `ötlet` sablon); a Studio Súgó → Hibajelentés… diagnosztikát másol.
 
