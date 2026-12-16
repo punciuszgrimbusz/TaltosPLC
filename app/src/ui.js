@@ -1347,6 +1347,8 @@
       }
       return;
     }
+    const addEl = e.target.closest('[data-addpin]');
+    if (addEl && e.target.closest('.network')) { addPinClick(+e.target.closest('.network').dataset.net, addEl.getAttribute('data-addpin')); return; }
     const opEl = e.target.closest('[data-op]');
     const elEl = e.target.closest('[data-id]');
     const netBox = e.target.closest('.network');
@@ -1415,18 +1417,103 @@
     const oldPins = el.pins || {};
     const map = { R1: 'S1', S1: 'R1' };
     const pins = {};
-    for (const p of T.boxOperandPins(nb)) {
+    // bővített bemenetek (pl. ADD → MUL): a lábszám marad, ha az új utasítás is bővíthető
+    const keepN = nb.varPins ? T.varPinCount(el, T.BOX[el.k].varPins ? T.BOX[el.k] : nb) : 0;
+    for (const p of T.boxOperandPins(nb.varPins ? T.boxDefOf({ k, n: Math.max(nb.varPins.min, Math.min(nb.varPins.max, keepN || nb.varPins.def)) }) : nb)) {
       if (oldPins[p.n] !== undefined) pins[p.n] = oldPins[p.n];
       else if (map[p.n] && oldPins[map[p.n]] !== undefined) pins[p.n] = oldPins[map[p.n]];
     }
     const oldB = T.BOX[el.k];
     el.k = k;
     el.pins = pins;
+    if (nb.varPins) el.n = T.varPinCount({ k, n: keepN || nb.varPins.def }); else delete el.n;
     if (nb.dtypes && nb.dtypes.indexOf(el.dt) < 0) el.dt = nb.dt;
     if (!nb.dtypes) el.dt = '';
     if (nb.dt2types) { if (nb.dt2types.indexOf(el.dt2) < 0) el.dt2 = nb.dt2; } else el.dt2 = '';
     if (!nb.inst) el.inst = '';
     else if (!el.inst || !oldB.inst || oldB.instPrefix !== nb.instPrefix) el.inst = nextInstanceName(nb);
+  }
+  // ---------- TIA „Bemenet beszúrása / Kimenet beszúrása” (Insert input / output) ----------
+  // Bővíthető dobozok (ADD, MUL, MIN, MAX, AND, OR, XOR, MOVE, MUX, DEMUX, CALCULATE, JMP_LIST, SWITCH): a láb a
+  // sorozatba szúródik, a többi átszámozódik; FBD-ben az ÉS / VAGY kapu is bővíthető (új érintkező / új ág).
+  const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  function insertVarPinUI(ni, elId, at) {
+    let ok = false, el = null;
+    mutate(() => { el = T.findNode(block().networks[ni].root, elId); ok = !!el && T.insertVarPin(el, at); });
+    const b = el && T.BOX[el.k];
+    if (!ok && b && b.varPins) toast(`${b.title}: legfeljebb ${b.varPins.max} ${b.varPins.unit} lehet.`, 'err');
+    S.sel = { net: ni, ids: [elId] }; markSelection();
+    return ok;
+  }
+  function removeVarPinUI(ni, elId, at) {
+    let ok = false, el = null;
+    mutate(() => { el = T.findNode(block().networks[ni].root, elId); ok = !!el && T.removeVarPin(el, at); });
+    const b = el && T.BOX[el.k];
+    if (!ok && b && b.varPins) toast(`${b.title}: legalább ${b.varPins.min} ${b.varPins.unit} kell.`, 'err');
+  }
+  // ÉS kapu: új (üres) érintkező a sorba az utolsó tag után; VAGY kapu: új ág egy üres érintkezővel
+  function addGateInput(ni, kind, refId) {
+    const nc = { t: 'C', k: 'NO', op: '' };
+    let done = false;
+    mutate(() => {
+      const root = block().networks[ni].root;
+      if (kind === 'and') { if (T.findNode(root, refId)) { T.insertAfter(root, refId, nc); done = true; } }
+      else { const par = T.findNode(root, refId); if (par && par.t === 'P') { par.branches.push(T.ensureIds({ t: 'S', items: [nc] })); done = true; } }
+    });
+    if (!done) return;
+    S.sel = { net: ni, ids: [nc.id] }; markSelection();
+    setTimeout(() => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nc.id + '|op')}"]`); if (a) startOpEdit(ni, nc.id + '|op', a); }, 30);
+  }
+  function addPinClick(ni, key) {
+    const [a, b] = key.split('|');
+    if (a === 'and' || a === 'or') { addGateInput(ni, a, b); return; }
+    insertVarPinUI(ni, a, +b);
+  }
+  // Doboz Bool bemenete elé (pl. SR R1, RS S1, CTU R) további feltétel: VAGY = párhuzamos ág, ÉS = soros érintkező.
+  // A TIA-ban az SR/RS lábszáma rögzített – több reset-/set-feltételt a láb elé kötött logikával adunk (ugyanígy fordul).
+  function addPinCondition(ni, elId, pin, kind) {
+    const nc = { t: 'C', k: 'NO', op: '' };
+    mutate(() => {
+      const el = T.findNode(block().networks[ni].root, elId);
+      if (!el || el.t !== 'B') return;
+      el.pinNets = el.pinNets || {};
+      let ps = el.pinNets[pin];
+      if (!ps || !ps.items || !ps.items.length) {
+        const old = el.pins && el.pins[pin];
+        ps = el.pinNets[pin] = T.ensureIds(Object.assign({ t: 'S', items: [{ t: 'C', k: 'NO', op: old ? String(old) : '' }] }, ps && ps.tap ? { tap: ps.tap } : {}));
+        if (el.pins) delete el.pins[pin];
+      }
+      if (kind === 'and') T.insertAt(ps, ps.items.length, nc);
+      else if (ps.items.length === 1 && ps.items[0].t === 'P') ps.items[0].branches.push(T.ensureIds({ t: 'S', items: [nc] }));
+      else ps.items = [T.ensureIds({ t: 'P', branches: [{ t: 'S', items: ps.items }, { t: 'S', items: [nc] }] })];
+    });
+    S.sel = { net: ni, ids: [nc.id] }; markSelection();
+    setTimeout(() => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nc.id + '|op')}"]`); if (a) startOpEdit(ni, nc.id + '|op', a); }, 30);
+  }
+  // A helyi menü lábakra vonatkozó tételei (a jobb klikk helyén lévő láb szerint)
+  function pinMenuItems(ni, el, pinName) {
+    const items = [];
+    const b = T.BOX[el.k];
+    if (b && b.varPins && b.varPins.seq) {
+      const def = T.boxDefOf(el), n = def.n, unit = b.varPins.unit;
+      const idx = pinName ? T.varPinIndex(el, pinName) : -1;
+      items.push({ head: `${capFirst(unit)}ek (${n} / ${b.varPins.max})` });
+      if (idx >= 0) {
+        items.push({ l: `${capFirst(unit)} beszúrása (${pinName} alá)`, dis: n >= b.varPins.max, f: () => insertVarPinUI(ni, el.id, idx + 1) });
+        items.push({ l: `${capFirst(unit)} beszúrása (${pinName} fölé)`, dis: n >= b.varPins.max, f: () => insertVarPinUI(ni, el.id, idx) });
+        items.push({ l: `${pinName} törlése`, dis: n <= b.varPins.min, f: () => removeVarPinUI(ni, el.id, idx) });
+      } else {
+        items.push({ l: `${capFirst(unit)} hozzáadása`, dis: n >= b.varPins.max, f: () => insertVarPinUI(ni, el.id, n) });
+        items.push({ l: `Utolsó ${unit} törlése`, dis: n <= b.varPins.min, f: () => removeVarPinUI(ni, el.id, n - 1) });
+      }
+    }
+    const lp = T.logicPins(el, callDef);
+    if (pinName && lp.indexOf(pinName) >= 0) {
+      items.push({ head: `${pinName} bemenet feltételei` });
+      items.push({ l: `VAGY-feltétel hozzáadása (párhuzamos ág a(z) ${pinName} elé)`, f: () => addPinCondition(ni, el.id, pinName, 'or') });
+      items.push({ l: `ÉS-feltétel hozzáadása (soros érintkező a(z) ${pinName} elé)`, f: () => addPinCondition(ni, el.id, pinName, 'and') });
+    }
+    return items;
   }
   function onEditorContext(e) {
     if (!inCodeEditor()) return;
@@ -1498,6 +1585,9 @@
         if (d) items.push({ l: `Példány-DB megnyitása (${d.name})`, f: () => openTab(blockTab(d)) });
       }
     } else if (el && el.t === 'B') {
+      const opHit = e.target.closest('[data-op]');
+      const pk = opHit ? opHit.getAttribute('data-op').split('|pin:') : null;
+      items.push(...pinMenuItems(ni, el, pk && pk.length === 2 && pk[0] === el.id ? pk[1] : null));
       const fam = FAMILIES.find((f) => f.indexOf(el.k) >= 0);
       const b = T.BOX[el.k];
       if (fam && fam.length > 1) {
@@ -2257,6 +2347,7 @@
   function svgPoint(svg, cx, cy) { const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy; return pt.matrixTransform(svg.getScreenCTM().inverse()); }
   function onEditorMouseDown(e) {
     if (e.button !== 0 || S.toggleMode || !inCodeEditor() || e.target.closest('input,textarea,button')) return;
+    if (e.target.closest('[data-addpin]')) { e.preventDefault(); return; }
     const bh = e.target.closest('[data-bh]');
     const sl = !bh && e.target.closest('[data-slot]');
     if (!bh && !sl) {

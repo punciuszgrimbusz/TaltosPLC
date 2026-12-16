@@ -37,7 +37,7 @@ function randBox() {
     'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'ABS', 'INC', 'DEC', 'MIN', 'MAX', 'LIMIT', 'MOVE', 'ADDR', 'MULR', 'DIVR', 'SQRT', 'SQR',
     'CONV', 'ROUND', 'TRUNC', 'CEIL', 'FLOOR', 'NORM_X', 'SCALE_X', 'AND_W', 'OR_W', 'XOR_W', 'INV', 'SHL', 'SHR', 'ROL', 'ROR', 'ADDD', 'MULD',
     // fw 0.4.0
-    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT', 'PG', 'PG']);
+    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'XADD', 'XAND', 'XMOVE', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT', 'PG', 'PG']);
   const b = (k, pins, x) => {
     const el = Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: E.BOX[k].inst ? 'I' + (instN++) : '', pins }, x || {});
     if (el.inst && SC.bits.length === 0 && k !== 'GET' && k !== 'PUT') (E.TIMER_KINDS.indexOf(k) >= 0 ? TIMERS : k.startsWith('CT') ? COUNTERS : TRIGS).push([el.inst, k]);
@@ -54,6 +54,12 @@ function randBox() {
     case 'R_TRIG': case 'F_TRIG': return b(kind, {});
     case 'P_TRIG': case 'N_TRIG': return b(kind, { M_BIT: pick(['', '%M3.' + ri(0, 7)]) });
     case 'ADD': case 'SUB': case 'MUL': case 'DIV': case 'MOD': case 'MIN': case 'MAX': return b(kind, { IN1: intOp(), IN2: intOp(), OUT: intOut() });
+    // Studio 0.7.0 / fw 0.5.1: bővített bemenetek (Insert input) és MOVE több kimenettel
+    case 'XADD': { const k = pick(['ADD', 'MUL', 'MIN', 'MAX']), dt = pick(['Int', 'DInt', 'Real']), n = ri(3, 6), pins = {};
+      const op = dt === 'Int' ? intOp : dt === 'DInt' ? dintOp : realOp, out = dt === 'Int' ? intOut : dt === 'DInt' ? dintOut : realOut;
+      for (let i = 1; i <= n; i++) pins['IN' + i] = op(); pins.OUT = out(); return b(k, pins, { dt, n }); }
+    case 'XAND': { const n = ri(3, 6), pins = {}; for (let i = 1; i <= n; i++) pins['IN' + i] = wordOp(); pins.OUT = wordOut(); return b(pick(['AND_W', 'OR_W', 'XOR_W']), pins, { n }); }
+    case 'XMOVE': { const n = ri(2, 5), pins = { IN: intOp() }; for (let i = 1; i <= n; i++) if (i === 1 || rnd() < 0.8) pins['OUT' + i] = intOut(); return b('MOVE', pins, { n }); }
     case 'ADDD': return b('ADD', { IN1: dintOp(), IN2: dintOp(), OUT: dintOut() }, { dt: 'DInt' });
     case 'MULD': return b('MUL', { IN1: dintOp(), IN2: dintOp(), OUT: dintOut() }, { dt: 'DInt' });
     case 'ADDR': return b('ADD', { IN1: realOp(), IN2: realOp(), OUT: realOut() }, { dt: 'Real' });

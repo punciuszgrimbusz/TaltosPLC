@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.6.9';
+  const VERSION = '0.7.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -98,22 +98,22 @@
     IN_RANGE: { id: 36, title: 'IN_RANGE', dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon belül' },
     OUT_RANGE: { id: 37, title: 'OUT_RANGE', dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon kívül' },
 
-    ADD: { id: 40, title: 'ADD', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Összeadás' },
+    ADD: { id: 40, title: 'ADD', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Összeadás' },
     SUB: { id: 41, title: 'SUB', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Kivonás' },
-    MUL: { id: 42, title: 'MUL', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Szorzás' },
+    MUL: { id: 42, title: 'MUL', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Szorzás' },
     DIV: { id: 43, title: 'DIV', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Osztás' },
     MOD: { id: 44, title: 'MOD', en: true, dtypes: ['Int', 'DInt'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Osztási maradék' },
     NEG: { id: 45, title: 'NEG', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Előjelváltás' },
     ABS: { id: 46, title: 'ABS', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Abszolút érték' },
     INC: { id: 47, title: 'INC', en: true, dtypes: ['Int', 'DInt'], dt: 'Int', in: [], out: [P('IN/OUT', 'dt', { inout: true })], desc: 'Növelés eggyel' },
     DEC: { id: 48, title: 'DEC', en: true, dtypes: ['Int', 'DInt'], dt: 'Int', in: [], out: [P('IN/OUT', 'dt', { inout: true })], desc: 'Csökkentés eggyel' },
-    MIN: { id: 49, title: 'MIN', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Minimum' },
-    MAX: { id: 50, title: 'MAX', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Maximum' },
+    MIN: { id: 49, title: 'MIN', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Minimum' },
+    MAX: { id: 50, title: 'MAX', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Maximum' },
     LIMIT: { id: 51, title: 'LIMIT', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('MN', 'dt'), P('IN', 'dt'), P('MX', 'dt')], out: [P('OUT', 'dt')], desc: 'Határolás' },
     SQR: { id: 52, title: 'SQR', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Négyzet' },
     SQRT: { id: 53, title: 'SQRT', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Négyzetgyök' },
 
-    MOVE: { id: 60, title: 'MOVE', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT1', 'dt')], desc: 'Érték másolása' },
+    MOVE: { id: 60, title: 'MOVE', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 1, max: 16, def: 1, what: 'Kimenetek száma', seq: [['OUT', 1]], unit: 'kimenet' }, in: [P('IN', 'dt')], out: [P('OUT1', 'dt')], desc: 'Érték másolása (több kimenetre is)' },
 
     CONV: { id: 70, title: 'CONV', en: true, dtypes: ['Int', 'DInt', 'Real', 'Byte', 'Word', 'DWord'], dt: 'Int', dt2types: ['Int', 'DInt', 'Real', 'Byte', 'Word', 'DWord'], dt2: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Konvertálás' },
     ROUND: { id: 71, title: 'ROUND', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Kerekítés' },
@@ -123,9 +123,9 @@
     NORM_X: { id: 75, title: 'NORM_X', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('MIN', 'dt'), P('VALUE', 'dt'), P('MAX', 'dt')], out: [P('OUT', 'Real')], desc: 'Normálás 0..1 közé' },
     SCALE_X: { id: 76, title: 'SCALE_X', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('MIN', 'dt'), P('VALUE', 'Real'), P('MAX', 'dt')], out: [P('OUT', 'dt')], desc: 'Skálázás' },
 
-    AND_W: { id: 80, title: 'AND', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti ÉS' },
-    OR_W: { id: 81, title: 'OR', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti VAGY' },
-    XOR_W: { id: 82, title: 'XOR', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti KIZÁRÓ VAGY' },
+    AND_W: { id: 80, title: 'AND', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti ÉS' },
+    OR_W: { id: 81, title: 'OR', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti VAGY' },
+    XOR_W: { id: 82, title: 'XOR', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti KIZÁRÓ VAGY' },
     INV: { id: 83, title: 'INV', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Egyes komplemens' },
     SHR: { id: 85, title: 'SHR', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'dt'), P('N', 'Int')], out: [P('OUT', 'dt')], desc: 'Léptetés jobbra' },
     SHL: { id: 86, title: 'SHL', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'dt'), P('N', 'Int')], out: [P('OUT', 'dt')], desc: 'Léptetés balra' },
@@ -143,7 +143,7 @@
     ATAN: { id: 97, title: 'ATAN', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Arkusz tangens (radiánban)' },
     FRAC: { id: 98, title: 'FRAC', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Törtrész' },
     EXPT: { id: 99, title: 'EXPT', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt', 'Real'], dt2: 'Real', dt2sep: ' ** ', in: [P('IN1', 'dt'), P('IN2', 'dt2')], out: [P('OUT', 'dt')], desc: 'Hatványozás (IN1 az IN2-ediken)' },
-    CALCULATE: { id: 100, title: 'CALCULATE', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Képlet számítása (OUT := kifejezés)' },
+    CALCULATE: { id: 100, title: 'CALCULATE', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Képlet számítása (OUT := kifejezés)' },
     OK: { id: 101, title: 'OK', cmp: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [], desc: 'Érvényes (véges) Real-érték?' },
     NOT_OK: { id: 102, title: 'NOT_OK', cmp: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [], desc: 'Érvénytelen Real-érték (NaN vagy végtelen)?' },
 
@@ -154,8 +154,8 @@
     UFILL_BLK: { id: 114, title: 'UFILL_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület feltöltése megszakítás nélkül' },
 
     SEL: { id: 120, title: 'SEL', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', in: [P('G', 'Bool'), P('IN0', 'dt'), P('IN1', 'dt')], out: [P('OUT', 'dt')], desc: 'Kiválasztás (G = 0 → IN0, G = 1 → IN1)' },
-    MUX: { id: 121, title: 'MUX', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma' }, in: [P('K', 'Int'), P('IN0', 'dt'), P('IN1', 'dt'), P('ELSE', 'dt', { opt: true })], out: [P('OUT', 'dt')], desc: 'Multiplexer (a K-adik bemenet kerül a kimenetre)' },
-    DEMUX: { id: 122, title: 'DEMUX', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Kimenetek száma' }, in: [P('K', 'Int'), P('IN', 'dt')], out: [P('OUT0', 'dt', { opt: true }), P('OUT1', 'dt', { opt: true }), P('ELSE', 'dt', { opt: true })], desc: 'Demultiplexer (a bemenet a K-adik kimenetre kerül)' },
+    MUX: { id: 121, title: 'MUX', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 0]], unit: 'bemenet' }, in: [P('K', 'Int'), P('IN0', 'dt'), P('IN1', 'dt'), P('ELSE', 'dt', { opt: true })], out: [P('OUT', 'dt')], desc: 'Multiplexer (a K-adik bemenet kerül a kimenetre)' },
+    DEMUX: { id: 122, title: 'DEMUX', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Kimenetek száma', seq: [['OUT', 0]], unit: 'kimenet' }, in: [P('K', 'Int'), P('IN', 'dt')], out: [P('OUT0', 'dt', { opt: true }), P('OUT1', 'dt', { opt: true }), P('ELSE', 'dt', { opt: true })], desc: 'Demultiplexer (a bemenet a K-adik kimenetre kerül)' },
     DECO: { id: 123, title: 'DECO', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'Int')], out: [P('OUT', 'dt')], desc: 'Dekódolás (az OUT IN-edik bitje 1, a többi 0)' },
     ENCO: { id: 124, title: 'ENCO', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'dt')], out: [P('OUT', 'Int')], desc: 'Kódolás (a legalacsonyabb 1-es bit sorszáma)' },
 
@@ -165,8 +165,8 @@
     GET: { id: 142, title: 'GET', remote: true, flowIn: 'REQ', flowOut: 'NDR', inst: 8, instPrefix: 'GET_DB', in: [P('ID', 'Word'), P('ADDR_1', 'Ptr'), P('RD_1', 'Ptr')], out: [P('BUSY', 'Bool', { opt: true }), P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Adatok olvasása egy másik PLC memóriájából (PUT/GET-kapcsolaton, REQ felfutó élére)' },
     PUT: { id: 143, title: 'PUT', remote: true, flowIn: 'REQ', flowOut: 'DONE', inst: 8, instPrefix: 'PUT_DB', in: [P('ID', 'Word'), P('ADDR_1', 'Ptr'), P('SD_1', 'Ptr')], out: [P('BUSY', 'Bool', { opt: true }), P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Adatok írása egy másik PLC memóriájába (PUT/GET-kapcsolaton, REQ felfutó élére)' },
     RT: { id: 132, title: 'RT', internal: true, flowIn: 'EN', flowOut: '', in: [], out: [], desc: 'Időzítő nullázása (a -(RT)- tekercs belső doboza)' },
-    JMP_LIST: { id: 140, title: 'JMP_LIST', jump: true, flowIn: 'EN', flowOut: '', varPins: { min: 2, max: 16, def: 2, what: 'Célok száma' }, in: [P('K', 'Int')], out: [P('DEST0', 'Label', { opt: true }), P('DEST1', 'Label', { opt: true })], desc: 'Ugráslista (ugrás a K-adik címkére)' },
-    SWITCH: { id: 141, title: 'SWITCH', jump: true, flowIn: 'EN', flowOut: '', dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord'], dt: 'Int', varPins: { min: 1, max: 16, def: 2, what: 'Összehasonlítások száma' }, in: [P('K', 'dt'), P('IN0', 'dt', { label: '==' }), P('IN1', 'dt', { label: '==' })], out: [P('DEST0', 'Label', { opt: true }), P('DEST1', 'Label', { opt: true }), P('ELSE', 'Label', { opt: true })], desc: 'Ugráselosztó (K összehasonlítása, ugrás az első teljesülőhöz)' },
+    JMP_LIST: { id: 140, title: 'JMP_LIST', jump: true, flowIn: 'EN', flowOut: '', varPins: { min: 2, max: 16, def: 2, what: 'Célok száma', seq: [['DEST', 0]], unit: 'cél' }, in: [P('K', 'Int')], out: [P('DEST0', 'Label', { opt: true }), P('DEST1', 'Label', { opt: true })], desc: 'Ugráslista (ugrás a K-adik címkére)' },
+    SWITCH: { id: 141, title: 'SWITCH', jump: true, flowIn: 'EN', flowOut: '', dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord'], dt: 'Int', varPins: { min: 1, max: 16, def: 2, what: 'Összehasonlítások száma', seq: [['IN', 0], ['DEST', 0]], unit: 'összehasonlítás' }, in: [P('K', 'dt'), P('IN0', 'dt', { label: '==' }), P('IN1', 'dt', { label: '==' })], out: [P('DEST0', 'Label', { opt: true }), P('DEST1', 'Label', { opt: true }), P('ELSE', 'Label', { opt: true })], desc: 'Ugráselosztó (K összehasonlítása, ugrás az első teljesülőhöz)' },
   };
   // Doboz alapértelmezések
   for (const [k, b] of Object.entries(BOX)) {
@@ -176,6 +176,8 @@
     if (b.flowIn === undefined) b.flowIn = '';
     if (b.flowOut === undefined) b.flowOut = '';
   }
+  // A régebbi firmware ezeknél csak az első két bemenetet / az első kimenetet kezelné
+  const FW051_EXPAND = new Set(['ADD', 'MUL', 'MIN', 'MAX', 'AND_W', 'OR_W', 'XOR_W', 'MOVE']);
   const BOX_BY_ID = {};
   for (const b of Object.values(BOX)) BOX_BY_ID[b.id] = b;
 
@@ -202,7 +204,10 @@
     if (boxDefCache.has(ck)) return boxDefCache.get(ck);
     let pins;
     switch (b.key) {
-      case 'CALCULATE': pins = { in: rng.map((i) => P('IN' + (i + 1), 'dt')), out: [P('OUT', 'dt')] }; break;
+      case 'CALCULATE': case 'ADD': case 'MUL': case 'MIN': case 'MAX': case 'AND_W': case 'OR_W': case 'XOR_W':
+        pins = { in: rng.map((i) => P('IN' + (i + 1), 'dt')), out: [P('OUT', 'dt')] }; break;
+      // MOVE: OUT1 kötelező, a beszúrt további kimenetek (OUT2…) üresen is maradhatnak
+      case 'MOVE': pins = { in: [P('IN', 'dt')], out: rng.map((i) => P('OUT' + (i + 1), 'dt', i ? { opt: true } : undefined)) }; break;
       case 'MUX': pins = { in: [P('K', 'Int')].concat(rng.map((i) => P('IN' + i, 'dt')), [P('ELSE', 'dt', { opt: true })]), out: [P('OUT', 'dt')] }; break;
       case 'DEMUX': pins = { in: [P('K', 'Int'), P('IN', 'dt')], out: rng.map((i) => P('OUT' + i, 'dt', { opt: true })).concat([P('ELSE', 'dt', { opt: true })]) }; break;
       case 'JMP_LIST': pins = { in: [P('K', 'Int')], out: rng.map((i) => P('DEST' + i, 'Label', { opt: true })) }; break;
@@ -211,6 +216,61 @@
     const d = Object.assign({}, b, pins, { n });
     boxDefCache.set(ck, d);
     return d;
+  }
+
+  // TIA „Bemenet beszúrása / Kimenet beszúrása” (Insert input / output): a bővíthető dobozok (varPins.seq) lábai
+  // névsorozatok (IN1, IN2… / IN0, IN1… / OUT1… / DEST0…). varPinIndex: a láb hányadik a sorozatban (-1 = nem bővíthető láb).
+  function varPinIndex(el, pinName) {
+    const b = BOX[el && el.k];
+    if (!b || !b.varPins || !b.varPins.seq) return -1;
+    const n = varPinCount(el, b);
+    for (const [pre, base] of b.varPins.seq) {
+      const m = new RegExp('^' + pre + '(\\d+)$').exec(String(pinName || ''));
+      if (m) { const i = +m[1] - base; if (i >= 0 && i < n) return i; }
+    }
+    return -1;
+  }
+  // A sorozatok i. és j. lába közti átrendezéshez: a régi index → új index leképezés alapján átírja a lábak
+  // operandusait, az elé kötött logikát (pinNets), a SWITCH összehasonlításait és a CALCULATE képletét.
+  function remapVarPins(el, b, oldN, newN, map) {
+    const pins = el.pins || (el.pins = {});
+    for (const [pre, base] of b.varPins.seq) {
+      for (const store of [pins, el.pinNets]) {
+        if (!store) continue;
+        const old = {};
+        for (let i = 0; i < oldN; i++) { const k = pre + (base + i); if (store[k] !== undefined) old[i] = store[k]; delete store[k]; }
+        for (let i = 0; i < oldN; i++) { const j = map(i); if (j >= 0 && j < newN && old[i] !== undefined) store[pre + (base + j)] = old[i]; }
+      }
+    }
+    if (el.pinNets && !Object.keys(el.pinNets).length) delete el.pinNets;
+    if (b.key === 'SWITCH') {
+      const cmps = Array.from({ length: oldN }, (_, i) => switchCmpOf(el, i));
+      const nc = Array.from({ length: newN }, () => '==');
+      cmps.forEach((c, i) => { const j = map(i); if (j >= 0 && j < newN) nc[j] = c; });
+      el.cmps = nc;
+    }
+    if (b.key === 'CALCULATE' && typeof el.expr === 'string')
+      el.expr = el.expr.replace(/\bIN(\d+)\b/gi, (w, d) => { const j = map(+d - 1); return j >= 0 ? 'IN' + (j + 1) : w; });
+    el.n = newN;
+  }
+  // Új láb a sorozat `at`. helyére (0-tól; a régi `at`. és a többi eggyel lejjebb kerül). Visszaad: sikerült-e.
+  function insertVarPin(el, at) {
+    const b = BOX[el && el.k];
+    if (!b || !b.varPins || !b.varPins.seq) return false;
+    const n = varPinCount(el, b);
+    if (n >= b.varPins.max) return false;
+    at = Math.max(0, Math.min(n, at === undefined || at === null ? n : at));
+    remapVarPins(el, b, n, n + 1, (i) => (i < at ? i : i + 1));
+    return true;
+  }
+  // A sorozat `at`. lábának törlése (a többi feljebb csúszik)
+  function removeVarPin(el, at) {
+    const b = BOX[el && el.k];
+    if (!b || !b.varPins || !b.varPins.seq) return false;
+    const n = varPinCount(el, b);
+    if (n <= b.varPins.min || at < 0 || at >= n) return false;
+    remapVarPins(el, b, n, n - 1, (i) => (i < at ? i : i === at ? -1 : i - 1));
+    return true;
   }
 
   // A doboz operandus-lábai a bájtkódban ebben a sorrendben szerepelnek
@@ -895,7 +955,7 @@
   // A beépített dobozok és blokkhívások mely bemenetei kaphatnak logikát (Bool, nem az áramút-bemenet)
   function logicPins(el, callDef) {
     if (!el || el.t !== 'B') return [];
-    const b = el.k === 'CALL' ? (callDef ? callDef(el) : null) : BOX[el.k];
+    const b = el.k === 'CALL' ? (callDef ? callDef(el) : null) : boxDefOf(el);
     if (!b || b.cmp) return [];
     return b.in.filter((p) => p.t === 'Bool').map((p) => p.n);
   }
@@ -3285,6 +3345,8 @@
             }
             ops.length = 0; ops.push(...list);
           }
+          // fw 0.5.1: ADD/MUL/MIN/MAX/AND/OR/XOR kettőnél több bemenettel, MOVE több kimenettel
+          if (FW051_EXPAND.has(b.key) && b.n > BOX[b.key].varPins.def) st.fw051 = true;
           emitBox(b.id, dt, dt2, inst, ops, tail, ni, el);
           trace(el);
           return;
@@ -3693,7 +3755,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
@@ -4436,21 +4498,25 @@
       const fitInt = (v) => { if (!isReal && rng && (v < rng[0] || v > rng[1])) eno = 0; return wrapType(dt, v); };
       switch (k) {
         case 'ADD': case 'SUB': case 'MUL': case 'DIV': case 'MOD': case 'MIN': case 'MAX': {
-          const a = this.rdVal(ops[0], dt), bb = this.rdVal(ops[1], dt);
-          let r;
-          if (isReal) {
-            if (k === 'ADD') r = Math.fround(a + bb); else if (k === 'SUB') r = Math.fround(a - bb);
-            else if (k === 'MUL') r = Math.fround(a * bb); else if (k === 'DIV') { r = Math.fround(a / bb); if (!isFinite(r)) eno = 0; }
-            else if (k === 'MIN') r = Math.min(a, bb); else if (k === 'MAX') r = Math.max(a, bb);
-          } else {
-            if (k === 'ADD') r = fitInt(a + bb);
-            else if (k === 'SUB') r = fitInt(a - bb);
-            else if (k === 'MUL') { const exact = a * bb; r = dt === T.INT ? fitInt(exact) : (exact < rng[0] || exact > rng[1] ? (eno = 0, Math.imul(a, bb)) : exact); }
-            else if (k === 'DIV') { if (bb === 0) { eno = 0; r = 0; } else r = fitInt(Math.trunc(a / bb)); }
-            else if (k === 'MOD') { if (bb === 0) { eno = 0; r = 0; } else r = wrapType(dt, a % bb); }
-            else if (k === 'MIN') r = Math.min(a, bb); else r = Math.max(a, bb);
+          // bővíthető (ADD, MUL, MIN, MAX): IN1..INn, OUT – balról jobbra, lépésenként ugyanúgy, mint két bemenetnél
+          const ni = ops.length - 1;
+          let r = this.rdVal(ops[0], dt);
+          for (let q = 1; q < ni; q++) {
+            const a = r, bb = this.rdVal(ops[q], dt);
+            if (isReal) {
+              if (k === 'ADD') r = Math.fround(a + bb); else if (k === 'SUB') r = Math.fround(a - bb);
+              else if (k === 'MUL') r = Math.fround(a * bb); else if (k === 'DIV') { r = Math.fround(a / bb); if (!isFinite(r)) eno = 0; }
+              else if (k === 'MIN') r = a < bb ? a : bb; else if (k === 'MAX') r = a > bb ? a : bb; // mint a C++ VM (NaN, ±0 is bitre azonos)
+            } else {
+              if (k === 'ADD') r = fitInt(a + bb);
+              else if (k === 'SUB') r = fitInt(a - bb);
+              else if (k === 'MUL') { const exact = a * bb; r = dt === T.INT ? fitInt(exact) : (exact < rng[0] || exact > rng[1] ? (eno = 0, Math.imul(a, bb)) : exact); }
+              else if (k === 'DIV') { if (bb === 0) { eno = 0; r = 0; } else r = fitInt(Math.trunc(a / bb)); }
+              else if (k === 'MOD') { if (bb === 0) { eno = 0; r = 0; } else r = wrapType(dt, a % bb); }
+              else if (k === 'MIN') r = Math.min(a, bb); else r = Math.max(a, bb);
+            }
           }
-          this.wrVal(ops[2], r, dt); break;
+          this.wrVal(ops[ni], r, dt); break;
         }
         case 'NEG': { const a = this.rdVal(ops[0], dt); this.wrVal(ops[1], isReal ? -a : fitInt(-a), dt); break; }
         case 'ABS': { const a = this.rdVal(ops[0], dt); this.wrVal(ops[1], isReal ? Math.abs(a) : fitInt(Math.abs(a)), dt); break; }
@@ -4462,7 +4528,7 @@
         }
         case 'SQR': { const a = this.rdVal(ops[0], T.REAL); this.wrVal(ops[1], Math.fround(a * a), T.REAL); break; }
         case 'SQRT': { const a = this.rdVal(ops[0], T.REAL); if (a < 0) eno = 0; this.wrVal(ops[1], Math.fround(Math.sqrt(a)), T.REAL); break; }
-        case 'MOVE': { const a = this.rdVal(ops[0], dt); this.wrVal(ops[1], a, dt); break; }
+        case 'MOVE': { const a = this.rdVal(ops[0], dt); for (let q = 1; q < ops.length; q++) this.wrVal(ops[q], a, dt); break; }
         case 'CONV': {
           const a = this.rdVal(ops[0], dt);
           let r;
@@ -4506,9 +4572,10 @@
           break;
         }
         case 'AND_W': case 'OR_W': case 'XOR_W': {
-          const a = this.rdVal(ops[0], dt), bb = this.rdVal(ops[1], dt);
-          const r = k === 'AND_W' ? (a & bb) : k === 'OR_W' ? (a | bb) : (a ^ bb);
-          this.wrVal(ops[2], wrapType(dt, r), dt); break;
+          const ni = ops.length - 1;
+          let r = this.rdVal(ops[0], dt);
+          for (let q = 1; q < ni; q++) { const bb = this.rdVal(ops[q], dt); r = wrapType(dt, k === 'AND_W' ? (r & bb) : k === 'OR_W' ? (r | bb) : (r ^ bb)); }
+          this.wrVal(ops[ni], wrapType(dt, r), dt); break;
         }
         case 'INV': { const a = this.rdVal(ops[0], dt); this.wrVal(ops[1], wrapType(dt, ~a), dt); break; }
         case 'SHR': case 'SHL': case 'ROR': case 'ROL': {
@@ -4833,7 +4900,7 @@
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
-    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
+    parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
