@@ -257,6 +257,11 @@ adatblokkok mappaként (`data-folder`); belépés kattintással, Enterrel vagy �
 (`isSysTag`: név a `sysTagDefs`-ből és a jelenlegi bájtnak megfelelő cím) a PLC-változók táblájában nem látszanak (tájékoztató sor
 „Megjelenítés” gombbal, `S.showSysTags`), a modellben (`plc.tags`) és a fordításban változatlanul ott vannak; a rejtett sorokat a táblázat-
 modul nem másolja és nem törli (`spec.skip`). Az operandus-választóban külön csoport: „Rendszer- és órajel-memória” (a PLC-változók után).
+**Átméretezhető panelek, kattintásra nyíló lista** (Studio 0.6.8, a felhasználó kérésére, 2026-12-16): a projektnavigátor, a jobb oldali
+kártyák és az alsó panel határa húzható (`initSplitters`: `body`-ba tett fix `.splitter`-ek, `#split-tree/-cards/-insp`, a `#app` CSS-
+változói `--tree-w`, `--cards-w`, `--insp-h`; korlátok, dupla kattintás = alapméret, `localStorage` `taltosplc.layout.v1`; a kezdőlap
+(`#start`, z 50) eltakarja őket). A `withSuggest` mezők (HMI-tervező változója, tulajdonságok, megfigyelőtábla) kattintásra is lenyitják a
+változólistát. Teszt: `tests/ui_layout.py`.
 
 ### Táltos IO-N – Arduino Nano/Uno távoli I/O (Studio 0.5.17 – a felhasználó kérésére, 2026-12-15)
 Tesztmodul a TáltosBuson (RS485 / Modbus RTU; a PROFIBUS DP távoli I/O-állomásának mintájára), a felhasználó otthoni
@@ -541,7 +546,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
