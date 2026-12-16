@@ -44,5 +44,12 @@ with sync_playwright() as p:
     ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.3.9"'), 'fordítás rendben')
     h = S('return T.readImageHeader(S.compiled.image).modbus')
     ok(h and [(x['fc'], x['reg'], x['qty'], x['off']) for x in h['items']] == [(4, 0, 4, 20), (6, 0, 1, 10)], 'Modbus-tételek: 04 reg 0..3 → %IW20, 06 reg 0 ← %QW10')
+    # diagnosztikai fájl: a busz beállítása és a tételek listája (a PLC tétel-sorszámaihoz)
+    with pg.expect_download() as dl:
+        pg.click('#menubar .menu > button:has-text("PLC")'); pg.wait_for_timeout(100)
+        pg.click('#menubar .menu.open .drop button:has-text("Diagnosztikai fájl mentése")')
+    dj = json.load(open(dl.value.path()))
+    mbd = dj.get('modbus') or {}
+    ok([(t['sorszam'], t['eszkoz'], t['fc']) for t in mbd.get('tetelek', [])] == [(1, 'IO_N_1', 4), (2, 'IO_N_1', 6)] and mbd.get('baud') == 9600, 'diagnosztikai fájl: Modbus-tételek és busz ' + json.dumps(mbd, ensure_ascii=False)[:200])
     if fails or errors: print('HIBÁK:', fails, errors); sys.exit(1)
     print('\nTáltos IO-N UI: minden rendben.')
