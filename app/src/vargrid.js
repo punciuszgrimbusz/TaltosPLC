@@ -291,7 +291,8 @@
       if (!r || !specOf(sel.key)) return;
       const key = sel.key;
       wantFocus = true;
-      mutate(() => specOf(key).list().splice(r[0], r[1] - r[0] + 1));
+      const spec = specOf(key);
+      mutate(() => { const list = spec.list(); for (let k = Math.min(r[1], list.length - 1); k >= r[0]; k--) if (!(spec.skip && spec.skip(list[k]))) list.splice(k, 1); });
       sel = null;
       cur = { key, i: r[0], c: cur && cur.key === key ? cur.c : 'name' };
       if (!pending) restoreAll();
@@ -303,7 +304,7 @@
       const r = selRange();
       const spec = sel && specOf(sel.key);
       if (!r || !spec) return null;
-      const rows = clone(spec.list().slice(r[0], r[1] + 1));
+      const rows = clone(spec.list().slice(r[0], r[1] + 1).filter((x) => !(spec.skip && spec.skip(x))));
       clip = { text: rowsText(spec, rows), rows };
       return clip;
     }

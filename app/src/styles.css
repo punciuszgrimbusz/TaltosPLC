@@ -740,3 +740,5 @@ table.vgrid tr.gsel td.num { background: var(--sel); color: #fff; }
 .op-suggest .sg-item.back .sg-name { color: var(--muted); }
 .op-dd { position: absolute; z-index: 21; width: 22px; height: 24px; border: 1px solid var(--sel); border-radius: 0 4px 4px 0; background: var(--panel); color: var(--sel); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .op-dd:hover { background: var(--sel-bg); }
+.sys-note { padding: 4px 12px; }
+.linkbtn { border: 0; background: none; color: var(--sel); cursor: pointer; text-decoration: underline; padding: 0 2px; font: inherit; }

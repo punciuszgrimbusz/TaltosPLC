@@ -1598,7 +1598,10 @@
       }
       if (b.type === 'FC' && b.iface.Return && b.iface.Return !== 'Void') out.push({ text: '#Ret_Val', name: 'Ret_Val', type: b.iface.Return, detail: 'Return', comment: '', group: 0 });
     }
-    for (const t of S.project.tags) if (t.name) out.push({ text: '"' + t.name + '"', name: t.name, type: t.type, detail: t.addr || '', comment: t.comment || '', group: 1 });
+    for (const t of S.project.tags) if (t.name) {
+      const sys = T.isSysTag(S.project, t);
+      out.push({ text: '"' + t.name + '"', name: t.name, type: t.type, detail: t.addr || '', comment: t.comment || '', group: 1, sys, head: sys ? 'Rendszer- és órajel-memória' : undefined });
+    }
     if (S.compiled && S.compiled.dbs) {
       for (const d of S.compiled.dbs.values()) {
         const src = S.project.blocks.find((x) => x.type === 'DB' && x.name === d.name);
@@ -1692,7 +1695,7 @@
         // felső szint: lokális + PLC-változók, alattuk az adatblokkok mappaként
         const flat = all.filter((c) => c.group < 2);
         const fitting = flat.filter((c) => c.fits);
-        list = (opts.want && fitting.length ? fitting : flat).sort((a, b) => a.group - b.group || byName(a, b));
+        list = (opts.want && fitting.length ? fitting : flat).sort((a, b) => a.group - b.group || (a.sys ? 1 : 0) - (b.sys ? 1 : 0) || byName(a, b));
         const folders = dbBlocks().map((d) => {
           const mem = all.filter((c) => c.group === 2 && c.db === d.name);
           return { folder: d.name, name: d.name, group: 2, type: 'DB', detail: '%DB' + d.num, fits: !opts.want || mem.some((c) => c.fits), n: mem.length,
@@ -1707,7 +1710,7 @@
       const fitting = list.filter((c) => c.fits);
       if (opts.want && fitting.length) list = fitting;
       const score = (c) => (fold(c.name).startsWith(q) ? 0 : 1);
-      list.sort((a, b) => a.group - b.group || score(a) - score(b) || byName(a, b));
+      list.sort((a, b) => a.group - b.group || (a.sys ? 1 : 0) - (b.sys ? 1 : 0) || score(a) - score(b) || byName(a, b));
       const folders = dbBlocks().filter((d) => fold(d.name).includes(q)).map((d) => ({ folder: d.name, name: d.name, group: 2, type: 'DB', detail: '%DB' + d.num, fits: true, comment: 'Enter / → : belépés az adatblokkba' }));
       items = list.slice(0, 200);
       const gi = items.findIndex((c) => c.group === 2);
@@ -2546,7 +2549,10 @@
   function renderTagEditor(ed) {
     const errs = tagErrors();
     const types = Object.keys(T.TYPE_BY_NAME);
-    const rows = S.project.tags.map((t, i) => h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '', 'data-row': i, 'data-gk': 'tags', 'data-gi': i },
+    // a rendszer- és órajel-memória változói rejtve (az operandus-választóban látszanak), ha nem kérik a megjelenítésüket
+    const sysN = S.project.tags.filter((t) => T.isSysTag(S.project, t)).length;
+    const hideSys = !S.showSysTags;
+    const rows = S.project.tags.map((t, i) => (hideSys && T.isSysTag(S.project, t)) ? null : h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '', 'data-row': i, 'data-gk': 'tags', 'data-gi': i },
       h('td', { class: 'num' }, i + 1),
       h('td', {}, h('input', { value: t.name, 'data-c': 'name', onchange: (e) => tagSet(i, 'name', e.target.value.trim()) })),
       h('td', {}, h('select', { 'data-c': 'type', onchange: (e) => tagSet(i, 'type', e.target.value) }, types.map((x) => h('option', { value: x, selected: x === t.type }, x)))),
@@ -2570,6 +2576,8 @@
       h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
         h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)'),
         h('div', { class: 'grow' }), G.toolbar('tags')),
+      sysN ? h('div', { class: 'sys-note hint' }, `${sysN} rendszerváltozó (rendszer- és órajel-memória: FirstScan, Clock_1Hz …) ${hideSys ? 'rejtve – a programban a változóválasztóban érhetők el.' : 'látható.'} `,
+        h('button', { class: 'linkbtn', id: 'sys-toggle', onclick: () => { S.showSysTags = !S.showSysTags; renderEditor(); } }, hideSys ? 'Megjelenítés' : 'Elrejtés')) : null,
       h('div', { class: 'tblwrap' }, table));
     G.attach(table, tagGridSpec());
     updateValueCells();
@@ -2578,6 +2586,7 @@
   function tagGridSpec() {
     return {
       key: 'tags', list: () => S.project.tags, tsv: ['name', 'type', 'addr', 'comment'], fillCol: 'name',
+      skip: (t) => !S.showSysTags && T.isSysTag(S.project, t),   // rejtett rendszerváltozó: nem másolódik, nem törlődik
       make: () => ({ name: 'Valtozo_1', type: 'Bool', addr: freeAddress(2, 'Bool'), comment: '' }),
       usedNames: () => new Set(S.project.tags.map((t) => String(t.name || '').toLowerCase())),
       fromObj: (o) => {
@@ -3063,7 +3072,7 @@
     const byte = T.freeSysByte(S.sol, S.project, kind);
     if (byte < 0) { toast('Nincs szabad bájt az M-területen.', 'err'); renderEditor(); return; }
     mutate(() => { cfg.enabled = true; cfg.byte = byte; setSysTags(defs, byte); });
-    toast(kind === 'sys' ? `Rendszermemória: MB${byte} – FirstScan, AlwaysTRUE … felvéve a PLC-változók közé.` : `Órajel-memória: MB${byte} – Clock_10Hz … Clock_0.5Hz felvéve a PLC-változók közé.`, 'ok', 6000);
+    toast((kind === 'sys' ? `Rendszermemória: MB${byte} – FirstScan, AlwaysTRUE …` : `Órajel-memória: MB${byte} – Clock_10Hz … Clock_0.5Hz`) + ' felvéve. A programban a változóválasztóban érhetők el (a változótáblában rejtve).', 'ok', 6000);
   }
   function setSysByte(kind, v) {
     const d = S.project.device;
