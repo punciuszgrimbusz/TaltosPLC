@@ -5636,7 +5636,8 @@
   // ==================================================================
   const IO_BOARD_KEY = 'taltosplc.ion.board';
   let avrBusy = 0;   // > 0: Arduino-ablak nyitva – a PLC automatikus visszakapcsolódása addig nem nyit portot
-  const d0Warn = () => h('div', { class: 'io-warn' }, h('b', {}, '⚠ Előtte húzd ki a D0 (RX) vezetéket!'), ' Az RS485-modul a D0-ra kötött kimenetével „lefogja” az USB-s adatot – a feltöltés és a beállítás csak nélküle megy. Utána kösd vissza.');
+  const d0Warn = () => h('div', { class: 'io-warn' }, h('b', {}, 'Bekötés (firmware 1.2-től): '), 'RS485-modul kimenete (RO, a buszról vett adat) → D11, bemenete (DI) → D12. Az USB (D0/D1) szabad, a busz bekötve maradhat. ',
+    h('b', {}, 'Régi (1.1-es) modulnál'), ', ha az RS485-modul még a D0/D1-en van: előbb húzd ki a D0-t, és feltöltés után kösd át a D11/D12-re.');
   async function pickSerial(addLog) {
     try { return await navigator.serial.requestPort({ filters: USB_FILTERS }); }
     catch (e) {
@@ -5668,7 +5669,7 @@
     const bus = master ? Object.assign(T.modbusDefaults(master.device.profile), master.device.modbus || {}) : null;
     const cfgOn = h('input', { type: 'checkbox', id: 'io-fw-cfg', checked: true });
     const fSlave = h('input', { id: 'io-fw-slave', type: 'number', min: 1, max: 247, value: dev && dev.slave ? dev.slave : 1, style: { width: '80px' } });
-    const fBaud = h('select', { id: 'io-fw-baud' }, T.MB_BAUDS.filter((b) => b >= 9600).map((b) => h('option', { value: b, selected: b === (bus ? +bus.baud : 9600) }, b + ' baud')));
+    const fBaud = h('select', { id: 'io-fw-baud' }, T.MB_BAUDS.filter((b) => b >= 9600 && b <= 38400).map((b) => h('option', { value: b, selected: b === (bus ? +bus.baud : 9600) }, b + ' baud')));
     const syncCfg = () => { fSlave.disabled = fBaud.disabled = !cfgOn.checked; };
     cfgOn.addEventListener('change', syncCfg);
     const verLine = h('div', { class: 'hint' }, 'Firmware-lista betöltése…');
@@ -5719,8 +5720,8 @@
           if (cfgDone && dev && +dev.slave !== +fSlave.value) { mutate(() => { dev.slave = +fSlave.value; }); addLog(`A projektben is ${fSlave.value} lett a cím.`); }
           phase.textContent = 'Kész!';
         }
-        addLog(cfgDone ? `Siker! Most kösd vissza a D0-t. A modul címe az RS485-ön: ${fSlave.value}, sebessége ${fBaud.value} baud.`
-          : 'Siker! Most kösd vissza a D0-t. A modul az RS485-ön a beállított címen és sebességen válaszol (gyárilag 1-es cím, 9600 baud).');
+        addLog((cfgDone ? `Siker! A modul címe az RS485-ön: ${fSlave.value}, sebessége ${fBaud.value} baud.`
+          : 'Siker! A modul az RS485-ön a beállított címen és sebességen válaszol (gyárilag 1-es cím, 9600 baud).') + ' A busz bekötése: modul kimenete (RO) → D11, bemenete (DI) → D12.');
         toast('Az Arduino firmware-e feltöltve.', 'ok');
         setupBtn.style.display = ''; setupBtn.className = 'btn pri'; goBtn.className = 'btn';
       } catch (e) {
@@ -5763,7 +5764,7 @@
     const infoBox = h('div', { class: 'hint', id: 'io-info' }, 'Még nincs kapcsolat.');
     const num = (id, v, min, max) => h('input', { id, type: 'number', min, max, value: v, style: { width: '90px' } });
     const fSlave = num('io-slave', dev ? dev.slave : 1, 1, 247);
-    const fBaud = h('select', { id: 'io-baud' }, T.MB_BAUDS.filter((b) => b >= 9600).map((b) => h('option', { value: b, selected: b === (bus ? +bus.baud : 9600) }, b + ' baud')));
+    const fBaud = h('select', { id: 'io-baud' }, T.MB_BAUDS.filter((b) => b >= 9600 && b <= 38400).map((b) => h('option', { value: b, selected: b === (bus ? +bus.baud : 9600) }, b + ' baud')));
     const fWd = num('io-wd', 1000, 0, 60000), fFilt = num('io-filt', 5, 0, 50);
     const fDiInv = h('input', { type: 'checkbox', id: 'io-diinv', checked: true }), fDqInv = h('input', { type: 'checkbox', id: 'io-dqinv' });
     const writeBtn = h('button', { class: 'btn', id: 'io-write', disabled: true }, 'Beírás a modulba');
@@ -5791,7 +5792,7 @@
         const port = await pickSerial(addLog); if (!port) return;
         if (S.link && port === S.port) { addLog('Ez a PLC portja – az Arduinót a saját USB-kábelén csatlakoztasd.'); return; }
         addLog('A port megnyitása újraindítja az Arduinót – kb. 2 s…');
-        conn = await A.connectModule(port, { bauds: [bus ? +bus.baud : 9600], log: addLog });
+        conn = await A.connectModule(port, { bauds: [9600, bus ? +bus.baud : 9600], log: addLog });   // 1.2-től az USB mindig 9600
         fill(conn.info);
         writeBtn.disabled = liveBtn.disabled = false;
         const nDq = conn.info.nDq;
@@ -5813,7 +5814,8 @@
         addLog(`Beírva (EEPROM): cím ${want.slave}, ${want.baud100 * 100} baud, felügyelet ${want.wdMs} ms.`);
         toast('A modul beállítása elmentve.', 'ok');
         if (dev && +dev.slave !== want.slave) { mutate(() => { dev.slave = want.slave; }); addLog(`A projektben is ${want.slave} lett a cím.`); }
-        if (baudChanged) { addLog('A sebesség változott – a kapcsolatot bontom; újra a „Kapcsolódás”-sal éred el.'); const cc = conn; conn = null; live = false; writeBtn.disabled = liveBtn.disabled = true; await cc.io.close(); }
+        const usbFixed = !T.versionLess(conn.info.fw, '1.2');   // 1.2-től az USB sebessége nem változik a buszéval
+        if (baudChanged && !usbFixed) { addLog('A sebesség változott – a kapcsolatot bontom; újra a „Kapcsolódás”-sal éred el.'); const cc = conn; conn = null; live = false; writeBtn.disabled = liveBtn.disabled = true; await cc.io.close(); }
         else { conn.info = await A.readInfo(conn.mb); fill(conn.info); }
       } catch (e) { addLog('HIBA: ' + e.message); }
     });

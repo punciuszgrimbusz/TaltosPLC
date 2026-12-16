@@ -59,6 +59,9 @@ static void unit() {
   s.cfgChanged = false;
   n = ask(s, { 1, 6, 0x01, 0x02, 0, 192 }); CHECK(n == 8 && s.cfg.baud100 == 192 && s.commChanged, "sebesség 19200 (a válasz még a régi sebességgel megy)");
   n = ask(s, { 1, 6, 0x01, 0x02, 0, 100 }); CHECK(R[1] == 0x86 && R[2] == 3, "érvénytelen sebesség");
+  { tio::Slave sw; sw.begin(defCfg(), 8, 6, 2, 1, false); sw.maxBaud100 = 384;   // 1.2: szoftveres soros port a buszon
+    n = ask(sw, { 1, 6, 0x01, 0x02, 0x01, 0x80 }); CHECK(n == 8 && sw.cfg.baud100 == 384, "szoftveres port: 38400 még mehet");
+    n = ask(sw, { 1, 6, 0x01, 0x02, 0x02, 0x40 }); CHECK(R[1] == 0x86 && R[2] == 3 && sw.cfg.baud100 == 384, "szoftveres port: 57600 elutasítva"); }
   n = ask(s, { 1, 6, 0x01, 0x01, 0, 5 }); CHECK(n == 8 && R[0] == 1 && s.cfg.slave == 5, "új slave-cím (a válasz még a régiről)");
   n = ask(s, { 1, 4, 0, 0, 0, 1 }); CHECK(n == 0, "a régi címen már nem válaszol");
   n = ask(s, { 5, 4, 0, 0, 0, 1 }); CHECK(n == 7 && R[0] == 5, "az új címen igen");

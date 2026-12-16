@@ -17,7 +17,7 @@
 //       bit2 = a beállítás az EEPROM-ból jön (Modbuson átírták)
 //    4  DI, Modbus-bitsorrend (bit k = DIk) – idegen masterekhez (SCADA, Home Assistant)
 //    5  a kimenetek tényleges állapota, Modbus-bitsorrend (bit k = DQk)
-//    8  azonosító 'TI' (0x5449)    9 firmware-verzió (0x0101 = 1.1)    10 lap: 1 = Nano, 2 = Uno
+//    8  azonosító 'TI' (0x5449)    9 firmware-verzió (0x0102 = 1.2)    10 lap: 1 = Nano, 2 = Uno
 //    11 DI-k száma << 8 | DQ-k száma    12 AI-k száma
 //    16 jó keretek, 17 CRC-hibás keretek, 18 kivételek, 19 felügyeleti kioldások (mind 16 bites, körbeforduló)
 //  Tartóregiszterek (03 olvasás, 06/16 írás):
@@ -35,7 +35,7 @@
 
 namespace tio {
 
-static const uint16_t ID = 0x5449, FW = 0x0101;
+static const uint16_t ID = 0x5449, FW = 0x0102;   // 1.2: a busz szoftveres soros porton (D11/D12), az USB szabad
 // szervizcím (1.1-től): erre a modul a saját címétől függetlenül válaszol – a Studio ezen éri el USB-n (pont–pont kapcsolat).
 // A PLC a buszon 1…247-et használ, így a buszon soha nem kérdezi.
 static const uint8_t SERVICE_ADDR = 248;
@@ -78,10 +78,12 @@ struct Slave {
   bool cfgChanged;        // az EEPROM-ba mentendő (az .ino menti)
   bool commChanged;       // cím/sebesség változott: a válasz után kell átállni
   uint32_t nowMs;
+  uint16_t maxBaud100;          // a legnagyobb megengedett sebesség / 100 (szoftveres soros portnál 384 = 38400)
 
   void begin(const Config &c, uint8_t ndi, uint8_t ndq, uint8_t nai, uint8_t brd, bool eeprom) {
     memset(this, 0, sizeof(*this));
     cfg = c; nDi = ndi; nDq = ndq; nAi = nai; board = brd; fromEeprom = eeprom;
+    maxBaud100 = 1152;
   }
   uint8_t dqMask() const { return (uint8_t)(nDq >= 8 ? 0xFF : (1u << nDq) - 1); }
   uint8_t diMask() const { return (uint8_t)(nDi >= 8 ? 0xFF : (1u << nDi) - 1); }
@@ -136,7 +138,7 @@ struct Slave {
       case 0: if (check) return (v & 0xFF) ? EX_VALUE : 0; setDq(fromS7(v), nowMs); return 0;
       case 1: if (check) return v > 0xFF ? EX_VALUE : 0; setDq((uint8_t)v, nowMs); return 0;
       case 0x0101: if (v < 1 || v > 247) return EX_VALUE; if (!check && v != cfg.slave) { cfg.slave = (uint8_t)v; cfgChanged = commChanged = true; } return 0;
-      case 0x0102: if (!validBaud100(v)) return EX_VALUE; if (!check && v != cfg.baud100) { cfg.baud100 = v; cfgChanged = commChanged = true; } return 0;
+      case 0x0102: if (!validBaud100(v) || v > maxBaud100) return EX_VALUE; if (!check && v != cfg.baud100) { cfg.baud100 = v; cfgChanged = commChanged = true; } return 0;
       case 0x0103: if (v != 0 && (v < 100 || v > 60000)) return EX_VALUE; if (!check) { cfg.wdMs = v; cfgChanged = true; } return 0;
       case 0x0104: if (v > 0xFF) return EX_VALUE; if (!check) { cfg.diInv = (uint8_t)v; cfgChanged = true; } return 0;
       case 0x0105: if (v > 50) return EX_VALUE; if (!check) { cfg.filterMs = (uint8_t)v; cfgChanged = true; } return 0;

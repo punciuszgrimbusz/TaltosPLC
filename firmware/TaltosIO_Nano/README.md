@@ -24,32 +24,41 @@ A hosszabb távú terv egy saját, ESP32-C3-as „Táltos IO” modul; ez a Nano
 
 | Funkció | Nano | Uno | Megjegyzés |
 |---|---|---|---|
-| RS485 RX (← modul RO / RXD) | D0 | D0 | **feltöltéskor húzd ki!** |
-| RS485 TX (→ modul DI / TXD) | D1 | D1 | |
+| RS485 RX (← a modul **kimenete**: RO, a buszról vett adat) | D11 | D11 | szoftveres soros port (firmware 1.2-től) |
+| RS485 TX (→ a modul **bemenete**: DI) | D12 | D12 | |
+| USB (Studio: feltöltés, beállítás, I/O-próba) | D0/D1 | D0/D1 | szabad, semmit nem kell kihúzni |
 | RS485 DE + RE (MAX485) | D2 | D2 | automatikus irányváltású modulnál nincs bekötve |
 | DI0 … DI7 | D3 … D10 | D3 … D10 | belső felhúzóval: GND-re kötve = 1 |
-| DQ0, DQ1 | D11, D12 | D11, D12 | |
-| DQ2 … DQ7 | A0 … A5 | A0 … A3 (csak DQ2…DQ5) | az Unón 6 kimenet van |
+| DQ0 … DQ5 | A0 … A5 | A0 … A3 (csak DQ0…DQ3) | Nanón 6, Unón 4 kimenet |
 | AI0, AI1 | A6, A7 | A4, A5 | 0…5 V → 0…27648 |
 | állapot-LED | D13 („L”) | D13 („L”) | lásd lent |
 
-Az Unón nincs A6/A7, ezért ott az analóg bemenetek az A4/A5-re kerültek, és így csak 6 kimenet maradt. A firmware az
+Az Unón nincs A6/A7, ezért ott az analóg bemenetek az A4/A5-re kerültek, és így csak 4 kimenet maradt. A firmware az
 Arduino IDE alaplap-beállításából tudja, melyik lapra fordítod.
+
+**Miért nem a D0/D1-en a busz (1.2-től)?** Az Uno/Nano USB-illesztője (16U2 / CH340) 1 kΩ-on át rá van kötve a D0-ra, és
+folyamatosan „húzza”. Ha az RS485 modul kimenete gyenge (sok automatikus irányváltású modulé ilyen), a D0-n a jel elromlik,
+és a modul nem hallja a PLC-t – főleg USB-ről táplálva. Ezért a busz most szoftveres soros porton megy a D11/D12-n
+(legfeljebb **38400 baud**), az USB pedig szabad: a modul USB-ről táplálva is megy a buszon, és feltöltéshez sem kell semmit kihúzni.
+A régi (1.1-es) bekötéshez a vázlatban `#define TIO_BUS_HW 1` (busz a D0/D1-en, DQ0/DQ1 a D11/D12-n, 115200 baudig).
+
+**A modul TXD/RXD feliratai gyártónként mást jelentenek!** Az számít, melyik lábon jön ki a buszról vett adat (a modul RX
+LED-je ilyenkor villog, ha semmi sincs rákötve): az megy a **D11**-re, a másik a **D12**-re.
 
 ### Bekötés (automatikus irányváltású modul)
 
 ```
-   Arduino Nano                TTL-RS485 modul                      busz
-  ┌────────────┐              ┌──────────────┐
-  │        5V  ├──────────────┤ VCC          │
-  │       GND  ├──────────────┤ GND          ├──── GND (közös föld a PLC felé)
-  │  D1 (TX)   ├──────────────┤ TXD          │
-  │  D0 (RX)   ├──────────────┤ RXD       A+ ├──── A+  ───►  PLC RS485 A+
-  │            │              │           B− ├──── B−  ───►  PLC RS485 B−
-  └────────────┘              └──────────────┘
+   Arduino Nano/Uno            TTL-RS485 modul                      busz
+  ┌────────────┐              ┌────────────────┐
+  │        5V  ├──────────────┤ VCC            │
+  │       GND  ├──────────────┤ GND            ├──── GND (közös föld a PLC felé)
+  │  D12 (TX)  ├──────────────┤ bemenet (DI)   │
+  │  D11 (RX)  ├──────────────┤ kimenet (RO) A+├──── A+  ───►  PLC RS485 A+
+  │  USB: D0/D1│              │             B− ├──── B−  ───►  PLC RS485 B−
+  └────────────┘              └────────────────┘
 ```
 
-MAX485-ös modulnál: `RO → D0`, `DI → D1`, `DE` és `RE` összekötve `→ D2`, `VCC → 5V`, `GND → GND`.
+MAX485-ös modulnál: `RO → D11`, `DI → D12`, `DE` és `RE` összekötve `→ D2`, `VCC → 5V`, `GND → GND`.
 
 ### Feszültségszintek – 5 V és 3,3 V
 
@@ -93,13 +102,14 @@ MAX485-ös modulnál: `RO → D0`, `DI → D1`, `DE` és `RE` összekötve `→ 
 
 ### A Studióból (ajánlott, Chrome vagy Edge)
 
-1. **Húzd ki a D0-ra menő vezetéket** (az RS485 modul RO/RXD kimenetét). Az USB és a busz ugyanazt a soros portot használja.
-2. Eszközök és hálózatok → kattints az IO-N modulra → **„Firmware feltöltése (USB)…”**.
-3. Válaszd ki a lapot (Uno vagy Nano; a régi bootloaderes Nanót a Studio magától felismeri), majd válaszd ki az Arduino
+1. Eszközök és hálózatok → kattints az IO-N modulra → **„Firmware feltöltése (USB)…”**.
+2. Válaszd ki a lapot (Uno vagy Nano; a régi bootloaderes Nanót a Studio magától felismeri), majd válaszd ki az Arduino
    soros portját. A Studio a firmware-csomagból tölti le a `.hex`-et, feltölti és visszaolvasva ellenőrzi.
-4. Utána **„Beállítás és I/O-próba (USB)…”**: slave-cím, sebesség, felügyeleti idő, invertálás, szűrés átírása, és élő
+3. Utána **„Beállítás és I/O-próba (USB)…”**: slave-cím, sebesség, felügyeleti idő, invertálás, szűrés átírása, és élő
    I/O-próba (bemenetek lámpái, analóg értékek, kimenetek kapcsolása). Bezáráskor a kimenetek kikapcsolnak.
-5. A D0 vezetéket vissza.
+
+A modul az USB-n 9600 baudon válaszol, a busz sebességétől függetlenül. Ha a lapon még a régi, 1.1-es firmware van és az
+RS485 modul a D0/D1-en, az első feltöltés előtt húzd ki a D0-ra menő vezetéket, utána kösd át a modult a D11/D12-re.
 
 A Studio a **248-as szervizcímen** éri el a modult, így akkor is megtalálja, ha nem tudod a slave-címét (firmware 1.1-től).
 A busz master ne használja a 248-as címet.
@@ -109,8 +119,7 @@ A busz master ne használja a 248-as címet.
 1. Arduino IDE → nyisd meg a `TaltosIO_Nano.ino`-t (a `tio_slave.h` legyen mellette, ugyanabban a mappában).
 2. Eszközök → Alaplap: **Arduino Nano** (a legtöbb kínai Nanónál Processzor: **ATmega328P (Old Bootloader)**), vagy
    **Arduino Uno**.
-3. **Húzd ki a D0-ra menő vezetéket** (az RS485 modul RO/RXD kimenetét), különben a modul „lefogja” az USB-s feltöltést.
-4. Feltöltés, utána a vezetéket vissza.
+3. Feltöltés.
 
 A GitHub Actions minden építésnél lefordítja a `.hex` fájlokat is (Nano, régi bootloaderes Nano, Uno; `firmware-remote-io-avr` artifact), és a Pages-en a firmware-csomagba is bekerülnek.
 
@@ -156,7 +165,7 @@ vezetékes áramkörrel oldj meg.
 CRC-hiba, kivétel, felügyeleti kioldás).
 
 **Tartóregiszterek (03/06/16):** 0 DQ (S7-bájtsorrend), 1 DQ (Modbus-bitsorrend), 0x0101 slave-cím, 0x0102 sebesség/100
-(96 = 9600 … 1152 = 115200), 0x0103 felügyeleti idő ms, 0x0104 DI-invertálás, 0x0105 DI-szűrés ms, 0x0106 DQ-invertálás.
+(96 = 9600 … 384 = 38400; a régi, D0/D1-es buszon 1152 = 115200-ig), 0x0103 felügyeleti idő ms, 0x0104 DI-invertálás, 0x0105 DI-szűrés ms, 0x0106 DQ-invertálás.
 
 **Tekercsek (01/05/15):** 0…7 = DQ0…DQ7. **Diszkrét bemenetek (02):** 0…7 = DI0…DI7. Kimeneti írás bármelyik úton
 (06/16 a 0–1-re, 05/15) újraindítja a felügyeleti időt.
