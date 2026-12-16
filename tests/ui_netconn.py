@@ -45,6 +45,20 @@ try:
         pg.wait_for_timeout(500)
         pg.click('.target button:has-text("ESP32")'); pg.wait_for_timeout(300)
         ok(pg.locator('button.tb:has-text("WiFi")').count() == 1, 'eszköztár: WiFi-kapcsolódás gomb')
+        # elérhető eszközök (0.8.1, TIA „Accessible devices”): a keresés magától indul, a PLC a gépnevével jelenik meg
+        pg.click('button.tb:has-text("WiFi")')
+        pg.wait_for_selector('.net-tab tr[data-addr]', timeout=8000)
+        row = pg.locator('.net-tab tr[data-addr]').first
+        ok('taltos-plc-1' in row.inner_text() and 'SIM-C6' in row.inner_text(), 'elérhető eszközök: gépnév és típus (%s)' % row.inner_text().replace('\n', ' | ')[:120])
+        row.click(); pg.wait_for_timeout(150)
+        ok(pg.input_value('#net-addr') == '127.0.0.1:%d' % port, 'sor kiválasztása → cím kitöltve')
+        pg.click('#net-ident'); pg.wait_for_timeout(500)
+        ok('villog' in pg.locator('body').inner_text(), 'LED villogtatása (visszajelzés)')
+        pg.wait_for_timeout(2600)
+        pg.screenshot(path=os.path.join(out, 'netconn_devices.png'))
+        pg.select_option('#net-iface', 'usb'); pg.wait_for_timeout(150)
+        ok(pg.locator('#net-usb-part').is_visible() and not pg.locator('#net-wifi-part').is_visible(), 'interfész: USB választható')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
         connect(pg, 'mernok', 'rossz')
         ok(pg.locator('.modal .mh:has-text("Nem sikerült")').count() == 1 and 'Hibás' in pg.locator('.modal').inner_text(), 'rossz jelszó: hibaüzenet')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
@@ -54,6 +68,7 @@ try:
         connect(pg, 'mernok', 'Titok123')
         st = pg.locator('#status').inner_text() if pg.locator('#status').count() else pg.locator('body').inner_text()
         ok('WiFi: 127.0.0.1' in st, 'állapotsor: WiFi-kapcsolat (%s)' % st.split('\n')[0][:80])
+        ok(pg.evaluate("() => document.body.classList.contains('plc-online')"), 'online állapot: narancs jelzés')
         saved = pg.evaluate("() => localStorage.getItem('taltosplc.net.v1')")
         ok(saved and '127.0.0.1' in saved and 'Titok123' not in saved, 'cím és név megjegyezve, a jelszó nem')
         # letöltés WiFin + RUN
@@ -82,6 +97,14 @@ try:
         ok('A PLC új firmware-rel fut' in logt, 'OTA után visszakapcsolódás WiFin')
         ok('CPU: RUN.' in logt, 'OTA után RUN kérésre')
         pg.screenshot(path=os.path.join(out, 'netconn_after.png'))
+        # beragadás (2026-12-16): a PLC nem válaszol a kérésekre → a kérések időkorláttal megszakadnak, a kapcsolat megszakadtnak
+        # számít, és amint a PLC újra válaszol, a Studio magától visszakapcsolódik (oldal-újratöltés nélkül)
+        pg.route('**/api/eng', lambda r: None)
+        pg.wait_for_function("() => !window.TaltosStudio.S.link", timeout=40000)
+        ok(True, 'nem válaszoló PLC: a kapcsolat megszakadtnak számít')
+        pg.unroute('**/api/eng')
+        pg.wait_for_function("() => !!window.TaltosStudio.S.link", timeout=30000)
+        ok('Visszakapcsolódva a PLC-hez WiFin' in pg.evaluate("() => document.body.innerText"), 'a PLC újra válaszol → visszakapcsolódás WiFin')
         b.close()
 finally:
     br.kill()

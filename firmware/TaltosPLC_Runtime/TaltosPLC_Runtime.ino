@@ -38,7 +38,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.6.0"
+#define TPLC_FW_VERSION "0.6.1"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -412,6 +412,14 @@ static void writeOutputs(bool allOff) {
 // --------------------------------------------------------------------------
 // Állapotjelző RGB LED (RUN zöld, STOP sárga, hiba piros, nincs program kék)
 // --------------------------------------------------------------------------
+// 0.6.1: azonosításkor (C_IDENT / POST /api/ident) 5 s-ig gyorsan villog fehéren-kéken (mint az ipari CPU-k „LED villogtatása”)
+static uint32_t identUntil = 0;
+static void identStart() {
+  identUntil = millis() + 5000;
+#if defined(TPLC_SIM)
+  fprintf(stderr, "IDENT\n");
+#endif
+}
 static void statusLed() {
   if (statusGpio < 0) return;
   static uint32_t last = 0;
@@ -419,7 +427,8 @@ static void statusLed() {
   uint32_t now = millis();
   bool blink = (now / 500) & 1;
   uint8_t r = 0, g = 0, b = 0, key;
-  if (!hasProg) { b = blink ? 20 : 0; key = blink ? 1 : 2; }
+  if (identUntil && (int32_t)(identUntil - now) > 0) { bool f = (now / 125) & 1; r = g = b = f ? 40 : 0; if (!f) b = 40; key = f ? 7 : 8; }
+  else if (!hasProg) { b = blink ? 20 : 0; key = blink ? 1 : 2; }
   else if (state == ST_RUN) { g = 20; key = 3; }
   else if (state == ST_FAULT) { r = blink ? 30 : 0; key = blink ? 4 : 5; }
   else { r = 20; g = 12; key = 6; }
@@ -887,6 +896,10 @@ static void netLoadTags() {
   if (!(readWholeFile(HMI_FILES[2], b, sizeof b - 1, n) && netCore.loadTags(b, n))) { netCore.tagCount = 0; netCore.hmiLoaded = false; }
   netCore.hmiPage = LittleFS.exists(HMI_FILES[3]);
 }
+// 0.6.1: a /api/hello azonosító sorai (gépnév, lapka, firmware) – a Studio „Elérhető eszközök” listájához
+static void netSetIdent() {
+  snprintf(netCore.ident, sizeof netCore.ident, "%s\n%s\n%s", netCfg.host, ESP.getChipModel(), TPLC_FW_VERSION);
+}
 static void netLoadCfg() {
   memset(&netCfg, 0, sizeof netCfg);
   strcpy(netCfg.host, "taltosplc");
@@ -898,6 +911,7 @@ static void netLoadCfg() {
     if (!netCfg.host[0]) strcpy(netCfg.host, "taltosplc");
   }
   netCore.engMax = (netCfg.flags & NF_ENG) ? ENG_CHUNK : 0;
+  netSetIdent();
 }
 static bool hostOk(const char *h) {
   size_t l = strlen(h);
@@ -1438,6 +1452,7 @@ enum Cmd : uint8_t {
   C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
   C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
   C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F, C_DIAG_LOG = 0x50,
+  C_IDENT = 0x51,                                            // 0.6.1: LED villogtatása (az eszköz azonosítása)
   C_OTA_BEGIN = 0x60, C_OTA_DATA = 0x61, C_OTA_END = 0x62,   // 0.6.0: firmware-frissítés (hálózaton és USB-n is)
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
@@ -1760,6 +1775,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       f.close();
       netCfg = c;
       netCore.engMax = (c.flags & NF_ENG) ? ENG_CHUNK : 0;
+      netSetIdent();
       if (!(c.flags & NF_ENG)) netCore.clearSessions();   // kikapcsoláskor a meglévő mérnöki munkamenetek is megszűnnek
       netApplyReq = true;
 #if !TPLC_NET
@@ -1793,6 +1809,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     }
     // ---- diagnosztikai napló (0.3.4): p = u32 „ettől a sorszámtól”; válasz: u32 következő sorszám, u32 első, db (≤ 64),
     //      db × 20 bájt (ms u32, ütem u32, típus, a, b u16, c u32, d u32) – a régebbiek a körpufferből már kikerülhettek
+    case C_IDENT: identStart(); reply(cmd, S_OK); break;   // 0.6.1: LED villogtatása 5 s-ig
     case C_DIAG_LOG: {
       uint8_t *o = rbuf;
       uint32_t from = n >= 4 ? getLE32(p) : 0;
@@ -1885,7 +1902,7 @@ static bool engCmdOk(uint8_t c) {
   switch (c) {
     case C_INFO: case C_STOP: case C_RUN: case C_MEMRESET: case C_DL_BEGIN: case C_DL_DATA: case C_DL_END:
     case C_READ: case C_WRITE: case C_WRITE_BIT: case C_FORCE: case C_FORCE_CLEAR:
-    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_NET_INFO: case C_DIAG_LOG:
+    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT:
     case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END: return true;
     default: return false;
   }
@@ -2087,6 +2104,7 @@ void loop() {
     static uint32_t lastIn = 0;
     if (hasProg && now - lastIn >= 20) { lastIn = now; readInputs(); }
   }
+  if (netCore.identReq) { netCore.identReq = false; identStart(); }   // a hálózati taszk kérte (POST /api/ident)
   statusLed();
   // diagnosztika: állapotváltás, 30 s-os statisztika
   CRUMB_LOOP(5);

@@ -45,7 +45,8 @@
           reject(new PlcError('Nem válaszol a PLC (időtúllépés)'));
         }, Math.max(timeoutMs || 1500, this.minTimeout));
         this.pending = { cmd, resolve, reject, timer };
-        Promise.resolve(this.t.write(frame(cmd, payload || []))).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
+        // a szállítóréteg is megkapja az időkorlátot (HTTP: a kérés ennyi után megszakad, így nem foglal le kapcsolatot)
+        Promise.resolve(this.t.write(frame(cmd, payload || []), Math.max(timeoutMs || 1500, this.minTimeout))).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
       });
       const pr = this.queue.then(run, run);
       this.queue = pr.catch(() => {});
@@ -134,6 +135,8 @@
       }
       await this.simple(CMD.OTA_END, [], 20000);
     }
+    // LED villogtatása 5 s-ig (fw 0.6.1) – az eszköz azonosítása, USB-n és (mérnöki kapcsolaton) WiFin is
+    identify() { return this.simple(CMD.IDENT, [], 1500); }
     deleteFile(id) { return this.simple(CMD.FILE_DEL, [id], 3000); }
     netSet(cfgBytes) { return this.simple(CMD.NET_SET, Array.from(cfgBytes), 3000); }
     usersSet(bytes) { return this.simple(CMD.USERS_SET, Array.from(bytes), 3000); }
@@ -242,28 +245,73 @@
     if (!/^https?:\/\//i.test(a)) a = 'http://' + a;
     return a;
   }
+  // Egy HTTP-kérés időkorláttal. A korlát nélküli fetch volt a WiFis „beragadás” oka (2026-12-16): ha a PLC egy kérésre nem
+  // válaszolt (WiFi-átkapcsolás, elveszett csomag), a böngésző a kapcsolatot percekig nyitva tartotta; címenként legfeljebb 6
+  // kapcsolat lehet, így néhány ilyen után minden további kérés – a visszakapcsolódásé is – a sorban várt, és csak az oldal
+  // újratöltése segített. Most minden kérés a korlát után megszakad, és a kapcsolat felszabadul.
+  // o.parent: közös AbortController (bontáskor minden futó kérés megszakad)
+  async function fetchT(f, url, init, tmo, parent) {
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    const timer = ctl ? setTimeout(() => { timedOut = true; ctl.abort(); }, tmo || 6000) : null;
+    const onParent = () => { if (ctl) ctl.abort(); };
+    if (parent && parent.signal) { if (parent.signal.aborted) onParent(); else parent.signal.addEventListener('abort', onParent); }
+    try {
+      // a megszakítás akkor is érvényes, ha a fetch-megvalósítás nem figyeli a jelet (tesztben, régi böngészőben)
+      const stop = ctl ? new Promise((_, rej) => ctl.signal.addEventListener('abort', () => { const e = new Error('Megszakítva'); e.name = 'AbortError'; rej(e); })) : null;
+      const go = async () => { const r = await f(url, Object.assign({}, init, ctl ? { signal: ctl.signal } : {})); return { status: r.status, text: await r.text() }; };
+      return await (stop ? Promise.race([go(), stop]) : go());
+    } catch (e) {
+      if (timedOut) { const te = new NetError('A PLC nem válaszolt időben (' + url.replace(/\/api\/.*$/, '') + ')'); te.timeout = true; te.unreachable = true; throw te; }
+      if (e && e.name === 'AbortError') throw new NetError('Kapcsolat bontva');
+      const ne = new NetError('A PLC nem érhető el a hálózaton (' + url.replace(/\/api\/.*$/, '') + ')'); ne.unreachable = true; throw ne;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (parent && parent.signal) parent.signal.removeEventListener('abort', onParent);
+    }
+  }
+  function fetchOf(opts) { return (opts && opts.fetch) || ((u, o) => fetch(u, o)); }
+  function initOf(opts, o) { return Object.assign({ cache: 'no-store' }, opts && opts.local ? { targetAddressSpace: 'local' } : {}, o); }
+  // /api/hello: 1 TaltosPLC, 2 van-e felhasználó, 3 van-e HMI, 4 mérnöki hozzáférés (0 = ki, különben egy kérés legnagyobb
+  // adatrésze), fw 0.6.1-től 5 gépnév, 6 lapka, 7 firmware
+  function parseHello(text) {
+    const l = String(text || '').split('\n');
+    if (l[0] !== 'TaltosPLC') return null;
+    return { users: l[1] === '1', hmi: l[2] === '1', engMax: +(l[3] || 0), host: l[4] || '', chip: l[5] || '', firmware: l[6] || '' };
+  }
+  // Elérhető eszköz keresése egy címen (mint a TIA „Accessible devices”): nyilvános /api/hello, bejelentkezés nélkül.
+  // Eredmény: { addr, base, ms, users, hmi, engMax, host, chip, firmware } vagy null (nem TaltosPLC / nem válaszol).
+  async function probe(addr, opts) {
+    opts = opts || {};
+    const base = netBase(addr), t0 = Date.now();
+    try {
+      const r = await fetchT(fetchOf(opts), base + '/api/hello', initOf(opts, { method: 'GET' }), opts.timeoutMs || 2500, opts.parent);
+      const h = r.status === 200 ? parseHello(r.text) : null;
+      return h ? Object.assign({ addr: String(addr).trim(), base, ms: Date.now() - t0 }, h) : null;
+    } catch (e) { return null; }
+  }
+  // LED villogtatása (fw 0.6.1, nyilvános POST /api/ident): az állapotjelző LED 5 s-ig gyorsan villog – így látszik, melyik PLC az
+  async function identify(addr, opts) {
+    opts = opts || {};
+    const r = await fetchT(fetchOf(opts), netBase(addr) + '/api/ident', initOf(opts, { method: 'POST' }), opts.timeoutMs || 3000);
+    if (r.status === 404 || r.status === 405) throw new NetError('Ez a PLC még nem tud LED-et villogtatni (firmware 0.6.1-től).');
+    if (r.status !== 200 && r.status !== 429) throw new NetError(r.text || ('HTTP ' + r.status));
+    return true;
+  }
   async function openHttp(addr, opts) {
     const base = netBase(addr);
-    const f = opts.fetch || ((u, o) => fetch(u, o));
+    const f = fetchOf(opts);
     const lr = opts.loginResponse || ((typeof self !== 'undefined' && self.TPLC_HMI) ? self.TPLC_HMI.loginResponse : null);
     if (!lr) throw new PlcError('Hiányzik a bejelentkezés kódja (hmi.js)');
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const fo = (o) => Object.assign({ cache: 'no-store' }, ctl ? { signal: ctl.signal } : {}, opts.local ? { targetAddressSpace: 'local' } : {}, o);
-    async function call(path, init) {
-      let r;
-      try { r = await f(base + path, fo(init)); } catch (e) {
-        if (e && e.name === 'AbortError') throw new NetError('Kapcsolat bontva');
-        const ne = new NetError('A PLC nem érhető el a hálózaton (' + base + ')'); ne.unreachable = true; throw ne;
-      }
-      return { status: r.status, text: await r.text() };
-    }
+    const call = (path, init, tmo) => fetchT(f, base + path, initOf(opts, init), tmo || opts.timeoutMs || 6000, ctl);
     // nyilvános: van-e felhasználó, be van-e kapcsolva a mérnöki hozzáférés (4. sor, fw 0.6.0)
     const hello = await call('/api/hello', { method: 'GET' });
-    const hl = hello.text.split('\n');
-    if (hello.status !== 200 || hl[0] !== 'TaltosPLC') throw new NetError('Ezen a címen nem TaltosPLC válaszol (' + base + ')');
-    const engMax = +(hl[3] || 0);
+    const hi = hello.status === 200 ? parseHello(hello.text) : null;
+    if (!hi) throw new NetError('Ezen a címen nem TaltosPLC válaszol (' + base + ')');
+    const engMax = hi.engMax;
     if (!engMax) { const e = new NetError('A PLC-n nincs bekapcsolva a mérnöki hozzáférés WiFin (vagy a firmware régebbi a 0.6.0-snál).'); e.engOff = true; throw e; }
-    if (hl[1] !== '1') throw new NetError('A PLC-n nincs felhasználó beállítva.');
+    if (!hi.users) throw new NetError('A PLC-n nincs felhasználó beállítva.');
     let token = '';
     async function login() {
       const n = await call('/api/nonce', { method: 'POST', body: opts.user });
@@ -272,21 +320,32 @@
       const l = await call('/api/login', { method: 'POST', body: opts.user + '\n' + nonce + '\n' + lr(nonce, salt, opts.pass) });
       if (l.status !== 200) { const e = new NetError(l.text || 'Hibás név vagy jelszó'); e.auth = true; throw e; }
       const [tok, role] = l.text.split('\n');
-      if (+role < 3) { call('/api/logout', { method: 'POST', headers: { 'X-Taltos-Token': tok } }).catch(() => {}); const e = new NetError('Ehhez mérnök szerepkörű felhasználó kell (ez: ' + (+role === 2 ? 'kezelő' : 'megfigyelő') + ').'); e.auth = true; throw e; }
+      if (+role < 3) { call('/api/logout', { method: 'POST', headers: { 'X-Taltos-Token': tok } }, 1500).catch(() => {}); const e = new NetError('Ehhez mérnök szerepkörű felhasználó kell (ez: ' + (+role === 2 ? 'kezelő' : 'megfigyelő') + ').'); e.auth = true; throw e; }
       token = tok;
     }
     await login();
     let link = null;
+    const stats = { retries: 0, timeouts: 0, relogins: 0 };
     const transport = {
-      kind: 'net', chunk: engMax, minTimeout: 5000, base,
-      write: async (frameBytes) => {
+      kind: 'net', chunk: engMax, minTimeout: 5000, base, stats,
+      write: async (frameBytes, tmo) => {
         // A5 5A len(2) cmd adat crc(2) → cmd + adat
         const len = frameBytes[2] | (frameBytes[3] << 8);
         const body = hexOf(frameBytes.subarray(4, 4 + len));
+        // a HTTP-kérés a PlcLink időkorlátja előtt megszakad (különben a válaszra váró kérés tovább foglalná a kapcsolatot)
+        const t = Math.max(1500, (tmo || 5000) - 300);
         let r;
         for (let tries = 0; ; tries++) {
-          r = await call('/api/eng', { method: 'POST', headers: { 'X-Taltos-Token': token, 'Content-Type': 'text/plain' }, body });
-          if (r.status === 401 && tries === 0) { await login(); continue; }   // lejárt munkamenet (30 perc tétlenség)
+          try {
+            r = await call('/api/eng', { method: 'POST', headers: { 'X-Taltos-Token': token, 'Content-Type': 'text/plain' }, body }, t);
+          } catch (e) {
+            if (e.timeout) stats.timeouts++;
+            // egyszeri hálózati hiba (pl. a böngésző egy elavult kapcsolatot használt): egyszer azonnal újra – az összes
+            // parancs ismételhető (a letöltés/OTA darabjai eltolással mennek, az írás ugyanazt az értéket írja)
+            if (e.unreachable && !e.timeout && tries === 0 && !(ctl && ctl.signal.aborted)) { stats.retries++; await new Promise((res) => setTimeout(res, 200)); continue; }
+            throw e;
+          }
+          if (r.status === 401 && tries === 0) { stats.relogins++; await login(); continue; }   // lejárt munkamenet (30 perc tétlenség)
           break;
         }
         if (r.status !== 200) { const e = new NetError(r.text || ('HTTP ' + r.status)); e.status = r.status; throw e; }
@@ -294,12 +353,17 @@
         if (b.length) link.feed(TPLC.frame(b[0], b.subarray(1)));
       },
       close: async () => {
-        try { if (token) await call('/api/logout', { method: 'POST', headers: { 'X-Taltos-Token': token } }); } catch (e) { /* */ }
+        // előbb minden futó kérés megszakad (a beragadt kérések ne tartsák a kapcsolatot), a kijelentkezés külön, rövid korláttal,
+        // és a bontás nem vár rá – egy nem válaszoló PLC miatt a bontás (és a visszakapcsolódás) sem akadhat el
+        const tok = token; token = '';
         if (ctl) ctl.abort();
+        if (tok) fetchT(f, base + '/api/logout', initOf(opts, { method: 'POST', headers: { 'X-Taltos-Token': tok } }), 1500).catch(() => {});
       },
     };
     link = new PlcLink(transport);
     link.base = base;
+    link.hello = hi;
+    link.stats = stats;
     return link;
   }
 
@@ -312,5 +376,5 @@
     throw lastErr || new PlcError('Nem válaszol a PLC');
   }
 
-  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, netBase, releaseLines, waitForPlc, STATUS_TEXT };
+  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, STATUS_TEXT };
 });

@@ -438,6 +438,22 @@ CRC + `esp_ota_end` (ESP-képellenőrzés) + `esp_ota_set_boot_partition`, 1,5 s
 ESP-fejlécből), vagy fájl; utána visszakapcsolódik és kérésre RUN. Napló: `DE_ENG` (15). Teszt: `firmware_protocol.test.js`,
 `flasher.test.js`, `tests/ui_netconn.py` (`hmi_bridge.js --eng`: a Studio a `/studio` címen, az API ugyanott). **Valódi lapon még nem próbált.**
 
+**Elérhető eszközök, LED villogtatása, beragadás javítása** (Studio 0.8.1, fw 0.6.1 – a felhasználó kérésére, 2026-12-16: „TIA-sabb
+hálózati csatlakozás”): a WiFi gomb / PLC → „Online kapcsolat WiFin (elérhető eszközök)…” TIA „Go online”-szerű párbeszéd (`connectNet`):
+interfész (WiFi – TáltosNet / USB / Ethernet – tervezett, tiltva), a megnyitáskor induló keresés (`netCandidates`: legutóbbi cím,
+192.168.4.1, a projekt PLC-inek `<gépnév>.local`-ja, korábbi címek, http-oldalnál a saját host; kérésre alhálózat x.y.z.1–254, 12 párhuzamos
+próba) a nyilvános `/api/hello`-val (`LINK.probe`), táblázat: gépnév, típus, cím, firmware, mérnöki hozzáférés, melyik projektbeli PLC
+(`plcOfHost`); dupla kattintás = kapcsolódás. A böngésző nem tud mDNS-t böngészni / UDP-t küldeni, ezért jelölt címeket kérdezünk.
+**`/api/hello` 5.–7. sora** (fw 0.6.1): gépnév, lapka, firmware (`netCore.ident`, `netSetIdent`; `LINK.parseHello`). **LED villogtatása**:
+nyilvános `POST /api/ident` (legfeljebb 1/s, különben 429) és `C_IDENT` (0x51, USB-n és a mérnöki fehérlistán) → az RGB 5 s-ig fehér–kék
+(`identStart`; fw_sim: „IDENT” a stderr-en); Studio: a párbeszédben és online (PLC menü, online kártya, `identifyPlc`). Kapcsolódáskor a
+projektbeli gépnévtől eltérő PLC naplóbeli figyelmeztetést ad. Online állapotban narancs állapotsor + szerkesztő-szegély (`body.plc-online`).
+**Beragadás** (2026-12-16, valódi lap: „A PLC nem érhető el … 192.168.4.1”, csak az újraindítás segített, pedig a PLC válaszolt): a
+HTTP-kérésekre nem volt időkorlát, a nem válaszolt kérések a böngésző címenkénti 6 kapcsolatát lefoglalták, és a bontás (kijelentkezés)
+is rájuk várt. Most `fetchT`: minden kérés időkorláttal (a PlcLink korlátja előtt), a megszakítás akkor is él, ha a fetch nem figyeli a jelet;
+bontáskor előbb minden kérés megszakad, a kijelentkezés nem blokkol; hálózati hibánál egyszer azonnal újra; a hibaablakban „Újrapróbálás”.
+Teszt: `tests/ui_netconn.py` (keresés, LED, USB-választás, nem válaszoló PLC → megszakadt → magától visszakapcsolódik), `firmware_protocol.test.js`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
