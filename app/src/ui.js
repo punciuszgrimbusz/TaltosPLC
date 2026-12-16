@@ -1627,7 +1627,9 @@
   // egyszerű mezőkhöz (tulajdonságok, megfigyelőtábla): kiválasztáskor change esemény
   function withSuggest(input, want) {
     input.setAttribute('autocomplete', 'off');
-    attachSuggest(input, { want, onPick: (text) => { input.value = text; input.dispatchEvent(new Event('change')); } });
+    const sg = attachSuggest(input, { want, onPick: (text) => { input.value = text; input.dispatchEvent(new Event('change')); } });
+    // kattintásra is lenyílik (nem csak gépelésre) – Studio 0.6.8, a felhasználó kérésére (HMI-tervező, tulajdonságok)
+    input.addEventListener('click', () => { if (!sg.open) sg.toggle(); });
     return input;
   }
   let suggestBox = null;
@@ -5941,6 +5943,64 @@
   }
 
   // ==================================================================
+  // Átméretezhető panelek (Studio 0.6.8): projektnavigátor, jobb oldali kártyák, alsó (tulajdonságok) panel.
+  // A határvonal húzható, dupla kattintás = alapméret; a méret a böngészőben megmarad.
+  // ==================================================================
+  const LAYOUT_KEY = 'taltosplc.layout.v1';
+  const LAYOUT_DEF = { tree: 230, cards: 290, insp: 190 };
+  function initSplitters() {
+    const app = $('#app');
+    let lay = {};
+    try { lay = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {}; } catch (e) { lay = {}; }
+    const lim = {
+      tree: () => [140, Math.max(160, window.innerWidth * 0.45)],
+      cards: () => [180, Math.max(200, window.innerWidth * 0.5)],
+      insp: () => [70, Math.max(90, window.innerHeight - 220)],
+    };
+    const css = { tree: '--tree-w', cards: '--cards-w', insp: '--insp-h' };
+    const apply = (k) => { const [lo, hi] = lim[k](); const v = Math.round(Math.max(lo, Math.min(hi, lay[k] || LAYOUT_DEF[k]))); app.style.setProperty(css[k], v + 'px'); return v; };
+    const save = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(lay)); } catch (e) { /* */ } };
+    const bars = {};
+    const place = () => {
+      for (const k of Object.keys(bars)) {
+        const el = $(k === 'tree' ? '#tree' : k === 'cards' ? '#cards' : '#insp');
+        const r = el.getBoundingClientRect(), b = bars[k];
+        b.style.display = r.width && r.height ? '' : 'none';
+        if (k === 'tree') Object.assign(b.style, { left: (r.right - 3) + 'px', top: r.top + 'px', height: r.height + 'px' });
+        else if (k === 'cards') Object.assign(b.style, { left: (r.left - 3) + 'px', top: r.top + 'px', height: r.height + 'px' });
+        else Object.assign(b.style, { left: r.left + 'px', top: (r.top - 3) + 'px', width: r.width + 'px' });
+      }
+    };
+    for (const k of ['tree', 'cards', 'insp']) {
+      apply(k);
+      const b = h('div', { class: 'splitter ' + (k === 'insp' ? 'sp-h' : 'sp-v'), id: 'split-' + k,
+        title: 'Húzd az átméretezéshez · dupla kattintás: alapméret',
+        ondblclick: () => { delete lay[k]; apply(k); save(); place(); },
+        onmousedown: (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          const x0 = e.clientX, y0 = e.clientY;
+          const v0 = parseFloat(getComputedStyle(app).getPropertyValue(css[k])) || LAYOUT_DEF[k];
+          b.classList.add('on'); document.body.classList.add(k === 'insp' ? 'resizing-h' : 'resizing-v');
+          const mv = (ev) => {
+            const d = k === 'tree' ? ev.clientX - x0 : k === 'cards' ? x0 - ev.clientX : y0 - ev.clientY;
+            lay[k] = v0 + d; lay[k] = apply(k); place();
+          };
+          const up = () => {
+            document.removeEventListener('mousemove', mv, true); document.removeEventListener('mouseup', up, true);
+            b.classList.remove('on'); document.body.classList.remove('resizing-h', 'resizing-v');
+            save(); window.dispatchEvent(new Event('resize'));
+          };
+          document.addEventListener('mousemove', mv, true); document.addEventListener('mouseup', up, true);
+        } });
+      bars[k] = b; document.body.append(b);
+    }
+    window.addEventListener('resize', () => { ['tree', 'cards', 'insp'].forEach(apply); place(); });
+    if (window.ResizeObserver) { const ro = new ResizeObserver(place); ['#tree', '#cards', '#insp', '#app'].forEach((q) => ro.observe($(q))); }
+    place();
+  }
+
+  // ==================================================================
   // Indítás
   // ==================================================================
   let HE = null;
@@ -5952,6 +6012,7 @@
     window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
     window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();
+    initSplitters();
     // indításkor a kezdőlap (TIA: portálnézet): megnyitás, új projekt, legutóbbi munka, példák
     renderAll();
     const ed = $('#editor');
