@@ -645,7 +645,19 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   const sol = E.createSolution('T'); const plc = E.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);
   assert.ok(!plc.device.pins.some((x) => +x.gpio === 6 || +x.gpio === 7) && plc.device.pins.some((x) => +x.gpio === 21), 'C6C: GPIO6/7 az RS485-é, a GPIO21 bemenet marad');
   assert.deepStrictEqual(plc.device.pins.filter((x) => x.kind === 'DI').map((x) => x.addr + '=' + x.gpio).join(' '),
-    '%I0.0=14 %I0.1=18 %I0.2=19 %I0.3=20 %I0.4=21 %I0.5=0 %I0.6=17', 'C6C: a nyák szerinti bemeneti sorrend');
+    '%I0.0=17 %I0.1=0 %I0.2=21 %I0.3=20 %I0.4=19 %I0.5=18 %I0.6=14', 'C6C: a nyák (v1.1) szerinti bemeneti sorrend');
+  assert.ok(!E.pinsOutdated(plc.device), 'C6C: az új alapkiosztás nem elavult');
+  { // régi (0.6.8-as) C6C-sorrend: felismerjük, de magától nem írjuk át; a pinRemap a lábakhoz igazítja a címeket
+    const old = E.createSolution('O'); const q = E.createPlc('taltos-c6c', 'PLC_1'); old.devices.push(q);
+    const di = q.device.pins.filter((x) => x.kind === 'DI').sort((a, b) => a.addr.localeCompare(b.addr));
+    [14, 18, 19, 20, 21, 0, 17].forEach((g, i) => { di[i].gpio = g; });
+    const n = E.normalizeSolution(JSON.parse(JSON.stringify(old))); const q2 = E.plcsOf(n)[0];
+    assert.ok(E.pinsOutdated(q2.device), 'C6C: a régi bemeneti sorrend felismerve');
+    assert.strictEqual(q2.device.pins.find((x) => x.addr === '%I0.0').gpio, 14, 'C6C: a régi projekt kiosztása betöltéskor nem változik');
+    const r = E.pinRemap(q2, E.catalogPins(E.catalogPlc('taltos-c6c')));
+    assert.strictEqual(r.map['%I0.0'], '%I0.6', 'C6C: címek átírásakor a GPIO14 (régi %I0.0) az új %I0.6');
+    const c6 = E.createPlc('esp32c6-supermini', 'P'); assert.ok(!E.pinsOutdated(c6.device), 'C6: nincs régi sorrend');
+  }
   assert.ok(!plc.device.pins.some((x) => x.kind === 'PFAIL'), 'C6C: a tápkimaradás-érzékelő opcionális, alapból nincs a kiosztásban');
   { const pf = E.pfailPinOf(plc.device); assert.ok(pf && pf.kind === 'PFAIL' && +pf.gpio === 16 && !pf.invert && !pf.pullup, 'C6C: bekapcsolható PFAIL a GPIO16-on, invertálás és felhúzó nélkül'); }
   assert.ok(!plc.device.pins.some((x) => +x.gpio === 16), 'C6C: a GPIO16 szabad a bekapcsoláshoz');

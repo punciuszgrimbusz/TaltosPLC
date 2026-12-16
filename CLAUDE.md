@@ -25,7 +25,9 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
   belső kódkommentben, fejlesztői leírásban leíró jelleggel maradhatnak. Új UI-szövegben inkább „IEC 61131-3” / „ipari szabvány szerinti”.
 - **Termékcsalád / CPU-típusok** (a felhasználóval egyeztetve, 2026-12-10): **Táltos C6** (ESP32-C6, 9 DI / 6 DO, RS485 nélkül),
   **Táltos C6C** (C = communication: + RS485 / Modbus RTU a GPIO6/7-en, ezért 7 DI; a nyákhoz igazított sorrend 2026-12-11:
-  %I0.0–%I0.6 = GPIO 14, 18, 19, 20, 21, 0, 17 – az „Alapértelmezett kiosztás” gomb is a CPU-típus kiosztását adja; PFAIL: GPIO16, invertálás és belső felhúzó nélkül –
+  %I0.0–%I0.6 = GPIO 17, 0, 21, 20, 19, 18, 14 – Studio 0.6.9-től, a C6C v1.1 nyák kapocssorrendje szerint (előtte fordítva: 14, 18, 19, 20, 21, 0, 17 –
+  a katalógustétel `oldDi`-je; a régi projekt kiosztását betöltéskor nem írjuk át, a `pinsOutdated` felismeri, az Eszközkonfiguráció
+  „Átállás a nyák sorrendjére…” gombja a `resetPins`-t hívja: „Csak a kiosztás” = a program címei a nyákfeliratot követik) – az „Alapértelmezett kiosztás” gomb is a CPU-típus kiosztását adja; PFAIL: GPIO16, invertálás és belső felhúzó nélkül –
   a nyákon tápvesztéskor magas, R22 a felhúzó; Studio 0.5.3-tól **opcionális, alapból KI** (kész hordozólap nélkül a lebegő láb hamis
   tápkimaradást jelezne): katalógustétel `pfail` (`pfailPinOf`), Eszközkonfiguráció → Remanens adatok → „Tápkimaradás-érzékelő a
   hordozólapon” jelölő teszi a lábkiosztásba / veszi ki; az „Alapértelmezett kiosztás” megtartja; az S3/S3C-nél ugyanígy, GPIO9), **Táltos S3** (ESP32-S3, 14 DI / 10 DO /
