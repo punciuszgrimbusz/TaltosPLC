@@ -227,6 +227,31 @@ jobs:
           path: |
             desktop/dist/*.exe
             desktop/dist/*.zip
+      # Minden main-push után GitHub Release (v<Studio-verzió>, „Latest”), hogy az exe ne csak a lejáró, bejelentkezést
+      # kívánó Actions-artifactként legyen meg. Ugyanazon verziónál a fájlok cserélődnek. Állandó letöltési link:
+      # https://github.com/<repo>/releases/latest/download/TaltosPLC-Studio-telepito.exe (verziószám nélküli másolat).
+      - name: Kiadás a main ágról (legfrissebb Studio)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = node -p "require('./desktop/package.json').version"
+          $tag = "v$ver"
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          Copy-Item "desktop/dist/TaltosPLC-Studio-$ver-telepito.exe" desktop/dist/TaltosPLC-Studio-telepito.exe
+          Copy-Item "desktop/dist/TaltosPLC-Studio-$ver-hordozhato.exe" desktop/dist/TaltosPLC-Studio-hordozhato.exe
+          $files = @(Get-ChildItem desktop/dist/*.exe, desktop/dist/*.zip | ForEach-Object { $_.FullName })
+          $notes = "TaltosPLC Studio $ver (build $sha).`n`n- **TaltosPLC-Studio-telepito.exe** – telepítő (Windows)`n- **TaltosPLC-Studio-hordozhato.exe** – telepítés nélkül futtatható`n- **TaltosPLC-webes-inditoval.zip** – böngészős változat indítóval`n`nWebes változat: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($exists) {
+            gh release upload $tag @files --clobber --repo "${{ github.repository }}"
+            gh release edit $tag --latest --notes "$notes" --repo "${{ github.repository }}"
+          } else {
+            gh release create $tag @files --target "${{ github.sha }}" --title "TaltosPLC Studio $ver" --notes "$notes" --latest --repo "${{ github.repository }}"
+          }
       - name: Kiadás (csak verziócímkénél, pl. v0.1.0)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
