@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.9.0';
+  const VERSION = '0.10.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1335,6 +1335,9 @@
   function createPlc(key, name) {
     const c = catalogPlc(key) || catalogPlc('esp32c6-supermini');
     const dev = { profile: c.profile, cpu: c.key, name: name || 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: catalogPins(c) };
+    // új PLC (0.10.0, TIA-szerűen): IP-cím és eszköznév a projektben; a projektbe illesztéskor a UI a szabad címet adja (freePlcIp)
+    dev.host = hostNameFor(dev.name);
+    dev.netIf = { ipMode: 'project', ip: IP_DEFAULT_BASE + '1', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'project', subnet: '' };
     if (c.comm && c.pins) dev.modbus = modbusDefaults(c.profile);
     return normalizeProject({ format: 'taltosplc-project', version: 1, id: newId(), type: 'plc', device: dev, tags: [], blocks: [emptyMain()], watch: [], hmi: null });
   }
@@ -1361,6 +1364,7 @@
     sol.name = sol.name || 'Projekt1';
     sol.devices = sol.devices.filter((d) => d && (d.type === 'plc' || d.type === 'mbdev' || d.type === 'hmipanel'));
     sol.descriptors = Array.isArray(sol.descriptors) ? sol.descriptors.filter((x) => x && x.format === TDD_FORMAT && x.id) : [];
+    sol.subnets = Array.isArray(sol.subnets) ? sol.subnets.filter((x) => x && x.id).map((x) => ({ id: x.id, name: String(x.name || 'TaltosNet') })) : [];
     const ids = new Set();
     for (const d of sol.devices) {
       if (!d.id || ids.has(d.id)) d.id = newId();
@@ -1394,6 +1398,7 @@
     const plcIds = new Set(plcsOf(sol).map((p) => p.id));
     for (const d of sol.devices) if ((d.type === 'mbdev' || d.type === 'hmipanel') && d.master && !plcIds.has(d.master)) d.master = null;
     for (const p of plcsOf(sol)) { const L = p.device.mbLink; if (L.master && (L.master === p.id || !plcIds.has(L.master))) L.master = null; }
+    for (const p of plcsOf(sol)) if (p.device.netIf.subnet && !subnetById(sol, p.device.netIf.subnet)) p.device.netIf.subnet = '';
     // CPU-típus (2026-12-10: Táltos C6 / C6C, S3 / S3C): régi projektben a lapprofilból – ha RS485-öt használ, a „C” változat
     for (const p of plcsOf(sol)) {
       if (p.device.cpu && catalogPlc(p.device.cpu)) continue;
@@ -1762,6 +1767,112 @@
     return !!a && a.area === AREA.I && a.width === 1 && a.offset < 64 && !usedIoBytes(sol, plc, d).I.has(a.offset);
   }
   const IPV4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+  // ---- TáltosNet-interfész (Studio 0.10.0, fw 0.8.0 – a felhasználó kérésére, 2026-12-17; TIA: PROFINET-interfész → Ethernet-címek) ----
+  // `device.netIf` = { ipMode: 'project' (IP a projektben, letöltéssel kerül a PLC-re) | 'device' (közvetlenül az eszközön: DHCP vagy
+  // online kiosztás), ip, mask, gwOn (router használata), gw, nameMode: 'project' | 'device' (az eszköznév = `device.host`), subnet
+  // (alhálózat-objektum azonosítója a `sol.subnets`-ben, '' = nincs hálózatba kötve) }. Régi projektben 'device' (változatlan működés).
+  const IP_DEFAULT_MASK = '255.255.255.0', IP_DEFAULT_BASE = '192.168.0.';
+  const HOST_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
+  function netIfOf(dev) {
+    const n = Object.assign({ ipMode: 'device', ip: '', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'device', subnet: '' }, (dev && dev.netIf) || {});
+    n.ipMode = n.ipMode === 'project' ? 'project' : 'device'; n.nameMode = n.nameMode === 'project' ? 'project' : 'device';
+    n.ip = String(n.ip || '').trim(); n.mask = String(n.mask || IP_DEFAULT_MASK).trim(); n.gw = String(n.gw || '').trim(); n.gwOn = !!n.gwOn; n.subnet = n.subnet || '';
+    return n;
+  }
+  const ipToInt = (s) => (IPV4_RE.test(String(s || '')) ? String(s).split('.').reduce((a, x) => a * 256 + +x, 0) >>> 0 : null);
+  const intToIp = (n) => [24, 16, 8, 0].map((k) => (n >>> k) & 255).join('.');
+  // érvényes (folytonos) alhálózati maszk – /8…/30
+  function maskBits(m) {
+    const n = ipToInt(m); if (n === null) return -1;
+    let b = 0; while (b < 32 && (n & (0x80000000 >>> b))) b++;
+    return ((n << b) >>> 0) === 0 && b >= 8 && b <= 30 ? b : -1;
+  }
+  const netOf = (ip, mask) => (ipToInt(ip) & ipToInt(mask)) >>> 0;
+  function sameSubnet(a, b, mask) { return ipToInt(a) !== null && ipToInt(b) !== null && maskBits(mask) > 0 && netOf(a, mask) === netOf(b, mask); }
+  // a PLC projektben beállított IP-címe ('' = nincs a projektben)
+  function plcIpOf(dev) { const n = netIfOf(dev); return n.ipMode === 'project' && IPV4_RE.test(n.ip) ? n.ip : ''; }
+  // az interfész saját hibái (a fordító ezekből ad hibát): [üzenet]
+  function checkNetIf(dev) {
+    const n = netIfOf(dev), out = [];
+    if (n.ipMode === 'project') {
+      const bits = maskBits(n.mask);
+      if (!IPV4_RE.test(n.ip)) out.push(`érvénytelen IP-cím (${n.ip || 'üres'}).`);
+      if (bits < 0) out.push(`érvénytelen alhálózati maszk (${n.mask}) – pl. 255.255.255.0.`);
+      if (IPV4_RE.test(n.ip) && bits > 0) {
+        const ip = ipToInt(n.ip), host = (ip & ~ipToInt(n.mask)) >>> 0, all = (~ipToInt(n.mask)) >>> 0;
+        if (host === 0) out.push(`a(z) ${n.ip} az alhálózat címe (${intToIp(netOf(n.ip, n.mask))}/${bits}), nem lehet eszköz címe.`);
+        else if (host === all) out.push(`a(z) ${n.ip} az alhálózat szórási (broadcast) címe, nem lehet eszköz címe.`);
+        if ((ip >>> 24) === 127 || (ip >>> 24) >= 224 || (ip >>> 24) === 0) out.push(`a(z) ${n.ip} nem használható eszközcímnek (fenntartott tartomány).`);
+        if (n.gwOn) {
+          if (!IPV4_RE.test(n.gw)) out.push(`érvénytelen router-cím (${n.gw || 'üres'}).`);
+          else if (!sameSubnet(n.gw, n.ip, n.mask)) out.push(`a router (${n.gw}) nincs a PLC alhálózatában (${intToIp(netOf(n.ip, n.mask))}/${bits}).`);
+          else if (n.gw === n.ip) out.push('a router címe nem lehet a PLC saját címe.');
+        }
+      }
+    }
+    if (n.nameMode === 'project' && !HOST_RE.test(String((dev && dev.host) || ''))) out.push(`érvénytelen eszköznév (${(dev && dev.host) || 'üres'}) – kisbetű, szám, kötőjel, legfeljebb 32 karakter.`);
+    return out;
+  }
+  // alhálózat-objektumok (TIA: „PN/IE_1”): sol.subnets = [{ id, name }]
+  function subnetsOf(sol) { if (sol && !Array.isArray(sol.subnets)) sol.subnets = []; return sol ? sol.subnets : []; }
+  function subnetById(sol, id) { return id ? subnetsOf(sol).find((x) => x.id === id) || null : null; }
+  function addSubnet(sol) {
+    const used = new Set(subnetsOf(sol).map((x) => x.name.toLowerCase()));
+    let i = 1; while (used.has(('TaltosNet_' + i).toLowerCase())) i++;
+    const sn = { id: newId(), name: 'TaltosNet_' + i };
+    sol.subnets.push(sn);
+    return sn;
+  }
+  // az alhálózat tagjai (PLC-k) és a közös hálózatcímük (az első projekt-IP-s tag szerint)
+  function subnetMembers(sol, id) { return plcsOf(sol).filter((p) => netIfOf(p.device).subnet === id); }
+  // a következő szabad IP-cím (alap: 192.168.0.1-től, vagy a megadott alhálózatban)
+  function freePlcIp(sol, exceptPlc, subnetId) {
+    const used = new Set();
+    for (const p of plcsOf(sol)) if (p !== exceptPlc) { const ip = plcIpOf(p.device); if (ip) used.add(ip); }
+    for (const d of (sol && sol.devices) || []) if (d.type === 'hmipanel' && d.ip) used.add(d.ip);
+    let base = IP_DEFAULT_BASE, mask = IP_DEFAULT_MASK;
+    const ref = subnetId ? subnetMembers(sol, subnetId).find((p) => p !== exceptPlc && plcIpOf(p.device)) : null;
+    if (ref) { const n = netIfOf(ref.device); base = null; mask = n.mask; const net = netOf(n.ip, mask), all = (~ipToInt(mask)) >>> 0;
+      for (let h = 1; h < all && h < 65535; h++) { const ip = intToIp((net + h) >>> 0); if (!used.has(ip)) return ip; } return ''; }
+    for (let h = 1; h < 255; h++) if (!used.has(base + h)) return base + h;
+    return '';
+  }
+  // Egy PLC interfészének hálózati hibái a projektben (a plcContext adja a fordítónak): IP-ütközés az alhálózatban,
+  // alhálózaton belül eltérő hálózatcím
+  function netIfSolErrors(sol, plc) {
+    const out = [], n = netIfOf(plc.device), ip = plcIpOf(plc.device);
+    if (!n.subnet) return out;
+    const sn = subnetById(sol, n.subnet);
+    if (!sn) return out;
+    for (const p of subnetMembers(sol, n.subnet)) {
+      if (p === plc) continue;
+      const pip = plcIpOf(p.device);
+      if (ip && pip === ip) out.push({ msg: `IP-cím ütközés a(z) ${sn.name} alhálózatban: ${ip} – ${p.device.name} is ezt használja.` });
+      else if (ip && pip && !sameSubnet(ip, pip, n.mask)) out.push({ warn: true, msg: `${p.device.name} (${pip}) a(z) ${sn.name} alhálózat tagja, de más hálózatcímmel (${plc.device.name}: ${ip}/${maskBits(n.mask)}) – a két eszköz közvetlenül nem éri el egymást.` });
+      if (ip && pip && netIfOf(p.device).mask !== n.mask && sameSubnet(ip, pip, n.mask)) out.push({ warn: true, msg: `${p.device.name} alhálózati maszkja (${netIfOf(p.device).mask}) eltér ettől (${n.mask}) ugyanabban az alhálózatban.` });
+    }
+    for (const d of sol.devices) if (d.type === 'hmipanel' && d.ip && d.ip === ip) out.push({ msg: `IP-cím ütközés: ${ip} – a(z) ${d.name} HMI-panel is ezt használja.` });
+    return out;
+  }
+  // a partner elérhető-e IP-n a PLC-ről (azonos hálózat, vagy van router): '' = rendben, különben a hiba szövege
+  function ipReach(dev, partnerIp) {
+    const n = netIfOf(dev), ip = plcIpOf(dev);
+    if (!ip || !IPV4_RE.test(partnerIp || '') || sameSubnet(ip, partnerIp, n.mask) || n.gwOn) return '';
+    return `a partner (${partnerIp}) más alhálózatban van, mint ez a PLC (${ip}/${maskBits(n.mask)}), és nincs megadva router – nem érhető el.`;
+  }
+  // a programkép 'IPC1' függeléke: jelzők (bit0 IP a projektből, bit1 eszköznév a projektből, bit2 router) ip[4] maszk[4] router[4] név[32]
+  function ipcTrailer(dev) {
+    const n = netIfOf(dev);
+    if (n.ipMode !== 'project' && n.nameMode !== 'project') return new Uint8Array(0);
+    const t = new Uint8Array(49);
+    t.set([0x49, 0x50, 0x43, 0x31], 0);
+    const ipProj = n.ipMode === 'project' && IPV4_RE.test(n.ip) && maskBits(n.mask) > 0;
+    t[4] = (ipProj ? 1 : 0) | (n.nameMode === 'project' ? 2 : 0) | (ipProj && n.gwOn && IPV4_RE.test(n.gw) ? 4 : 0);
+    if (ipProj) { t.set(n.ip.split('.').map(Number), 5); t.set(n.mask.split('.').map(Number), 9); if (t[4] & 4) t.set(n.gw.split('.').map(Number), 13); }
+    if (n.nameMode === 'project') t.set(new TextEncoder().encode(String(dev.host || '')).slice(0, 32), 17);
+    return t;
+  }
+
   // A panelre letöltendő projekt (a panel-firmware ebből rajzol): a HMI futtatási modellje + a változók regiszterei + aláírás.
   // compiled: a PLC fordítása (a HMI-változók címeihez). Visszaad: { ok, errors, warnings, project, json }
   function compilePanel(sol, panel, compiled) {
@@ -1909,8 +2020,11 @@
         for (const it of items) fieldItems.push(Object.assign({ dev: sp.id, devName: nm, link: true, slave: sl, status: L.statusAddr, periodMs: per }, it));
       } else {
         if (!sv.tcp) E('nincs bekapcsolva nála a TáltosNet-szerver (Modbus TCP) – Eszközkonfiguráció → Ipari kommunikáció.');
-        const ip = String(L.ip || '').trim();
+        // 0.10.0: a slave címe a projektben beállított IP-je (TIA-szerűen); régi projektben a kézi IP, végül a gépnév (mDNS)
+        const ip = plcIpOf(sp.device) || String(L.ip || '').trim();
         if (ip && !IPV4_RE.test(ip)) { E(`érvénytelen IP-cím (${ip}).`); continue; }
+        if (!ip) E(`az IP-címe nincs a projektben – a master a gépneve (${sp.device.host || hostNameFor(nm)}.local) alapján keresi. Állítsd be az IP-címét: Eszközkonfiguráció → TáltosNet-interfész.`, true);
+        { const r = ipReach(plc.device, ip); if (r) E(r); }
         tcpLinks.push({ dev: sp.id, devName: nm, ip, host: sp.device.host || hostNameFor(nm), unit: +sv.unit || 1, status: L.statusAddr, periodMs: per, items });
       }
     }
@@ -1927,18 +2041,24 @@
       if (pp === plc) { E('a partner nem lehet saját maga.'); continue; }
       let host = String(c.host || '').trim().toLowerCase(), unit = +c.unit || 1;
       const ip = c.conn === 'wifi' && !pp ? String(c.ip || '').trim() : '';
+      let pip = ip;
       if (pp) {
         const ps = mbServerOf(pp.device);
         host = pp.device.host || hostNameFor(pp.device.name); unit = +ps.unit || 1;
+        if (c.conn === 'wifi') { pip = plcIpOf(pp.device); if (!pip) E(`a partner (${pp.device.name}) IP-címe nincs a projektben – a gépneve (${host}.local) alapján keresi. Állítsd be az IP-címét: Eszközkonfiguráció → TáltosNet-interfész.`, true); }
         if (!ps.putget) E(`a partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés – a kérések hibával (STATUS 4) térnek vissza.`, true);
         if (c.conn === 'rtu' ? !ps.rtu : !ps.tcp) E(`a partneren (${pp.device.name}) nincs bekapcsolva a ${c.conn === 'rtu' ? 'TáltosBus-eszköz mód (RS485 slave)' : 'TáltosNet-szerver (Modbus TCP)'}.`, true);
       }
       if (c.conn === 'wifi') {
-        if (ip && !IPV4_RE.test(ip)) { E(`érvénytelen IP-cím (${ip}).`); continue; }
-        if (!ip && !/^[a-z0-9]([a-z0-9-]{0,23}[a-z0-9])?$/.test(host)) { E(`érvénytelen gépnév (${host || 'üres'}) – kisbetű, szám, kötőjel, legfeljebb 25 karakter.`); continue; }
+        if (pip && !IPV4_RE.test(pip)) { E(`érvénytelen IP-cím (${pip}).`); continue; }
+        if (!pip && !/^[a-z0-9]([a-z0-9-]{0,23}[a-z0-9])?$/.test(host)) { E(`érvénytelen gépnév (${host || 'üres'}) – kisbetű, szám, kötőjel, legfeljebb 25 karakter.`); continue; }
+        if (!pp && !pip) E('a partner IP-címe nincs megadva – a gépneve alapján (mDNS) keresi; ipari hálózaton IP-címet adj meg.', true);
+        { const r = ipReach(plc.device, pip); if (r) E(r); }
       } else if (!(unit >= 1 && unit <= 247)) { E('a slave-cím 1…247 lehet.'); continue; }
-      pgConns.push({ id, name: c.name, kind: c.conn === 'rtu' ? 1 : 0, unit, ip, host: c.conn === 'wifi' ? host : '', tmo: 1000, partner: pp ? pp.id : null });
+      pgConns.push({ id, name: c.name, kind: c.conn === 'rtu' ? 1 : 0, unit, ip: pip, host: c.conn === 'wifi' ? host : '', tmo: 1000, partner: pp ? pp.id : null });
     }
+    // TáltosNet-interfész a projektben (0.10.0): IP-ütközés és hálózatcím az alhálózaton belül
+    for (const x of netIfSolErrors(sol, plc)) fieldErrors.push(Object.assign({ where: 'device', block: 'Eszközkonfiguráció', netIf: true }, x));
     return { fieldItems, fieldErrors, fieldScale, panels, tcpLinks, pgConns };
   }
   // Szabad I/Q-terület a PLC-ben (kezdőcím-javaslat új eszköznek): a lábak, a kézi Modbus-tételek és a többi eszköz foglalása után
@@ -2250,6 +2370,7 @@
     if (!COMM_KINDS[d.mbLink.conn]) d.mbLink.conn = 'rtu';
     d.conns = Array.isArray(d.conns) ? d.conns.filter((c) => c && typeof c === 'object') : [];
     for (const c of d.conns) { c.id = +c.id || 1; c.name = c.name || 'Kapcsolat_' + c.id; c.conn = COMM_KINDS[c.conn] ? c.conn : 'wifi'; c.partner = c.partner || ''; c.host = c.host || ''; c.ip = c.ip || ''; c.unit = +c.unit || 1; }
+    d.netIf = netIfOf(d);   // 0.10.0: régi projektben 'device' (IP közvetlenül az eszközön) – a működés nem változik
   }
   // az átviteli területek regisztercímmel: [{ name, dir, words, addr, reg }]
   function serverAreas(dev) {
@@ -2592,7 +2713,7 @@
     put(c.ssid, 1, 32); put(c.pass, 34, 64); put(c.host, 99, 32); put(c.apPass, 132, 64);
     return out;
   }
-  const HMI_FILE = { JSON: 1, TAGS: 2, PAGE: 3 };
+  const HMI_FILE = { JSON: 1, TAGS: 2, PAGE: 3, SIG: 4 };   // SIG (fw 0.8.0): a projekt blokkonkénti aláírásai (/proj.sig)
 
   // ------------------------------------------------------------------
   // CRC
@@ -3717,7 +3838,10 @@
       });
     }
     const commBytes = mbsTrailer.length + mbtTrailer.length + pgcTrailer.length + dbdTrailer.length;
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes;
+    // ---- TáltosNet-interfész (0.10.0): 'IPC1' – IP-cím / eszköznév a projektből (a firmware letöltéskor alkalmazza) ----
+    for (const m of checkNetIf(dev)) errors.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', netIf: true, msg: `TáltosNet-interfész: ${m}` });
+    const ipcBytes = ipcTrailer(dev);
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -3748,7 +3872,7 @@
     img.set(mbTrailer, p); p += mbTrailer.length;
     img.set(hpTrailer, p); p += hpTrailer.length;
     img.set(ptTrailer, p); p += ptTrailer.length;
-    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer]) { img.set(tr, p); p += tr.length; }
+    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes]) { img.set(tr, p); p += tr.length; }
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -3756,7 +3880,8 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
@@ -3854,7 +3979,45 @@
       if (h.mbServer) h.mbServer.dbs = dbs;
       t += 6 + n * 6;
     }
+    if (img.length >= t + 49 && tag('IPC1')) {
+      const f = img[t + 4], q = (o) => Array.from(img.slice(o, o + 4)).join('.'), nm = img.slice(t + 17, t + 49), z = nm.indexOf(0);
+      h.netIf = { ipProject: !!(f & 1), nameProject: !!(f & 2), ip: f & 1 ? q(t + 5) : '', mask: f & 1 ? q(t + 9) : '', gw: f & 4 ? q(t + 13) : '', name: f & 2 ? new TextDecoder().decode(z >= 0 ? nm.slice(0, z) : nm) : '' };
+      t += 49;
+    }
     return h;
+  }
+
+  // ---- Online–offline összevetés (Studio 0.10.0, fw 0.8.0; TIA: „Összehasonlítás: online/offline”) ----
+  // A letöltéskor a Studio a PLC-re írja (/proj.sig, HMI_FILE.SIG) a projekt aláírásait: a programkép CRC-je, a CPU-típus,
+  // a hardverkonfiguráció (lábak, ciklus, függelékek: kommunikáció, IP…), a PLC-változók és blokkonként a forrás CRC-je.
+  // Összevetéskor ugyanezt számolja az offline projektre, és blokkonként (típus + szám) hasonlít.
+  const sigOf = (o) => crc32(new TextEncoder().encode(JSON.stringify(o, (k, v) => (k && k[0] === '_' ? undefined : v))), 0);
+  function projectSig(plc, compiled) {
+    const img = compiled.image, h = readImageHeader(img);
+    const hwParts = [img.slice(5, 6), img.slice(46, 48), img.slice(h.pinsAt, h.tableAt), img.slice(h.codeAt + h.codeLen)];
+    const hwBytes = new Uint8Array(hwParts.reduce((a, x) => a + x.length, 0)); let o = 0;
+    for (const x of hwParts) { hwBytes.set(x, o); o += x.length; }
+    return {
+      v: 1, crc: compiled.crc >>> 0, studio: VERSION, cpu: (plc.device && plc.device.cpu) || '', name: (plc.device && plc.device.name) || '',
+      hw: crc32(hwBytes, 0), tags: sigOf(plc.tags || []), watch: sigOf(plc.watch || []),
+      blocks: (plc.blocks || []).map((b) => [b.type, +b.number || 0, b.name, sigOf(b)]),
+    };
+  }
+  // sor: { kind: 'hw' | 'tags' | 'block', type, number, name, st: 'same' | 'diff' | 'offline' (csak offline) | 'online' (csak online) }
+  function compareSig(off, on) {
+    const rows = [];
+    const st = (a, b) => (a === b ? 'same' : 'diff');
+    rows.push({ kind: 'hw', name: 'Hardverkonfiguráció (eszköz, lábak, kommunikáció, TáltosNet-interfész)', st: st(off.hw, on.hw) });
+    rows.push({ kind: 'tags', name: 'PLC-változók', st: st(off.tags, on.tags) });
+    const key = (b) => b[0] + ':' + b[1];
+    const onMap = new Map((on.blocks || []).map((b) => [key(b), b]));
+    for (const b of off.blocks) {
+      const x = onMap.get(key(b));
+      rows.push({ kind: 'block', type: b[0], number: b[1], name: b[2], onName: x ? x[2] : '', st: x ? st(b[3], x[3]) : 'offline' });
+      onMap.delete(key(b));
+    }
+    for (const x of onMap.values()) rows.push({ kind: 'block', type: x[0], number: x[1], name: x[2], onName: x[2], st: 'online' });
+    return rows;
   }
 
   // Régi és hiányos projektek kiegészítése (azonosítók, interfész, OB1)
@@ -4863,7 +5026,8 @@
     INFO: 0x01, STOP: 0x02, RUN: 0x03, MEMRESET: 0x04,
     DL_BEGIN: 0x10, DL_DATA: 0x11, DL_END: 0x12, UPLOAD: 0x13,
     READ: 0x20, WRITE: 0x21, WRITE_BIT: 0x22, FORCE: 0x23, FORCE_CLEAR: 0x24,
-    FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33,
+    FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33, FILE_READ: 0x34,   // fw 0.8.0: visszaolvasás (/proj.sig)
+    IP_SET: 0x55,                                                                         // fw 0.8.0: IP-cím / eszköznév kiosztása online
     NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, DIAG_LOG: 0x50, USERS_SET: 0x42, NET_SIM: 0x4F, IDENT: 0x51,   // fw 0.6.1: LED villogtatása
     TRUST_ADD: 0x52, TRUST_LIST: 0x53, TRUST_DEL: 0x54,   // fw 0.7.0: megbízható gépek (felvenni csak USB-n)
     OTA_BEGIN: 0x60, OTA_DATA: 0x61, OTA_END: 0x62,   // fw 0.6.0: firmware-frissítés (WiFin és USB-n)
@@ -4906,9 +5070,10 @@
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
-    crc32, crc16, compileProject, readImageHeader, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
+    crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, mbServe, mbServerStatus, simComm,
+    netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
 });

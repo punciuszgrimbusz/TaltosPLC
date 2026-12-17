@@ -38,7 +38,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.7.0"
+#define TPLC_FW_VERSION "0.8.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -832,13 +832,22 @@ static bool goRun() {
 // --------------------------------------------------------------------------
 static tnet::Core netCore;
 static const char *NET_FILE = "/net.cfg", *USERS_FILE = "/users.bin", *TRUST_FILE = "/trust.bin";   // trust.bin: megbízható gépek (0.7.0)
-static const char *HMI_FILES[4] = { nullptr, "/hmi.json", "/hmi.tags", "/hmi.html.gz" };
-static const uint32_t HMI_MAX[4] = { 0, 98304, 4096, 196608 };
+// 4: /proj.sig – a letöltött projekt blokkonkénti aláírásai (0.8.0, a Studio írja és olvassa vissza: online–offline összevetés)
+static const char *HMI_FILES[5] = { nullptr, "/hmi.json", "/hmi.tags", "/hmi.html.gz", "/proj.sig" };
+static const uint32_t HMI_MAX[5] = { 0, 98304, 4096, 196608, 24576 };
 // net.cfg: jelzők (bit0 WiFi be, bit1 tartalék hozzáférési pont), SSID, jelszó, gépnév, AP-jelszó
 struct NetCfg { uint8_t flags; char ssid[33], pass[65], host[33], apPass[65]; };
 static NetCfg netCfg;
 static const uint16_t NETCFG_LEN = 1 + 33 + 65 + 33 + 65;
 static volatile bool netReloadUsers = false, netReloadTags = false, netApplyReq = false, netReloadTrust = false;
+static volatile uint32_t netApplyAt = 0;     // 0.8.0: a hálózat újraindítása legkorábban ekkor (a válasz előbb kimegy)
+// TáltosNet-interfész (0.8.0, TIA: PROFINET-interfész → IP-protokoll): /ip.cfg 'IPD1' mód(0 DHCP, 1 fix) ip[4] maszk[4] router[4]
+// A projektből (a programkép 'IPC1' függeléke) letöltéskor ide íródik, ezért MRES / más program után is megmarad (mint az S7-nél);
+// amíg a betöltött program a projektből adja, online (C_IP_SET) nem írható át (ipLock bit0 IP, bit1 eszköznév).
+struct IpCfg { uint8_t mode, ip[4], mask[4], gw[4]; };
+static IpCfg ipCfg = { 0, { 0 }, { 0 }, { 0 } };
+static uint8_t ipLock = 0;
+static const char *IP_FILE = "/ip.cfg";
 static uint8_t netStatus = 0;   // 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
 // van-e IP-hálózat (WiFi-állomás vagy saját hozzáférési pont) – a vezetékes Ethernet (W5500) majd itt bővíti
 static bool netUp() { return netStatus == 2 || netStatus == 3; }
@@ -925,6 +934,69 @@ static void netLoadCfg() {
   }
   netSecApply();
   netSetIdent();
+  memset(&ipCfg, 0, sizeof ipCfg);
+  uint8_t ib[18]; uint32_t in = 0;
+  if (readWholeFile(IP_FILE, ib, sizeof ib - 1, in) && in == 17 && !memcmp(ib, "IPD1", 4)) { ipCfg.mode = ib[4] ? 1 : 0; memcpy(ipCfg.ip, ib + 5, 4); memcpy(ipCfg.mask, ib + 9, 4); memcpy(ipCfg.gw, ib + 13, 4); }
+}
+// (a függvények a globális példányokat írják – saját típus a szignatúrában az Arduino-prototípusok miatt nem lehet)
+static bool ipSave() {
+  const IpCfg &c = ipCfg;
+  uint8_t b[17]; memcpy(b, "IPD1", 4); b[4] = c.mode; memcpy(b + 5, c.ip, 4); memcpy(b + 9, c.mask, 4); memcpy(b + 13, c.gw, 4);
+  File f = LittleFS.open("/ip.tmp", "w");
+  if (!f || f.write(b, sizeof b) != sizeof b) { if (f) f.close(); return false; }
+  f.close();
+  LittleFS.remove(IP_FILE);
+  return LittleFS.rename("/ip.tmp", IP_FILE);
+}
+static bool netCfgSave() {
+  const NetCfg &c = netCfg;
+  uint8_t b[NETCFG_LEN];
+  b[0] = c.flags; memcpy(b + 1, c.ssid, 33); memcpy(b + 34, c.pass, 65); memcpy(b + 99, c.host, 33); memcpy(b + 132, c.apPass, 65);
+  File f = LittleFS.open(NET_FILE, "w");
+  if (!f || f.write(b, sizeof b) != sizeof b) { if (f) f.close(); return false; }
+  f.close();
+  return true;
+}
+// érvényes (folytonos, /8…/30) alhálózati maszk és hozzá illő cím (nem hálózat- és nem szórási cím, a router ugyanabban a hálózatban)
+// c: mód(1) ip[4] maszk[4] router[4] – az IpCfg bájtjai
+static bool ipCfgOk(const uint8_t *c) {
+  if (!c[0]) return true;
+  uint32_t ip = (uint32_t)c[1] << 24 | c[2] << 16 | c[3] << 8 | c[4];
+  uint32_t m = (uint32_t)c[5] << 24 | c[6] << 16 | c[7] << 8 | c[8];
+  uint32_t gw = (uint32_t)c[9] << 24 | c[10] << 16 | c[11] << 8 | c[12];
+  int bits = 0; while (bits < 32 && (m & (0x80000000u >> bits))) bits++;
+  if (bits < 8 || bits > 30 || (uint32_t)(m << bits) != 0) return false;
+  if ((ip & ~m) == 0 || (ip & ~m) == ~m || c[1] == 0 || c[1] == 127 || c[1] >= 224) return false;
+  if (gw && ((gw & m) != (ip & m) || gw == ip)) return false;
+  return true;
+}
+static void netReapply(uint32_t delayMs) { netApplyAt = millis() + delayMs; netApplyReq = true; }
+static bool hostOk(const char *h);
+// a betöltött program 'IPC1' függeléke → /ip.cfg és a gépnév (csak ha eltér); a hálózat 1,5 s múlva indul újra az új címmel
+static void netFromImage(bool reapply) {
+  uint8_t lock = 0;
+  bool changed = false;
+  if (hasProg && info.ipc) {
+    const uint8_t *t = info.ipc;
+    if (t[0] & 1) {
+      IpCfg c; c.mode = 1; memcpy(c.ip, t + 1, 4); memcpy(c.mask, t + 5, 4);
+      if (t[0] & 4) memcpy(c.gw, t + 9, 4); else memset(c.gw, 0, 4);
+      if (ipCfgOk((const uint8_t *)&c)) {
+        lock |= 1;
+        if (memcmp(&c, &ipCfg, sizeof c) != 0) { IpCfg old = ipCfg; ipCfg = c; if (!ipSave()) ipCfg = old; else changed = true; }
+        if (changed) { diagAdd(DE_WIFI, 10, 1, (uint32_t)c.ip[0] << 24 | c.ip[1] << 16 | c.ip[2] << 8 | c.ip[3], 0); }
+      }
+    }
+    if (t[0] & 2) {
+      char nm[33]; memcpy(nm, t + 13, 32); nm[32] = 0;
+      if (hostOk(nm)) {
+        lock |= 2;
+        if (strcmp(nm, netCfg.host) != 0) { NetCfg old = netCfg; strcpy(netCfg.host, nm); if (netCfgSave()) { netSetIdent(); changed = true; diagAdd(DE_WIFI, 10, 2, 0, 0); } else netCfg = old; }
+      }
+    }
+  }
+  ipLock = lock;
+  if (changed && reapply) netReapply(1500);
 }
 static bool hostOk(const char *h) {
   size_t l = strlen(h);
@@ -1119,6 +1191,10 @@ static void netApply() {
   WiFi.setHostname(netCfg.host);
   WiFi.setSleep(false);              // nincs modemalvás: az óra-hibánál ez vezetett megszakítás-watchdoghoz (esp-idf #19036)
   WiFi.setTxPower(WIFI_POWER_15dBm); // csökkentett adóteljesítmény (0.3.7): kisebb áramlökések a 3,3 V-on; több felhasználónál ez szüntette meg az óra-hibát
+  // 0.8.0: fix IP (a projektből vagy online kiosztva) – különben DHCP (a csupa nulla cím a DHCP-t kapcsolja vissza)
+  if (ipCfg.mode == 1) WiFi.config(IPAddress(ipCfg.ip[0], ipCfg.ip[1], ipCfg.ip[2], ipCfg.ip[3]), IPAddress(ipCfg.gw[0], ipCfg.gw[1], ipCfg.gw[2], ipCfg.gw[3]),
+                                   IPAddress(ipCfg.mask[0], ipCfg.mask[1], ipCfg.mask[2], ipCfg.mask[3]), IPAddress(ipCfg.gw[0], ipCfg.gw[1], ipCfg.gw[2], ipCfg.gw[3]));
+  else WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
   if (netCfg.ssid[0]) WiFi.begin(netCfg.ssid, netCfg.pass);
   netStartMs = millis(); netStatus = 1;
   if (!web) {
@@ -1162,7 +1238,7 @@ static void scanPoll() {
   if ((netCfg.flags & NF_WIFI) && netCfg.ssid[0] && WiFi.status() != WL_CONNECTED) WiFi.begin(netCfg.ssid, netCfg.pass);
 }
 static void netPoll() {
-  if (netApplyReq) { netApplyReq = false; netApply(); }
+  if (netApplyReq && (int32_t)(millis() - netApplyAt) >= 0) { netApplyReq = false; netApply(); }
   scanPoll();
   static uint32_t last = 0;
   if (millis() - last < 500) return;
@@ -1186,6 +1262,12 @@ static void netPoll() {
     char ap[33]; apNameOf(ap, sizeof ap, mac);
     WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
     apOn = WiFi.softAP(ap, netCfg.apPass);
+    // 0.8.0: csak saját hálózatnál a PLC fix címe az AP címe is (a többi eszköz ebből a hálózatból kap címet); „Mindkettő”
+    // módban az AP marad 192.168.4.1, a fix cím a meglévő hálózaté
+    if (apOn && ipCfg.mode == 1 && !netCfg.ssid[0]) {
+      IPAddress ip(ipCfg.ip[0], ipCfg.ip[1], ipCfg.ip[2], ipCfg.ip[3]);
+      WiFi.softAPConfig(ip, ip, IPAddress(ipCfg.mask[0], ipCfg.mask[1], ipCfg.mask[2], ipCfg.mask[3]));
+    }
     WiFi.setTxPower(WIFI_POWER_15dBm);
     diagAdd(DE_WIFI, apOn ? 3 : 9, 0, 0, 0);
     apFailMs = apOn ? 0 : (millis() | 1);
@@ -1465,12 +1547,14 @@ enum Cmd : uint8_t {
   C_DL_BEGIN = 0x10, C_DL_DATA = 0x11, C_DL_END = 0x12,
   C_READ = 0x20, C_WRITE = 0x21, C_WRITE_BIT = 0x22, C_FORCE = 0x23, C_FORCE_CLEAR = 0x24,
   C_FILE_BEGIN = 0x30, C_FILE_DATA = 0x31, C_FILE_END = 0x32, C_FILE_DEL = 0x33,
+  C_FILE_READ = 0x34,                                        // 0.8.0: fájl visszaolvasása (csak a /proj.sig: online–offline összevetés)
   C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F, C_DIAG_LOG = 0x50,
   C_IDENT = 0x51,                                            // 0.6.1: LED villogtatása (az eszköz azonosítása)
   C_TRUST_ADD = 0x52, C_TRUST_LIST = 0x53, C_TRUST_DEL = 0x54,   // 0.7.0: megbízható gépek (felvenni csak USB-n)
+  C_IP_SET = 0x55,                                           // 0.8.0: IP-cím és eszköznév kiosztása online (TIA: Assign IP / name)
   C_OTA_BEGIN = 0x60, C_OTA_DATA = 0x61, C_OTA_END = 0x62,   // 0.6.0: firmware-frissítés (hálózaton és USB-n is)
 };
-enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6 };
+enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6, S_LOCKED = 7 };
 
 static File upFile;
 static uint8_t upId = 0;
@@ -1597,6 +1681,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
           vm.memReset();
           loadImage(dlBuf, dlSize);   // a progBuf-ba másol
           goStop();
+          netFromImage(true);         // 0.8.0: IP-cím / eszköznév a projektből (a hálózat a válasz után indul újra)
         }
       }
       free(dlBuf); dlBuf = nullptr;
@@ -1728,7 +1813,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     // ---- HMI-fájlok feltöltése (csak USB-n): id 1 = hmi.json, 2 = hmi.tags, 3 = hmi.html.gz
     case C_FILE_BEGIN: {
       static const char *TMP = "/up.tmp";
-      if (n < 5 || p[0] < 1 || p[0] > 3) { reply(cmd, S_BADARG); break; }
+      if (n < 5 || p[0] < 1 || p[0] > 4) { reply(cmd, S_BADARG); break; }
       uint32_t sz = getU32(p + 1);
       if (sz > HMI_MAX[p[0]]) { reply(cmd, S_BADARG); break; }
       if (upFile) upFile.close();
@@ -1761,13 +1846,47 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       break;
     }
     case C_FILE_DEL: {
-      if (n < 1 || p[0] < 1 || p[0] > 3) { reply(cmd, S_BADARG); break; }
+      if (n < 1 || p[0] < 1 || p[0] > 4) { reply(cmd, S_BADARG); break; }
       LittleFS.remove(HMI_FILES[p[0]]);
 #if TPLC_NET
       netReloadTags = true;
 #else
       netLoadTags();
 #endif
+      reply(cmd, S_OK);
+      break;
+    }
+    // ---- fájl visszaolvasása (0.8.0): id(u8) eltolás(u32) hossz(u16, ≤ 1024) → állapot, teljes méret(u32), adat. Csak a /proj.sig
+    //      (a HMI-felhasználók és a WiFi-jelszavak fájljai soha nem olvashatók vissza)
+    case C_FILE_READ: {
+      if (n < 7 || p[0] != 4) { reply(cmd, S_BADARG); break; }
+      uint32_t off = getU32(p + 1); uint16_t want = p[5] | (p[6] << 8);
+      if (want > 1024) want = 1024;
+      File f = LittleFS.open(HMI_FILES[4], "r");
+      if (!f) { reply(cmd, S_NOPROG); break; }
+      uint32_t total = f.size();
+      uint8_t *o = rbuf; o[0] = S_OK; o[1] = total & 0xFF; o[2] = (total >> 8) & 0xFF; o[3] = (total >> 16) & 0xFF; o[4] = total >> 24;
+      uint16_t got = 0;
+      if (off < total) { f.seek(off); got = (uint16_t)f.read(o + 5, want); }
+      f.close();
+      sendFrame(cmd | 0x80, o, 5 + got);
+      break;
+    }
+    // ---- IP-cím és eszköznév kiosztása online (0.8.0, TIA: „IP-cím hozzárendelése” / „Eszköznév hozzárendelése”):
+    //      mit(bit0 IP, bit1 név) mód(0 DHCP, 1 fix) ip[4] maszk[4] router[4] név[32]. Ha a betöltött program a projektből adja,
+    //      S_LOCKED (7) – mint az S7-nél: a projektben beállított címet csak új letöltés változtatja meg.
+    case C_IP_SET: {
+      if (n != 46) { reply(cmd, S_BADARG); break; }
+      uint8_t what = p[0];
+      if (((what & 1) && (ipLock & 1)) || ((what & 2) && (ipLock & 2))) { reply(cmd, S_LOCKED); break; }
+      IpCfg c = ipCfg;
+      if (what & 1) { c.mode = p[1] ? 1 : 0; memcpy(c.ip, p + 2, 4); memcpy(c.mask, p + 6, 4); memcpy(c.gw, p + 10, 4); if (!c.mode) memset(c.ip, 0, 12); }
+      char nm[33]; memcpy(nm, p + 14, 32); nm[32] = 0;
+      if (((what & 1) && !ipCfgOk((const uint8_t *)&c)) || ((what & 2) && !hostOk(nm))) { reply(cmd, S_BADARG); break; }
+      bool changed = false;
+      if ((what & 1) && memcmp(&c, &ipCfg, sizeof c) != 0) { IpCfg old = ipCfg; ipCfg = c; if (!ipSave()) { ipCfg = old; reply(cmd, S_FLASH); break; } changed = true; }
+      if ((what & 2) && strcmp(nm, netCfg.host) != 0) { NetCfg old = netCfg; strcpy(netCfg.host, nm); if (!netCfgSave()) { netCfg = old; reply(cmd, S_FLASH); break; } netSetIdent(); changed = true; }
+      if (changed) { diagAdd(DE_WIFI, 11, what, (uint32_t)c.ip[0] << 24 | c.ip[1] << 16 | c.ip[2] << 8 | c.ip[3], 0); netReapply(1500); }
       reply(cmd, S_OK);
       break;
     }
@@ -1781,6 +1900,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       if (c.flags & 8) memcpy(c.apPass, netCfg.apPass, sizeof c.apPass);
       c.flags &= NF_WIFI | NF_AP_FALLBACK | NF_AP_ALWAYS | NF_ENG | NF_OPEN;
       if (!c.host[0]) strcpy(c.host, "taltosplc");
+      if (ipLock & 2) memcpy(c.host, netCfg.host, sizeof c.host);   // 0.8.0: a projektből adott eszköznév csak letöltéssel változik
       if (!hostOk(c.host) || ((c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)) && strlen(c.apPass) < 8) ||
           ((c.flags & NF_WIFI) && !c.ssid[0] && !(c.flags & (NF_AP_FALLBACK | NF_AP_ALWAYS)))) { reply(cmd, S_BADARG); break; }
       uint8_t b[NETCFG_LEN];
@@ -1801,7 +1921,8 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     }
     case C_NET_INFO: {
       // 0.3.1-től 132 bájt: … ssid@60, saját hálózat neve@96 (33), csatlakozott eszközök@129, keresés állapota@130, AP be@131
-      const size_t oN = 132; uint8_t *o = rbuf;
+      // 0.8.0-tól 148 bájt: @132 IP-mód (0 DHCP, 1 fix), @133 zár (bit0 IP, bit1 név a projektből), @134 ip, @138 maszk, @142 router
+      const size_t oN = 148; uint8_t *o = rbuf;
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = netStatus;
 #if TPLC_NET
@@ -1819,6 +1940,10 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       o[21] = netCore.failTotal & 0xFF; o[22] = netCore.failTotal >> 8; o[23] = netCore.isLocked();
       o[24] = netCfg.flags; o[25] = netCfg.pass[0] ? 1 : 0; o[26] = netCfg.apPass[0] ? 1 : 0;
       memcpy(o + 27, netCfg.host, 32); memcpy(o + 60, netCfg.ssid, 32);
+      o[132] = ipCfg.mode; o[133] = ipLock; memcpy(o + 134, ipCfg.ip, 4); memcpy(o + 138, ipCfg.mask, 4); memcpy(o + 142, ipCfg.gw, 4);
+#if !TPLC_NET
+      if (ipCfg.mode == 1) { if (netStatus == 2) memcpy(o + 2, ipCfg.ip, 4); else if (netStatus == 3 && !netCfg.ssid[0]) memcpy(o + 6, ipCfg.ip, 4); }
+#endif
       sendFrame(cmd | 0x80, o, oN);
       break;
     }
@@ -1954,8 +2079,8 @@ static uint8_t engCmdOk(uint8_t c) {
   switch (c) {
     case C_INFO: case C_STOP: case C_RUN: case C_MEMRESET: case C_DL_BEGIN: case C_DL_DATA: case C_DL_END:
     case C_READ: case C_WRITE: case C_WRITE_BIT: case C_FORCE: case C_FORCE_CLEAR:
-    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT: return 1;
-    case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END:
+    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_FILE_READ: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT: return 1;
+    case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END: case C_IP_SET:
     case C_NET_SET: case C_USERS_SET: case C_NET_SCAN: case C_TRUST_LIST: case C_TRUST_DEL: return 2;
     default: return 0;
   }
@@ -1997,6 +2122,9 @@ static int engHandle(const char *tok, const char *hex, size_t hlen, const char *
   if (!lvl) { out = "Ez a parancs csak USB-n érhető el"; return 403; }
   if (lvl == 2 && trustIdx < 0 && !openMode) { out = "Ez a beállítás WiFin csak megbízható gépről érhető el – a gépet egyszer USB-n párosítsd (Hálózati és biztonsági beállítások → Megbízható gépek)."; return 403; }
   engOutN = 0;
+  // 0.8.0: függő IP-/névváltás (letöltés vagy online kiosztás után) csak a mérnöki forgalom elcsendesedése után, hogy a Studio még
+  // befejezhesse a letöltést (HMI, aláírások, RUN) a régi címen; utána bont, és az új címen kapcsolódik újra
+  if (netApplyReq) netApplyAt = millis() + 3000;
 #if TPLC_NET
   // a hosszabb műveletek (programmentés a flash-re, a firmware-kép ellenőrzése) miatt bővebb várakozás
   if (!mailboxRun(3, 15000)) { out = "A PLC nem válaszol"; return 503; }
@@ -2072,6 +2200,7 @@ void setup() {
   // hálózati HMI: felhasználók, HMI-változók, WiFi-beállítás
   netCore.begin(netNow, netRnd);
   netLoadCfg(); netLoadUsers(); netLoadTags(); netLoadTrust();
+  netFromImage(false);
 #if TPLC_NET
   mbSem = xSemaphoreCreateBinary();
   netApplyReq = true;

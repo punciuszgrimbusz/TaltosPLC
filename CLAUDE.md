@@ -475,6 +475,29 @@ Megbízható gépek / Védelem; régen „WiFi és felhasználók”), WiFin meg
 „megbízható gép” / „VÉDELEM NÉLKÜL”. Teszt: `firmware_protocol.test.js`, `tests/ui_wifi.py` (párosítás, nyitott mód),
 `tests/ui_netconn.py` (`hmi_bridge.js --eng` `/__pair`: párosítás a tesztben). **Valódi lapon még nem próbált.**
 
+### TáltosNet-interfész: IP a projektben, alhálózat, letöltés előtti ellenőrzés (Studio 0.10.0, fw 0.8.0 – a felhasználó kérésére, 2026-12-17)
+Alapelv: a hálózatépítés ne legyen egyszerűbb, mint az iparban; a címzés **IP-alapú**, a gépnév (`device.host`) csak tetszőleges
+eszköznév (mDNS-név tartalékként marad). `device.netIf = { ipMode 'project'|'device', ip, mask, gwOn, gw, nameMode 'project'|'device',
+subnet }` (`netIfOf`; új PLC: projektben, 192.168.0.x – `freePlcIp`; régi projekt: 'device', így a viselkedése nem változik).
+`checkNetIf` (cím, maszk, router az alhálózatban, eszköznév-szintaxis `HOST_RE`) → fordítási hiba (`netIf: true`). **Alhálózat**:
+`sol.subnets [{ id, name }]` (`addSubnet`, `subnetMembers`, „TaltosNet_1”), a hálózati nézetben zöld sáv a tagok alatt, kijelölhető,
+átnevezhető, törölhető; WiFis PLC–PLC kapcsolat közös alhálózatba teszi őket. `netIfSolErrors`: azonos IP / eszköznév egy alhálózatban,
+eltérő hálózatcím; `ipReach`: TCP-partner más alhálózatban router nélkül. A TCP-kapcsolat és a PUT/GET partnere a partner **projektbeli
+IP-jét** használja (`plcIpOf`), anélkül figyelmeztetés + mDNS.
+**'IPC1'** programkép-függelék a DBD1 után (49 bájt: jelzők bit0 IP a projektből, bit1 név a projektből, bit2 router; ip[4] maszk[4]
+router[4] név[32]); `minFirmware` 0.8.0, ha van (`readImageHeader` → `h.netIf`). Firmware: `/ip.cfg` ('IPD1' mód ip maszk router),
+letöltéskor a projekt címe ide íródik és zárolódik (`ipLock` bit0 IP, bit1 név – MRES után is marad, mint az iparban; „az eszközön”
+módú program feloldja); `WiFi.config` (STA) / `softAPConfig` (AP) – fix IP vagy DHCP; az újraalkalmazás 1,5 s késleltetett
+(`netApplyAt`, mérnöki kérésenként +3 s), hogy a WiFis letöltés befejeződjön; a Studio utána az új címen kapcsolódik (`reconnectAtNewIp`).
+**`C_IP_SET`** (0x55, 46 bájt: jelzők bit0 IP, bit1 név, mód, ip, maszk, router, név[32]; zárolt → 7, hálózaton megbízható gép kell),
+`C_NET_INFO` 148 bájt (@132 mód, @133 zár, @134 ip, @138 maszk, @142 router), napló `DE_WIFI` a = 10 (projektből) / 11 (online).
+`C_NET_SET` zárolt névnél nem írja át a gépnevet. **Letöltés előtti ellenőrzés** (`downloadChecks`, `#dl-checks`): lapka/CPU-típus
+eltérésnél tilos a letöltés, IP- és eszköznév-változás figyelmeztetés. **Online kiosztás** („IP-cím és eszköznév kiosztása (online)…”,
+`assignNetDialog`) és **összevetés** („Összehasonlítás: online / offline…”, `compareDialog`): letöltés után a Studio a projekt
+lenyomatát (`projectSig`: blokkonként CRC, változók, hardver) `/proj.sig`-ként (HMI-fájl id 4) a PLC-re teszi, `C_FILE_READ` (0x34)
+olvassa vissza, `compareSig` sorai azonos / eltér / csak offline / csak online. Teszt: `core.test.js`, `firmware_protocol.test.js`
+(„TáltosNet-interfész”), `tests/ui_ipcfg.py`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
@@ -636,7 +659,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

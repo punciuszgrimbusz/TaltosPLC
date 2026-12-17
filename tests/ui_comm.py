@@ -66,7 +66,7 @@ with sync_playwright() as p:
       st.S.project.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'GET', inst: 'G1', pins: { ID: '1', ADDR_1: 'P#M120.0 BYTE 2', RD_1: 'P#M50.0 BYTE 2', STATUS: '%MW60' } }, { t: 'O', k: '=', op: '%M0.1' }]),
         T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'DWord', pins: { IN: '16#BEEF0000', OUT1: '"PLC_2_Fogad"' } }])]; }); st.renderAll(); }""")
     pg.wait_for_timeout(300)
-    ok(S('return S.compiled && S.compiled.ok && S.compiled.minFirmware === "0.5.0"'), 'a master fordítása rendben, firmware 0.5.0: ' + json.dumps(S('return S.compiled && S.compiled.errors.map((e) => e.msg)')))
+    ok(S('return S.compiled && S.compiled.ok && S.compiled.minFirmware === "0.8.0"'), 'a master fordítása rendben, firmware 0.8.0 (IP a projektben): ' + json.dumps(S('return S.compiled && S.compiled.errors.map((e) => e.msg)')))
     pg.click('#tree .ti:has-text("Main")'); pg.wait_for_timeout(300)
     ok(pg.locator('#editor .box:has-text("GET")').count() >= 1 or 'GET' in pg.locator('#editor').inner_text(), 'GET doboz a szerkesztőben')
     pg.screenshot(path=f'{out}/comm_03_get.png')

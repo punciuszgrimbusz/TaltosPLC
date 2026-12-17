@@ -42,10 +42,11 @@
   }
   // a hálózaton csak megbízható gépről elérhető parancsok (a firmware engCmdOk 2-es szintje); titkosítva megy a WiFi- és a
   // felhasználó-beállítás
-  const TRUST_CMDS = new Set([CMD.NET_SET, CMD.USERS_SET, CMD.NET_SCAN, CMD.OTA_BEGIN, CMD.OTA_DATA, CMD.OTA_END, CMD.TRUST_LIST, CMD.TRUST_DEL]);
+  const TRUST_CMDS = new Set([CMD.NET_SET, CMD.USERS_SET, CMD.NET_SCAN, CMD.OTA_BEGIN, CMD.OTA_DATA, CMD.OTA_END, CMD.TRUST_LIST, CMD.TRUST_DEL, CMD.IP_SET]);
   const SECRET_CMDS = new Set([CMD.NET_SET, CMD.USERS_SET]);
 
-  const STATUS_TEXT = { 0: 'OK', 1: 'Hiba', 2: 'Hibás paraméter', 3: 'Nincs program a PLC-ben', 4: 'Hibás programkép (CRC)', 5: 'Flash írási hiba', 6: 'Ismeretlen parancs' };
+  const STATUS_TEXT = { 0: 'OK', 1: 'Hiba', 2: 'Hibás paraméter', 3: 'Nincs program a PLC-ben', 4: 'Hibás programkép (CRC)', 5: 'Flash írási hiba', 6: 'Ismeretlen parancs',
+    7: 'A betöltött program a projektből adja – csak új letöltéssel változtatható' };
 
   class PlcError extends Error {}
 
@@ -172,6 +173,30 @@
     // LED villogtatása 5 s-ig (fw 0.6.1) – az eszköz azonosítása, USB-n és (mérnöki kapcsolaton) WiFin is
     identify() { return this.simple(CMD.IDENT, [], 1500); }
     deleteFile(id) { return this.simple(CMD.FILE_DEL, [id], 3000); }
+    // fájl visszaolvasása (fw 0.8.0, csak a /proj.sig): a teljes tartalom, vagy null, ha nincs ilyen fájl
+    async readFile(id) {
+      const out = []; let total = 0;
+      for (let off = 0; ; ) {
+        const r = await this.request(CMD.FILE_READ, [id, off & 0xFF, (off >> 8) & 0xFF, (off >> 16) & 0xFF, off >>> 24, 0x00, 0x04], 3000);
+        if (r[0] === 3) return null;
+        if (r[0] !== 0) throw new PlcError(STATUS_TEXT[r[0]] || 'Hiba ' + r[0]);
+        total = (r[1] | (r[2] << 8) | (r[3] << 16) | (r[4] << 24)) >>> 0;
+        const part = r.slice(5);
+        out.push(part); off += part.length;
+        if (!part.length || off >= total) break;
+      }
+      const all = new Uint8Array(out.reduce((a, x) => a + x.length, 0)); let o = 0;
+      for (const x of out) { all.set(x, o); o += x.length; }
+      return all;
+    }
+    // IP-cím és/vagy eszköznév kiosztása online (fw 0.8.0, TIA: „IP-cím / eszköznév hozzárendelése”):
+    // { ip: { dhcp, ip, mask, gw } } és/vagy { name }
+    ipSet(o) {
+      const p = new Uint8Array(46), q = (s) => String(s || '0.0.0.0').split('.').map((x) => +x & 255);
+      if (o.ip) { p[0] |= 1; p[1] = o.ip.dhcp ? 0 : 1; if (!o.ip.dhcp) { p.set(q(o.ip.ip), 2); p.set(q(o.ip.mask), 6); if (o.ip.gw) p.set(q(o.ip.gw), 10); } }
+      if (o.name !== undefined) { p[0] |= 2; p.set(utf8(o.name).slice(0, 32), 14); }
+      return this.simple(CMD.IP_SET, p, 3000);
+    }
     netSet(cfgBytes) { return this.simple(CMD.NET_SET, Array.from(cfgBytes), 3000); }
     // ---- megbízható gépek (fw 0.7.0): felvenni csak USB-n; listázni és visszavonni USB-n és megbízható gépről WiFin is ----
     // id: 4 bájt, key: 32 bájt (Uint8Array), name: legfeljebb 24 bájt
@@ -206,6 +231,8 @@
         // 0.3.1-től: a saját hálózat neve, a rá csatlakozott eszközök, a keresés állapota, AP bekapcsolva
         apName: r.length >= 132 ? str(96, 33) : '', apClients: r.length >= 132 ? r[129] : 0, scanState: r.length >= 132 ? r[130] : 0,
         apOn: r.length >= 132 ? !!r[131] : r[1] === 3, extended: r.length >= 132,
+        // 0.8.0-tól: a beállított IP (DHCP / fix, a projektből zárolva) – TIA: „IP-cím beállítása a projektben / közvetlenül az eszközön”
+        ipCfg: r.length >= 146 ? { fixed: r[132] === 1, ip: ip(134), mask: ip(138), gw: r[142] ? ip(142) : '', ipLocked: !!(r[133] & 1), nameLocked: !!(r[133] & 2) } : null,
       };
     }
     // diagnosztikai napló (fw 0.3.4): a „from” sorszámtól legfeljebb 64 bejegyzés; first > from → a köztes elveszett

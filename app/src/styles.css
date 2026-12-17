@@ -632,6 +632,12 @@ body.start-mode #app { visibility: hidden; }
 .nv-eth { stroke: #1f9d55; stroke-width: 3; fill: none; stroke-dasharray: 8 4; }
 .nv-eth.sel { stroke: #e0a020; stroke-width: 5; }
 .nv-eth-l { font-size: 11px; fill: #1f9d55; font-weight: 600; }
+.nv-subnet { stroke: #1f9d55; stroke-width: 5; fill: none; stroke-linecap: round; }
+.nv-subnet.sel { stroke: #e0a020; stroke-width: 7; }
+.nv-subnet-l { font-size: 12px; fill: #1f9d55; font-weight: 700; cursor: pointer; pointer-events: all; }
+.nif-modes { display: flex; flex-direction: column; gap: 4px; }
+.nif-ip { margin: 2px 0 6px 22px; }
+.nif-name { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .fd-st { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #b8c0c8; margin-left: 6px; vertical-align: middle; }
 .fd-st.ok { background: #1f9d55; } .fd-st.bad { background: #d33; } .fd-st.sim { background: #2f6fde; }
 .nv-side { width: 250px; flex: 0 0 250px; border-left: 1px solid var(--line); padding: 10px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
@@ -774,3 +780,14 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 .net-svg .addpin:hover .addpin-hit { fill: rgba(217,164,0,.18); stroke: #d9a400; stroke-width: 1; }
 .net-svg .addpin:hover .addpin-star { opacity: 1; }
 @media print { .net-svg .addpin { display: none; } }
+
+/* Letöltés előnézete: ellenőrzések (0.10.0) */
+.dl-checks td.dl-ic { width: 22px; text-align: center; font-weight: 700; }
+.dl-checks tr.dl-ok td.dl-ic { color: #1f9d55; }
+.dl-checks tr.dl-warn td.dl-ic { color: #d08a00; }
+.dl-checks tr.dl-err td { color: #d33; }
+.dl-checks tr.dl-info td.dl-ic { color: #3b82f6; }
+.cmp-tab td.cmp-ic { width: 22px; text-align: center; font-weight: 700; }
+.cmp-tab tr.cmp-same td.cmp-ic { color: #1f9d55; }
+.cmp-tab tr.cmp-diff td.cmp-ic { color: #e07b00; }
+.cmp-tab tr.cmp-off td.cmp-ic, .cmp-tab tr.cmp-on td.cmp-ic { color: #3b82f6; }
