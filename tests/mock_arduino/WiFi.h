@@ -13,6 +13,7 @@ struct IPAddress {
   uint8_t b[4] = { 0, 0, 0, 0 };
   IPAddress() {}
   explicit IPAddress(uint32_t v) { b[0] = v; b[1] = v >> 8; b[2] = v >> 16; b[3] = v >> 24; }
+  IPAddress(uint8_t a, uint8_t c, uint8_t d, uint8_t e) { b[0] = a; b[1] = c; b[2] = d; b[3] = e; }
   uint8_t operator[](int i) const { return b[i]; }
   operator uint32_t() const { return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24); }
 };
@@ -30,6 +31,8 @@ struct WiFiC {
   bool disconnect(bool) { return true; }
   bool softAPdisconnect(bool) { return true; }
   bool softAP(const char *, const char *) { return true; }
+  bool softAPConfig(IPAddress, IPAddress, IPAddress) { return true; }
+  bool config(IPAddress, IPAddress, IPAddress, IPAddress = IPAddress()) { return true; }
   int status() { return 0; }
   IPAddress localIP() { return IPAddress(); }
   IPAddress softAPIP() { return IPAddress(); }

@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.7.0');
+  assert.strictEqual(info.firmware, '0.8.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -464,7 +464,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       { id: 'b', type: 'value', x: 0, y: 60, w: 100, h: 50, tag: '"Ertek"' }, { id: 'c', type: 'input', x: 0, y: 120, w: 100, h: 50, tag: '"Masolat"' });
     T.normalizeSolution(sol); T.autoAddrs(sol, plc);
     const rc = T.compileProject(plc, T.plcContext(sol, plc)); assert.ok(rc.ok, JSON.stringify(rc.errors));
-    assert.strictEqual(rc.minFirmware, '0.4.3');
+    assert.strictEqual(rc.minFirmware, '0.8.0');
     assert.strictEqual(T.readImageHeader(rc.image).panelTabs.length, 1);
     const pc = T.compilePanel(sol, pn, rc); assert.ok(pc.ok, JSON.stringify(pc.errors));
     assert.deepStrictEqual(pc.project.tags.map((t) => [t.reg, t.n, t.w]), [[0, 1, true], [1, 1, false], [2, 1, true]]);
@@ -563,7 +563,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.2' }, { t: 'B', k: 'GET', inst: 'G2', pins: { ID: '1', ADDR_1: 'P#DB9.DBX0.0 BYTE 2', RD_1: 'P#M70.0 BYTE 2', STATUS: '%MW6', ERROR: '%M1.2' } }]),
     ];
     const ra = T.compileProject(a, T.plcContext(sol, a)); assert.ok(ra.ok, JSON.stringify(ra.errors));
-    assert.strictEqual(ra.minFirmware, '0.5.0');
+    assert.strictEqual(ra.minFirmware, '0.8.0');
     const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MBS_PEER: '5' });
     await sleep(100); await f.link.download(ra.image); await sleep(400);
     const ia = +/\d+/.exec(L.iAddr)[0], qa = +/\d+/.exec(L.qAddr)[0], sa = +/\d+/.exec(L.statusAddr)[0];
@@ -789,7 +789,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.7.0');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.8.0');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -838,7 +838,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
     await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
     assert.strictEqual((await L2.netInfo()).users, 3);
-    assert.strictEqual((await NL.info()).firmware, '0.7.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    assert.strictEqual((await NL.info()).firmware, '0.8.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
     await NL.trustDel('01020304');
     assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');
@@ -883,6 +883,54 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.ok(calls.includes('/api/logout'));
     f.p.kill('SIGKILL'); await sleep(50);
     console.log('  ok  mérnöki hozzáférés WiFin: bekapcsolás USB-n, csak mérnök, letöltés/RUN/olvasás, USB-s parancsok tiltva, OTA (CRC, ESP-kép, újraindulás); megbízható gépek (párosítás USB-n, aláírás, visszajátszás, titkosítás, visszavonás)');
+  })();
+
+  // ---- TáltosNet-interfész (fw 0.8.0): IP-cím és eszköznév a projektből, online kiosztás, /proj.sig ----
+  await (async () => {
+    const f = startFw(); const L3 = f.link;
+    await L3.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltosplc', apPass: 'jelszo123' }))));
+    let ni = await L3.netInfo();
+    assert.ok(ni.ipCfg && ni.ipCfg.fixed === false && !ni.ipCfg.ipLocked, 'alapból DHCP, nincs zár: ' + JSON.stringify(ni.ipCfg));
+    // online kiosztás (nincs projektből adott cím): fix IP és eszköznév
+    await L3.ipSet({ ip: { ip: '10.0.0.5', mask: '255.255.255.0', gw: '10.0.0.1' }, name: 'sajat-nev' });
+    ni = await L3.netInfo();
+    assert.deepStrictEqual([ni.ipCfg.fixed, ni.ipCfg.ip, ni.ipCfg.mask, ni.ipCfg.gw, ni.host, ni.apIp], [true, '10.0.0.5', '255.255.255.0', '10.0.0.1', 'sajat-nev', '10.0.0.5']);
+    await assert.rejects(() => L3.ipSet({ ip: { ip: '10.0.0.0', mask: '255.255.255.0' } }), /Hibás paraméter/, 'hálózatcím nem lehet');
+    await assert.rejects(() => L3.ipSet({ ip: { ip: '10.0.0.5', mask: '255.0.255.0' } }), /Hibás paraméter/, 'nem folytonos maszk');
+    await assert.rejects(() => L3.ipSet({ ip: { ip: '10.0.0.5', mask: '255.255.255.0', gw: '10.0.1.1' } }), /Hibás paraméter/, 'router más hálózatban');
+    await assert.rejects(() => L3.ipSet({ name: 'Rossz Nev' }), /Hibás paraméter/);
+    // projekt IP-vel: letöltéskor alkalmazza, és online már nem írható át
+    const sol = T.createSolution('IP'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc); T.normalizeSolution(sol);
+    plc.device.pins = []; plc.device.host = 'taltos-plc-9'; Object.assign(plc.device.netIf, { ip: '192.168.10.20', mask: '255.255.255.0', gwOn: true, gw: '192.168.10.1' });
+    const rc = T.compileProject(plc, T.plcContext(sol, plc)); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.strictEqual(rc.minFirmware, '0.8.0');
+    assert.deepStrictEqual(T.readImageHeader(rc.image).netIf, { ipProject: true, nameProject: true, ip: '192.168.10.20', mask: '255.255.255.0', gw: '192.168.10.1', name: 'taltos-plc-9' });
+    await L3.download(rc.image);
+    ni = await L3.netInfo();
+    assert.deepStrictEqual([ni.ipCfg.fixed, ni.ipCfg.ip, ni.ipCfg.gw, ni.ipCfg.ipLocked, ni.ipCfg.nameLocked, ni.host], [true, '192.168.10.20', '192.168.10.1', true, true, 'taltos-plc-9']);
+    await assert.rejects(() => L3.ipSet({ ip: { dhcp: true } }), /projektből adja/, 'a projektből adott IP online nem írható át');
+    await assert.rejects(() => L3.ipSet({ name: 'masik' }), /projektből adja/);
+    await L3.netSet(T.encodeNetCfg(T.netCfgFromMode('ap', { host: 'mas-nev', keepApPass: true })));
+    assert.strictEqual((await L3.netInfo()).host, 'taltos-plc-9', 'a WiFi-beállítás sem írja felül a projektből adott eszköznevet');
+    // újraindulás után is (a /ip.cfg-ből és a programból)
+    f.p.kill('SIGKILL'); await sleep(50);
+    const g = startFw(); const L4 = g.link;
+    ni = await L4.netInfo();
+    assert.deepStrictEqual([ni.ipCfg.ip, ni.ipCfg.ipLocked, ni.host], ['192.168.10.20', true, 'taltos-plc-9']);
+    // „IP közvetlenül az eszközön” projekt: a cím megmarad (mint az S7-nél), de már online is kiosztható
+    plc.device.netIf.ipMode = 'device'; plc.device.netIf.nameMode = 'device';
+    const rd = T.compileProject(plc, T.plcContext(sol, plc)); assert.ok(rd.ok); assert.ok(!T.readImageHeader(rd.image).netIf);
+    await L4.download(rd.image);
+    ni = await L4.netInfo();
+    assert.deepStrictEqual([ni.ipCfg.ip, ni.ipCfg.ipLocked, ni.ipCfg.nameLocked], ['192.168.10.20', false, false]);
+    await L4.ipSet({ ip: { dhcp: true } });
+    assert.strictEqual((await L4.netInfo()).ipCfg.fixed, false, 'DHCP-re vissza');
+    // a projekt aláírásai (/proj.sig): írás és visszaolvasás
+    assert.strictEqual(await L4.readFile(T.HMI_FILE.SIG), null, 'még nincs');
+    const sigTxt = JSON.stringify({ v: 1, pad: 'x'.repeat(3000) });
+    await L4.uploadFile(T.HMI_FILE.SIG, new TextEncoder().encode(sigTxt));
+    assert.strictEqual(new TextDecoder().decode(await L4.readFile(T.HMI_FILE.SIG)), sigTxt);
+    g.p.kill('SIGKILL'); await sleep(50);
+    console.log('  ok  TáltosNet-interfész: IP-cím és eszköznév a projektből (zár), online kiosztás (DHCP / fix, név), /proj.sig visszaolvasás');
   })();
 
   console.log('\nFirmware-protokoll teszt: minden rendben.');

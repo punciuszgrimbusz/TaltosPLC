@@ -728,7 +728,7 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   assert.ok(!E.compileProject(plc, ctx).ok);
   d2.slave = 2; ctx = E.plcContext(sol, plc);
   let r = E.compileProject(plc, ctx);
-  assert.ok(r.ok, JSON.stringify(r.errors)); assert.strictEqual(r.minFirmware, '0.3.9');
+  assert.ok(r.ok, JSON.stringify(r.errors)); assert.strictEqual(r.minFirmware, '0.8.0');
   assert.deepStrictEqual(E.readImageHeader(r.image).modbus.items.map((x) => [x.slave, x.off, x.st]), [[1, 20, 40], [2, 24, 41]]);
   // a busz sebessége, amit az eszköz nem tud → hiba
   plc.device.modbus = Object.assign(E.modbusDefaults(plc.device.profile), { baud: 4800 });
@@ -907,7 +907,7 @@ test('0.5.13 HMI-panel saját HMI-vel: HPT1 (RTU + TCP sorrend), aláírás, ré
   p2.hmi.screens[0].objects.push({ id: 'y', type: 'value', x: 0, y: 0, w: 80, h: 40, tag: '"C"' }, { id: 'z', type: 'input', x: 0, y: 50, w: 80, h: 40, tag: '"B"' });
   E.normalizeSolution(sol); E.autoAddrs(sol, plc);
   const c = E.compileProject(plc, E.plcContext(sol, plc));
-  assert.ok(c.ok, JSON.stringify(c.errors)); assert.strictEqual(c.minFirmware, '0.4.3');
+  assert.ok(c.ok, JSON.stringify(c.errors)); assert.strictEqual(c.minFirmware, '0.8.0');
   const hd = E.readImageHeader(c.image);
   assert.deepStrictEqual(hd.panelTabs.map((t) => t.tags), [1, 2], 'RTU-panel, utána a hálózati');
   for (const [k, pn] of [[0, p1], [1, p2]]) { const r = E.compilePanel(sol, pn, c); assert.ok(r.ok); assert.strictEqual(r.project.sig, hd.panelTabs[k].sig); }
@@ -948,7 +948,7 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
   assert.ok(!rbad.ok && rbad.errors.some((e) => /7 azonosítójú kapcsolat/.test(e.msg)) && rbad.errors.length >= 2, JSON.stringify(rbad.errors.map((e) => e.msg)));
   const ra = E.compileProject(a, E.plcContext(sol, a)), rb = E.compileProject(b, E.plcContext(sol, b));
   assert.ok(ra.ok, JSON.stringify(ra.errors)); assert.ok(rb.ok, JSON.stringify(rb.errors));
-  assert.strictEqual(ra.minFirmware, '0.5.0'); assert.strictEqual(rb.minFirmware, '0.5.0');
+  assert.strictEqual(ra.minFirmware, '0.8.0'); assert.strictEqual(rb.minFirmware, '0.8.0'); { const q = E.cloneTree(a); q.device.netIf = { ipMode: 'device', nameMode: 'device' }; assert.strictEqual(E.compileProject(q, E.plcContext(sol, q)).minFirmware, '0.5.0', 'IP a projektben nélkül: 0.5.0'); };
   const ha = E.readImageHeader(ra.image), hb = E.readImageHeader(rb.image);
   assert.strictEqual(ha.tcpLinks.length, 1); assert.strictEqual(ha.pgConns.length, 1); assert.strictEqual(ha.pgConns[0].id, 1);
   assert.ok(hb.mbServer && hb.mbServer.flags === 5 && hb.mbServer.wins.length === 2 && hb.mbServer.dbs.length >= 1, JSON.stringify(hb.mbServer));

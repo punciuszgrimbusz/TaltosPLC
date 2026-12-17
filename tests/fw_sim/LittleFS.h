@@ -8,6 +8,7 @@ struct File {
   uint32_t size() { long p = ftell(f); fseek(f, 0, SEEK_END); long s = ftell(f); fseek(f, p, SEEK_SET); return (uint32_t)s; }
   int read() { return fgetc(f); }
   size_t read(uint8_t *b, size_t n) { return fread(b, 1, n, f); }
+  bool seek(uint32_t pos) { return fseek(f, (long)pos, SEEK_SET) == 0; }
   size_t write(uint8_t c) { return fwrite(&c, 1, 1, f); }
   size_t write(const uint8_t *b, size_t n) { return fwrite(b, 1, n, f); }
   void close() { if (f) fclose(f); f = nullptr; }

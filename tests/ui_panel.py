@@ -99,7 +99,7 @@ with sync_playwright() as p:
       sc.objects.push({ id: 'b1', type: 'button', x: 20, y: 20, w: 140, h: 56, tag: '"Start"', text: 'Start', mode: 'push' }, { id: 'v1', type: 'value', x: 20, y: 100, w: 170, h: 48, tag: '"Homers"', unit: '°C' }); }); }""")
     pg.wait_for_timeout(300)
     pg.screenshot(path=os.path.join(out, 'panel_screen_edit.png'))
-    ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.4.3"'), 'fordítás rendben, firmware 0.4.3')
+    ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.8.0"'), 'fordítás rendben, firmware 0.8.0 (IP a projektben)')
     pt = S('return T.readImageHeader(S.compiled.image).panelTabs')
     ok(pt and len(pt) == 1 and pt[0]['tags'] == 2, 'HPT1: a panel elvárt változótáblája a programképben (2 változó)')
     # előnézet a szimulátorral
