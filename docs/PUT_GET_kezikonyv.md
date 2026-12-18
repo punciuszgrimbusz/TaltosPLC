@@ -230,6 +230,24 @@ Tehát ugyanazt a 4 bájtot jelenti a `P#DB1.DBX0.0 BYTE 4`, a `P#DB1.DBX0.0 INT
 DB-ből olvasol, a partner **PLC-változók** táblájának *Cím* oszlopa adja a kezdőcímet: `%IW22` → `P#I22.0 INT 1` vagy
 egyszerűen `%IW22`; `%MD8` → `P#M8.0 REAL 1` vagy `%MD8`.
 
+### A mutató összerakása mezőkből: blokkparaméterek
+
+A mutatót nem kell fejből beírnod. Jelöld ki a GET vagy a PUT dobozt, és a **Tulajdonságok** lapon kattints a
+**Kapcsolat és területek…** gombra (vagy jobb klikk a dobozon → *Kapcsolat és területek…*). Az ablakban:
+
+1. **Kapcsolat (ID)** – a kapcsolattábla sorai közül választasz; látod a partner nevét és címét. Ha a partneren nincs
+   engedélyezve a PUT/GET-hozzáférés, az ablak figyelmeztet.
+2. **Terület a partneren (ADDR_1)** – *Terület* (DB, M, és GET-nél I vagy Q is), a DB *száma*, a *Kezdőcím* bájtban, a
+   *Típus* és a *darab*. Alatta élőben látod a kész mutatót és a hosszt bájtban.
+3. **Terület a saját PLC-n (RD_1 / SD_1)** – vagy egy **változó** (szimbolikusan, a szokásos változólistából), vagy ugyanilyen
+   mezőkkel megadott **terület**. Ha mindkét oldal mutató, az ablak azonnal szól, ha a két hossz eltér.
+
+Az **OK** után a mezőkből összerakott szöveg kerül a doboz lábaira – ugyanaz, mintha kézzel írtad volna be, és kézzel később
+is átírhatod. A partner DB-jének számát és az eltolást itt is a partner projektjéből kell tudnod: a Studio – ahogy az
+iparban is – nem nézi meg helyetted a másik PLC belsejét.
+
+![A GET blokkparaméterei: a kapcsolat, a partner DB2-jének 0. bájtjától egy Real, a fogadó változó](img/putget/08_blokkparameterek.png)
+
 A helyi oldalon (RD_1 / SD_1) ugyanígy adhatsz meg mutatót, de kényelmesebb egy **ugyanolyan típusú változó** (pl. egy Real,
 ha 4 bájtos Realt olvasol) – a lényeg, hogy a két oldal hossza egyezzen.
 
@@ -326,7 +344,8 @@ A C6C-n kapcsold be a **TáltosNet-szervert** és a **PUT/GET-hozzáférést** (
 **3. A GET az S3-on.** Az S3 kapcsolattáblájába vegyél fel egy kapcsolatot a PLC_C6C-hez (ID pl. `1`, lásd a 6. fejezetet),
 hozz létre egy Real változót a fogadáshoz (pl. egy **C6C_adatok** DB `Paratartalom` Real változója, vagy egy `%MD`-cím), és:
 
-- **GET:** REQ ← `"Clock_1Hz"`, ID = `1`, ADDR_1 = `P#DB2.DBX0.0 REAL 1` (a C6C „Atadas” DB-je, 0. bájttól egy Real),
+- **GET:** REQ ← `"Clock_1Hz"`, és a *Kapcsolat és területek…* ablakban: Kapcsolat = 1 (PLC_C6C), Terület = DB, DB = 2,
+  Kezdőcím = 0, Típus = REAL × 1 – ebből lesz az ADDR_1 = `P#DB2.DBX0.0 REAL 1` (a C6C „Atadas” DB-je, 0. bájttól egy Real),
   RD_1 = `"C6C_adatok".Paratartalom`, STATUS → egy Word változó a hibakereséshez.
 
 A cím olvasata: **DB2** = az átadási DB száma a C6C-n, **DBX0.0** = a `Paratartalom` eltolása, **REAL 1** = egy darab
