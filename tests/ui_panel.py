@@ -110,7 +110,7 @@ with sync_playwright() as p:
     pg.evaluate("() => { const st = window.TaltosStudio; st.S.netSel = { kind: 'pnl', id: st.S.sol.devices.find((d) => d.type === 'hmipanel').id }; st.renderAll(); }"); pg.wait_for_timeout(200)
     h = S('return T.readImageHeader(S.compiled.image).modbus')
     ok(h and len(h['items']) == 1 and h['items'][0]['fc'] == 80 and h['items'][0]['slave'] == 10 and h['items'][0]['st'] == 40 and h['items'][0]['per'] == 200, 'MBR1: panel-tétel (fc 80, slave 10, IB40, 200 ms)')
-    ok(pg.locator('.nv-wires .nv-wire').count() == 1 and pg.locator('.nv-wires .nv-bus2').count() >= 1, 'a panel a PLC RS485-buszán')
+    ok(pg.locator('.nv-wires .nv-drop.v').count() == 2 and pg.locator('.nv-wires .nv-bus2').count() == 1, 'a panel a PLC RS485-buszán')
     ok('3000' not in pg.locator('[data-pnwd]').inner_text() and '1000 ms' in pg.locator('[data-pnwd]').inner_text(), 'felügyeleti idő: 3 × 200 ms → legalább 1 s')
     ok(pg.locator('#nv-pn-cfg').count() == 1 and '2 változó, 3 regiszter' in pg.locator('#nv-pn-cfg').inner_text(), 'elvárt konfiguráció: 2 változó, 3 regiszter')
     ok(pg.locator('#nv-pn-map tbody tr').count() == 2 and '101–102' in pg.locator('#nv-pn-map').inner_text(), 'regisztertérkép (Real: 2 regiszter)')
@@ -126,7 +126,7 @@ with sync_playwright() as p:
     pg.select_option('select[data-pnp="conn"]', 'wifi'); pg.wait_for_timeout(400)
     d = S('return S.sol.devices.find((d) => d.type === "hmipanel")')
     ok(d['conn'] == 'wifi' and d['host'] == 'taltos-panel-1', 'hálózaton, eszköznév: taltos-panel-1')
-    ok(pg.locator('.nv-wires .nv-eth').count() == 1 and pg.locator('.nv-wires .nv-bus2').count() == 0, 'Modbus TCP vonal a PLC WiFi-portjától')
+    ok(pg.locator('.nv-wires .nv-subnet').count() == 1 and pg.locator('.nv-wires .nv-drop.g.wifi').count() == 2 and pg.locator('.nv-wires .nv-bus2').count() == 0, 'Modbus TCP: a PLC és a panel egy alhálózatban, WiFi = szaggatott leágazás')
     hp = S('return T.readImageHeader(S.compiled.image)')
     ok(hp['panels'] and hp['panels'][0]['host'] == 'taltos-panel-1' and hp['panels'][0]['per'] == 500 and hp['panels'][0]['st'] == 40 and not hp.get('modbus'), 'HMP1: eszköznév, frissítési idő, állapotbájt; nincs RTU-tétel')
     pg.fill('input[data-pnp="ip"]', '192.168.1.300'); pg.press('input[data-pnp="ip"]', 'Tab'); pg.wait_for_timeout(300)
@@ -149,17 +149,18 @@ with sync_playwright() as p:
     pg.click('#nv-unlink'); pg.wait_for_timeout(300)
     ok(S('return S.sol.devices.find((d) => d.type === "hmipanel").master') is None and not S('return T.readImageHeader(S.compiled.image).panels'), 'kapcsolat bontva, a programképből is kikerült')
     # vonalhúzás a LAN-portból a PLC WiFi-portjára
-    drag(pg, pg.locator('[data-port$=":net"]'), pg.locator('[data-port^="plcnet:"]'))
+    drag(pg, pg.locator('[data-port$=":eth"][data-port^="pnl:"]'), pg.locator('[data-port^="plcnet:"]'))
     pg.wait_for_timeout(300)
-    ok(S('return S.sol.devices.find((d) => d.type === "hmipanel").conn') == 'wifi' and pg.locator('.nv-wires .nv-eth').count() == 1, 'LAN/WiFi-port → PLC WiFi: újra bekötve (TCP)')
+    ok(S('return S.sol.devices.find((d) => d.type === "hmipanel").conn') == 'eth' and pg.locator('.nv-wires .nv-drop.g:not(.wifi)').count() == 1 and pg.locator('.nv-wires .nv-drop.g.wifi').count() == 1, 'ETH-port → PLC WiFi: újra bekötve (TCP), az Ethernet folytonos, a WiFi szaggatott vonal')
+    pg.screenshot(path=os.path.join(out, 'panel_eth.png'))
     # rossz párosítás: RS485 → WiFi
     drag(pg, pg.locator('[data-port$=":rtu"]'), pg.locator('[data-port^="plcnet:"]'))
     pg.wait_for_timeout(200)
-    ok(S('return S.sol.devices.find((d) => d.type === "hmipanel").conn') == 'wifi', 'RS485-port a WiFi-portra: nem köt át')
+    ok(S('return S.sol.devices.find((d) => d.type === "hmipanel").conn') == 'eth', 'RS485-port a WiFi-portra: nem köt át')
     # mentés/betöltés: a panel megmarad
     js = S('return JSON.stringify(S.sol)')
     pg.evaluate('(j) => window.TaltosStudio.loadProject(JSON.parse(j), "")', js); pg.wait_for_timeout(300)
-    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return !!d && d.conn === "wifi" && d.ip === "192.168.1.50" && d.hmi.screens[0].objects.length === 2'), 'projektfájlban megmarad (a panel képernyőivel)')
+    ok(S('const d = S.sol.devices.find((d) => d.type === "hmipanel"); return !!d && d.conn === "eth" && d.ip === "192.168.1.50" && d.hmi.screens[0].objects.length === 2'), 'projektfájlban megmarad (a panel képernyőivel)')
     # régi (0.5.12-es) projekt: a panel még a PLC webes HMI-jét mutatta → betöltéskor saját másolatot kap
     pg.evaluate("""() => {
       const T = window.TPLC; const sol = T.createSolution('Regi'); const plc = T.createPlc('taltos-c6c', 'PLC_1'); sol.devices.push(plc);

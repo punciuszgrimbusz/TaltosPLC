@@ -35,7 +35,8 @@ with sync_playwright() as p:
     ok(S('return S.sol.devices.filter((d) => d.type === "mbdev").length') == 1, 'eszköz a vásznon (bekötetlen)')
     ok(pg.locator('.nv-fd.free').count() == 1, 'bekötetlen eszköz szaggatott kerettel')
     # bekötés: az eszköz portjából a PLC RS485-portjára
-    ok(pg.locator('.nv-port.none').count() == 1, 'a Táltos C6-on nincs RS485-port (szaggatott)')
+    ok(pg.locator('.nv-port.none[data-port^="plc:"]').count() == 1, 'a Táltos C6-on nincs RS485-port (szaggatott)')
+    ok(pg.locator('.nv-port.eth.none').count() == 1 and pg.locator('.nv-port.wifi').count() == 1, 'külön ETH- (itt nem köthető) és WiFi-port')
     drag(pg, pg.locator('.nv-fd [data-port^="dev:"]'), pg.locator('[data-port^="plc:"]'))
     pg.wait_for_timeout(300)
     ok(pg.locator('.modal').count() == 1 and 'C6C' in pg.locator('.modal').inner_text(), 'C6-ra kötve felajánlja a Táltos C6C-t')
@@ -48,7 +49,7 @@ with sync_playwright() as p:
     ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.3.9"'), 'fordítás rendben, firmware 0.3.9')
     h = S('const h = T.readImageHeader(S.compiled.image); return h.modbus')
     ok(h and len(h['items']) == 1 and h['items'][0]['fc'] == 4 and h['items'][0]['reg'] == 1 and h['items'][0]['qty'] == 2 and h['items'][0]['off'] == 20, 'a programképben a Modbus-tétel (04, reg 1, 2 db → %IW20)')
-    ok(pg.locator('.nv-wires .nv-wire').count() == 1 and pg.locator('.nv-wires .nv-bus2').count() >= 1, 'buszvonal és leágazás kirajzolva')
+    ok(pg.locator('.nv-wires .nv-drop.v').count() == 2 and pg.locator('.nv-wires .nv-bus2').count() == 1, 'buszvonal és leágazások kirajzolva')
     ok('01 04 00 01 00 02 20 0B' in pg.locator('.nv-frames').inner_text(), 'mintakeret a tulajdonságokban (01 04 00 01 00 02 20 0B)')
     # skálázás (0.5.4): a leíró szorzójával alapból be – a változó a valós értéket adja (Real, %MD), a nyers „_Nyers”
     tg = S('return Object.fromEntries(S.project.tags.map((t) => [t.name, t.type + "@" + t.addr]))')

@@ -5117,7 +5117,7 @@
   function newPanel(model, pos) {
     const d = T.createPanel(S.sol, model);
     d.pos = pos || null;
-    mutate(() => { S.sol.devices.push(d); S.netSel = { kind: 'pnl', id: d.id }; S.netMsg = `${d.name} felvéve – húzd az RS485-portját (●) a PLC RS485-portjára, vagy a LAN/WiFi-portját a PLC WiFi-portjára.`; });
+    mutate(() => { S.sol.devices.push(d); S.netSel = { kind: 'pnl', id: d.id }; S.netMsg = `${d.name} felvéve – húzd az RS485-portját (●) a PLC RS485-portjára, vagy az ETH / WiFi-portját a PLC hálózati portjára.`; });
     return d;
   }
   // a panel bekötése: conn = 'rtu' (a PLC RS485-buszára) vagy 'wifi' / 'eth' (hálózat, Modbus TCP)
@@ -5131,6 +5131,8 @@
       if (free.length) plc.device.pins = plc.device.pins.filter((p) => free.indexOf(p) < 0);
       if (conn === 'rtu' && !plc.device.modbus) plc.device.modbus = T.modbusDefaults(plc.device.profile);
       d.master = plc.id; d.conn = conn;
+      // hálózati panel (TIA: két interfész összekötése alhálózatot hoz létre): a PLC alhálózatába kerül
+      if (conn !== 'rtu') { const n = plc.device.netIf = T.netIfOf(plc.device); if (!n.subnet || !T.subnetById(S.sol, n.subnet)) n.subnet = T.addSubnet(S.sol).id; }
       if (!d.statusFix || !d.statusAddr) T.assignPanelAddr(S.sol, plc, d);
       const added = addPanelTags(d, plc);
       S.netSel = { kind: 'pnl', id: d.id };
@@ -5466,6 +5468,73 @@
           h('p', { class: 'hint' }, `Kérések körönként: ${req.reqs.map((r) => (r.write ? 'FC16 írás ' : 'FC03 olvasás ') + r.reg + (r.qty > 1 ? '…' + (r.reg + r.qty - 1) : '')).join(', ') || 'nincs (a slave-nek nincs átadási területe)'}. A master a CPU STOP állapotában csak olvas.`),
           errs.length ? h('div', {}, errs.map((e) => h('p', { class: 'cat-warn' }, e.msg))) : null)));
   }
+  // ---- Eszközök és hálózatok: portok (Studio 0.10.1 – a felhasználó kérésére, 2026-12-18) ----
+  // A PLC-nek külön vezetékes Ethernet- (ETH) és WiFi-portja van; a TáltosNet-interfész (IP-cím) egyszerre az egyiken
+  // él (`netIf.medium`). Vezetékes Ethernet csak `eth: true` katalógustételen (W5500 – a firmware még nem kezeli, ezért egyelőre
+  // egyik CPU sem kapja meg; a port látszik, de nem köthető). A rajzon a WiFi szaggatott, az Ethernet folytonos vonal.
+  const IC_WIFI = '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 6.2a8.5 8.5 0 0 1 12 0M4.3 8.8a5.2 5.2 0 0 1 7.4 0M6.5 11.3a2.1 2.1 0 0 1 3 0"/><circle cx="8" cy="13.3" r=".9" fill="currentColor" stroke="none"/></svg>';
+  const plcHasEth = (dev) => !!(T.catalogOf(dev) || {}).eth;
+  const plcMedium = (p) => (plcHasEth(p.device) && T.netIfOf(p.device).medium === 'eth' ? 'eth' : 'wifi');
+  const plcTcpPort = (p) => (plcMedium(p) === 'eth' ? 'plceth:' : 'plcnet:') + p.id;
+  function plcPorts(p, pnls, lk, nDev) {
+    const med = plcMedium(p), eth = plcHasEth(p.device);
+    const tcpUsed = !!T.netIfOf(p.device).subnet || pnls.some((d) => d.master === p.id && d.conn !== 'rtu') || lk.some((x) => x.conn === 'wifi');
+    return [
+      eth ? h('span', { class: 'nv-port eth' + (tcpUsed && med === 'eth' ? ' used' : ''), 'data-port': 'plceth:' + p.id, title: 'Ethernet (TáltosNet, Modbus TCP) – húzd egy másik PLC vagy egy HMI-panel hálózati portjára, vagy egy alhálózat zöld vonalára' }, h('i'), 'ETH')
+        : h('span', { class: 'nv-port eth none', 'data-port': 'plceth:' + p.id, title: 'Vezetékes Ethernet (W5500) – ennek a CPU-nak nincs, a tervezett Ethernetes változaton lesz. Addig a WiFi-portot használd.' }, h('i'), 'ETH –'),
+      h('span', { class: 'nv-port wifi' + (tcpUsed && med === 'wifi' ? ' used' : ''), 'data-port': 'plcnet:' + p.id, title: 'WiFi (TáltosNet, Modbus TCP) – webes HMI; húzd egy másik PLC vagy egy HMI-panel hálózati portjára (innen húzva ez a PLC lesz a master), vagy egy alhálózat zöld vonalára' }, h('i', { html: IC_WIFI }), 'WiFi'),
+      T.hasRs485(p.device) ? h('span', { class: 'nv-port rs' + (nDev || lk.some((x) => x.conn === 'rtu') ? ' used' : ''), 'data-port': 'plc:' + p.id, title: (T.mbServerOf(p.device).rtu ? 'RS485 (TáltosBus-eszköz: Modbus RTU slave)' : 'RS485 (TáltosBus, Modbus RTU master)') + ' – húzd ide egy eszköz portját; egy másik PLC RS485-portjára húzva ez a PLC lesz a master' }, h('i'), 'RS485')
+        : h('span', { class: 'nv-port none', 'data-port': 'plc:' + p.id, title: 'Ennek a CPU-nak nincs RS485-portja – ha ide kötsz egy eszközt, felajánlja a „C” (ipari kommunikációs) változatot.' }, 'RS485 –')];
+  }
+  // ---- elrendezés (Studio 0.10.1): PLC-k felül, alattuk a hozzájuk kötött eszközök, köztük a hálózatok sávjai ----
+  const NV_W = 200, NV_H = 130;
+  function nvRects() {
+    return plcs().filter((p) => p.device.netPos).map((p) => p.device.netPos).concat(fieldDevs().concat(panelDevs()).filter((d) => d.pos).map((d) => d.pos));
+  }
+  // az alsó (eszköz-) sor magassága: a már elhelyezett, PLC-k alatti eszközök sora, különben a PLC-sor alatt a sávoknak hellyel
+  function nvRowY() {
+    const top = plcs().filter((p) => p.device.netPos).map((p) => p.device.netPos.y);
+    const ys = fieldDevs().concat(panelDevs()).filter((d) => d.pos && d.pos.y > Math.max(30, ...top) + 100).map((d) => d.pos.y);
+    return ys.length ? Math.min(...ys) : Math.max(30, ...top) + 280;
+  }
+  function nvFreeSpot(x, y, step) {
+    const rs = nvRects(), hit = (px) => rs.some((r) => px < r.x + NV_W && r.x < px + NV_W && y < r.y + NV_H && r.y < y + NV_H);
+    let px = Math.max(0, Math.round(x / 10) * 10);
+    for (let k = 0; k < 200 && hit(px); k++) px += step;
+    return { x: px, y };
+  }
+  function arrangeNet() {
+    const canvas = $('#nv-canvas'); if (!canvas) return;
+    const size = (sel) => { const el = canvas.querySelector(sel); return el ? { w: el.offsetWidth, h: el.offsetHeight } : { w: NV_W, h: NV_H }; };
+    const cr = canvas.getBoundingClientRect();
+    const pt = (el, side) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2 - cr.left, y: (side === 'top' ? r.top : r.bottom) - cr.top }; };
+    const nNets = netNetworks(canvas, pt).length;
+    const M = 30, GAP = 24;
+    // a slave PLC-k a masterük után (TIA: a vezérlő mellett az eszközei)
+    const all = plcs(), order = [], seen = new Set();
+    const visit = (p) => { if (seen.has(p.id)) return; seen.add(p.id); order.push(p); T.linkSlavesOf(S.sol, p.id).forEach(visit); };
+    all.filter((p) => !(p.device.mbLink && p.device.mbLink.master && plcById(p.device.mbLink.master))).forEach(visit);
+    all.forEach(visit);
+    const topH = Math.max(NV_H, ...order.map((p) => size(`[data-plc="${p.id}"]`).h));
+    const rowY = Math.round((M + topH + 40 + nNets * NV_LANE + 30) / 10) * 10;
+    const posP = new Map(), posD = new Map();
+    let x = M;
+    for (const p of order) {
+      const kids = fieldDevs().filter((d) => d.master === p.id).map((d) => ({ d, w: size(`[data-fd="${d.id}"]`).w }))
+        .concat(panelDevs().filter((d) => d.master === p.id).map((d) => ({ d, w: size(`[data-pn="${d.id}"]`).w })));
+      posP.set(p, { x, y: M });
+      let kx = x;
+      for (const k of kids) { posD.set(k.d, { x: kx, y: rowY }); kx += k.w + GAP; }
+      x = Math.max(x + size(`[data-plc="${p.id}"]`).w + GAP + 30, kx + 30);
+    }
+    for (const d of fieldDevs().concat(panelDevs())) if (!posD.has(d)) { posD.set(d, { x, y: rowY }); x += NV_W + GAP; }
+    const r10 = (q) => ({ x: Math.round(q.x / 10) * 10, y: Math.round(q.y / 10) * 10 });
+    mutate(() => {
+      for (const [p, q] of posP) p.device.netPos = r10(q);
+      for (const [d, q] of posD) d.pos = r10(q);
+      S.netMsg = 'Elrendezve: a PLC-k felül, alattuk a hozzájuk kötött eszközök. (Visszavonás: Ctrl+Z)';
+    });
+  }
   function renderNetView(ed) {
     const sol = S.sol;
     const ps = plcs(), fds = fieldDevs();
@@ -5478,10 +5547,10 @@
     if (S.netSel && S.netSel.kind === 'link' && !(plcById(S.netSel.id) && T.mbLinkOf(plcById(S.netSel.id).device).master)) S.netSel = null;
     const sel = S.netSel;
     // alapelhelyezés: PLC-k felül, terepi eszközök alul
-    ps.forEach((p, i) => { if (!p.device.netPos) p.device.netPos = { x: 30 + i * 300, y: 24 }; });
-    let fx = 30;
-    fds.forEach((d) => { if (!d.pos) { d.pos = { x: fx, y: 300 }; } fx = Math.max(fx, d.pos.x + 215); });
-    pnls.forEach((d) => { if (!d.pos) { d.pos = { x: fx, y: 300 }; } fx = Math.max(fx, d.pos.x + 215); });
+    ps.forEach((p) => { if (!p.device.netPos) p.device.netPos = nvFreeSpot(30, 30, 260); });
+    // a bekötött, még el nem helyezett eszköz a mastere alá, az alsó sor első szabad helyére kerül
+    const rowY = nvRowY();
+    fds.concat(pnls).forEach((d) => { if (!d.pos) { const m = d.master ? plcById(d.master) : null; d.pos = nvFreeSpot(m && m.device.netPos ? m.device.netPos.x : 30, rowY, 220); } });
     const canvas = h('div', { class: 'nv-canvas', id: 'nv-canvas' });
     const wires = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     wires.setAttribute('class', 'nv-wires');
@@ -5501,11 +5570,8 @@
         h('div', { class: 'nv-a', 'data-plcip': p.id, title: 'TáltosNet-interfész: IP-cím és eszköznév' }, (T.plcIpOf(p.device) || 'IP az eszközön') + ' · ' + p.device.host),
         s ? h('div', { class: 'nv-st' }, h('span', { class: 'dotled ' + ({ RUN: 'run', STOP: 'stop', HIBA: 'err' }[s] || '') }), 'Szimulátor: ' + s) : null,
         p.hmi ? h('div', { class: 'nv-t', title: 'Webes HMI fut rajta' }, '🖥 ' + p.hmi.name) : null,
-        myL ? h('div', { class: 'nv-t', title: 'Ez a PLC eszközként (slave) egy másik PLC-hez kötve' }, '⇄ slave · ' + myL.device.name, h('span', { class: 'fd-st', 'data-lkst': p.id })) : null,
-        h('div', { class: 'nv-ports' },
-          h('span', { class: 'nv-port net' + (pnls.some((d) => d.master === p.id && d.conn !== 'rtu') || lk.some((x) => x.conn === 'wifi') ? ' used' : ''), 'data-port': 'plcnet:' + p.id, title: 'WiFi (TáltosNet, Modbus TCP) – webes HMI; ide köthető a HMI-panel LAN/WiFi-portja, és egy másik PLC WiFi-portja (innen húzva ez a PLC lesz a master)' }, h('i'), 'WiFi'),
-          T.hasRs485(p.device) ? h('span', { class: 'nv-port rs' + (nDev || lk.some((x) => x.conn === 'rtu') ? ' used' : ''), 'data-port': 'plc:' + p.id, title: (T.mbServerOf(p.device).rtu ? 'RS485 (TáltosBus-eszköz: Modbus RTU slave)' : 'RS485 (TáltosBus, Modbus RTU master)') + ' – húzd ide egy eszköz portját; egy másik PLC RS485-portjára húzva ez a PLC lesz a master' }, h('i'), 'RS485')
-            : h('span', { class: 'nv-port none', 'data-port': 'plc:' + p.id, title: 'Ennek a CPU-nak nincs RS485-portja – ha ide kötsz egy eszközt, felajánlja a „C” (ipari kommunikációs) változatot.' }, 'RS485 –')));
+        myL ? h('div', { class: 'nv-t nv-lk', 'data-lksel': p.id, title: 'Ez a PLC eszközként (slave) egy másik PLC-hez kötve – kattints a kapcsolat tulajdonságaiért' }, '⇄ slave · ' + myL.device.name, h('span', { class: 'fd-st', 'data-lkst': p.id })) : null,
+        h('div', { class: 'nv-ports' }, ...plcPorts(p, pnls, lk, nDev)));
       canvas.append(card);
     }
     for (const d of fds) {
@@ -5524,7 +5590,8 @@
       const card = h('div', { class: 'nv-dev nv-abs nv-pn' + (sel && sel.kind === 'pnl' && sel.id === d.id ? ' sel' : '') + (master ? '' : ' free'), 'data-pn': d.id, style: { left: d.pos.x + 'px', top: d.pos.y + 'px' } },
         h('div', { class: 'nv-ports top' },
           h('span', { class: 'nv-port rs' + (master && rtu ? ' used' : ''), 'data-port': 'pnl:' + d.id + ':rtu', title: 'RS485 (Modbus RTU slave) – húzd a PLC RS485-portjára' }, h('i'), 'RS485'),
-          h('span', { class: 'nv-port net' + (master && !rtu ? ' used' : ''), 'data-port': 'pnl:' + d.id + ':net', title: 'LAN / WiFi (Modbus TCP szerver) – húzd a PLC WiFi-portjára' }, h('i'), 'LAN/WiFi')),
+          h('span', { class: 'nv-port eth' + (master && d.conn === 'eth' ? ' used' : ''), 'data-port': 'pnl:' + d.id + ':eth', title: 'Ethernet (Modbus TCP szerver, W5500) – húzd a PLC hálózati portjára (a PLC-vel egy alhálózatba kerül)' }, h('i'), 'ETH'),
+          h('span', { class: 'nv-port wifi' + (master && d.conn === 'wifi' ? ' used' : ''), 'data-port': 'pnl:' + d.id + ':wifi', title: 'WiFi (Modbus TCP szerver) – húzd a PLC hálózati portjára (a PLC-vel egy alhálózatba kerül)' }, h('i', { html: IC_WIFI }), 'WiFi')),
         h('div', { class: 'nv-ic', html: IC.hmi }),
         h('div', { class: 'nv-n' }, d.name, h('span', { class: 'fd-st', 'data-pnst': d.id, title: '' })),
         h('div', { class: 'nv-t' }, T.PANEL_MODELS[d.model].name),
@@ -5555,8 +5622,11 @@
         h('button', { class: 'btn', id: 'nv-tdd-install', onclick: installTddFile }, 'Eszközleíró telepítése…'),
         h('button', { class: 'btn', id: 'nv-tdd-edit', onclick: () => openTddEditor() }, 'Eszközleíró-szerkesztő…')));
     ed.append(
-      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, 'Eszközök és hálózatok – ' + sol.name), h('span', { class: 'grow' }),
-        h('span', { class: 'hint', style: { marginRight: '10px' } }, 'Behúzás: katalógus → vászon · bekötés: port (●) → PLC RS485'),
+      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' }, title: 'Behúzás: katalógus → vászon · bekötés: port → port, vagy hálózati port → alhálózat (zöld vonal)' }, 'Eszközök és hálózatok – ' + sol.name), h('span', { class: 'grow' }),
+        h('span', { class: 'nv-mode', id: 'nv-mode' },
+          h('button', { class: S.netMode !== 'conn' ? 'on' : '', 'data-nvmode': 'net', title: 'Hálózati nézet: a fizikai hálózatok (alhálózatok, RS485-buszok)', onclick: () => { S.netMode = 'net'; renderEditor(); } }, 'Hálózat'),
+          h('button', { class: S.netMode === 'conn' ? 'on' : '', 'data-nvmode': 'conn', title: 'Kapcsolatok: a logikai kapcsolatok (PLC–PLC, PLC–HMI-panel) narancs vonallal', onclick: () => { S.netMode = 'conn'; renderEditor(); } }, 'Kapcsolatok')),
+        h('button', { class: 'btn', id: 'nv-arrange', title: 'Az eszközök rendezése: a PLC-k felül, alattuk a hozzájuk kötött eszközök, a hálózatok sávjainak hellyel', onclick: arrangeNet, disabled: !ps.length && !fds.length && !pnls.length }, 'Elrendezés'),
         h('button', { class: 'btn pri', onclick: () => addDeviceDialog() }, '+ Új eszköz hozzáadása')),
       h('div', { class: 'nv2' }, h('div', { class: 'nv-main' }, canvas, S.netMsg ? h('div', { class: 'nv-msg' }, S.netMsg) : null, netProps()), side));
     S.netMsg = '';
@@ -5581,6 +5651,8 @@
       }
     });
     canvas.addEventListener('pointerdown', (e) => {
+      const lk = e.target.closest('[data-lksel]');
+      if (lk && e.button === 0) { e.stopPropagation(); S.netSel = { kind: 'link', id: lk.dataset.lksel }; renderEditor(); return; }
       const port = e.target.closest('[data-port]');
       if (port) { startWireDrag(e, port); return; }
       const card = e.target.closest('.nv-abs');
@@ -5590,75 +5662,158 @@
     requestAnimationFrame(() => { drawWires(); updateNetLive(); });
   }
   const escXml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // a busz rajza: a PLC RS485-portjától lefelé egy vízszintes buszvonal, arról ágaznak le az eszközök
+  // ---- Vonalvezetés (Studio 0.10.1, a TIA hálózati nézetének mintájára) ----
+  // Minden hálózat (alhálózat, RS485-busz, közvetlen TCP-kapcsolat) egy vízszintes sín, a portokból függőleges leágazás fut rá.
+  // A sínek külön sávokba kerülnek (`placeLanes`), így két hálózat soha nem fut egymáson; a leágazás alatti háttérszínű kontúr
+  // („híd”) mutatja, hol keresztez egy másik sínt. Kapcsolatok nézetben (TIA: Connections) a logikai kapcsolatok (PLC–PLC,
+  // PLC–panel) narancs vonalak, a hálózatok halványan látszanak.
+  const NV_LANE = 18;
+  const sameSel = (a, b) => !!(a && b && a.kind === b.kind && a.id === b.id);
+  function netNetworks(canvas, pt) {
+    const sol = S.sol, nets = [];
+    // a leágazás a port alatti/fölötti kártyaszéltől indul (a kártya takarná a vonalat)
+    const end = (key, side, med, sel) => {
+      const e = canvas.querySelector(`[data-port="${key}"]`); if (!e) return null;
+      const q = pt(e, side), c = e.closest('.nv-abs'), cy = c ? pt(c, side).y : q.y;
+      return { x: q.x, y: cy, dir: side === 'bottom' ? 'down' : 'up', med, sel };
+    };
+    const pnlMed = (d) => (d.conn === 'eth' ? 'eth' : 'wifi');
+    // TáltosNet-alhálózatok: a tagok hálózati portja + a tagokhoz hálózaton kötött HMI-panelek
+    for (const sn of T.subnetsOf(sol)) {
+      const mem = T.subnetMembers(sol, sn.id), sel = { kind: 'subnet', id: sn.id };
+      const ends = mem.map((m) => end(plcTcpPort(m), 'bottom', plcMedium(m), sel));
+      for (const d of panelDevs()) if (d.master && d.conn !== 'rtu' && mem.some((m) => m.id === d.master)) ends.push(end(`pnl:${d.id}:${pnlMed(d)}`, 'top', pnlMed(d), { kind: 'pwire', id: d.id }));
+      const ref = mem.map((m) => T.netIfOf(m.device)).find((n) => n.ipMode === 'project' && T.IPV4_RE.test(n.ip) && T.maskBits(n.mask) > 0);
+      const net = ref ? ` (${T.intToIp((T.ipToInt(ref.ip) & T.ipToInt(ref.mask)) >>> 0)}/${T.maskBits(ref.mask)})` : '';
+      nets.push({ sel, color: 'g', cls: 'nv-subnet', ends: ends.filter(Boolean), label: sn.name + net, lcls: 'nv-subnet-l nv-subnet-t', ldata: `data-subnet="${sn.id}"` });
+    }
+    // közvetlen TCP-kapcsolat (régi projekt: a felek nincsenek közös alhálózatban)
+    const sub = (p) => (p ? T.netIfOf(p.device).subnet : '');
+    for (const d of panelDevs()) {
+      if (!d.master || d.conn === 'rtu') continue;
+      const m = plcById(d.master); if (!m || sub(m)) continue;
+      const sel = { kind: 'pwire', id: d.id };
+      nets.push({ sel, color: 'g', cls: 'nv-p2p', ends: [end(plcTcpPort(m), 'bottom', plcMedium(m), sel), end(`pnl:${d.id}:${pnlMed(d)}`, 'top', pnlMed(d), sel)].filter(Boolean), label: `Modbus TCP · ${d.name}`, lcls: 'nv-net-l g' });
+    }
+    for (const x of T.linkSlavesOf(sol)) {
+      const L = x.device.mbLink, m = plcById(L.master); if (L.conn !== 'wifi' || !m || (sub(m) && sub(m) === sub(x))) continue;
+      const sel = { kind: 'link', id: x.id };
+      nets.push({ sel, color: 'g', cls: 'nv-p2p', ends: [end(plcTcpPort(m), 'bottom', plcMedium(m), sel), end(plcTcpPort(x), 'bottom', plcMedium(x), sel)].filter(Boolean), label: `TáltosNet · ${m.device.name} → ${x.device.name}`, lcls: 'nv-net-l g' });
+    }
+    // TáltosBus (RS485, Modbus RTU): a master PLC RS485-portja + terepi eszközök, RTU-panelek, RTU-slave PLC-k
+    for (const p of plcs()) {
+      const sel = { kind: 'bus', id: p.id };
+      const ends = fieldDevs().filter((d) => d.master === p.id).map((d) => end(`dev:${d.id}`, 'top', 'rs', { kind: 'wire', id: d.id }))
+        .concat(panelDevs().filter((d) => d.master === p.id && d.conn === 'rtu').map((d) => end(`pnl:${d.id}:rtu`, 'top', 'rs', { kind: 'pwire', id: d.id })))
+        .concat(T.linkSlavesOf(sol, p.id).filter((x) => x.device.mbLink.conn === 'rtu').map((x) => end(`plc:${x.id}`, 'bottom', 'rs', { kind: 'link', id: x.id })))
+        .filter(Boolean);
+      if (!ends.length) continue;
+      const own = end(`plc:${p.id}`, 'bottom', 'rs', sel); if (!own) continue;
+      nets.push({ sel, color: 'v', cls: 'nv-bus2', ends: [own].concat(ends), label: `TáltosBus · ${p.device.name} (Modbus RTU)`, lcls: 'nv-bus-l nv-bus-t', ldata: `data-bus-plc="${p.id}"` });
+    }
+    return nets.filter((n) => n.ends.length);
+  }
+  // logikai kapcsolatok (Kapcsolatok nézet): a kártyák szélétől, kártyánként egymás mellett
+  function netConnections(canvas, cr) {
+    const out = [], cnt = new Map();
+    const edge = (sel, side) => {
+      const el = canvas.querySelector(sel); if (!el) return null;
+      const r = el.getBoundingClientRect(), i = cnt.get(sel) || 0; cnt.set(sel, i + 1);
+      return { x: r.right - cr.left + canvas.scrollLeft - 16 - i * 12, y: (side === 'bottom' ? r.bottom : r.top) - cr.top + canvas.scrollTop, dir: side === 'bottom' ? 'down' : 'up', med: 'conn' };
+    };
+    for (const x of T.linkSlavesOf(S.sol)) {
+      const L = x.device.mbLink, m = plcById(L.master); if (!m) continue;
+      const sel = { kind: 'link', id: x.id };
+      const e = [edge(`[data-plc="${m.id}"]`, 'bottom'), edge(`[data-plc="${x.id}"]`, 'bottom')].filter(Boolean).map((q) => Object.assign(q, { sel }));
+      if (e.length === 2) out.push({ sel, color: 'o', cls: 'nv-conn', ends: e, label: `${L.conn === 'rtu' ? 'TáltosBus' : 'TáltosNet'} · ${m.device.name} → ${x.device.name}`, lcls: 'nv-net-l o' });
+    }
+    for (const d of panelDevs()) {
+      const m = d.master ? plcById(d.master) : null; if (!m) continue;
+      const sel = { kind: 'pwire', id: d.id };
+      const e = [edge(`[data-plc="${m.id}"]`, 'bottom'), edge(`[data-pn="${d.id}"]`, 'top')].filter(Boolean).map((q) => Object.assign(q, { sel }));
+      if (e.length === 2) out.push({ sel, color: 'o', cls: 'nv-conn', ends: e, label: `HMI-kapcsolat · ${m.device.name} → ${d.name}`, lcls: 'nv-net-l o' });
+    }
+    return out;
+  }
+  // sávkiosztás: a sín a fölötte lévő portok alá (vagy, ha csak alulról érkeznek leágazások, a portok fölé) kerül; ha ott
+  // már fut egy másik sín (vagy annak felirata), egy sávval lejjebb/feljebb lép
+  function placeLanes(nets, placed) {
+    for (const n of nets) {
+      const xs = n.ends.map((e) => e.x);
+      n.x1 = sx0(xs) - 14; n.x2 = Math.max(...xs) + 14;
+      const xr = n.x2, xl = n.x1 - (n.label ? Math.round(n.label.length * 6.6) + 8 : 0); // a felirat a bal végén lehet
+      const downs = n.ends.filter((e) => e.dir === 'down').map((e) => e.y), ups = n.ends.filter((e) => e.dir === 'up').map((e) => e.y);
+      let y = downs.length ? Math.max(...downs) + 24 : Math.min(...ups) - 24;
+      const step = downs.length ? NV_LANE : -NV_LANE;
+      const clash = (yy) => placed.some((q) => q.x1 < xr && xl < q.x2 && Math.abs(q.y - yy) < NV_LANE);
+      for (let k = 0; k < 60 && clash(y); k++) y += step;
+      n.y = Math.round(y);
+      placed.push({ x1: xl, x2: xr, y: n.y });
+    }
+  }
+  const sx0 = (xs) => Math.min(...xs);
+  // feliratok (TIA: „PN/IE_1”) a sín fölé: lehetőleg a bal végére, a leágazások elé; ha ott nincs hely (a vászon széle), az első
+  // olyan helyre, ahol egyetlen függőleges vonal (a saját és a más hálózatok leágazásai) sem keresztezi
+  function placeLabels(nets) {
+    const vs = [];
+    for (const m of nets) for (const e of m.ends) vs.push({ x: e.x, y1: Math.min(e.y, m.y), y2: Math.max(e.y, m.y) });
+    for (const n of nets) {
+      if (!n.label) continue;
+      const lw = Math.round(n.label.length * 6.6) + 8, y1 = n.y - 16, y2 = n.y - 1;
+      const free = (cx) => cx >= 4 && !vs.some((v) => v.x > cx - 6 && v.x < cx + lw + 6 && v.y2 > y1 && v.y1 < y2);
+      const xs = n.ends.map((e) => e.x).sort((a, b) => a - b);
+      const cand = [xs[0] - 14 - lw].concat(vs.filter((v) => v.x >= xs[0] && v.x < n.x2 && v.y2 > y1 && v.y1 < y2).map((v) => v.x + 8).sort((a, b) => a - b));
+      let cx = cand.find((c) => free(c) && c + lw <= Math.max(n.x2, xs[0]));
+      if (cx === undefined) cx = Math.max(4, xs[0] - 14 - lw);
+      n.lx = cx;
+      if (cx < n.x1) n.x1 = Math.max(4, cx - 4);
+    }
+  }
+  function drawNets(nets, dim) {
+    let lanes = '', drops = '';
+    const sel = S.netSel;
+    for (const n of nets) {
+      const on = !dim && sameSel(sel, n.sel);
+      const lane = `M${n.x1} ${n.y} H${n.x2}`;
+      // a hálózathoz tartozó saját leágazások (a tagok portjai, a master RS485-portja) a sínnel együtt jelölhetők ki
+      let hit = lane;
+      for (const e of n.ends) if (sameSel(e.sel, n.sel)) hit += ` M${e.x} ${e.y} V${n.y}`;
+      lanes += `<path class="${n.cls}${on ? ' sel' : ''}${dim ? ' dim' : ''}" d="${lane}"/>`;
+      if (!dim) lanes += `<path class="nv-hit" data-wire="${n.sel.id}" data-wk="${n.sel.kind}" d="${hit}"/>`;
+      // felirat a sín bal végén, fölötte (mint a TIA-ban a „PN/IE_1”); a háttérszínű kontúr a keresztező leágazásokon is olvashatóvá teszi
+      if (n.label) lanes += `<text class="nv-lbl ${n.lcls}${dim ? ' dim' : ''}" ${n.ldata || ''} x="${n.lx}" y="${n.y - 5}">${escXml(n.label)}</text>`;
+      for (const e of n.ends) {
+        const own = sameSel(e.sel, n.sel);
+        const back = e.dir === 'down' ? n.y - 7 : n.y + 7;
+        if ((e.dir === 'down' && back > e.y) || (e.dir === 'up' && back < e.y)) drops += `<path class="nv-halo" d="M${e.x} ${e.y} V${back}"/>`;
+        const s2 = !dim && (on || sameSel(sel, e.sel));
+        const dd = `M${e.x} ${e.y} V${n.y}`;
+        drops += `<path class="nv-drop ${n.color}${e.med === 'wifi' ? ' wifi' : ''}${s2 ? ' sel' : ''}${dim ? ' dim' : ''}" data-med="${e.med}" d="${dd}"/>`;
+        drops += `<circle class="nv-dot ${n.color}${s2 ? ' sel' : ''}${dim ? ' dim' : ''}" cx="${e.x}" cy="${n.y}" r="3.2"/>`;
+        if (!dim && !own) drops += `<path class="nv-hit" data-wire="${e.sel.id}" data-wk="${e.sel.kind}" d="${dd}"/>`;
+      }
+    }
+    return lanes + drops;
+  }
   function drawWires(temp) {
     const canvas = $('#nv-canvas'); if (!canvas) return;
     const svg = canvas.querySelector('.nv-wires');
     const cr = canvas.getBoundingClientRect();
+    const pt = (el, side) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2 - cr.left + canvas.scrollLeft), y: Math.round((side === 'top' ? r.top : side === 'bottom' ? r.bottom : r.top + r.height / 2) - cr.top + canvas.scrollTop) }; };
+    const conn = S.netMode === 'conn';
+    const nets = netNetworks(canvas, pt), placed = [];
+    placeLanes(nets, placed); placeLabels(nets);
+    let out = drawNets(nets, conn);
+    // a kapcsolatok saját sávokat kapnak (a halványan rajzolt hálózatok fölött futhatnak)
+    if (conn) { const cs = netConnections(canvas, cr), pc = []; placeLanes(cs, pc); placeLabels(cs); placed.push(...pc); out += drawNets(cs, false); }
+    if (temp) out += `<path class="nv-temp${temp.eth ? ' eth' : ''}" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
+    // a vászon a tartalomhoz nő (a kártyák és a sínek alá is marad hely)
+    let bottom = 0;
+    canvas.querySelectorAll('.nv-abs').forEach((c) => { bottom = Math.max(bottom, c.offsetTop + c.offsetHeight); });
+    for (const q of placed) bottom = Math.max(bottom, q.y);
+    canvas.style.height = Math.max(440, bottom + 40) + 'px';
     const W = Math.max(canvas.scrollWidth, canvas.clientWidth), H = Math.max(canvas.scrollHeight, canvas.clientHeight);
     svg.setAttribute('width', W); svg.setAttribute('height', H);
-    const pt = (el, side) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2 - cr.left + canvas.scrollLeft, y: (side === 'top' ? r.top : side === 'bottom' ? r.bottom : r.top + r.height / 2) - cr.top + canvas.scrollTop }; };
-    let out = '';
-    for (const p of plcs()) {
-      const pp = canvas.querySelector(`[data-port="plc:${p.id}"]`); if (!pp) continue;
-      const devs = fieldDevs().filter((d) => d.master === p.id).map((d) => ({ d, port: `dev:${d.id}`, kind: 'wire' }))
-        .concat(panelDevs().filter((d) => d.master === p.id && d.conn === 'rtu').map((d) => ({ d, port: `pnl:${d.id}:rtu`, kind: 'pwire' })))
-        .concat(T.linkSlavesOf(S.sol, p.id).filter((x) => x.device.mbLink.conn === 'rtu').map((x) => ({ d: x, port: `plc:${x.id}`, kind: 'link' })));
-      if (!devs.length) continue;
-      const a = pt(pp, 'bottom');
-      // a slave PLC-k RS485-portja a kártyájuk alján van: oda alulról fut a leágazás
-      const ends = devs.map((x) => { const e = canvas.querySelector(`[data-port="${x.port}"]`); return e ? { d: x.d, kind: x.kind, p: pt(e, x.kind === 'link' ? 'bottom' : 'top'), up: x.kind === 'link' } : null; }).filter(Boolean);
-      if (!ends.length) continue;
-      const tops = ends.filter((x) => !x.up).map((x) => x.p.y), bots = ends.filter((x) => x.up).map((x) => x.p.y);
-      let busY = tops.length ? Math.min(a.y + 34, Math.min(...tops) - 14) : a.y + 34;
-      if (bots.length) busY = Math.max(busY, Math.max(...bots) + 26);
-      const xs = ends.map((x) => x.p.x).concat([a.x]);
-      // a busz (hálózat) maga is kijelölhető – Delete-tel törölhető (minden eszköz leválik róla)
-      const bs = S.netSel && S.netSel.kind === 'bus' && S.netSel.id === p.id;
-      const busD = `M${a.x} ${a.y} V${busY} M${Math.min(...xs) - 10} ${busY} H${Math.max(...xs) + 10}`;
-      out += `<path class="nv-bus2${bs ? ' sel' : ''}" d="${busD}"/><path class="nv-hit" data-wire="${p.id}" data-wk="bus" d="${busD}"/>`;
-      out += `<text class="nv-bus-l nv-bus-t" data-bus-plc="${p.id}" x="${Math.max(...xs) + 16}" y="${busY + 4}">Modbus RTU · ${p.device.name}</text>`;
-      for (const x of ends) {
-        const s = S.netSel && S.netSel.kind === x.kind && S.netSel.id === x.d.id;
-        out += `<path class="nv-wire${s ? ' sel' : ''}" data-wire="${x.d.id}" data-wk="${x.kind}" d="M${x.p.x} ${busY} V${x.p.y}"/><path class="nv-hit" data-wire="${x.d.id}" data-wk="${x.kind}" d="M${x.p.x} ${busY} V${x.p.y}"/>`;
-      }
-    }
-    // alhálózatok (0.10.0, TIA: PN/IE_1): zöld vízszintes vonal a tagok WiFi-portja alatt, a portokból leágazással
-    T.subnetsOf(S.sol).forEach((sn, k) => {
-      const ends = T.subnetMembers(S.sol, sn.id).map((m) => { const e = canvas.querySelector(`[data-port="plcnet:${m.id}"]`); return e ? pt(e, 'bottom') : null; }).filter(Boolean);
-      if (!ends.length) return;
-      const y = Math.max(...ends.map((e) => e.y)) + 52 + k * 16, xs = ends.map((e) => e.x);
-      const s = S.netSel && S.netSel.kind === 'subnet' && S.netSel.id === sn.id;
-      let d = `M${Math.min(...xs) - 16} ${y} H${Math.max(...xs) + 16}`;
-      for (const e of ends) d += ` M${e.x} ${e.y} V${y}`;
-      out += `<path class="nv-subnet${s ? ' sel' : ''}" d="${d}"/><path class="nv-hit" data-wire="${sn.id}" data-wk="subnet" d="${d}"/>`;
-      const ref = T.subnetMembers(S.sol, sn.id).map((m) => T.netIfOf(m.device)).find((n) => n.ipMode === 'project' && T.IPV4_RE.test(n.ip) && T.maskBits(n.mask) > 0);
-      const net = ref ? ` (${T.intToIp((T.ipToInt(ref.ip) & T.ipToInt(ref.mask)) >>> 0)}/${T.maskBits(ref.mask)})` : '';
-      out += `<text class="nv-subnet-l nv-subnet-t" data-subnet="${sn.id}" x="${Math.max(...xs) + 22}" y="${y + 4}">${escXml(sn.name + net)}</text>`;
-    });
-    // PLC–PLC kapcsolat WiFi-n (TáltosNet, Modbus TCP): a master WiFi-portjától a slave WiFi-portjáig
-    for (const x of T.linkSlavesOf(S.sol)) {
-      const L = x.device.mbLink; if (L.conn !== 'wifi') continue;
-      const a0 = canvas.querySelector(`[data-port="plcnet:${L.master}"]`), b0 = canvas.querySelector(`[data-port="plcnet:${x.id}"]`);
-      if (!a0 || !b0) continue;
-      const a = pt(a0, 'bottom'), b = pt(b0, 'bottom'), my = Math.max(a.y, b.y) + 26;
-      const s = S.netSel && S.netSel.kind === 'link' && S.netSel.id === x.id;
-      const path = `M${a.x} ${a.y} V${my} H${b.x} V${b.y}`;
-      out += `<path class="nv-eth${s ? ' sel' : ''}" d="${path}"/><path class="nv-hit" data-wire="${x.id}" data-wk="link" d="${path}"/>`;
-      out += `<text class="nv-eth-l" x="${Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2}" y="${my - 5}" text-anchor="middle">TáltosNet (Modbus TCP) · ${plcById(L.master) ? plcById(L.master).device.name : '?'} → ${x.device.name}</text>`;
-    }
-    // HMI-panelek hálózaton (Modbus TCP): a PLC WiFi-portjától a panel LAN/WiFi-portjáig
-    for (const d of panelDevs()) {
-      if (!d.master || d.conn === 'rtu') continue;
-      const a0 = canvas.querySelector(`[data-port="plcnet:${d.master}"]`), b0 = canvas.querySelector(`[data-port="pnl:${d.id}:net"]`);
-      if (!a0 || !b0) continue;
-      const a = pt(a0, 'bottom'), b = pt(b0, 'top'), my = Math.round((a.y + b.y) / 2);
-      const s = S.netSel && S.netSel.kind === 'pwire' && S.netSel.id === d.id;
-      const path = `M${a.x} ${a.y} V${my} H${b.x} V${b.y}`;
-      out += `<path class="nv-eth${s ? ' sel' : ''}" d="${path}"/><path class="nv-hit" data-wire="${d.id}" data-wk="pwire" d="${path}"/>`;
-      out += `<text class="nv-eth-l" x="${Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2}" y="${my - 5}" text-anchor="middle">Modbus TCP · ${d.conn === 'eth' ? 'Ethernet' : 'WiFi'}</text>`;
-    }
-    if (temp) out += `<path class="nv-temp${temp.eth ? ' eth' : ''}" d="M${temp.x1} ${temp.y1} L${temp.x2} ${temp.y2}"/>`;
     svg.innerHTML = out;
     svg.querySelectorAll('.nv-hit').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: el.dataset.wk || 'wire', id: el.dataset.wire }; renderEditor(); }));
     svg.querySelectorAll('.nv-bus-t').forEach((el) => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); S.netSel = { kind: 'bus', id: el.dataset.busPlc }; renderEditor(); }));
@@ -5695,38 +5850,49 @@
   }
   function startWireDrag(e, port) {
     e.preventDefault(); e.stopPropagation();
+    const k1 = port.dataset.port || '';
+    if (k1.startsWith('plceth:') && port.classList.contains('none')) { toast('Ennek a CPU-nak nincs vezetékes Ethernet-portja (W5500 – a tervezett Ethernetes változaton lesz). A hálózatot a WiFi-porton építsd.', 'info', 6000); return; }
     const a = canvasPt(e);
-    // Ethernet/WiFi-port (Modbus TCP): zöld húzott vonal, RS485: lila
-    const eth = /^plcnet:|:net$/.test(port.dataset.port || "");
+    // hálózati port (Ethernet / WiFi, Modbus TCP): zöld húzott vonal, RS485: lila
+    const tcp = (k) => /^plcnet:|^plceth:|^pnl:.*:(eth|wifi|net)$/.test(k);
+    const eth = tcp(k1);
     const mv = (ev) => { const p = canvasPt(ev); drawWires({ x1: a.x, y1: a.y, x2: p.x, y2: p.y, eth }); };
     const up = (ev) => {
       window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
-      const tgt = el && (el.closest('[data-port]') || el.closest('.nv-abs'));
       drawWires();
+      // PLC hálózati portja → alhálózat zöld vonala (TIA: interfész húzása a PN/IE-vonalra)
+      const snEl = el && (el.closest('.nv-subnet-t') || (el.matches && el.matches('.nv-hit[data-wk="subnet"]') ? el : null));
+      if (snEl && (k1.startsWith('plcnet:') || k1.startsWith('plceth:'))) {
+        const p = plcById(k1.split(':')[1]), sid = snEl.dataset.subnet || snEl.dataset.wire;
+        if (p && sid && T.netIfOf(p.device).subnet !== sid) { setPlcMedium(p, k1.startsWith('plceth:') ? 'eth' : 'wifi'); joinSubnet(p, sid); }
+        return;
+      }
+      const tgt = el && (el.closest('[data-port]') || el.closest('.nv-abs'));
       if (!tgt) return;
-      const k1 = port.dataset.port;
-      const netSide = /^pnl:.*:net$/.test(k1) || k1.startsWith('plcnet:');
-      const key = (x) => (x.dataset.port ? x.dataset.port : x.dataset.plc ? (netSide ? 'plcnet:' : 'plc:') + x.dataset.plc : x.dataset.fd ? 'dev:' + x.dataset.fd : x.dataset.pn ? 'pnl:' + x.dataset.pn + (netSide ? ':net' : ':rtu') : '');
+      const netSide = tcp(k1);
+      const key = (x) => (x.dataset.port ? x.dataset.port : x.dataset.plc ? (netSide ? 'plcnet:' : 'plc:') + x.dataset.plc : x.dataset.fd ? 'dev:' + x.dataset.fd : x.dataset.pn ? 'pnl:' + x.dataset.pn + (netSide ? (k1.endsWith(':eth') ? ':eth' : ':wifi') : ':rtu') : '');
       const k2 = key(tgt);
       if (!k2 || k1 === k2) return;
+      if (k2.startsWith('plceth:') && tgt.classList && tgt.classList.contains('none')) { toast('Ennek a CPU-nak nincs vezetékes Ethernet-portja – a WiFi-portjára köss.', 'info', 6000); return; }
       const pnK = [k1, k2].find((k) => k.startsWith('pnl:'));
       if (pnK) {
         const [, pid, side] = pnK.split(':');
-        const plcK = [k1, k2].find((k) => k.startsWith('plc:') || k.startsWith('plcnet:'));
+        const plcK = [k1, k2].find((k) => k.startsWith('plc:') || k.startsWith('plcnet:') || k.startsWith('plceth:'));
         const d = panelById(pid);
-        if (!plcK) { toast('A panelt egy PLC-hez köss: az RS485-portját a PLC RS485-portjára, a LAN/WiFi-portját a PLC WiFi-portjára.'); return; }
-        const isNet = plcK.startsWith('plcnet:');
-        if ((side === 'net') !== isNet) { toast(side === 'net' ? 'A panel LAN/WiFi-portja a PLC WiFi-portjára köthető (Modbus TCP).' : 'A panel RS485-portja a PLC RS485-portjára köthető (Modbus RTU).'); return; }
-        connectPanel(d, plcById(plcK.split(':')[1]), isNet ? (d.conn === 'eth' ? 'eth' : 'wifi') : 'rtu');
+        if (!plcK) { toast('A panelt egy PLC-hez köss: az RS485-portját a PLC RS485-portjára, az ETH / WiFi-portját a PLC hálózati portjára.'); return; }
+        const isNet = !plcK.startsWith('plc:');
+        if ((side !== 'rtu') !== isNet) { toast(side !== 'rtu' ? 'A panel ETH / WiFi-portja a PLC hálózati (ETH / WiFi) portjára köthető (Modbus TCP).' : 'A panel RS485-portja a PLC RS485-portjára köthető (Modbus RTU).'); return; }
+        connectPanel(d, plcById(plcK.split(':')[1]), side === 'rtu' ? 'rtu' : side === 'eth' ? 'eth' : 'wifi');
         return;
       }
       // két PLC: a húzás kezdete a master (TIA: a vezérlő), a cél a slave
-      const pk = (k) => (k.startsWith('plc:') ? { id: k.slice(4), net: false } : k.startsWith('plcnet:') ? { id: k.slice(7), net: true } : null);
+      const pk = (k) => (k.startsWith('plc:') ? { id: k.slice(4), net: false } : k.startsWith('plcnet:') ? { id: k.slice(7), net: true, med: 'wifi' } : k.startsWith('plceth:') ? { id: k.slice(7), net: true, med: 'eth' } : null);
       const pa = pk(k1), pb = pk(k2);
       if (pa && pb) {
         if (pa.id === pb.id) return;
-        if (pa.net !== pb.net) { toast('Két PLC-t azonos portjukkal köss össze: RS485 ↔ RS485 (TáltosBus) vagy WiFi ↔ WiFi (TáltosNet).'); return; }
+        if (pa.net !== pb.net) { toast('Két PLC-t azonos fajta portjukkal köss össze: RS485 ↔ RS485 (TáltosBus) vagy hálózati port ↔ hálózati port (TáltosNet: ETH / WiFi).'); return; }
+        if (pa.net) { setPlcMedium(plcById(pa.id), pa.med); if (tgt.dataset.port) setPlcMedium(plcById(pb.id), pb.med); }
         connectLink(plcById(pb.id), plcById(pa.id), pa.net ? 'wifi' : 'rtu');
         return;
       }
@@ -5735,6 +5901,13 @@
       else toast('Egy eszköz RS485-portját egy PLC RS485-portjával köss össze (két eszköz közvetlenül nem köthető, mind a PLC buszára kerül).');
     };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  }
+  // melyik porton él a PLC TáltosNet-interfésze (csak Ethernetes CPU-n választható; a hívó mutate-je után kerül a projektbe)
+  function setPlcMedium(p, med) {
+    if (!p) return;
+    const want = med === 'eth' && plcHasEth(p.device) ? 'eth' : 'wifi';
+    const n = p.device.netIf = T.netIfOf(p.device);
+    n.medium = want;
   }
   function startCatDrag(e, tdd) {
     if (e.button !== 0) return;
@@ -5987,7 +6160,7 @@
               h('div', { class: 'devform' }, fixAddrRow({ k: 'data-pnp', v: 'statusAddr' }, 'Állapotbájt', 'Az I-területen; alapból a Studio osztja ki.', d.statusAddr, '%IB40', d.statusFix,
                 (v) => mutate(() => { if (v) d.statusFix = true; else delete d.statusFix; if (master) addPanelTags(d, master); }),
                 (v) => mutate(() => { d.statusAddr = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) addPanelTags(d, master); })))) : null),
-          errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn', style: e.screen ? { cursor: 'pointer' } : null, onclick: e.screen ? () => { activatePlc(master.id, true); openTab('hmi:' + e.screen); } : null }, e.msg))) : master ? h('p', { class: 'ok-line' }, rtu ? `✓ Rendben – a PLC a buszon, ${d.slave}. címen kérdezi a panelt.` : `✓ Rendben – a PLC a(z) ${d.ip || d.host + '.local'} címen keresi a panelt.`) : h('p', { class: 'hint' }, 'Kösd be egy PLC-hez: a panel RS485-portját a PLC RS485-portjára, vagy a LAN/WiFi-portját a PLC WiFi-portjára.'),
+          errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn', style: e.screen ? { cursor: 'pointer' } : null, onclick: e.screen ? () => { activatePlc(master.id, true); openTab('hmi:' + e.screen); } : null }, e.msg))) : master ? h('p', { class: 'ok-line' }, rtu ? `✓ Rendben – a PLC a buszon, ${d.slave}. címen kérdezi a panelt.` : `✓ Rendben – a PLC a(z) ${d.ip || d.host + '.local'} címen keresi a panelt.`) : h('p', { class: 'hint' }, 'Kösd be egy PLC-hez: a panel RS485-portját a PLC RS485-portjára, vagy az ETH / WiFi-portját a PLC hálózati portjára.'),
           !rtu && master ? h('p', { class: 'hint' }, 'A PLC-nek és a panelnek ugyanazon a hálózaton kell lennie: a PLC WiFi-jét a PLC alatti „Hálózat és biztonság (online)”-ban állítod be. A PLC-n nem nyílik Modbus-port – a kapcsolatot mindig a PLC kezdeményezi.') : null,
           h('div', { class: 'nv-btns' },
             master ? h('button', { class: 'btn pri', id: 'nv-pn-dl', disabled: !(pc && pc.ok), title: 'A panel-projekt (képernyők, változótábla, kapcsolat) és – WiFi-nél – a hálózat beállítása a panelre, USB-n.', onclick: () => downloadToPanel(d) }, 'Letöltés a panelre (USB)…') : null,

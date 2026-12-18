@@ -498,6 +498,21 @@ lenyomatát (`projectSig`: blokkonként CRC, változók, hardver) `/proj.sig`-k�
 olvassa vissza, `compareSig` sorai azonos / eltér / csak offline / csak online. Teszt: `core.test.js`, `firmware_protocol.test.js`
 („TáltosNet-interfész”), `tests/ui_ipcfg.py`.
 
+### Hálózati nézet: ETH- és WiFi-port, sávos vonalvezetés, Kapcsolatok nézet (Studio 0.10.1 – a felhasználó kérésére, 2026-12-18)
+A PLC-kártyán külön **ETH** (`plceth:<id>`) és **WiFi** (`plcnet:<id>`) port; a TáltosNet-interfész az egyiken él (`netIf.medium`
+'wifi' | 'eth', `plcMedium`/`plcTcpPort`). Vezetékes Ethernet csak `eth: true` katalógustételen – a firmware még nem kezeli a W5500-at,
+ezért egyik CPU sem kapta meg: az ETH-port látszik („ETH –”), de nem köthető. A panel portjai: RS485 / ETH / WiFi (`pnl:<id>:rtu|eth|wifi`,
+a `d.conn`-t a húzás kezdőportja adja); hálózati bekötéskor a master PLC alhálózatba kerül (TIA: két interfész összekötése PN/IE-t hoz
+létre), hálózati port az alhálózat zöld vonalára is húzható (`joinSubnet`). **Rajz** (`drawWires`): minden hálózat (alhálózat, RS485-busz,
+régi projekt közvetlen TCP-kapcsolata – `netNetworks`) egy vízszintes sín, a portokból (a kártya széléről) függőleges leágazás;
+`placeLanes` sávokra osztja (18 px, x-átfedésnél lép), `placeLabels` a feliratot a bal végre vagy az első olyan helyre teszi, amelyet
+függőleges vonal nem keresztez; a leágazás alatti háttérszínű kontúr (`.nv-halo`) jelzi a keresztezést. WiFi-leágazás szaggatott
+(`.nv-drop.wifi`), Ethernet és RS485 folytonos. A PLC–PLC TCP-kapcsolat a közös alhálózatban nem kap külön vonalat: kijelölése a slave
+kártyáján a „⇄ slave · …” sorral (`data-lksel`), vagy **Kapcsolatok** nézetben (`S.netMode = 'conn'`, TIA: Connections) – ott a logikai
+kapcsolatok (PLC–PLC, PLC–panel) narancs vonalak (`netConnections`), a hálózatok halványak. **Elrendezés** gomb (`arrangeNet`, visszavonható):
+PLC-k felül (a slave a masterje után), alattuk a hozzájuk kötött eszközök, köztük a sínek sávjainak hellyel; új, bekötött eszköz a mastere
+alá, az első szabad helyre (`nvFreeSpot`, `nvRowY`). A vászon a tartalomhoz nő. Teszt: `tests/ui_netview.py`, `ui_comm.py`, `ui_panel.py`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.

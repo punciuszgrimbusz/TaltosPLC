@@ -635,6 +635,33 @@ body.start-mode #app { visibility: hidden; }
 .nv-subnet { stroke: #1f9d55; stroke-width: 5; fill: none; stroke-linecap: round; }
 .nv-subnet.sel { stroke: #e0a020; stroke-width: 7; }
 .nv-subnet-l { font-size: 12px; fill: #1f9d55; font-weight: 700; cursor: pointer; pointer-events: all; }
+/* Hálózati nézet 0.10.1: külön ETH- és WiFi-port, sávos vonalvezetés, kapcsolatok nézet */
+.nv-port.eth, .nv-port.wifi { border-color: #1f9d55; color: #1f9d55; cursor: crosshair; }
+.nv-port.eth i { width: 9px; height: 9px; border-radius: 2px; border: 2px solid #1f9d55; background: #fff; display: inline-block; }
+.nv-port.eth.used i { background: #1f9d55; }
+.nv-port.wifi { border-style: dashed; }
+.nv-port.wifi i { display: inline-flex; width: 11px; height: 11px; }
+.nv-port.wifi.used { background: rgba(31,157,85,.14); }
+.nv-port.eth:hover, .nv-port.wifi:hover { background: rgba(31,157,85,.12); }
+.nv-port.eth.none { border-color: var(--line); color: var(--muted); cursor: not-allowed; border-style: dashed; }
+.nv-port.eth.none i { border-color: var(--muted); }
+.nv-lbl { paint-order: stroke; stroke: var(--panel, #fff); stroke-width: 4px; stroke-linejoin: round; }
+.nv-plc { width: 214px; } .nv-plc .nv-ports { flex-wrap: nowrap; gap: 5px; } .nv-port { white-space: nowrap; }
+.nv-halo { stroke: var(--panel, #fff); stroke-width: 9; fill: none; }
+.nv-drop { stroke-width: 3; fill: none; }
+.nv-drop.g { stroke: #1f9d55; } .nv-drop.v { stroke: #8a4fd8; } .nv-drop.o { stroke: #e07b00; stroke-width: 2.5; }
+.nv-drop.wifi { stroke-dasharray: 6 4; }
+.nv-drop.sel { stroke: #e0a020; stroke-width: 5; }
+.nv-dot { stroke: none; } .nv-dot.g { fill: #1f9d55; } .nv-dot.v { fill: #8a4fd8; } .nv-dot.o { fill: #e07b00; } .nv-dot.sel { fill: #e0a020; }
+.nv-p2p { stroke: #1f9d55; stroke-width: 3; fill: none; stroke-linecap: round; }
+.nv-p2p.sel, .nv-conn.sel { stroke: #e0a020; stroke-width: 5; }
+.nv-conn { stroke: #e07b00; stroke-width: 2.5; fill: none; stroke-linecap: round; }
+.nv-net-l { font-size: 11px; font-weight: 600; } .nv-net-l.g { fill: #1f9d55; } .nv-net-l.o { fill: #c56a00; }
+.nv-wires .dim { opacity: .28; }
+.nv-lk { cursor: pointer; text-decoration: underline dotted; }
+.nv-mode { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-right: 10px; }
+.nv-mode button { border: 0; background: transparent; padding: 4px 10px; cursor: pointer; color: var(--text); font: inherit; font-size: 12.5px; }
+.nv-mode button.on { background: var(--accent, #2f6fde); color: #fff; }
 .nif-modes { display: flex; flex-direction: column; gap: 4px; }
 .nif-ip { margin: 2px 0 6px 22px; }
 .nif-name { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
