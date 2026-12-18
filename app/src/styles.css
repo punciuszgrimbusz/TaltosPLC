@@ -818,3 +818,22 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 .cmp-tab tr.cmp-same td.cmp-ic { color: #1f9d55; }
 .cmp-tab tr.cmp-diff td.cmp-ic { color: #e07b00; }
 .cmp-tab tr.cmp-off td.cmp-ic, .cmp-tab tr.cmp-on td.cmp-ic { color: #3b82f6; }
+
+/* Kézikönyv-néző (Súgó → PUT/GET kézikönyv): docs/*.md */
+.doc-modal .mb { padding: 6px 22px 18px; }
+.md-doc { font-size: 13.5px; line-height: 1.55; }
+.md-doc h2 { font-size: 20px; margin: 14px 0 6px; }
+.md-doc h3 { font-size: 16px; margin: 18px 0 6px; }
+.md-doc h4 { font-size: 14px; margin: 14px 0 4px; }
+.md-doc p { margin: 6px 0; }
+.md-doc hr { border: none; border-top: 1px solid var(--line); margin: 14px 0; }
+.md-doc blockquote { margin: 10px 0; padding: 8px 12px; background: var(--panel2); border-left: 3px solid var(--accent); border-radius: 4px; }
+.md-doc table.grid { margin: 8px 0; border-collapse: collapse; }
+.md-doc table.grid th, .md-doc table.grid td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
+.md-doc table.grid th { background: var(--panel2); }
+.md-doc figure { margin: 10px 0; }
+.md-doc figure img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; display: block; }
+.md-doc figcaption { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.md-doc li.md-check { list-style: none; margin-left: -18px; }
+.md-doc li.md-check input { margin-right: 6px; vertical-align: -2px; }
+.md-doc a { color: var(--sel); }

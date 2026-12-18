@@ -27,6 +27,8 @@
   function opDisplay(text, ctx) {
     const s = String(text == null ? '' : text).trim();
     if (!s) return { l1: '', l2: '<??.?>', cls: 'op-missing' };
+    // P#-mutató (GET/PUT ADDR_1, RD_1, SD_1): állandó területleírás, nem operandus
+    if (/^P#/i.test(s)) return T.parsePtr(s).error ? { l1: '', l2: s, cls: 'op-bad', o: null } : { l1: '', l2: s, cls: 'op-const', o: null };
     const o = T.parseOperand(s, ctx.symbols);
     if (o.error) return { l1: '', l2: s, cls: 'op-bad', o: null };
     if (o.kind === 'const') return { l1: '', l2: s, cls: 'op-const', o };
@@ -581,7 +583,7 @@
         if (vm) addPinMark(gg, vm.side === 'in' ? bx + 9 : bx + BW - 9, y + ry + (vm.side === 'in' ? LO.offs[vm.row] : vm.row * 26) + 12, vm.key, vm.title);
         if (b.bottom) memText(gg, bx + BW / 2, by + boxH + 30, (el.pins || {})[b.bottom.n], ctx, el.id + '|pin:' + b.bottom.n);
         // Időzítő / számláló belső értéke online módban
-        if (ctx.monitor && ctx.monitor.valid && b.inst && !b.isCall && ctx.monitor.instOffset) {
+        if (ctx.monitor && ctx.monitor.valid && b.inst && !b.isCall && !b.remote && ctx.monitor.instOffset) {
           const ref = ctx.monitor.instOffset[el.inst ? el.inst.toLowerCase() : ''];
           if (ref !== undefined) {
             const m = ctx.monitor.mem[ref.area];

@@ -1,0 +1,432 @@
+# PUT/GET – adatcsere két PLC között TáltosNeten
+
+*Lépésről lépésre haladó útmutató a TaltosPLC Studióhoz (Studio 0.10.1-től, firmware 0.8.0-tól)*
+
+Ebben a gyakorlatban két PLC beszélget egymással WiFin: a **PLC_C6C** (Táltos C6C) másodpercenként kiolvassa a
+**PLC_S3** (Táltos S3) egyik adatblokkját (**GET**), és egy nyomógomb állapotát beírja a PLC_S3 memóriájába (**PUT**),
+ahol az egy lámpát kapcsol. A lépések ugyanazok, mint az ipari PLC-knél: hálózati cím a projektben, közös alhálózat,
+kapcsolat a kapcsolattáblában, engedély a partneren, utasítás a programban, letöltés, megfigyelés.
+
+> **Nincs még két PLC-d?** Az egész feladat kipróbálható a beépített **szimulátorban**: a projekt minden szimulált PLC-je
+> ugyanúgy cserél adatot, mint a valódiak. A 9. fejezet szerint érdemes ott kezdeni. A gyakorlat két C6C-vel (vagy
+> bármely két Táltos CPU-val) is ugyanígy megy – a Táltos S3 hordozólapja még tervezési fázisban van.
+
+---
+
+## Tartalom
+
+1. [Mi a PUT/GET, és mikor használjuk?](#1-mi-a-putget-és-mikor-használjuk)
+2. [Amire szükség van](#2-amire-szükség-van)
+3. [A projekt és a két PLC](#3-a-projekt-és-a-két-plc)
+4. [IP-cím a projektben, közös alhálózat](#4-ip-cím-a-projektben-közös-alhálózat)
+5. [A partner: TáltosNet-szerver és PUT/GET-engedély](#5-a-partner-táltosnet-szerver-és-putget-engedély)
+6. [A kapcsolat létrehozása (kapcsolattábla)](#6-a-kapcsolat-létrehozása-kapcsolattábla)
+7. [A GET és a PUT utasítás paraméterei](#7-a-get-és-a-put-utasítás-paraméterei)
+8. [A mintaprogram](#8-a-mintaprogram)
+9. [Próba a szimulátorban](#9-próba-a-szimulátorban)
+10. [A WiFi-hálózat előkészítése a valódi PLC-ken](#10-a-wifi-hálózat-előkészítése-a-valódi-plc-ken)
+11. [Letöltés](#11-letöltés)
+12. [Megfigyelés](#12-megfigyelés)
+13. [Hibakeresés](#13-hibakeresés)
+14. [Összefoglaló ellenőrzőlista](#14-összefoglaló-ellenőrzőlista)
+
+---
+
+## 1. Mi a PUT/GET, és mikor használjuk?
+
+A **GET** utasítás egy másik PLC memóriájából **olvas**, a **PUT** egy másik PLC memóriájába **ír**. Mindkettőt a saját
+programunk indítja (a **REQ** bemenet felfutó élére), a partner programjában ehhez semmit nem kell írni – elég, ha a
+partner **megengedi** a hozzáférést. Ezt hívjuk egyoldalú kommunikációnak: a kezdeményező (kliens) dolgozik, a partner
+(szerver) csak kiszolgál.
+
+| Kifejezés | Jelentése ebben a gyakorlatban |
+|---|---|
+| **Kliens** (kezdeményező) | PLC_C6C – ebben van a GET és a PUT utasítás |
+| **Partner** (szerver) | PLC_S3 – csak engedélyezi a hozzáférést |
+| **TáltosNet** | a PLC-k IP-hálózata (WiFi, később vezetékes Ethernet); a gerinc a Modbus TCP, 502-es port |
+| **TáltosBus** | ugyanez RS485-ön (Modbus RTU) – a PUT/GET ott is működik, ez az útmutató a TáltosNetet mutatja be |
+| **Alhálózat** | a hálózati interfészeket összekötő hálózat-objektum a projektben (pl. `TaltosNet_1`) |
+| **Kapcsolat (ID)** | a kliens kapcsolattáblájának egy sora; a GET/PUT utasítás ezzel az azonosítóval hivatkozik a partnerre |
+
+**Mikor válaszd a PUT/GET-et?** Ha alkalmanként, a program által meghatározott időpontban kell néhány adatot átvinni
+(egy recept, egy számláló állása, egy parancs). Ha folyamatosan, ciklikusan kell nagyobb adatmennyiséget cserélni, a
+**PLC–PLC kapcsolat** (Eszközök és hálózatok nézetben két WiFi-port összehúzása, átadási területekkel) a jobb választás:
+ott nem kell utasítás, a Studio maga tartja frissen az adatokat.
+
+> **Ha ipari PLC-n már használtál PUT/GET-et:** a gondolatmenet ugyanaz. A kapcsolat a kliens kapcsolattáblájában jön létre
+> (partner a projektben vagy projekten kívüli eszköz), a partneren a védelmi beállításoknál engedélyezni kell a PUT/GET-
+> hozzáférést, a távoli címet `P#DB1.DBX0.0 BYTE 10` alakú mutatóval adod meg, és a STATUS kimenet mondja meg, mi történt.
+> Eltérés: a TaltosPLC-ben a kapcsolatot az Eszközkonfigurációban veszed fel (nem az utasítás tulajdonságaiban), és a
+> Kapcsolatok nézet csak a ciklikus PLC–PLC kapcsolatokat rajzolja ki, a PUT/GET-kapcsolatokat nem.
+
+---
+
+## 2. Amire szükség van
+
+- **TaltosPLC Studio 0.10.1** vagy újabb (webes változat Chrome-ban / Edge-ben, vagy az asztali alkalmazás).
+- **Firmware 0.8.0** vagy újabb mindkét PLC-n. A PUT/GET 0.5.0-tól megy, de az IP-cím projektből való letöltéséhez 0.8.0
+  kell. A firmware a *PLC → Firmware telepítése az ESP32-re (USB)…* menüpontból telepíthető, WiFin a
+  *Firmware-frissítés WiFin…* menüponttal frissíthető.
+- Egy **WiFi-hálózat**, amelyen mindkét PLC rajta van (iskolai/otthoni router, vagy az egyik PLC saját hálózata – lásd a
+  10. fejezetet).
+- Valódi PLC-hez: USB-kábel az első beállításokhoz. Később minden mehet WiFin is, ha a PLC-n be van kapcsolva a
+  **mérnöki hozzáférés** (*Hálózat és biztonság (online)…* ablak).
+
+---
+
+## 3. A projekt és a két PLC
+
+1. A kezdőlapon **Új projekt**, adj neki nevet (pl. `PUT_GET_pelda`).
+2. A projektnavigátorban **Új eszköz hozzáadása** → *Táltos PLC* → **Táltos C6C**. Nevezd át **PLC_C6C**-re
+   (jobb klikk a PLC-n → *Átnevezés…*).
+3. Ugyanígy vegyél fel egy **Táltos S3**-at, a neve legyen **PLC_S3**.
+
+A két PLC most egy projektben van, de még nem tudnak egymásról. A projektnavigátorban mindig az a PLC az **aktív**, amelyik
+elemére (Eszközkonfiguráció, Main, változótábla…) utoljára kattintottál – a fordítás, a letöltés és a megfigyelés erre
+vonatkozik. Az állapotsor jobb oldalán és a fejlécben is látod, melyik az aktív.
+
+---
+
+## 4. IP-cím a projektben, közös alhálózat
+
+Az ipari gyakorlatnak megfelelően a PLC-k IP-címét **a projektben** adjuk meg, és a programmal együtt töltődik le. A
+kliens is ebből tudja, hol keresse a partnert.
+
+Mindkét PLC-n: projektnavigátor → **Eszközkonfiguráció** → **TáltosNet-interfész [X1]** kártya.
+
+1. **Alhálózat:** az első PLC-nél válaszd a *+ Új alhálózat hozzáadása* elemet (létrejön a `TaltosNet_1`), a másodiknál
+   válaszd a már meglévő `TaltosNet_1`-et.
+2. **IP-protokoll:** *IP-cím beállítása a projektben*.
+3. **IP-cím** és **alhálózati maszk** – a példában:
+
+   | PLC | IP-cím | Maszk | Eszköznév |
+   |---|---|---|---|
+   | PLC_C6C | 192.168.0.10 | 255.255.255.0 | plc-c6c |
+   | PLC_S3 | 192.168.0.20 | 255.255.255.0 | plc-s3 |
+
+   Ha a PLC-k egy meglévő routerre csatlakoznak, a címeket **a router hálózatából** válaszd (pl. 192.168.1.201 és
+   192.168.1.202), és olyat, amit a router DHCP-je nem oszt ki másnak – lásd a 10. fejezetet.
+4. **Router használata:** csak akkor kell, ha a két PLC különböző alhálózatban van. Most nem kell.
+5. **Eszköznév:** tetszőleges név (kisbetű, szám, kötőjel). Ezen a néven látszik a PLC az elérhető eszközök között, és ez
+   lesz a saját WiFi-hálózatának a neve is. A címzés azonban IP alapú, nem a név alapján történik.
+
+![TáltosNet-interfész: alhálózat, IP-cím, maszk, eszköznév](img/putget/01_netif.png)
+
+A fordító ellenőrzi, hogy egy alhálózatban ne legyen két azonos cím, a cím ne legyen a hálózat vagy a szórás címe, és a
+partner elérhető legyen (azonos hálózatcím, vagy van router).
+
+Az **Eszközök és hálózatok** nézetben (projektnavigátor teteje) a két PLC WiFi-portjáról szaggatott leágazás fut a zöld
+`TaltosNet_1` vonalra. Itt is beköthetsz egy PLC-t: húzd a WiFi-portját a zöld vonalra.
+
+![A két PLC a TaltosNet_1 alhálózaton](img/putget/05_halozat.png)
+
+> **Vigyázz:** ne a két PLC WiFi-portját húzd össze egymással! Az egy ciklikus PLC–PLC kapcsolatot hoz létre (a húzás
+> kezdete a master), ami más, mint a PUT/GET. A PUT/GET-hez elég, ha mindkét PLC ugyanabban az alhálózatban van.
+
+---
+
+## 5. A partner: TáltosNet-szerver és PUT/GET-engedély
+
+A partner (PLC_S3) programjába nem kell semmi, de két dolgot be kell kapcsolni rajta. Projektnavigátor → **PLC_S3** →
+**Eszközkonfiguráció** → **Eszközök közti kommunikáció (TáltosNet / TáltosBus)** kártya:
+
+1. ☑ **TáltosNet-szerver** – a PLC fogadja a Modbus TCP kéréseket a hálózaton (502-es port).
+2. ☑ **PUT/GET-hozzáférés engedélyezése** – távoli partnerek GET-tel olvashatják az I/Q/M/DB-területét, PUT-tal írhatják
+   az M/DB-területét.
+
+Átadási területet (a táblázat) a PUT/GET-hez **nem kell** felvenni; az a ciklikus PLC–PLC kapcsolathoz való.
+
+![A partneren: TáltosNet-szerver és PUT/GET-hozzáférés](img/putget/02_partner_putget.png)
+
+> **Biztonság:** a Modbusnak nincs jelszava. Bekapcsolt PUT/GET mellett bárki, aki eléri a PLC-t a hálózaton, olvashatja és
+> (M/DB-területen) írhatja a memóriáját. Ezt a Studio piros figyelmeztetéssel jelzi, és a fordítás is figyelmeztet. Csak
+> zárt, saját hálózaton kapcsold be, a routeren soha ne nyiss rá portot. A programletöltés, a RUN/STOP és a beállítások
+> hálózatról továbbra sem érhetők el ezen az úton.
+
+---
+
+## 6. A kapcsolat létrehozása (kapcsolattábla)
+
+A kliens (PLC_C6C) kapcsolattáblájába felvesszük a partnert. Projektnavigátor → **PLC_C6C** → **Eszközkonfiguráció** →
+**Eszközök közti kommunikáció** kártya → **PUT/GET-kapcsolatok** → **+ PUT/GET-kapcsolat**.
+
+| Oszlop | Beállítás a példában | Mit jelent |
+|---|---|---|
+| **ID** | 1 | Ezt írod a GET/PUT utasítás **ID** bemenetére. 1…65535, egy PLC-n belül egyedi. |
+| **Név** | PLC_S3 | Csak elnevezés (a diagnosztikában látszik). |
+| **Út** | TáltosNet (WiFi – Modbus TCP) | A hálózat fajtája. TáltosBus = RS485. |
+| **Partner** | PLC_S3 | A projekt egy másik PLC-je, vagy *Projekten kívüli eszköz*. |
+| **Cím** | 192.168.0.20 (automatikus) | Projektbeli partnernél a Studio a partner TáltosNet-interfészéből veszi. Projekten kívüli eszköznél ide írod az IP-címét. |
+
+![A kliens kapcsolattáblája](img/putget/03_kapcsolat.png)
+
+Legfeljebb **8 kapcsolat** lehet PLC-nként. Ha a partner a projektben van, a fordító azt is ellenőrzi, hogy ott be van-e
+kapcsolva a TáltosNet-szerver és a PUT/GET-hozzáférés, és van-e IP-címe a projektben – ha nem, figyelmeztet.
+
+---
+
+## 7. A GET és a PUT utasítás paraméterei
+
+Mindkettő az **Utasítások** lista **Kommunikáció** csoportjában van; húzd be a hálózatba, mint bármelyik dobozt. A Studio
+példány-adatblokkot is ad neki (`GET_DB`, `PUT_DB` …) – ebben tárolja, hol tart a kérés.
+
+### GET – olvasás a partnertől
+
+| Láb | Irány | Típus | Jelentése |
+|---|---|---|---|
+| **REQ** | be | Bool | **Felfutó élre** indul egy kérés. Amíg a kérés fut (BUSY = 1), az újabb élek nem számítanak. |
+| **ID** | be | Word | A kapcsolat azonosítója a kapcsolattáblából (pl. `1`). |
+| **ADDR_1** | be | mutató | A **partner** területe, ahonnan olvasunk (lásd lent). |
+| **RD_1** | be | mutató | A **saját** terület, ahová a kapott adat kerül. A hossza egyezzen az ADDR_1-ével. |
+| **NDR** | ki | Bool | *New Data Received*: egy ciklus hosszan 1, amikor az új adat megérkezett az RD_1-be. |
+| **BUSY** | ki | Bool | 1, amíg a kérés folyamatban van. |
+| **ERROR** | ki | Bool | Egy ciklus hosszan 1, ha a kérés hibával zárult. |
+| **STATUS** | ki | Word | 0 = rendben, különben a hiba kódja (13. fejezet). A következő kérés indulásáig megmarad. |
+
+### PUT – írás a partnerbe
+
+| Láb | Irány | Típus | Jelentése |
+|---|---|---|---|
+| **REQ** | be | Bool | Felfutó élre indul a kérés. |
+| **ID** | be | Word | A kapcsolat azonosítója. |
+| **ADDR_1** | be | mutató | A **partner** területe, ahová írunk – **csak M- vagy DB-terület** lehet. |
+| **SD_1** | be | mutató | A **saját** terület, amit elküldünk (az indítás pillanatában másolja ki). |
+| **DONE** | ki | Bool | Egy ciklus hosszan 1, ha a partner nyugtázta az írást. |
+| **BUSY**, **ERROR**, **STATUS** | ki | | Ugyanaz, mint a GET-nél. |
+
+### A területek megadása
+
+| Írásmód | Példa | Jelentése |
+|---|---|---|
+| Mutató DB-re | `P#DB1.DBX0.0 BYTE 4` | Az 1-es számú DB 0. bájtjától 4 bájt |
+| Mutató M-területre | `P#M200.0 BYTE 1` | %MB200, 1 bájt |
+| Mutató más egységgel | `P#M100.0 WORD 2`, `P#DB2.DBX10.0 REAL 3` | 2 szó = 4 bájt; 3 Real = 12 bájt |
+| Egyszerű cím | `%MW100`, `%MB4`, `%DB1.DBD0` | Bájt, szó vagy duplaszó |
+| Változó (csak a saját oldalon) | `"Kuldes"`, `"Adatok".Puffer` | Bájt-, szó-, duplaszó-változó, vagy **egész tömb** |
+
+Szabályok, amelyeket a fordító ellenőriz:
+
+- A mutató **bájthatáron** kezdődik (`.0`). Egységek: BYTE, CHAR, WORD, INT, DWORD, DINT, REAL, TIME.
+- A távoli és a helyi terület **hossza egyezzen**, és legfeljebb **200 bájt** lehet egy kérésben.
+- A **PUT** távolról csak M- vagy DB-területet írhat; a partner bemenetei és kimenetei az övéi.
+- A GET olvashat I-, Q-, M- és DB-területet.
+- A helyi terület nem lehet bit, Bool-tömb, változó indexű tömbelem vagy ideiglenes (Temp) változó – a kérés több
+  cikluson át tart, ezért állandó helyen kell lennie.
+- A DB-t a **száma** azonosítja (DB1, DB2 …). A partner DB-jének számát és a változók eltolását a partner DB-szerkesztőjében
+  látod (*Eltolás* oszlop). Ha a partneren nincs ilyen DB, vagy a terület kilóg belőle, a STATUS 5 lesz.
+
+Egyszerre legfeljebb **8 kérés** lehet úton egy PLC-ből (több GET/PUT doboz is lehet a programban, és ugyanarra a
+kapcsolatra több is hivatkozhat).
+
+> **Tipp a REQ-hez:** ciklikus lekérdezéshez kösd a REQ-et az órajel-memória egy bitjére (pl. `"Clock_1Hz"` – az
+> Eszközkonfiguráció → *Rendszer- és órajel-memória* résznél kapcsolható be). Minden felfutó élnél indul egy kérés; ha az
+> előző még fut, az él kimarad, így a partnert nem lehet túlterhelni.
+
+---
+
+## 8. A mintaprogram
+
+### PLC_S3 (partner)
+
+Egy **globális DB** kell: *Programblokkok → Új blokk hozzáadása → Adatblokk (DB)*, neve **Adatok**, száma **1**, két
+változóval:
+
+| Név | Típus | Kezdőérték | Eltolás |
+|---|---|---|---|
+| Szamlalo | Int | 0 | 0.0 |
+| Homerseklet | Int | 215 | 2.0 |
+
+PLC-változók: `Tavoli_gomb` = `%M200.0` (ezt írja a PLC_C6C), `Lampa` = `%Q0.0`.
+Kapcsold be az órajel-memóriát (Eszközkonfiguráció → *Rendszer- és órajel-memória* → Órajel-memória, MB0).
+
+- **1. hálózat:** `-|P|- "Clock_1Hz"` → `ADD Int` (IN1 = `"Adatok".Szamlalo`, IN2 = `1`, OUT = `"Adatok".Szamlalo`) –
+  másodpercenként eggyel nő.
+- **2. hálózat:** `-| |- "Tavoli_gomb"` → `-( )- "Lampa"`.
+
+![A partner programja megfigyelés közben: a számláló nő, a távolról beírt bit kapcsolja a lámpát](img/putget/07_partner_megfigyeles.png)
+
+### PLC_C6C (kliens)
+
+Egy **globális DB** a fogadott adatnak: neve **S3_adatok**, száma **1**, ugyanazzal a szerkezettel (Szamlalo Int,
+Homerseklet Int) – így a 4 bájt a helyére kerül és név szerint olvasható. Kapcsold be itt is az órajel-memóriát.
+
+PLC-változók:
+
+| Név | Típus | Cím | Megjegyzés |
+|---|---|---|---|
+| Gomb | Bool | %I0.0 | nyomógomb |
+| Kuldes | Byte | %MB20 | ezt a bájtot küldi a PUT |
+| Kuldes_gomb | Bool | %M20.0 | a Kuldes bájt 0. bitje |
+| GET_hiba / GET_foglalt / GET_kesz | Bool | %M30.0 / %M30.3 / %M30.2 | |
+| GET_status | Word | %MW32 | |
+| PUT_hiba / PUT_foglalt | Bool | %M30.1 / %M30.4 | |
+| PUT_status | Word | %MW34 | |
+
+- **1. hálózat – GET:** REQ ← `"Clock_1Hz"`, ID = `1`, ADDR_1 = `P#DB1.DBX0.0 BYTE 4` (a partner „Adatok” DB-je),
+  RD_1 = `P#DB1.DBX0.0 BYTE 4` (a saját „S3_adatok” DB), BUSY → `"GET_foglalt"`, ERROR → `"GET_hiba"`,
+  STATUS → `"GET_status"`, NDR → `-(S)- "GET_kesz"` (jelzi, hogy legalább egyszer megjött az adat).
+- **2. hálózat:** `-| |- "Gomb"` → `-( )- "Kuldes_gomb"`.
+- **3. hálózat – PUT:** REQ ← `"Clock_10Hz"`, ID = `1`, ADDR_1 = `P#M200.0 BYTE 1` (a partner %MB200-a),
+  SD_1 = `"Kuldes"`, BUSY → `"PUT_foglalt"`, ERROR → `"PUT_hiba"`, STATUS → `"PUT_status"`.
+
+![A kliens programja: GET és PUT](img/putget/04_program.png)
+
+Fordítsd le mindkét PLC-t (aktiváld, majd **Fordítás**, Ctrl+B). Az **Info** fülön 0 hibának kell lennie; a partneren
+megmarad egy figyelmeztetés a jelszó nélküli Modbusról – ez szándékos emlékeztető.
+
+> **Miért ERROR helyett STATUS?** Az ERROR csak egyetlen ciklus hosszan 1, megfigyelésben szinte sosem látod. A STATUS
+> megtartja a hibakódot a következő kérés indulásáig, ezért hibakereséskor azt figyeld. Ha a hiba tényét is meg akarod
+> őrizni, az ERROR-ral állíts be (S) egy bitet.
+
+---
+
+## 9. Próba a szimulátorban
+
+Valódi hardver előtt érdemes a szimulátorban kipróbálni – itt a hálózati beállítások hibái nem zavarnak, csak a program
+logikáját látod.
+
+1. Az eszköztáron a célrendszer legyen **Szimulátor**.
+2. Aktiváld a **PLC_S3**-at, **Letöltés** (Ctrl+L). Utána aktiváld a **PLC_C6C**-t, **Letöltés**. Mindkét szimulált CPU
+   RUN-ba áll (az állapotsorban látod).
+3. Nyisd meg a PLC_C6C **Main** blokkját, **Megfigyelés** (Ctrl+M).
+4. Az **Online eszközök** fülön kapcsold be a PLC_C6C `%I0.0` bemenetét (vagy **Kapcsolgatás** módban kattints a „Gomb”
+   érintkezőre).
+
+Elvárt eredmény: a `GET_status` 0, a `GET_kesz` 1, az `"S3_adatok".Szamlalo` másodpercenként nő; a PLC_S3 programjában a
+`Tavoli_gomb` és a `Lampa` követi a PLC_C6C gombját.
+
+![Megfigyelés: a GET és a PUT rendben (STATUS 0)](img/putget/06_megfigyeles.png)
+
+A szimulátor a projekt összes szimulált PLC-je között továbbítja a kéréseket, ugyanazzal a szabályrendszerrel, mint a
+firmware: a hiányzó engedély STATUS 4-et ad, a rossz DB-szám STATUS 5-öt, a túl hosszú terület fordítási hibát.
+Érdemes szándékosan elrontani egy-egy beállítást, és megnézni, milyen kódot kapsz.
+
+---
+
+## 10. A WiFi-hálózat előkészítése a valódi PLC-ken
+
+Ahhoz, hogy a két valódi PLC elérje egymást, **ugyanazon a WiFi-hálózaton** kell lenniük, **ugyanabban az IP-tartományban**.
+A WiFi beállítása a PLC alatti **Hálózat és biztonság (online)…** ablakban, a **WiFi** fülön történik – USB-kapcsolattal
+(vagy WiFin, megbízható gépről). Két jól bevált megoldás:
+
+### A) Meglévő hálózat (router)
+
+Mindkét PLC-n: WiFi-mód **Meglévő hálózat**, válaszd ki a hálózatot (*Hálózatok keresése*), add meg a jelszavát, **Mentés**.
+
+- A projektbeli IP-címek legyenek **a router hálózatából** (nézd meg a géped címét: ha 192.168.1.35, akkor a hálózat
+  192.168.1.x), maszk 255.255.255.0.
+- Olyan címet válassz, amit a router DHCP-je **nem oszt ki** (sok routernél a .100–.199 tartomány a DHCP-é; a
+  .200 fölötti címek általában szabadok – ezt a router beállításainál ellenőrizd).
+- **Iskolai és vendég-hálózatokon** gyakran be van kapcsolva a *kliensleválasztás* (client isolation): az eszközök a
+  routeren keresztül elérik az internetet, de **egymást nem**. Ilyenkor a PLC-k nem tudnak beszélgetni (STATUS 3 vagy 1),
+  és a Studio sem éri el őket WiFin. Ilyen helyen a B) megoldás működik.
+
+### B) Az egyik PLC saját hálózata
+
+- **PLC_S3:** WiFi-mód **Saját hálózat**, adj meg legalább 8 karakteres jelszót. A hálózat neve az eszköznév (`plc-s3`).
+  Ha az IP-cím a projektben van, a letöltés után a saját hálózat címe a PLC projektbeli címe lesz (192.168.0.20) – az
+  ablakban látható 192.168.4.1 csak az alapértelmezés.
+- **PLC_C6C:** WiFi-mód **Meglévő hálózat**, hálózat: `plc-s3`, a fenti jelszóval.
+- A saját hálózat a csatlakozó gépeknek (pl. a laptopodnak) a PLC címe utáni néhány címet osztja ki (192.168.0.21-től).
+  Ezért a másik PLC fix címe ne essen ide – a példa 192.168.0.10-e jó.
+- A laptopot is a `plc-s3` hálózatra kösd, ha WiFin akarsz letölteni vagy megfigyelni.
+
+> A WiFi-beállítás nem a projekt része, hanem a PLC-n tárolódik (USB-n vagy megbízható gépről írható), ezért elég
+> egyszer elvégezni. Az IP-cím viszont a projektből jön, és minden letöltéskor ellenőrizzük.
+
+---
+
+## 11. Letöltés
+
+1. Az eszköztáron a célrendszer legyen **ESP32**.
+2. Aktiváld a **PLC_S3**-at, és kapcsolódj hozzá: **Online kapcsolat** (USB, Ctrl+K), vagy **WiFi** gomb / *PLC → Online
+   kapcsolat WiFin (elérhető eszközök)…* (Ctrl+Shift+K). Az elérhető eszközök listájában a **LED villogtatása** gombbal
+   ellenőrizheted, hogy tényleg a jó PLC-hez kapcsolódsz.
+3. **Letöltés** (Ctrl+L). A letöltés előtti ellenőrzés megmutatja, ha a PLC-n más IP-cím vagy eszköznév volt, mint a
+   projektben – a letöltés után a projektbelit kapja. Ha WiFin töltesz, és változik a cím, a Studio az új címen kapcsolódik
+   vissza (a gépednek is ebben a hálózatban kell lennie). Ha eltér a CPU-típus (pl. a projektben S3, a vonalon C6), a
+   letöltés tiltott.
+4. Bontsd a kapcsolatot, aktiváld a **PLC_C6C**-t, kapcsolódj hozzá, és töltsd le ugyanígy.
+5. Mindkét PLC legyen **RUN**-ban.
+
+A sorrend nem kötelező, de ha előbb a partner kapja meg a programot (és vele az IP-címét és a PUT/GET-engedélyt), a kliens
+első kérései már sikeresek lesznek.
+
+---
+
+## 12. Megfigyelés
+
+- **A programban:** nyisd meg a PLC_C6C **Main** blokkját, **Megfigyelés** (Ctrl+M). A GET/PUT doboz kimenetei mellett
+  látod a BUSY, ERROR és STATUS értékét. A partner programját egyszerre nem figyelheted – ehhez kapcsolódj át a PLC_S3-ra.
+- **Megfigyelőtábla:** *Megfigyelőtáblák → Új megfigyelőtábla*, és vedd fel: `"GET_status"`, `"PUT_status"`,
+  `"S3_adatok".Szamlalo`, `"S3_adatok".Homerseklet`, `"GET_kesz"`. Itt a STATUS értéke is jól követhető.
+- **Diagnosztika:** online kapcsolatban az alsó panel **Diagnosztika** fülén a kliensen a *PUT/GET (saját)* sor a
+  sikeres és hibás kérések számát mutatja, a partneren a *Modbus-szerver* sor a kiszolgált PUT/GET-kérésekét. Ha a
+  számlálók nőnek, a kommunikáció él.
+
+---
+
+## 13. Hibakeresés
+
+### A STATUS kódjai
+
+| STATUS | Jelentése | Mit nézz meg |
+|---|---|---|
+| **0** | Rendben | – |
+| **1** | A partner nem válaszol (időtúllépés, 1 s) | Fut-e a partner, ugyanazon a WiFin van-e; a partner WiFi-állapota a *Hálózat és biztonság (online)* ablakban. |
+| **2** | Hibás válaszkeret | Tényleg TaltosPLC-e a partner a megadott címen (nem más Modbus-eszköz)? |
+| **3** | Nincs ilyen kapcsolat (ID), vagy nincs hálózat | Az ID szerepel-e a kapcsolattáblában; a kliens WiFi-je csatlakozva van-e; a partner IP-címe elérhető-e (nem tud TCP-kapcsolatot nyitni). |
+| **4** | A partner nem engedélyezi a PUT/GET-hozzáférést | A partner Eszközkonfigurációjában a *PUT/GET-hozzáférés engedélyezése*, majd **töltsd le a partnert**. |
+| **5** | Érvénytelen cím a partnernél | Van-e a partneren ilyen számú DB, és belefér-e a terület (DB mérete, eltolás). |
+| **6** | Érvénytelen hossz (1…200 bájt) | A mutató hossza. |
+| **7** | Túl sok egyidejű kérés (legfeljebb 8) | Kevesebb doboz induljon egyszerre, vagy ritkább REQ. |
+| **8** | A helyi terület érvénytelen | RD_1 / SD_1 a saját memórián belül van-e. |
+| **9** | A kérés megszakadt | Letöltés vagy memóriatörlés történt kérés közben – a következő kérés már rendben lesz. |
+| **16#81…** | A partner Modbus-kivétele | A kód alsó 7 bitje a kivétel száma; ritka, a partner firmware-verzióját nézd. |
+
+### Gyakori helyzetek
+
+- **A BUSY folyamatosan 1, aztán STATUS 1.** A partner nem érhető el: rossz IP, más WiFi, a partner ki van kapcsolva,
+  vagy kliensleválasztás van a hálózaton (10. fejezet). Próbáld ki: a laptopról, ugyanarról a WiFiről, az *Online
+  kapcsolat WiFin* ablak megtalálja-e a partnert.
+- **STATUS 3 rögtön, BUSY nélkül.** A kliens WiFi-je nem csatlakozott (nézd meg a *Hálózat és biztonság (online)*
+  ablakban), vagy az ID nincs a letöltött kapcsolattáblában (fordítás + letöltés kell, ha a táblát módosítottad).
+- **STATUS 4.** A PUT/GET-engedélyt bekapcsoltad, de a partnert nem töltötted le újra – az engedély a programmal együtt
+  kerül a PLC-re.
+- **A fordító figyelmeztet: „a partner IP-címe nincs a projektben”.** A partner TáltosNet-interfészén *IP-cím beállítása a
+  projektben* kell. Nélküle a kliens a partner eszköznevével (mDNS, `<név>.local`) próbálkozik, ami nem minden hálózaton
+  megy – az ipari gyakorlat is IP-címet használ.
+- **A fordító hibát ad: „más alhálózatban van … és nincs megadva router”.** A két PLC hálózatcíme eltér (pl. 192.168.0.10
+  és 192.168.1.20 /24-es maszkkal). Tedd őket egy tartományba, vagy állíts be routert.
+- **„IP-cím ütközés a TaltosNet_1 alhálózatban”.** Két eszköznek ugyanaz a címe – a fordító nem engedi letölteni.
+- **Megjön az adat, de értelmetlen számok.** A két DB szerkezete eltér (pl. a partneren Int, nálad DInt), vagy elcsúszott
+  az eltolás. Nézd meg mindkét DB-ben az *Eltolás* oszlopot.
+- **A PUT-tal írt bit a partneren „visszaugrik”.** A partner programja is írja ugyanazt a címet. A PUT célterülete
+  legyen olyan, amit a partner csak olvas.
+
+---
+
+## 14. Összefoglaló ellenőrzőlista
+
+**Mindkét PLC-n**
+- [ ] Firmware 0.8.0 vagy újabb.
+- [ ] TáltosNet-interfész: ugyanaz az alhálózat (`TaltosNet_1`), IP-cím a projektben, eltérő címek, azonos maszk.
+- [ ] WiFi: ugyanarra a hálózatra csatlakoznak (*Hálózat és biztonság (online)* → WiFi).
+
+**A partneren (szerver)**
+- [ ] TáltosNet-szerver bekapcsolva.
+- [ ] PUT/GET-hozzáférés engedélyezve.
+- [ ] A kért DB létezik, a száma és mérete megfelel.
+- [ ] Letöltve, RUN.
+
+**A kliensen**
+- [ ] PUT/GET-kapcsolat a táblában: ID, Út = TáltosNet, Partner.
+- [ ] GET/PUT doboz: ID = a kapcsolat ID-je, ADDR_1 és RD_1 / SD_1 hossza egyezik, PUT csak M/DB-be ír.
+- [ ] REQ felfutó éllel (pl. órajel-memória).
+- [ ] STATUS egy változóba kötve, hogy lásd a hibát.
+- [ ] Letöltve, RUN.
+
+---
+
+*A TaltosPLC független, nyílt forráskódú projekt. A leírás saját szavainkkal mutatja be az ipari szabvány szerinti
+(IEC 61131-3 alapú) PLC-k kommunikációs gyakorlatát.*
