@@ -215,6 +215,24 @@ Szabályok, amelyeket a fordító ellenőriz:
 - A DB-t a **száma** azonosítja (DB1, DB2 …). A partner DB-jének számát és a változók eltolását a partner DB-szerkesztőjében
   látod (*Eltolás* oszlop). Ha a partneren nincs ilyen DB, vagy a terület kilóg belőle, a STATUS 5 lesz.
 
+### Honnan veszem a címet?
+
+A `P#DB1.DBX0.0 BYTE 4` négy adatból áll, és mindegyiket a **partner** projektjéből olvasod ki:
+
+| Rész | Példa | Honnan? |
+|---|---|---|
+| A DB száma | `DB1` | A partner DB-jének **száma** (Projektnavigátor → a DB neve mellett, vagy a DB tulajdonságai). |
+| Kezdő bájt | `DBX0.0` | A DB-szerkesztő **Eltolás** oszlopa annál a változónál, ahonnan olvasni akarsz (pl. `2.0` → `DBX2.0`). |
+| Egység | `BYTE`, `INT`, `REAL` … | Az olvasott változó típusa – vagy egyszerűen `BYTE`. |
+| Darab | `4` | Hány ilyen egységet kérsz. A hossz bájtban = darab × egységméret (Int 2, Real 4 bájt). |
+
+Tehát ugyanazt a 4 bájtot jelenti a `P#DB1.DBX0.0 BYTE 4`, a `P#DB1.DBX0.0 INT 2` és a `P#DB1.DBX0.0 WORD 2` is. Ha nem
+DB-ből olvasol, a partner **PLC-változók** táblájának *Cím* oszlopa adja a kezdőcímet: `%IW22` → `P#I22.0 INT 1` vagy
+egyszerűen `%IW22`; `%MD8` → `P#M8.0 REAL 1` vagy `%MD8`.
+
+A helyi oldalon (RD_1 / SD_1) ugyanígy adhatsz meg mutatót, de kényelmesebb egy **ugyanolyan típusú változó** (pl. egy Real,
+ha 4 bájtos Realt olvasol) – a lényeg, hogy a két oldal hossza egyezzen.
+
 Egyszerre legfeljebb **8 kérés** lehet úton egy PLC-ből (több GET/PUT doboz is lehet a programban, és ugyanarra a
 kapcsolatra több is hivatkozhat).
 
@@ -277,6 +295,47 @@ megmarad egy figyelmeztetés a jelszó nélküli Modbusról – ez szándékos e
 > **Miért ERROR helyett STATUS?** Az ERROR csak egyetlen ciklus hosszan 1, megfigyelésben szinte sosem látod. A STATUS
 > megtartja a hibakódot a következő kérés indulásáig, ezért hibakereséskor azt figyeld. Ha a hiba tényét is meg akarod
 > őrizni, az ERROR-ral állíts be (S) egy bitet.
+
+### Második példa: egy terepi eszköz mért értéke a másik PLC-n (XY-MD02)
+
+Gyakori feladat: az egyik PLC a TáltosBuson (RS485) olvas egy érzékelőt, a másiknak pedig szüksége van a mért értékre.
+Itt a **PLC_C6C** olvassa az XY-MD02 hőmérséklet- és páratartalom-távadót, a **PLC_S3** pedig GET-tel lekéri a páratartalmat.
+Most tehát a C6C a **partner** (ő szolgáltatja az adatot), az S3 a **kliens** (ő kérdez).
+
+**1. Az érzékelő a C6C-n.** Az *Eszközök és hálózatok* nézetben húzd az XY-MD02-t a vászonra, és kösd a PLC_C6C RS485-portjára.
+A Studio felveszi a PLC-változókat (a nevük az eszköz nevéből jön, pl. `XY_MD02_1`):
+
+| PLC-változó | Típus | Cím (példa) | Mi ez? |
+|---|---|---|---|
+| `XY_MD02_1_Paratartalom` | Real | %MD8 | a skálázott érték, pl. 45,2 (%RH) |
+| `XY_MD02_1_Paratartalom_Nyers` | Int | %IW22 | a nyers regiszter, pl. 452 |
+| `XY_MD02_1_Allapot` | Byte | %IB40 | 0 = rendben, 1 = nem válaszol … |
+
+A pontos címeket a C6C **PLC-változók** táblájában látod – a te projektedben mások is lehetnek.
+
+**2. Átadási DB a C6C-n.** Közvetlenül a `%MD8`-at is lekérhetnéd (`P#M8.0 REAL 1`), de a skálázott értékek címét a Studio
+**automatikusan** osztja ki, és egy későbbi bővítéskor el is mozdulhat – a másik PLC programja erről nem tud. Ezért (ahogy az
+iparban is szokás) tegyél a partnerre egy kis **átadási DB-t**, aminek a szerkezetét te rögzíted:
+
+- új globális DB, neve **Atadas**, száma pl. **2**, egy változó: `Paratartalom` – **Real**, eltolás **0.0**;
+  (ha később a hőmérséklet is kell: `Homerseklet` – Real, eltolás 4.0);
+- egy hálózat: `MOVE` – IN = `"XY_MD02_1_Paratartalom"`, OUT1 = `"Atadas".Paratartalom`.
+
+A C6C-n kapcsold be a **TáltosNet-szervert** és a **PUT/GET-hozzáférést** (lásd az 5. fejezetet), mert most ő a partner.
+
+**3. A GET az S3-on.** Az S3 kapcsolattáblájába vegyél fel egy kapcsolatot a PLC_C6C-hez (ID pl. `1`, lásd a 6. fejezetet),
+hozz létre egy Real változót a fogadáshoz (pl. egy **C6C_adatok** DB `Paratartalom` Real változója, vagy egy `%MD`-cím), és:
+
+- **GET:** REQ ← `"Clock_1Hz"`, ID = `1`, ADDR_1 = `P#DB2.DBX0.0 REAL 1` (a C6C „Atadas” DB-je, 0. bájttól egy Real),
+  RD_1 = `"C6C_adatok".Paratartalom`, STATUS → egy Word változó a hibakereséshez.
+
+A cím olvasata: **DB2** = az átadási DB száma a C6C-n, **DBX0.0** = a `Paratartalom` eltolása, **REAL 1** = egy darab
+4 bájtos valós szám. Ha a hőmérsékletet is kéred, elég egy kérés: `P#DB2.DBX0.0 REAL 2`, a helyi oldalon pedig egy
+ugyanilyen szerkezetű DB (Paratartalom, Homerseklet) – a hossz mindkét oldalon 8 bájt.
+
+> **Tipp:** ha az érzékelő nem válaszol, a C6C-n a skálázott érték az utolsó jó értéken marad. Ha az S3-nak ezt tudnia kell,
+> másold az `XY_MD02_1_Allapot` bájtot is az átadási DB-be (pl. `Allapot` – Byte, a valós számok után), és kérd le vele együtt.
+
 
 ---
 
