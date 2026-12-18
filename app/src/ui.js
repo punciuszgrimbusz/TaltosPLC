@@ -329,6 +329,7 @@
         '-',
         { l: 'Gyorsbillentyűk', f: shortcutsHelp },
         { l: 'Első lépések', f: gettingStarted },
+        { l: 'PUT/GET kézikönyv (adatcsere két PLC között)', f: () => openDoc('putget') },
         { l: 'Névjegy', f: about },
       ] },
     ];
@@ -3047,7 +3048,7 @@
         h('td', {}, h('select', { class: 'pg-conn', onchange: (e) => setC(k, 'conn', e.target.value) }, Object.entries(T.COMM_KINDS).map(([v, t]) => h('option', { value: v, selected: c.conn === v }, t)))),
         h('td', {}, h('select', { class: 'pg-partner', onchange: (e) => setC(k, 'partner', e.target.value) },
           [h('option', { value: '', selected: !pp }, 'Projekten kívüli eszköz')].concat(others.map((x) => h('option', { value: x.id, selected: pp === x }, x.device.name))))),
-        h('td', {}, pp ? h('span', { class: 'hint' }, c.conn === 'rtu' ? `slave-cím ${ps.unit}` : `${pp.device.host || T.hostNameFor(pp.device.name)}.local`)
+        h('td', {}, pp ? h('span', { class: 'hint', title: c.conn === 'rtu' || T.plcIpOf(pp.device) ? '' : 'A partner IP-címe nincs a projektben – a gépneve alapján (mDNS) keresi. Állítsd be a partner TáltosNet-interfészén.' }, c.conn === 'rtu' ? `slave-cím ${ps.unit}` : T.plcIpOf(pp.device) || `${pp.device.host || T.hostNameFor(pp.device.name)}.local`)
           : c.conn === 'rtu' ? h('input', { class: 'mb-n pg-unit', type: 'number', min: 1, max: 247, value: c.unit, title: 'A partner slave-címe a TáltosBus-on', onchange: (e) => setC(k, 'unit', Math.round(+e.target.value) || 1) })
             : h('input', { class: 'pg-host', value: c.ip || c.host, placeholder: 'gépnév vagy 192.168.1.20', title: 'A partner gépneve (mDNS: <név>.local) vagy fix IP-címe', onchange: (e) => { const v = e.target.value.trim().toLowerCase(); mutate(() => { if (/^\d+\.\d+\.\d+\.\d+$/.test(v)) { d.conns[k].ip = v; d.conns[k].host = ''; } else { d.conns[k].host = v; d.conns[k].ip = ''; } }); } })),
         h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.conns.splice(k, 1)) }, '✕')));
@@ -3085,7 +3086,8 @@
       conns.length ? h('table', { class: 'grid', id: 'pg-conns' },
         h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, 'Név'), h('th', {}, 'Út'), h('th', {}, 'Partner'), h('th', {}, 'Cím'), h('th', {}))),
         h('tbody', {}, connRows)) : h('p', { class: 'hint' }, 'Nincs kapcsolat. A GET (adat olvasása másik PLC-ből) és a PUT (adat írása másik PLC-be) utasítás ID bemenete egy itteni kapcsolatra mutat; a partneren engedélyezni kell a PUT/GET-hozzáférést.'),
-      h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'pg-add', onclick: addConn }, '+ PUT/GET-kapcsolat')),
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'pg-add', onclick: addConn }, '+ PUT/GET-kapcsolat'),
+        h('button', { class: 'btn', id: 'pg-doc', title: 'Lépésről lépésre: két PLC adatcseréje GET/PUT utasítással', onclick: () => openDoc('putget') }, 'Kézikönyv…')),
       msgs.length ? h('div', { id: 'comm-msgs' }, msgs.map((m) => h('p', { class: m.err ? 'cat-warn bad' : 'cat-warn' }, m.msg))) : null);
   }
   // ---------- Remanens adatok (TIA: PLC-változók → Retain; DB tulajdonságai → Retain) ----------
@@ -3725,7 +3727,7 @@
   function diagPanel() {
     const rows = [];
     if (S.target === 'sim') {
-      rows.push(['Célrendszer', 'PLCSIM (beépített szimulátor)'], ['CPU állapot', S.sim.vm ? S.sim.state : 'nincs program'], ['Utolsó ciklusidő', fmtUs(S.sim.cycleUs)], ['Ciklusok', S.sim.scans]);
+      rows.push(['Célrendszer', 'Beépített szimulátor'], ['CPU állapot', S.sim.vm ? S.sim.state : 'nincs program'], ['Utolsó ciklusidő', fmtUs(S.sim.cycleUs)], ['Ciklusok', S.sim.scans]);
       if (S.sim.fault) rows.push(['Hiba', S.sim.fault]);
     } else if (S.plc) {
       const p = S.plc;
@@ -4587,7 +4589,7 @@
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Ellenőrzés'), h('th', {}, 'Üzenet'))),
         h('tbody', {}, pre.rows.map((r) => h('tr', { class: 'dl-' + r.st, 'data-dlchk': r.k }, h('td', { class: 'dl-ic' }, { ok: '✓', warn: '⚠', err: '✕', info: 'ℹ' }[r.st]), h('td', {}, r.what), h('td', {}, r.msg))))) : null,
       h('div', { class: 'kv', style: { marginBottom: '10px' } },
-        h('span', {}, 'Cél'), h('span', {}, sim ? 'PLCSIM (szimulátor)' : `${S.plc.chip} – ${S.link.kind === 'net' ? 'WiFi (' + S.link.base.replace(/^https?:\/\//, '') + ')' : 'USB'}`),
+        h('span', {}, 'Cél'), h('span', {}, sim ? 'Beépített szimulátor' : `${S.plc.chip} – ${S.link.kind === 'net' ? 'WiFi (' + S.link.base.replace(/^https?:\/\//, '') + ')' : 'USB'}`),
         h('span', {}, 'PLC'), h('span', {}, S.project.device.name),
         h('span', {}, 'Program'), h('span', {}, `${c.image.length} bájt, ${block().networks.length} hálózat` + (S.project.hmi ? `, HMI: ${S.project.hmi.name}` : '')),
         h('span', {}, 'Figyelmeztetések'), h('span', {}, String(c.warnings.length))),
@@ -6763,6 +6765,105 @@
       h('p', { class: 'hint' }, 'Tipp: a Projektnavigátorban a Példaprojektek között kész feladatokat találsz.')), [{ label: 'Kezdjük!', value: 1, cls: 'pri' }], { width: '620px' });
   }
   const REPO = 'https://github.com/punciuszgrimbusz/TaltosPLC';
+  // ---------- Kézikönyvek (docs/*.md): a build beágyazza (window.TPLC_DOCS), fejlesztői módban a ../docs/-ból töltődik ----------
+  // A képek a GitHubról jönnek (a beágyazott Studio kicsi marad); internet nélkül a kép helyén a felirata látszik.
+  const DOCS = { putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' } };
+  const DOC_RAW = 'https://raw.githubusercontent.com/punciuszgrimbusz/TaltosPLC/main/docs/';
+  const docSlug = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
+  // egyszerű Markdown → DOM (címsor, bekezdés, lista, jelölőnégyzet, táblázat, idézet, kép, hivatkozás, kód, kiemelés)
+  function mdToDom(md, onAnchor) {
+    const root = h('div', { class: 'md-doc' });
+    const inline = (txt) => {
+      const out = [];
+      const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*/g;
+      let last = 0, m;
+      while ((m = re.exec(txt))) {
+        if (m.index > last) out.push(txt.slice(last, m.index));
+        if (m[1] !== undefined) {
+          const src = /^https?:/.test(m[2]) ? m[2] : DOC_RAW + m[2];
+          const alt = m[1], img = h('img', { src, alt });
+          const cap = h('figcaption', {}, alt);
+          img.onerror = () => { img.remove(); cap.textContent = '[kép: ' + alt + ' – internetkapcsolattal látszik]'; };
+          out.push(h('figure', {}, img, cap));
+        } else if (m[3] !== undefined) {
+          const href = m[4];
+          out.push(href.startsWith('#') ? h('a', { href, onclick: (e) => { e.preventDefault(); onAnchor(href.slice(1)); } }, inline(m[3]))
+            : h('a', { href: /^https?:/.test(href) ? href : REPO + '/blob/main/docs/' + href, target: '_blank', rel: 'noopener' }, inline(m[3])));
+        } else if (m[5] !== undefined) out.push(h('code', {}, m[5]));
+        else if (m[6] !== undefined) out.push(h('b', {}, inline(m[6])));
+        else out.push(h('i', {}, inline(m[7])));
+        last = re.lastIndex;
+      }
+      if (last < txt.length) out.push(txt.slice(last));
+      return out;
+    };
+    const lines = String(md).replace(/\r/g, '').split('\n');
+    let i = 0;
+    const isBlockStart = (l) => /^(#{1,6} |> ?|\s*[-*] |\s*\d+\. |\||---\s*$|!\[)/.test(l) || !l.trim();
+    while (i < lines.length) {
+      const l = lines[i];
+      if (!l.trim()) { i++; continue; }
+      let m;
+      if ((m = /^(#{1,6}) (.*)$/.exec(l))) { root.append(h('h' + Math.min(6, m[1].length + 1), { id: docSlug(m[2]) }, inline(m[2]))); i++; continue; }
+      if (/^---\s*$/.test(l)) { root.append(h('hr')); i++; continue; }
+      if (/^> ?/.test(l)) {
+        const buf = [];
+        while (i < lines.length && /^> ?/.test(lines[i])) buf.push(lines[i++].replace(/^> ?/, ''));
+        root.append(h('blockquote', {}, inline(buf.join(' '))));
+        continue;
+      }
+      if (/^\|/.test(l)) {
+        const rows = [];
+        while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+        const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+        const body = rows.filter((r, k) => k !== 1 || !/^\|[\s:|-]+\|?$/.test(r));
+        root.append(h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, cells(body[0]).map((c) => h('th', {}, inline(c))))),
+          h('tbody', {}, body.slice(1).map((r) => h('tr', {}, cells(r).map((c) => h('td', {}, inline(c))))))));
+        continue;
+      }
+      if (/^\s*([-*]|\d+\.) /.test(l)) {
+        const ordered = /^\s*\d+\. /.test(l);
+        const list = h(ordered ? 'ol' : 'ul');
+        // listaelemek: a folytatósorok az elem szövegéhez tartoznak (a kiemelés átnyúlhat a sorhatáron), a beljebb kezdett táblázat az elembe kerül
+        const items = [];
+        while (i < lines.length) {
+          const cur = lines[i];
+          const last = items.length ? items[items.length - 1] : null, part = last ? last.parts[last.parts.length - 1] : null;
+          if (/^\s*([-*]|\d+\.) /.test(cur)) { items.push({ parts: [{ text: cur.replace(/^\s*([-*]|\d+\.) /, '') }] }); i++; }
+          else if (last && /^\s+\|/.test(cur)) { if (part.table) part.table.push(cur.trim()); else last.parts.push({ table: [cur.trim()] }); i++; }
+          else if (last && /^\s{2,}\S/.test(cur)) { if (part.table) last.parts.push({ text: cur.trim(), para: true }); else part.text += ' ' + cur.trim(); i++; }
+          else if (items.length && !cur.trim() && /^\s{2,}\S/.test(lines[i + 1] || '')) i++;
+          else break;
+        }
+        for (const it of items) {
+          const chk = /^\[( |x)\] /.exec(it.parts[0].text);
+          if (chk) it.parts[0].text = it.parts[0].text.slice(4);
+          list.append(h('li', { class: chk ? 'md-check' : '' }, chk ? h('input', { type: 'checkbox' }) : null,
+            it.parts.map((x) => (x.table ? mdToDom(x.table.join('\n'), onAnchor) : x.para ? h('p', {}, inline(x.text)) : inline(x.text)))));
+        }
+        root.append(list);
+        continue;
+      }
+      const buf = [l]; i++;
+      while (i < lines.length && !isBlockStart(lines[i])) buf.push(lines[i++]);
+      root.append(h('p', {}, inline(buf.join(' '))));
+    }
+    return root;
+  }
+  async function openDoc(key) {
+    const d = DOCS[key];
+    let md = window.TPLC_DOCS && window.TPLC_DOCS[key];
+    if (!md) { try { const r = await fetch('../docs/' + d.file); if (r.ok) md = await r.text(); } catch (e) { /* nincs */ } }
+    if (!md) { window.open(REPO + '/blob/main/docs/' + d.file, '_blank'); return; }
+    let scroller = null;
+    const goAnchor = (id) => { const t = scroller && scroller.querySelector('#' + CSS.escape(id)); if (t) t.scrollIntoView({ block: 'start' }); };
+    const body = mdToDom(md, goAnchor);
+    body.id = 'doc-' + key;
+    modal(d.title, body, [{ label: 'Megnyitás a GitHubon', value: 'gh' }, { label: 'Bezárás', value: 1, cls: 'pri' }], {
+      width: 'min(980px, 94vw)',
+      onOpen: (m) => { m.style.maxWidth = '980px'; m.classList.add('doc-modal'); scroller = m.querySelector('.mb'); },
+    }).then((v) => { if (v === 'gh') window.open(REPO + '/blob/main/docs/' + d.file, '_blank'); });
+  }
   function diagText(withProject) {
     const c = S.compiled;
     const lines = [

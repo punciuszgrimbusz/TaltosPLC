@@ -41,6 +41,11 @@ Firefox 151+ alatt az ESP32-höz is tud kapcsolódni USB-n (Firefoxszal még nem
 Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztikát, és nyiss egy
 [hibajelentést](https://github.com/punciuszgrimbusz/TaltosPLC/issues/new/choose).
 
+## Kézikönyvek
+
+- [PUT/GET – adatcsere két PLC között TáltosNeten](docs/PUT_GET_kezikonyv.md) – lépésről lépésre: IP-cím a projektben,
+  közös alhálózat, kapcsolat, GET/PUT utasítás, letöltés, megfigyelés, hibakeresés. A Studióban: Súgó → **PUT/GET kézikönyv**.
+
 ## Gyors indulás (Windows)
 
 1. Töltsd le a legújabb építést: **Actions → Építés és tesztek → TaltosPLC-Windows** (vagy a Releases oldalról).
