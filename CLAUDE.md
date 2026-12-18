@@ -521,6 +521,14 @@ táblázat, jelölőnégyzet, táblázat, idézet, kép, hivatkozás, kód, kiem
 internet nélkül a felirat látszik – a Studio így kicsi marad. Új kézikönyv: a fájl + a `build.js` `docs` és a ui.js `DOCS` tétele.
 A kézikönyv szövegében se legyen idegen védjegy (ugyanaz, mint a felületen). Teszt: `tests/ui_docs.py`.
 
+### GET / PUT blokkparaméterei (Studio 0.10.3 – a felhasználó kérésére, 2026-12-18)
+A TIA GET/PUT „Block parameters” mintájára: `pgParamsDialog(el)` (ui.js) – Tulajdonságok → „Kapcsolat és területek…” (`#pgp-open`)
+vagy jobb klikk a dobozon. Kapcsolat (ID) a `device.conns`-ból (partner neve, IP, PUT/GET-engedély figyelmeztetés); távoli terület
+mezőkben (`#pgp-r-area/db/off/unit/n`; GET: DB/M/I/Q, PUT: DB/M) → `ptrText` → ADDR_1; helyi oldal változóként (`#pgp-l-var`,
+operandus-ajánlóval) vagy mezőkkel (`#pgp-l-*`); hosszeltérésnél jelez. A `ptrFields` a meglévő P#-t / egyszerű címet (`%MW200`)
+bontja mezőkre. OK után a lábak szövege változik, a kézi beírás megmarad. A partner belsejét (DB-szám, eltolás) szándékosan
+nem kínálja fel (iparban sem). `T.PTR_UNITS` exportálva. Teszt: `tests/ui_pgparams.py`.
+
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).
 Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés), lamp, value, input, bar, slider, text, rect, nav.
@@ -682,7 +690,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

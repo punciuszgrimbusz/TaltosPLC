@@ -837,3 +837,11 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 .md-doc li.md-check { list-style: none; margin-left: -18px; }
 .md-doc li.md-check input { margin-right: 6px; vertical-align: -2px; }
 .md-doc a { color: var(--sel); }
+/* GET / PUT blokkparaméterei */
+.pgp h5 { margin: 14px 0 6px; font-size: 13px; }
+.pgp .props { grid-template-columns: 150px 1fr; }
+.pgp .pgp-area { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); }
+.pgp .pgp-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pgp input[type=number] { width: 80px; }
+.pgp code { font-size: 13px; }
+.pgp .err { color: #c62828; }
