@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.10.0';
+  const VERSION = '0.10.1';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1774,7 +1774,8 @@
   const IP_DEFAULT_MASK = '255.255.255.0', IP_DEFAULT_BASE = '192.168.0.';
   const HOST_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
   function netIfOf(dev) {
-    const n = Object.assign({ ipMode: 'device', ip: '', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'device', subnet: '' }, (dev && dev.netIf) || {});
+    const n = Object.assign({ ipMode: 'device', ip: '', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'device', subnet: '', medium: 'wifi' }, (dev && dev.netIf) || {});
+    n.medium = n.medium === 'eth' ? 'eth' : 'wifi'; // melyik porton (Studio 0.10.1): vezetékes Ethernet csak `eth: true` katalógustételen
     n.ipMode = n.ipMode === 'project' ? 'project' : 'device'; n.nameMode = n.nameMode === 'project' ? 'project' : 'device';
     n.ip = String(n.ip || '').trim(); n.mask = String(n.mask || IP_DEFAULT_MASK).trim(); n.gw = String(n.gw || '').trim(); n.gwOn = !!n.gwOn; n.subnet = n.subnet || '';
     return n;

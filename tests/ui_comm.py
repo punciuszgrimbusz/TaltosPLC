@@ -40,7 +40,11 @@ with sync_playwright() as p:
     ok(srv['tcp'] and len(srv['areas']) == 2, 'a slave-en bekapcsolt a TáltosNet-szerver, két alap átadási terület')
     tags = S('return T.plcsOf(S.sol)[0].tags.map((t) => t.name + "@" + t.addr)')
     ok('PLC_2_Kiad@%ID20' in tags and 'PLC_2_Fogad@%QD10' in tags and 'PLC_2_Allapot@%IB40' in tags, 'PLC-változók a masterben: ' + json.dumps(tags))
-    ok(pg.locator('.nv-wires .nv-eth').count() == 1 and 'TáltosNet' in pg.locator('.nv-wires').inner_html(), 'szaggatott TáltosNet-vonal a két WiFi-port között')
+    ok(pg.locator('.nv-wires .nv-subnet').count() == 1 and pg.locator('.nv-wires .nv-drop.g.wifi').count() == 2, 'egy alhálózat, a két WiFi-port szaggatott leágazással')
+    pg.click('[data-nvmode="conn"]'); pg.wait_for_timeout(300)
+    ok(pg.locator('.nv-wires .nv-conn').count() == 1 and 'TáltosNet · PLC_1 → PLC_2' in pg.locator('.nv-wires').inner_html(), 'Kapcsolatok nézet: a PLC–PLC kapcsolat narancs vonala')
+    pg.screenshot(path=os.path.join(out, 'comm_conn.png'))
+    pg.click('[data-nvmode="net"]'); pg.wait_for_timeout(200)
     ok(pg.locator('#nv-link-areas tbody tr').count() == 2, 'a kapcsolat tulajdonságai: két terület')
     pg.screenshot(path=f'{out}/comm_01_net.png')
     # a slave Eszközkonfigurációja: átadási terület hozzáadása → a master címei és változói követik
@@ -87,7 +91,7 @@ with sync_playwright() as p:
     ok(g['d'] == [0xCA, 0xFE] and g['st'] == 0, 'GET a szimulátorban: PLC_2 %MW120 → PLC_1 %MW50 ' + json.dumps(g))
     # RS485-re váltás a kapcsolat tulajdonságaiban
     pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(300)
-    pg.locator('.nv-hit[data-wk="link"]').first.dispatch_event('pointerdown'); pg.wait_for_timeout(300)
+    pg.locator('[data-lksel]').first.dispatch_event('pointerdown'); pg.wait_for_timeout(300)
     pg.select_option('select[data-lkp="conn"]', 'rtu'); pg.wait_for_timeout(400)
     for _ in range(3):
         if pg.locator('.modal .btn.pri').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
