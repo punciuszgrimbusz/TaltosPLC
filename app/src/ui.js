@@ -247,7 +247,7 @@
     const b = S.project && activeBlock();
     if (b && b.iface) for (const sn of Object.keys(b.iface)) if (Array.isArray(b.iface[sn])) for (const v of b.iface[sn]) if (v && v.name) dl.append(h('option', { value: '#' + v.name, label: sn + '  ' + v.type }));
     if (b && b.type === 'FC' && b.iface.Return && b.iface.Return !== 'Void') dl.append(h('option', { value: '#Ret_Val', label: 'Return  ' + b.iface.Return }));
-    if (S.compiled && S.compiled.dbs) for (const d of S.compiled.dbs.values()) for (const v of d.vars.values()) dl.append(h('option', { value: `"${d.name}".${v.name}`, label: T.dbAddrText(d.num, v.rel, v.bit, v.type) + '  ' + T.TYPE_NAME[v.type] }));
+    if (S.compiled && S.compiled.dbs) for (const d of S.compiled.dbs.values()) for (const v of d.vars.values()) dl.append(h('option', { value: `"${d.name}".${v.name}`, label: (d.optimized ? '' : T.dbAddrText(d.num, v.rel, v.bit, v.type) + '  ') + T.TYPE_NAME[v.type] }));
   }
 
   // ==================================================================
@@ -975,10 +975,12 @@
     const info = S.compiled && S.compiled.dbs ? S.compiled.dbs.get(db.name.toLowerCase()) : null;
     const head = h('div', { class: 'edbar' },
       h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, blockLabel(db)),
-      h('span', { class: 'hint' }, db.instanceOf ? `Példány-DB – a(z) "${db.instanceOf}" FB állapotát tárolja. A változókat az FB interfészében szerkesztheted.` : 'Globális adatblokk – hivatkozás: "' + db.name + '".Változó vagy %DB' + db.number + '.DBW…'),
+      h('span', { class: 'hint' }, db.instanceOf ? `Példány-DB – a(z) "${db.instanceOf}" FB állapotát tárolja. A változókat az FB interfészében szerkesztheted.` : 'Globális adatblokk – hivatkozás: "' + db.name + '".Változó' + (db.optimized ? ' (optimalizált elérés)' : ' vagy %DB' + db.number + '.DBW…')),
       h('div', { class: 'grow' }),
       h('label', { class: 'chk retain-chk', title: 'Remanens (Retain): a DB tartalma tápkimaradás és újraindítás után is megmarad (a PLC flash-ében). MRES törli.' },
         h('input', { type: 'checkbox', id: 'db-retain', checked: !!db.retain, onchange: (e) => mutate(() => { if (e.target.checked) db.retain = true; else delete db.retain; }) }), 'Remanens (Retain)'),
+      db.instanceOf ? null : h('label', { class: 'chk retain-chk', title: 'Optimalizált elérés: a változók csak a nevükkel érhetők el ("DB".Változó); nincs látható eltolás, abszolút cím (%DB…, P#DB…) és távoli elérés (GET/PUT). Kikapcsolva szabványos elérés: az eltolás látszik, és a DB abszolút címmel, GET/PUT-tal is elérhető.' },
+        h('input', { type: 'checkbox', id: 'db-opt', checked: !!db.optimized, onchange: (e) => mutate(() => { if (e.target.checked) db.optimized = true; else delete db.optimized; }) }), 'Optimalizált elérés'),
       h('button', { class: 'tb' + (S.monitor ? ' active' : ''), html: IC.monitor + '<span>Megfigyelés</span>', onclick: toggleMonitor }),
       db.instanceOf ? h('button', { class: 'tb', html: IC.block + '<span>FB megnyitása</span>', onclick: () => { const fb = findBlockByName(db.instanceOf); if (fb) openTab(blockTab(fb)); } }) : null);
     const rows = [];
@@ -1021,7 +1023,7 @@
           h('td', { class: 'num' }, ''),
           h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`),
           h('td', { class: 'arr-etype' }, T.TYPE_NAME[pt.type]),
-          h('td', { class: 'num' }, offElem(v.name, ix)),
+          h('td', { class: 'num off' }, offElem(v.name, ix)),
           h('td', {}, arrElemInput('db|' + db.id + '|' + v.name, T.splitArrayValues(v.start, pt.type)[k] || '', (val) => dbVarSet(db, i, 'start', T.setArrayValue(db.vars[i].start, pt.type, k, val)), k)),
           h('td', { class: 'val', 'data-dbv': v.name, 'data-ai': ix }),
           h('td', {}, ''), h('td', {}, '')]));
@@ -1033,11 +1035,13 @@
     }
     const hdr = db.instanceOf
       ? h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Alapérték'), h('th', {}, 'Megfigyelt érték'))
-      : h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Kezdőérték'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}));
-    const table = h('table', { class: 'grid' }, h('thead', {}, hdr), h('tbody', {}, rows));
+      : h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', { class: 'off' }, 'Eltolás'), h('th', {}, 'Kezdőérték'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}));
+    const table = h('table', { class: 'grid' + (db.optimized && !db.instanceOf ? ' db-opt' : '') }, h('thead', {}, hdr), h('tbody', {}, rows));
     if (!db.instanceOf) head.insertBefore(G.toolbar('db:' + db.id), head.querySelector('.grow').nextSibling);
     ed.append(head, h('div', { class: 'tblwrap' }, table),
-      h('div', { class: 'tblwrap hint' }, 'A kezdőértékek letöltéskor és memóriatörléskor (MRES) töltődnek be. Az eltolás a DB-n belüli bájt.bit cím (S7 "standard" elrendezés).'));
+      h('div', { class: 'tblwrap hint' }, 'A kezdőértékek letöltéskor és memóriatörléskor (MRES) töltődnek be. ' + (db.optimized && !db.instanceOf
+        ? 'Optimalizált elérés: a változókat csak a nevükkel éred el, ezért nincs eltolás. Abszolút címhez (%DB…, P#DB…) és GET/PUT-hoz kapcsold ki az „Optimalizált elérés” jelölőt.'
+        : 'Az eltolás a DB-n belüli bájt.bit cím (szabványos elérés) – erre hivatkozik az abszolút cím (%DB…) és a GET/PUT P#-mutatója.')));
     if (!db.instanceOf) G.attach(table, dbGridSpec(db.id));
     updateValueCells();
   }
@@ -1134,7 +1138,7 @@
       const num = type === 'OB' ? 100 : Math.max(1, parseInt(numI.value, 10) || nextNumber(type));
       if (S.project.blocks.some((b) => b.type === type && b.number === num)) { toast(`${type}${num} már létezik.`, 'err'); return null; }
       const b = { id: T.newId(), name, type, number: num };
-      if (type === 'DB') { if (dbKind.value) b.instanceOf = dbKind.value; else b.vars = []; }
+      if (type === 'DB') { if (dbKind.value) b.instanceOf = dbKind.value; else { b.vars = []; b.optimized = true; } }
       else { b.lang = langS.value; b.networks = [T.newNetwork([])]; b.iface = {}; }
       mutate(() => { S.project.blocks.push(b); T.normalizeProject(S.project); });
       openTab(blockTab(b));
@@ -1709,7 +1713,7 @@
         for (const v of d.vars.values()) {
           const sv = src && src.vars ? src.vars.find((x) => x.name === v.name) : null;
           if (v.arr) out.push({ text: `"${d.name}".${v.name}[${v.arr.lo}]`, name: v.name, type: T.TYPE_NAME[v.type], detail: T.arrayTypeText(v.arr.lo, v.arr.hi, T.TYPE_NAME[v.type]), comment: (sv && sv.comment) || '', group: 2, db: d.name });
-          else out.push({ text: `"${d.name}".${v.name}`, name: v.name, type: T.TYPE_NAME[v.type], detail: T.dbAddrText(d.num, v.rel, v.bit, v.type), comment: (sv && sv.comment) || '', group: 2, db: d.name });
+          else out.push({ text: `"${d.name}".${v.name}`, name: v.name, type: T.TYPE_NAME[v.type], detail: d.optimized ? 'optimalizált' : T.dbAddrText(d.num, v.rel, v.bit, v.type), comment: (sv && sv.comment) || '', group: 2, db: d.name });
         }
       }
     }
@@ -6898,7 +6902,7 @@
       partnerInfo.textContent = !conns.length ? 'Ennek a PLC-nek még nincs PUT/GET-kapcsolata. Vegyél fel egyet: Eszközkonfiguráció → Eszközök közti kommunikáció → „+ PUT/GET-kapcsolat”.'
         : !c ? 'A kiválasztott ID nem szerepel a kapcsolattáblában.'
         : pp && !T.mbServerOf(pp.device).putget ? `Figyelem: a partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés – a kérés STATUS 4-gyel hiúsul meg.`
-        : pp ? `A partner: ${pp.device.name}. A DB számát és a változók eltolását a partner adatblokkjában (Eltolás oszlop) vagy a PLC-változói között (Cím oszlop) találod.`
+        : pp ? `A partner: ${pp.device.name}. A DB számát és a változók eltolását a partner adatblokkjában (Eltolás oszlop – csak szabványos, nem optimalizált elérésű DB érhető el) vagy a PLC-változói között (Cím oszlop) találod.`
         : 'A partner nem ebben a projektben van: a DB számát és az eltolást a partner dokumentációjából vagy projektjéből veszed.';
     };
     idSel.onchange = showPartner; showPartner();

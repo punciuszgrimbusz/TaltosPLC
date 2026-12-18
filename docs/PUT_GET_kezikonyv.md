@@ -213,7 +213,11 @@ Szabályok, amelyeket a fordító ellenőriz:
 - A helyi terület nem lehet bit, Bool-tömb, változó indexű tömbelem vagy ideiglenes (Temp) változó – a kérés több
   cikluson át tart, ezért állandó helyen kell lennie.
 - A DB-t a **száma** azonosítja (DB1, DB2 …). A partner DB-jének számát és a változók eltolását a partner DB-szerkesztőjében
-  látod (*Eltolás* oszlop). Ha a partneren nincs ilyen DB, vagy a terület kilóg belőle, a STATUS 5 lesz.
+  látod (*Eltolás* oszlop). Ha a partneren nincs ilyen DB, a DB **optimalizált elérésű**, vagy a terület kilóg belőle,
+  a STATUS 5 lesz.
+- Csak **szabványos elérésű** DB érhető el kívülről (a DB-szerkesztőben az *Optimalizált elérés* jelölő kikapcsolva). Az
+  optimalizált DB-nek nincs rögzített belső címe, ezért abszolút címmel (`%DB1.DBW0`, `P#DB1…`) a saját programból sem
+  hivatkozhatsz rá – a fordító ezt hibaként jelzi.
 
 ### Honnan veszem a címet?
 
@@ -272,6 +276,10 @@ változóval:
 | Szamlalo | Int | 0 | 0.0 |
 | Homerseklet | Int | 215 | 2.0 |
 
+**Fontos:** az új DB-n alapból be van kapcsolva az **Optimalizált elérés** (a DB-szerkesztő eszköztárán lévő jelölő). Ilyenkor
+nincs *Eltolás* oszlop, és a DB-t sem abszolút címmel, sem GET/PUT-tal nem lehet elérni – a változóit csak a nevükkel. A
+partner DB-jén ezért **vedd ki a pipát**: ekkor megjelenik az *Eltolás* oszlop, és a DB elérhetővé válik a GET/PUT számára.
+
 PLC-változók: `Tavoli_gomb` = `%M200.0` (ezt írja a PLC_C6C), `Lampa` = `%Q0.0`.
 Kapcsold be az órajel-memóriát (Eszközkonfiguráció → *Rendszer- és órajel-memória* → Órajel-memória, MB0).
 
@@ -284,7 +292,9 @@ Kapcsold be az órajel-memóriát (Eszközkonfiguráció → *Rendszer- és óra
 ### PLC_C6C (kliens)
 
 Egy **globális DB** a fogadott adatnak: neve **S3_adatok**, száma **1**, ugyanazzal a szerkezettel (Szamlalo Int,
-Homerseklet Int) – így a 4 bájt a helyére kerül és név szerint olvasható. Kapcsold be itt is az órajel-memóriát.
+Homerseklet Int) – így a 4 bájt a helyére kerül és név szerint olvasható. Mivel az RD_1-en P#-mutatóval hivatkozunk rá,
+ezen a DB-n is **kapcsold ki az optimalizált elérést**. (Ha az RD_1-re változót kötsz – pl. egy tömböt –, maradhat
+optimalizált.) Kapcsold be itt is az órajel-memóriát.
 
 PLC-változók:
 
@@ -335,7 +345,8 @@ A pontos címeket a C6C **PLC-változók** táblájában látod – a te projekt
 **automatikusan** osztja ki, és egy későbbi bővítéskor el is mozdulhat – a másik PLC programja erről nem tud. Ezért (ahogy az
 iparban is szokás) tegyél a partnerre egy kis **átadási DB-t**, aminek a szerkezetét te rögzíted:
 
-- új globális DB, neve **Atadas**, száma pl. **2**, egy változó: `Paratartalom` – **Real**, eltolás **0.0**;
+- új globális DB, neve **Atadas**, száma pl. **2**, **optimalizált elérés kikapcsolva** (különben az S3 nem éri el),
+  egy változó: `Paratartalom` – **Real**, eltolás **0.0**;
   (ha később a hőmérséklet is kell: `Homerseklet` – Real, eltolás 4.0);
 - egy hálózat: `MOVE` – IN = `"XY_MD02_1_Paratartalom"`, OUT1 = `"Atadas".Paratartalom`.
 
@@ -455,7 +466,7 @@ első kérései már sikeresek lesznek.
 | **2** | Hibás válaszkeret | Tényleg TaltosPLC-e a partner a megadott címen (nem más Modbus-eszköz)? |
 | **3** | Nincs ilyen kapcsolat (ID), vagy nincs hálózat | Az ID szerepel-e a kapcsolattáblában; a kliens WiFi-je csatlakozva van-e; a partner IP-címe elérhető-e (nem tud TCP-kapcsolatot nyitni). |
 | **4** | A partner nem engedélyezi a PUT/GET-hozzáférést | A partner Eszközkonfigurációjában a *PUT/GET-hozzáférés engedélyezése*, majd **töltsd le a partnert**. |
-| **5** | Érvénytelen cím a partnernél | Van-e a partneren ilyen számú DB, és belefér-e a terület (DB mérete, eltolás). |
+| **5** | Érvénytelen cím a partnernél | Van-e a partneren ilyen számú DB, ki van-e rajta kapcsolva az *Optimalizált elérés*, és belefér-e a terület (DB mérete, eltolás). |
 | **6** | Érvénytelen hossz (1…200 bájt) | A mutató hossza. |
 | **7** | Túl sok egyidejű kérés (legfeljebb 8) | Kevesebb doboz induljon egyszerre, vagy ritkább REQ. |
 | **8** | A helyi terület érvénytelen | RD_1 / SD_1 a saját memórián belül van-e. |
@@ -494,7 +505,7 @@ első kérései már sikeresek lesznek.
 **A partneren (szerver)**
 - [ ] TáltosNet-szerver bekapcsolva.
 - [ ] PUT/GET-hozzáférés engedélyezve.
-- [ ] A kért DB létezik, a száma és mérete megfelel.
+- [ ] A kért DB létezik, a száma és mérete megfelel, és **nem optimalizált elérésű**.
 - [ ] Letöltve, RUN.
 
 **A kliensen**
