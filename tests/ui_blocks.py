@@ -84,6 +84,12 @@ with sync_playwright() as p:
     v = pg.locator('#editor td[data-dbv="Alapjel"]').inner_text()
     ok(v == '25', 'DB élő érték: %s' % v)
     pg.screenshot(path=f'{out}/54_db.png')
+    # optimalizált elérés (Studio 0.10.3): új globális DB-n alapból be, az eltolás rejtve; kikapcsolva látszik
+    ok(db.get('optimized') is True and pg.locator('#db-opt').is_checked(), 'új DB: optimalizált elérés alapból bekapcsolva')
+    ok(not pg.locator('#editor th.off').is_visible(), 'optimalizált DB: az Eltolás oszlop rejtve')
+    pg.uncheck('#db-opt'); pg.wait_for_timeout(250)
+    ok(pg.locator('#editor th.off').is_visible() and pg.locator('#editor tbody tr:nth-child(1) td.off').inner_text() == '0.0', 'szabványos elérés: az eltolás látszik (0.0)')
+    ok(not S('return S.project.blocks.find(b => b.name === "Beallitasok").optimized'), 'a jelölő a modellben is kikapcsolt')
     # 8. Átnevezés: FB -> hívás és példány-DB követi
     pg.click('#tree .ti:has-text("Szivattyu [FB1]")', button='right'); pg.wait_for_timeout(150)
     pg.click('.ctxmenu button:has-text("Átnevezés")'); pg.wait_for_timeout(150)

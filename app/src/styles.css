@@ -845,3 +845,5 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 .pgp input[type=number] { width: 80px; }
 .pgp code { font-size: 13px; }
 .pgp .err { color: #c62828; }
+/* optimalizált elérésű DB: nincs eltolás */
+table.db-opt .off { display: none; }

@@ -528,6 +528,11 @@ mezőkben (`#pgp-r-area/db/off/unit/n`; GET: DB/M/I/Q, PUT: DB/M) → `ptrText` 
 operandus-ajánlóval) vagy mezőkkel (`#pgp-l-*`); hosszeltérésnél jelez. A `ptrFields` a meglévő P#-t / egyszerű címet (`%MW200`)
 bontja mezőkre. OK után a lábak szövege változik, a kézi beírás megmarad. A partner belsejét (DB-szám, eltolás) szándékosan
 nem kínálja fel (iparban sem). `T.PTR_UNITS` exportálva. Teszt: `tests/ui_pgparams.py`.
+**Optimalizált elérés** (Studio 0.10.3, a felhasználó döntése): globális DB-n `db.optimized` (új DB-n alapból `true`, régi
+projektben hiányzik = szabványos). A belső elrendezés változatlan (szabványos), csak a láthatóság és az elérés más: a
+DB-szerkesztőben `#db-opt` jelölő, az Eltolás oszlop rejtve (`table.db-opt .off`); abszolút cím (`%DB…`) és helyi `P#DB…`
+fordítási hiba; a 'DBD1' jegyzékből kimarad (a partner GET/PUT-ja → 02-es kivétel = STATUS 5). Példány-DB-re nem vonatkozik.
+Teszt: `core.test.js`, `tests/ui_blocks.py`.
 
 ### Webes HMI (0.3.0, WinCC Unified-szerű)
 `project.hmi = { size: '800x480', screens: [{ id, name, bg, objects }], start }` (`normalizeHmi`; régi projektben üres alap).

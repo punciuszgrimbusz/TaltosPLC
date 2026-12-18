@@ -972,6 +972,19 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
   assert.strictEqual(vb.mem[0][44], 0, 'a szerver felügyelete rendben');
   assert.deepStrictEqual([vb.mem[2][100], vb.mem[2][101]], [0xCA, 0xFE], 'PUT %MW20 → távoli %MW100');
   assert.strictEqual((va.mem[2][10] << 8) | va.mem[2][11], 0, 'GET STATUS 0');
+  // optimalizált elérésű DB (Studio 0.10.3): abszolút cím és P#DB hibás, a DBD1-jegyzékből kimarad → a partner GET-je 02-es kivétel
+  { const o = E.cloneTree(b); const odb = o.blocks.find((x) => x.type === 'DB' && !x.instanceOf); odb.optimized = true;
+    const ro = E.compileProject(o, E.plcContext(sol, o)); assert.ok(ro.ok, JSON.stringify(ro.errors.map((e) => e.msg)));
+    const ho = E.readImageHeader(ro.image); assert.ok(!ho.mbServer.dbs.some((d) => d.no === odb.number), 'az optimalizált DB nincs a DBD1-ben');
+    const vo = new E.VM(); vo.load(ro.image);
+    assert.deepStrictEqual(Array.from(E.mbServe(vo, Object.assign({ seen: false, lastMs: 0 }, ho.mbServer), [65, 6, 0, odb.number, 0, 0, 2], 0)), [0xC1, 2], 'GET optimalizált DB-re → 02');
+    o.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', pins: { IN: '%DB' + odb.number + '.DBW0', OUT1: '%MW90' } }]));
+    const ro2 = E.compileProject(o, E.plcContext(sol, o)); assert.ok(!ro2.ok && ro2.errors.some((e) => /optimalizált elérésű/.test(e.msg)), 'abszolút cím optimalizált DB-re: hiba');
+    const og = E.cloneTree(a); og.blocks.push({ id: 'odb', type: 'DB', name: 'Fogad', number: 9, optimized: true, vars: [{ name: 'x', type: 'Word', start: '' }] });
+    og.blocks[0].networks.push(E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.5' }, { t: 'B', k: 'GET', inst: 'G9', pins: { ID: '1', ADDR_1: '%MW100', RD_1: 'P#DB9.DBX0.0 BYTE 2' } }]));
+    const rg = E.compileProject(og, E.plcContext(sol, og)); assert.ok(!rg.ok && rg.errors.some((e) => /P#-mutatóval nem címezhető/.test(e.msg)), JSON.stringify(rg.errors.map((e) => e.msg)));
+    og.blocks[0].networks[og.blocks[0].networks.length - 1].root.items[1].pins.RD_1 = '"Fogad".x';
+    const rg2 = E.compileProject(og, E.plcContext(sol, og)); assert.ok(rg2.ok, 'szimbolikusan rendben: ' + JSON.stringify(rg2.errors.map((e) => e.msg))); }
   assert.strictEqual(E.parsePtr('P#DB3.DBX4.0 INT 5').len, 10); assert.ok(E.parsePtr('P#M1.3 BYTE 2').error); assert.ok(E.parsePtr('%M0.0').error);
   // RS485: egy port nem lehet egyszerre master és slave
   const c = E.createPlc('taltos-c6c', 'PLC_3'); c.device.mbServer = { rtu: true, unit: 3, areas: [{ name: 'A', dir: 'out', words: 1, addr: '%MW0' }] };

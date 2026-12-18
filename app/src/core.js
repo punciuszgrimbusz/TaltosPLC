@@ -740,6 +740,7 @@
     if (a && a.db !== undefined) {
       const db = symbols && symbols.dbByNum && symbols.dbByNum.get(a.db);
       if (!db) return { error: `Nem létező adatblokk: DB${a.db}` };
+      if (db.optimized) return { error: `A(z) "${db.name}" [DB${a.db}] optimalizált elérésű: csak szimbolikusan érhető el ("${db.name}".Változó). Abszolút címhez a DB tulajdonságaiban kapcsold ki az optimalizált elérést.` };
       if (a.offset + Math.max(1, a.width) > db.size) return { error: `A cím kívül esik a DB${a.db} méretén (${db.size} bájt): ${a.text}` };
       return { kind: 'mem', type: DEFAULT_TYPE_FOR_WIDTH[a.width], area: AREA.D, offset: db.base + a.offset, bit: a.bit, addr: a.text, absolute: true, db: a.db };
     }
@@ -3145,6 +3146,7 @@
           else if (lp.area === AREA.D) {
             const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
             if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
+            else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
             else if (lp.off + lp.len > di.size) err(ni, el, `${b.title}: ${ln}: a terület (${lp.len} bájt) kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
             else { loc = { kind: 'mem', type: T.BYTE, area: AREA.D, offset: di.base + lp.off, bit: 0 }; llen = lp.len; }
           } else if (lp.off + lp.len > AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a terület kilóg a memóriaterületből.`, ln);
@@ -3550,7 +3552,7 @@
       dTop = (dTop + 3) & ~3;
       const base = dTop;
       dTop += Math.max(size, 2);
-      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, layoutSig: vars.map((v) => v.name + ':' + v.type + (v.arr ? `[${v.arr.lo}..${v.arr.hi}]` : '') + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
+      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, optimized: !db.instanceOf && !!db.optimized, layoutSig: vars.map((v) => v.name + ':' + v.type + (v.arr ? `[${v.arr.lo}..${v.arr.hi}]` : '') + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
       for (const v of vars) { v.abs = base + v.rel; info.vars.set(v.name.toLowerCase(), v); }
       dbs.set(db.name.toLowerCase(), info);
       dbByNum.set(db.number, info);
@@ -3778,9 +3780,11 @@
       wins.forEach((w, i) => { const o = 16 + i * 8; W8(mbsTrailer, o, w.reg); W8(mbsTrailer, o + 2, w.words); mbsTrailer[o + 4] = w.area; mbsTrailer[o + 5] = w.wr ? 1 : 0; W8(mbsTrailer, o + 6, w.off); });
       server = { flags, unit, wd, st, wins };
       if (srvCfg.putget) {
-        dbdTrailer = new Uint8Array(6 + dInitList.length * 6);
-        dbdTrailer.set([0x44, 0x42, 0x44, 0x31], 0); W8(dbdTrailer, 4, dInitList.length);
-        dInitList.forEach((d, i) => { const o = 6 + i * 6; W8(dbdTrailer, o, d.num); W8(dbdTrailer, o + 2, d.base); W8(dbdTrailer, o + 4, d.size); });
+        // az optimalizált elérésű DB-k kimaradnak: távolról (GET/PUT) nem érhetők el – a partner 5-ös STATUS-t kap
+        const dbdList = dInitList.filter((d) => !d.optimized);
+        dbdTrailer = new Uint8Array(6 + dbdList.length * 6);
+        dbdTrailer.set([0x44, 0x42, 0x44, 0x31], 0); W8(dbdTrailer, 4, dbdList.length);
+        dbdList.forEach((d, i) => { const o = 6 + i * 6; W8(dbdTrailer, o, d.num); W8(dbdTrailer, o + 2, d.base); W8(dbdTrailer, o + 4, d.size); });
       }
     }
     // TáltosNet-partnerek (a hozzám kötött slave PLC-k Modbus TCP-n): 'MBT1' időtúllépés(u16) db  db×38(ip[4] port(u16) unit tartalék
