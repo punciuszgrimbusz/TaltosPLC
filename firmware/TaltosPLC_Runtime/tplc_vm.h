@@ -64,7 +64,7 @@ enum Box : uint8_t {
   B_GET2 = 144, B_PUT2 = 145,
 };
 // PUT/GET-kérések (fw 0.5.0) – a core.js VM.jobs párja: 0 szabad, 1 vár, 2 úton, 3 kész, 4 hiba
-static const uint8_t PG_MAX_JOBS = 8, PG_MAX_LEN = 200;
+static const uint8_t PG_MAX_JOBS = 8, PG_MAX_LEN = 222;   // 222 = a GET legnagyobb hasznos adathossza egy területtel (fw 0.9.1; előtte 200)
 struct Job { uint8_t state, put, ia, area, len; uint16_t io, conn, db, off, status; uint8_t data[PG_MAX_LEN]; };
 static const uint8_t MAX_BOX_OPS = 32;
 // GET/PUT STATUS a TIA V20 szerint (a core.js pgTiaStatus párja): belső átviteli kód → ipari kód

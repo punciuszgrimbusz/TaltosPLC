@@ -113,7 +113,7 @@ struct Master {
   static const uint8_t JOB_CUR = 0xFE;
   uint8_t jobState;              // 0 nincs, 1 vár, 2 úton, 3 kész (jobStatus, jobResp)
   uint8_t jobSlave, jobPrevCur, jobLen, jobRespLen; uint16_t jobStatus;
-  uint8_t jobPdu[8 + 200], jobResp[200];
+  uint8_t jobPdu[8 + 222], jobResp[222];
   uint8_t lastErrItem, lastErr;
   uint8_t lastSt[MAX_ITEMS];     // tételenként az utolsó állapot – a változás a diagnosztikai naplóba kerül
   uint8_t evItem, evSt, evPrev;  // a legutóbbi állapotváltás (evItem = 0xFF: nincs új)
@@ -413,7 +413,7 @@ struct Server {
       if (!(flags & F_PUTGET)) return ex(1);
       if (len < 7) return ex(3);
       uint8_t area = p[1], n = p[6]; uint16_t db = R(2), off = R(4);
-      if (n < 1 || n > 200 || (fc == FC_PUT && len != 7 + n) || (fc == FC_GET && len != 7)) return ex(3);
+      if (n < 1 || n > 222 || (fc == FC_PUT && len != 7 + n) || (fc == FC_GET && len != 7)) return ex(3);
       uint32_t base = 0, size = 0; bool found = false;
       if (area <= 2) { uint16_t sz; if (mem.area(area, sz)) { size = sz; found = true; } }   // I, Q, M
       else if (area == 6) for (uint16_t i = 0; i < nDb && dbd; i++) { const uint8_t *e = dbd + i * 6; if ((e[0] | (e[1] << 8)) == db) { base = e[2] | (e[3] << 8); size = e[4] | (e[5] << 8); found = true; break; } }

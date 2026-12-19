@@ -97,7 +97,7 @@ try:
         ok(S('return S.project.device.name') == 'PLC_1', 'PLC_1 aktív')
         pg.evaluate("() => { const T = window.TPLC; const S = window.TaltosStudio.S; S.target = 'plc'; }")
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
-        ok(S('return !!S.link') and S('return S.plc.firmware') == '0.9.0', 'online kapcsolat (USB), firmware 0.9.0')
+        ok(S('return !!S.link') and S('return S.plc.firmware') == '0.9.1', 'online kapcsolat (USB), firmware 0.9.1')
         # letöltés előnézete
         pg.keyboard.press('Control+l'); pg.wait_for_timeout(1500)
         chk = pg.locator('#dl-checks')

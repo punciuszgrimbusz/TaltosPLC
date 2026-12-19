@@ -1,6 +1,6 @@
 # Táltos PUT/GET kézikönyv – adatcsere két PLC között TáltosNeten
 
-*Lépésről lépésre haladó útmutató a TaltosPLC Studióhoz (Studio 0.10.6-tól, firmware 0.9.0-tól)*
+*Lépésről lépésre haladó útmutató a TaltosPLC Studióhoz (Studio 0.10.7-től, firmware 0.9.0-tól)*
 
 Ebben a gyakorlatban két PLC beszélget egymással WiFin: a **PLC_C6C** (Táltos C6C) másodpercenként kiolvassa a
 **PLC_S3** (Táltos S3) egyik adatblokkját (**GET**), és egy nyomógomb állapotát beírja a PLC_S3 memóriájába (**PUT**),
@@ -71,9 +71,10 @@ ott nem kell utasítás, a Studio maga tartja frissen az adatokat.
 
 ## 2. Amire szükség van
 
-- **TaltosPLC Studio 0.10.6** vagy újabb (webes változat Chrome-ban / Edge-ben, vagy az asztali alkalmazás).
+- **TaltosPLC Studio 0.10.7** vagy újabb (webes változat Chrome-ban / Edge-ben, vagy az asztali alkalmazás).
 - **Firmware 0.9.0** vagy újabb a GET/PUT-ot futtató PLC-n (a partneren 0.8.0 is elég). A 0.9.0-tól a GET/PUT pontosan az ipari
-  szabvány szerint működik (több területpár, BUSY nélkül, szabványos STATUS-kódok); az IP-cím projektből való letöltéséhez 0.8.0
+  szabvány szerint működik (több területpár, BUSY nélkül, szabványos STATUS-kódok). 200 bájtnál hosszabb területhez mindkét
+  oldalon 0.9.1 kell (a régebbi partner ezt 2-es STATUS-szal elutasítja). Az IP-cím projektből való letöltéséhez 0.8.0
   kell. A firmware a *PLC → Firmware telepítése az ESP32-re (USB)…* menüpontból telepíthető, WiFin a
   *Firmware-frissítés WiFin…* menüponttal frissíthető.
 - Egy **WiFi-hálózat**, amelyen mindkét PLC rajta van (iskolai/otthoni router, vagy az egyik PLC saját hálózata – lásd a
@@ -204,7 +205,7 @@ példány-adatblokkot is ad neki (`GET_DB`, `PUT_DB` …) – ebben tárolja, ho
 | **REQ** | be | Bool | **Felfutó élre** indul egy kérés. Amíg a kérés fut (STATUS = 25), az újabb élek nem indítanak újat (STATUS 11). |
 | **ID** | be | Word | A kapcsolat azonosítója (pl. `W#16#100`) – a kapcsolati paraméterek írják be. |
 | **ADDR_1 … ADDR_4** | be | mutató | A **partner** területei, ahonnan olvasunk (lásd lent). Alapból csak az ADDR_1 látszik. |
-| **RD_1 … RD_4** | be | mutató | A **saját** területek, ahová a kapott adat kerül. Az RD_i hossza egyezzen az ADDR_i-ével. |
+| **RD_1 … RD_4** | be | mutató | A **saját** területek, ahová a kapott adat kerül. Az RD_i legalább akkora legyen, mint az ADDR_i. |
 | **NDR** | ki | Bool | *New Data Received*: egy ciklus hosszan 1, amikor minden terület adata megérkezett. |
 | **ERROR** | ki | Bool | Egy ciklus hosszan 1, ha a kérés hibával zárult. *Nem kötelező.* |
 | **STATUS** | ki | Word | Részletes állapot (13. fejezet): 25 = folyamatban, ERROR = 1 mellett a hiba kódja. **Egy ciklusig érvényes.** *Nem kötelező.* |
@@ -213,8 +214,8 @@ példány-adatblokkot is ad neki (`GET_DB`, `PUT_DB` …) – ebben tárolja, ho
 Studióban volt BUSY kimenet; ha egy régi projektben be volt kötve, betöltéskor lekerül, és a napló jelzi.)
 
 **Több terület egy kéréssel:** a doboz alatti sárga ✱ jellel (vagy jobb klikk egy ADDR/RD lábon → beszúrás) további
-területpár vehető fel, legfeljebb négy: ADDR_2 ↔ RD_2 … ADDR_4 ↔ RD_4. Egy kérés összesen legfeljebb 200 bájt lehet. Az
-NDR csak akkor 1, ha minden pár megérkezett.
+területpár vehető fel, legfeljebb négy: ADDR_2 ↔ RD_2 … ADDR_4 ↔ RD_4. Az NDR csak akkor 1, ha minden pár megérkezett.
+Hogy egy kérés mennyi adatot vihet, azt a lenti táblázat mutatja („Mennyi adat fér egy kérésbe?”).
 
 A nem kötelező kimenetek üresen `...`-ként látszanak (szürkén) – ez nem hiba. A kötelező bemenet üresen piros `<??.?>`.
 Az **ADDR_i** a *partner* címe, ezért a Studio nem a saját változóid között keresi: a `P#DB1.DBX0.0 BYTE 4` akkor sem
@@ -227,7 +228,7 @@ hibás, ha a saját PLC-den nincs DB1, és nem kap helyi nevet akkor sem, ha van
 | **REQ** | be | Bool | Felfutó élre indul a kérés. |
 | **ID** | be | Word | A kapcsolat azonosítója (pl. `W#16#100`). |
 | **ADDR_1 … ADDR_4** | be | mutató | A **partner** területei, ahová írunk – **csak M- vagy DB-terület** lehet. |
-| **SD_1 … SD_4** | be | mutató | A **saját** területek, amiket elküldünk (az indításkor másolja ki). |
+| **SD_1 … SD_4** | be | mutató | A **saját** területek, amiket elküldünk (az indításkor másolja ki). Az ADDR_i legalább akkora legyen, mint az SD_i. |
 | **DONE** | ki | Bool | Egy ciklus hosszan 1, ha a partner minden terület írását nyugtázta. |
 | **ERROR**, **STATUS** | ki | | Ugyanaz, mint a GET-nél. |
 
@@ -244,7 +245,9 @@ hibás, ha a saját PLC-den nincs DB1, és nem kap helyi nevet akkor sem, ha van
 Szabályok, amelyeket a fordító ellenőriz:
 
 - A mutató **bájthatáron** kezdődik (`.0`). Egységek: BYTE, CHAR, WORD, INT, DWORD, DINT, REAL, TIME.
-- Az ADDR_i és az RD_i / SD_i **hossza egyezzen**, és a területek együtt legfeljebb **200 bájtot** vihetnek egy kérésben.
+- **GET:** a saját tároló (RD_i) legalább akkora legyen, mint a kiolvasott terület (ADDR_i). Ha nagyobb, a vége érintetlen marad.
+- **PUT:** a partner területe (ADDR_i) legalább akkora legyen, mint az elküldött (SD_i). Csak az SD_i hossza megy át.
+- A területek együtt legfeljebb annyi bájtot vihetnek, amennyit a lenti táblázat enged.
 - A **PUT** távolról csak M- vagy DB-területet írhat; a partner bemenetei és kimenetei az övéi.
 - A GET olvashat I-, Q-, M- és DB-területet.
 - A helyi terület nem lehet bit, Bool-tömb, változó indexű tömbelem vagy ideiglenes (Temp) változó – a kérés több
@@ -255,6 +258,18 @@ Szabályok, amelyeket a fordító ellenőriz:
 - Csak **szabványos elérésű** DB érhető el kívülről (a DB-szerkesztőben az *Optimalizált elérés* jelölő kikapcsolva). Az
   optimalizált DB-nek nincs rögzített belső címe, ezért abszolút címmel (`%DB1.DBW0`, `P#DB1…`) a saját programból sem
   hivatkozhatsz rá – a fordító ezt hibaként jelzi.
+
+### Mennyi adat fér egy kérésbe?
+
+Az ipari kis CPU-k szabálya szerint a hasznos adat (az összes területpár együtt) a párok számától függ:
+
+| Területpárok száma | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| **GET** legfeljebb (bájt) | 222 | 218 | 214 | 210 |
+| **PUT** legfeljebb (bájt) | 212 | 196 | 180 | 164 |
+
+Minden **páratlan hosszú** terület 1 bájttal csökkenti a keretet (pl. egyetlen GET-terület páratlan hosszal legfeljebb
+221 bájt lehet). Ha ennél többet adsz meg, a fordító szól. 200 bájtnál hosszabb területhez mindkét PLC-n 0.9.1-es firmware kell.
 
 ### Honnan veszem a címet?
 
@@ -290,14 +305,14 @@ A mutatót nem kell fejből beírnod. Nyisd meg a doboz konfigurációját (saro
    - vagy egy **kezdőcím** (pl. `DB1.DBX0.0`, `M50.0`) a hosszal – ehhez a saját DB-nek is szabványos elérésűnek kell lennie.
 5. **Kimenetek** – ERROR és STATUS változója (nem kötelezők; hibakereséshez érdemes bekötni).
 
-Ha a két oldal hossza eltér, az ablak azonnal szól. Az **OK** után a mezőkből összerakott szöveg kerül a doboz lábaira –
+Ha a két oldal hossza nem illik össze (GET: a tároló kisebb, PUT: a küldött nagyobb), az ablak azonnal szól. Az **OK** után a mezőkből összerakott szöveg kerül a doboz lábaira –
 ugyanaz, mintha kézzel írtad volna be, és kézzel később is átírhatod. A partner DB-jének számát és az eltolást itt is a
 partner projektjéből kell tudnod: a Studio – ahogy az iparban is – nem nézi meg helyetted a másik PLC belsejét.
 
 ![A GET blokkparaméterei: a partner DB1-ének 0. bájtjától 4 bájt, a saját DB1-be](img/putget/08_blokkparameterek.png)
 
 A helyi oldalon (RD_1 / SD_1) ugyanígy adhatsz meg mutatót, de kényelmesebb egy **ugyanolyan típusú változó** (pl. egy Real,
-ha 4 bájtos Realt olvasol) – a lényeg, hogy a két oldal hossza egyezzen.
+ha 4 bájtos Realt olvasol) – így biztosan illik a két oldal hossza.
 A változót a létrán közvetlenül a dobozon is megadhatod: kattints az RD_1 (SD_1) lábra, és a mező jobb szélén lévő ▾
 gombbal (vagy a Le nyíllal) ugyanabból a lenyíló listából választhatsz, mint bármelyik másik lábnál – felül a PLC-változók,
 alattuk az adatblokkok mappaként. Az ADDR_1-nél ilyen lista nincs, mert az a **partner** címe, nem a saját változód.
@@ -519,7 +534,7 @@ mintaprogram 4. és 5. hálózatát.
 | 0 | **25** | A kommunikáció elindult, a kérés folyamatban | Normális; ha sokáig így marad, a partner lassan vagy nem válaszol. |
 | 1 | **1** | Kommunikációs hiba: nincs meg a kapcsolat, megszakadt, a partner nem válaszol (1 s), vagy nincs ilyen ID | Fut-e a partner, ugyanazon a WiFin van-e, jó-e a projektbeli IP-címe; az ID (pl. W#16#100) szerepel-e a kapcsolattáblában, és le van-e töltve. |
 | 1 | **2** | A partner negatívan nyugtázta a kérést – leggyakrabban: **nincs engedélyezve rajta a PUT/GET-hozzáférés** | A partner Eszközkonfigurációjában: *Védelem és biztonság → PUT/GET-hozzáférés engedélyezése*, majd **töltsd le a partnert**. |
-| 1 | **4** | A helyi és a távoli terület nem illik össze (hossz, darab), vagy túl hosszú a kérés | Az ADDR_i és az RD_i / SD_i hossza; összesen legfeljebb 200 bájt. |
+| 1 | **4** | A helyi és a távoli terület nem illik össze (hossz, darab), vagy túl hosszú a kérés | GET: RD_i ≥ ADDR_i, PUT: ADDR_i ≥ SD_i; a teljes hossz a táblázat szerint. |
 | 1 | **8** | Hozzáférési hiba a partnernél | Van-e a partneren ilyen számú DB, ki van-e rajta kapcsolva az *Optimalizált elérés*, és belefér-e a terület (DB mérete, eltolás). |
 | 1 | **10** | A saját memória nem érhető el | Az RD_i / SD_i a saját memórián belül van-e (pl. törölt DB). |
 | 1 | **20** | Túl sok egyidejű kérés (legfeljebb 8) | Kevesebb doboz induljon egyszerre, vagy ritkább REQ. |
@@ -560,7 +575,7 @@ mintaprogram 4. és 5. hálózatát.
 
 **A kliensen**
 - [ ] GET/PUT doboz → Kapcsolati paraméterek: partner kiválasztva, ID (W#16#100 …) a dobozon, Hálózat = TáltosNet.
-- [ ] Blokkparaméterek: a partner kezdőcíme és hossza, a saját terület; a két hossz egyezik, PUT csak M/DB-be ír.
+- [ ] Blokkparaméterek: a partner kezdőcíme és hossza, a saját terület; GET-nél a tároló nem kisebb, PUT-nál a küldött nem nagyobb, PUT csak M/DB-be ír.
 - [ ] REQ felfutó éllel (pl. órajel-memória).
 - [ ] ERROR és STATUS bekötve, a hibakód ERROR = 1-nél egy változóba mentve (MOVE).
 - [ ] Letöltve, RUN.

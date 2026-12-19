@@ -71,7 +71,7 @@ with sync_playwright() as p:
     pg.fill('#pgp-r-start', 'DB1.DBX4.3'); pg.wait_for_timeout(100)
     ok('bájthatáron' in pg.locator('#pgp-r-msg').inner_text(), 'bitre nem kezdődhet')
     pg.fill('#pgp-r-start', 'DB1.DBX4.0'); pg.fill('#pgp-r-n', '2'); pg.wait_for_timeout(100)
-    ok('eltér' in pg.locator('#pgp-check').inner_text(), 'eltérő hossznál figyelmeztet')
+    ok('kisebb, mint a kiolvasandó' in pg.locator('#pgp-check').inner_text(), 'GET: a tároló kisebb a kiolvasott területnél – figyelmeztet')
     pg.fill('#pgp-r-n', '1')
     pg.fill('#pgp-o-status', '"Allapot"'); pg.wait_for_timeout(100)
     pg.screenshot(path=f'{out}/pgparams_get.png')

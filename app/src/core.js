@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.10.6';
+  const VERSION = '0.10.7';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2346,14 +2346,22 @@
   // ------------------------------------------------------------------
   const MB_TCP_PORT = 502;
   const FC_GET = 65, FC_PUT = 66;
-  const PG_MAX_LEN = 200, PG_MAX_JOBS = 8, PG_MAX_CONNS = 8;
+  const PG_MAX_LEN = 222, PG_MAX_JOBS = 8, PG_MAX_CONNS = 8;
+  // A GET/PUT legnagyobb hasznos adathossza (bájt, az összes területpár együtt) a területpárok száma szerint – az ipari
+  // kézikönyv kis CPU-ra vonatkozó táblázata (240 bájtos adatblokk): GET 222/218/214/210, PUT 212/196/180/164; minden
+  // páratlan hosszú terület egy bájttal csökkenti (Studio 0.10.7, fw 0.9.1 – előtte 200 bájt összesen).
+  const PG_USER_MAX = { GET: [222, 218, 214, 210], PUT: [212, 196, 180, 164] };
+  function pgUserMax(isGet, lens) {
+    const n = Math.max(1, Math.min(4, lens.length));
+    return PG_USER_MAX[isGet ? 'GET' : 'PUT'][n - 1] - lens.filter((l) => l % 2).length;
+  }
   const MBS_MAX_AREAS = 16, MBS_MAX_WORDS = 120, MBT_MAX_PARTNERS = 4, MBT_MAX_ITEMS = 16;
   const COMM_KINDS = { rtu: 'TáltosBus (RS485 – Modbus RTU)', wifi: 'TáltosNet (WiFi – Modbus TCP)' };
   // GET/PUT STATUS (Word): 0 = rendben; 1.. = hibakód; 16#80|kód = a partner Modbus-kivétele
   const PG_STATUS = {
     0: 'rendben', 1: 'a partner nem válaszol (időtúllépés)', 2: 'hibás válaszkeret', 3: 'nincs ilyen kapcsolat (ID), vagy nincs hálózat',
     4: 'a partner nem engedélyezi a PUT/GET-hozzáférést', 5: 'érvénytelen cím a partnernél (nincs ilyen DB, vagy kilóg a területből)',
-    6: 'érvénytelen hossz (1…200 bájt)', 7: 'túl sok egyidejű kérés (legfeljebb 8)', 8: 'a helyi terület érvénytelen', 9: 'a kérés megszakadt (letöltés / memóriatörlés)',
+    6: 'érvénytelen hossz (1…222 bájt)', 7: 'túl sok egyidejű kérés (legfeljebb 8)', 8: 'a helyi terület érvénytelen', 9: 'a kérés megszakadt (letöltés / memóriatörlés)',
   };
   // A GET/PUT doboz STATUS kimenete (Studio 0.10.6 / fw 0.9.0-tól) az ipari szabvány szerinti kódokat adja (TIA V20 GET/PUT):
   // ERROR = 0: 0 kész / nincs kérés, 11 az új kérést elutasította (az előző még fut), 25 a kérés folyamatban;
@@ -3177,7 +3185,7 @@
           if (idOp && idOp.kind === 'const') st.pgIds.add(idOp.value); else if (idOp) st.pgDyn = true;
         }
         const n = varPinCount(el, b);
-        const areaOps = [];
+        const areaOps = [], lens = [];
         let total = 0;
         for (let k = 1; k <= n; k++) {
           const an = 'ADDR_' + k, ln = (isGet ? 'RD_' : 'SD_') + k;
@@ -3213,14 +3221,19 @@
           if (loc && loc.area === AREA.M) maxM = Math.max(maxM, loc.offset + llen);
           let len = 0;
           if (!rp.error && llen) {
-            if (rp.len !== llen) err(ni, el, `${b.title}: a távoli (${an}, ${rp.len} bájt) és a helyi terület (${ln}, ${llen} bájt) hossza eltér.`, an);
+            // TIA V20: GET – a kiolvasott terület (ADDR_i) nem lehet nagyobb a tárolónál (RD_i); PUT – a távoli terület (ADDR_i)
+            // legyen legalább akkora, mint a küldött (SD_i). Az átvitt hossz GET-nél az ADDR_i, PUT-nál az SD_i hossza.
+            if (isGet && rp.len > llen) err(ni, el, `GET: az ${ln} (${llen} bájt) kisebb, mint a kiolvasandó ${an} terület (${rp.len} bájt).`, ln);
+            if (!isGet && llen > rp.len) err(ni, el, `PUT: az ${ln} (${llen} bájt) nagyobb, mint a partner ${an} területe (${rp.len} bájt).`, ln);
             len = Math.min(rp.len, llen);
             if (!isGet && rp.area !== AREA.M && rp.area !== AREA.D) err(ni, el, `PUT: távolról csak M- vagy DB-terület írható (${an}; a bemenetek és kimenetek a partner sajátjai).`, an);
           }
-          total += len;
+          total += len; lens.push(len);
           areaOps.push(K(T.BYTE, rp.error ? 0 : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc);
         }
-        if (total > PG_MAX_LEN) err(ni, el, `${b.title}: egy kérés összesen legfeljebb ${PG_MAX_LEN} bájt lehet (most ${total}).`, 'ADDR_1');
+        const umax = pgUserMax(isGet, lens);
+        if (total > umax) err(ni, el, `${b.title}: ${n} területpárral egy kérés összesen legfeljebb ${umax} bájt hasznos adatot vihet (most ${total}).`, 'ADDR_1');
+        if (lens.some((l) => l > 200)) st.fw091 = true;
         const outs = ['ERROR', 'STATUS'].map((pn) => (String(pins[pn] || '').trim() ? operandFor(ni, el, pins[pn], pn === 'STATUS' ? T.WORD : T.BOOL, pn, { writable: true }) : null));
         st.fw050 = true; st.fw090 = true;
         emitBox(BOX[isGet ? 'GET2' : 'PUT2'].id, 0, 0, inst, [idOp].concat(outs, areaOps), null, ni, el);
@@ -3937,7 +3950,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -5182,7 +5195,7 @@
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
-    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
+    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };

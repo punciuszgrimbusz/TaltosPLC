@@ -1004,6 +1004,31 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
     old.devices[0].blocks[0].networks[0].root.items[1].pins.BUSY = '%M50.0';
     const ns = E.normalizeSolution(old); const op = E.plcsOf(ns)[0];
     assert.ok(!('BUSY' in op.blocks[0].networks[0].root.items[1].pins) && op.pgBusyDropped && op.pgBusyDropped.length === 1, 'BUSY lekerült és jelezve'); }
+  // Studio 0.10.7 / fw 0.9.1 (ipari kézikönyv): adathossz a területpárok száma szerint (GET 222/218/214/210, PUT 212/196/180/164,
+  // páratlan hosszú területenként −1), GET: RD_i ≥ ADDR_i, PUT: ADDR_i ≥ SD_i
+  { const comp = (k, pins, n) => { const g = E.cloneTree(a); g.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k, inst: 'X1', n: n || 1, pins: Object.assign({ ID: '1' }, pins) }])];
+      const sg = JSON.parse(JSON.stringify(sol)); sg.devices = sg.devices.map((x) => (x.id === a.id ? g : x)); return [E.compileProject(g, E.plcContext(sg, g)), g]; };
+    const msgs = (r) => r.errors.map((e) => e.msg).join(' | ');
+    let [r] = comp('GET', { ADDR_1: 'P#M0.0 BYTE 222', RD_1: 'P#M300.0 BYTE 222' });
+    assert.ok(r.ok && r.minFirmware === '0.9.1', 'GET 222 bájt egy területtel: rendben, fw 0.9.1: ' + msgs(r));
+    [r] = comp('GET', { ADDR_1: 'P#M0.0 BYTE 223', RD_1: 'P#M300.0 BYTE 223' }); assert.ok(!r.ok && /legfeljebb 221/.test(msgs(r)), 'GET 223 bájt: hiba: ' + msgs(r));
+    [r] = comp('GET', { ADDR_1: 'P#M0.0 BYTE 110', RD_1: 'P#M300.0 BYTE 110', ADDR_2: 'P#M120.0 BYTE 109', RD_2: 'P#M420.0 BYTE 109' }, 2);
+    assert.ok(!r.ok && /legfeljebb 217/.test(msgs(r)), 'GET két területtel, egy páratlan: 218 − 1 = 217: ' + msgs(r));
+    [r] = comp('PUT', { ADDR_1: 'P#M0.0 BYTE 212', SD_1: 'P#M300.0 BYTE 212' }); assert.ok(r.ok, 'PUT 212 bájt: rendben');
+    [r] = comp('PUT', { ADDR_1: 'P#M0.0 BYTE 214', SD_1: 'P#M300.0 BYTE 214' }); assert.ok(!r.ok && /legfeljebb 212/.test(msgs(r)), 'PUT 214 bájt: hiba');
+    [r] = comp('GET', { ADDR_1: '%MW100', RD_1: '%MD40' }); assert.ok(r.ok && r.minFirmware === '0.9.0', 'GET: a tároló (RD_1) nagyobb is lehet: ' + msgs(r));
+    [r] = comp('GET', { ADDR_1: '%MD100', RD_1: '%MW40' }); assert.ok(!r.ok && /kisebb, mint a kiolvasandó/.test(msgs(r)), 'GET: RD_1 < ADDR_1 hiba');
+    [r] = comp('PUT', { ADDR_1: '%MD100', SD_1: '%MW40' }); assert.ok(r.ok, 'PUT: a partner területe (ADDR_1) nagyobb is lehet: ' + msgs(r));
+    [r] = comp('PUT', { ADDR_1: '%MW100', SD_1: '%MD40' }); assert.ok(!r.ok && /nagyobb, mint a partner/.test(msgs(r)), 'PUT: SD_1 > ADDR_1 hiba');
+    // 222 bájtos GET átvitele a szimulátorban
+    let g; [r, g] = comp('GET', { ADDR_1: 'P#M0.0 BYTE 222', RD_1: 'P#M300.0 BYTE 222', STATUS: '%MW290' });
+    const ga = new E.VM(); ga.load(r.image); const gb = new E.VM(); gb.load(rb.image);
+    for (let i = 0; i < 222; i++) gb.mem[2][i] = (i * 7 + 3) & 0xFF;
+    const gl = [{ plc: g, vm: ga, run: true }, { plc: b, vm: gb, run: true }];
+    ga.mem[2][0] |= 1; ga.scan(0, true); gb.mem[2][0] = 3;
+    for (let t = 0; t < 8; t++) { E.simComm(gl, 1000 + t * 200); ga.scan(30 + t * 10); }
+    let okAll = true; for (let i = 1; i < 222; i++) if (ga.mem[2][300 + i] !== ((i * 7 + 3) & 0xFF)) okAll = false;
+    assert.ok(okAll, '222 bájt megérkezett'); }
   // optimalizált elérésű DB (Studio 0.10.3): abszolút cím és P#DB hibás, a DBD1-jegyzékből kimarad → a partner GET-je 02-es kivétel
   { const o = E.cloneTree(b); const odb = o.blocks.find((x) => x.type === 'DB' && !x.instanceOf); odb.optimized = true;
     const ro = E.compileProject(o, E.plcContext(sol, o)); assert.ok(ro.ok, JSON.stringify(ro.errors.map((e) => e.msg)));

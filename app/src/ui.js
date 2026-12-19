@@ -7135,8 +7135,9 @@
       rRes = remoteInfo(rStart.value, rem);
       const rb = rRes.error ? 0 : rRes.bytes;
       rPtr.textContent = rRes.error ? '–' : rRes.text;
-      rMsg.textContent = rRes.error ? rRes.error : `= ${rb} bájt` + (rb > T.PG_MAX_LEN ? ` – egy kérés legfeljebb ${T.PG_MAX_LEN} bájt!` : rem.n < 1 ? ' – a hossz legalább 1' : '');
-      rMsg.className = rRes.error || rb > T.PG_MAX_LEN || rem.n < 1 ? 'err' : 'hint';
+      const umax1 = T.pgUserMax(isGet, [rb]);
+      rMsg.textContent = rRes.error ? rRes.error : `= ${rb} bájt` + (rb > umax1 ? ` – egy területtel legfeljebb ${umax1} bájt!` : rem.n < 1 ? ' – a hossz legalább 1' : '');
+      rMsg.className = rRes.error || rb > umax1 || rem.n < 1 ? 'err' : 'hint';
       lRes = localInfo(lStart.value.trim(), loc);
       const absL = !!(lRes && lRes.abs);
       lN.disabled = lUnit.disabled = !absL;
@@ -7144,9 +7145,12 @@
       lMsg.textContent = lRes.error ? lRes.error : lRes.abs ? `= ${lRes.bytes} bájt` : lRes.bytes ? `változó: ${lRes.type}, ${lRes.bytes} bájt (a hossz a változóból adódik)` : lRes.note || '';
       lMsg.className = lRes.error ? 'err' : 'hint';
       const msgs = [];
-      if (!rRes.error && !lRes.error && lRes.bytes && rb !== lRes.bytes) msgs.push(`A partner területe (${rb} bájt) és a saját terület (${lRes.bytes} bájt) hossza eltér – a kettőnek egyeznie kell.`);
-      let tot = 0; areasD.forEach((d, i) => { const r = i === ca ? rRes : remoteInfo(d.rText, Object.assign({}, d.rem)); if (!r.error) tot += r.bytes; });
-      if (tot > T.PG_MAX_LEN) msgs.push(`A területek együtt ${tot} bájtosak – egy kérés összesen legfeljebb ${T.PG_MAX_LEN} bájt.`);
+      // ipari kézikönyv: GET – a tároló (RD_i) legalább akkora, mint a kiolvasott terület; PUT – a partner területe (ADDR_i) legalább akkora, mint a küldött
+      if (!rRes.error && !lRes.error && lRes.bytes && isGet && lRes.bytes < rb) msgs.push(`A tárolási terület (${lRes.bytes} bájt) kisebb, mint a kiolvasandó terület (${rb} bájt).`);
+      if (!rRes.error && !lRes.error && lRes.bytes && !isGet && lRes.bytes > rb) msgs.push(`A küldési terület (${lRes.bytes} bájt) nagyobb, mint a partner írási területe (${rb} bájt).`);
+      let tot = 0; const lens = []; areasD.forEach((d, i) => { const r = i === ca ? rRes : remoteInfo(d.rText, Object.assign({}, d.rem)); if (!r.error) { tot += r.bytes; lens.push(r.bytes); } });
+      const umax = T.pgUserMax(isGet, lens.length ? lens : [0]);
+      if (tot > umax) msgs.push(`A területek együtt ${tot} bájtosak – ${areasD.length} területpárral egy kérés legfeljebb ${umax} bájt (páratlan hosszú területenként 1 bájttal kevesebb).`);
       blkMsg.textContent = msgs.length ? msgs.join(' ') : rRes.error || lRes.error ? '' : 'Rendben.';
       blkMsg.className = msgs.length ? 'err' : 'hint';
     }

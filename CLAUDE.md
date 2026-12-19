@@ -561,6 +561,12 @@ ERROR = 0 mellett 25 folyamatban, 11 új REQ foglalt állapotban); az ERROR és 
 kérésként mennek ugyanazzal a példánnyal (példány [1] = aktuális terület), így az átvitel (szimulátor, firmware) nem változott; a
 142/143 a régi programképeké. `minFirmware` 0.9.0, ha GET/PUT van (`st.fw090`). JS és C++ VM bitre azonos (`cross_check` 1–4 pár).
 Teszt: `tests/ui_pgparams.py`, `core.test.js`.
+**Adathossz és hosszszabályok az ipari kézikönyv szerint** (Studio 0.10.7, fw 0.9.1 – a felhasználó által küldött V20 S7-kommunikáció
+fejezet alapján, 2026-12-19): a hasznos adat a területpárok számától függ (`PG_USER_MAX`/`pgUserMax`: GET 222/218/214/210, PUT
+212/196/180/164, páratlan hosszú területenként −1; a kis CPU 240 bájtos adatblokkja); `PG_MAX_LEN` 222 (JS, `tplc_vm.h`, a szerver
+kérés-ellenőrzése, a `tmb::Master` és a `PgXfer` pufferei). GET: RD_i ≥ ADDR_i, PUT: ADDR_i ≥ SD_i (az átvitt hossz a kisebb);
+200 bájt fölötti területnél `minFirmware` 0.9.1 (a 0.9.0-s partner 03-as kivétellel → STATUS 2). Teszt: `core.test.js`,
+`firmware_protocol.test.js` (222 bájtos GET a szerveren).
 **Optimalizált elérés** (Studio 0.10.3, a felhasználó döntése): globális DB-n `db.optimized` (új DB-n alapból `true`, régi
 projektben hiányzik = szabványos). A belső elrendezés változatlan (szabványos), csak a láthatóság és az elérés más: a
 DB-szerkesztőben `#db-opt` jelölő, az Eltolás oszlop rejtve (`table.db-opt .off`); abszolút cím (`%DB…`) és helyi `P#DB…`
