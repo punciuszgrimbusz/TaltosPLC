@@ -1028,7 +1028,23 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
     ga.mem[2][0] |= 1; ga.scan(0, true); gb.mem[2][0] = 3;
     for (let t = 0; t < 8; t++) { E.simComm(gl, 1000 + t * 200); ga.scan(30 + t * 10); }
     let okAll = true; for (let i = 1; i < 222; i++) if (ga.mem[2][300 + i] !== ((i * 7 + 3) & 0xFF)) okAll = false;
-    assert.ok(okAll, '222 bájt megérkezett'); }
+    assert.ok(okAll, '222 bájt megérkezett');
+    // egy bit (BOOL, fw 0.9.1): GET %M5.3 → %M60.1, PUT %M61.6 → partner P#M7.2 BOOL 1; vegyes bit/bájt: hiba
+    [r] = comp('GET', { ADDR_1: 'P#M5.3 BOOL 1', RD_1: '%MB60' }); assert.ok(!r.ok && /egyetlen bit/.test(msgs(r)), 'bit ↔ bájt: hiba');
+    [r] = comp('PUT', { ADDR_1: '%MB7', SD_1: '%M61.6' }); assert.ok(!r.ok && /egyetlen bit/.test(msgs(r)), 'bájt ↔ bit: hiba');
+    [r] = comp('GET', { ADDR_1: 'P#M5.3 BOOL 2', RD_1: '%M60.1' }); assert.ok(!r.ok && /bittömb/.test(msgs(r)), 'BOOL 2: hiba');
+    const g2 = E.cloneTree(a); g2.blocks[0].networks = [
+      E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'GET', inst: 'XG', pins: { ID: '1', ADDR_1: 'P#M5.3 BOOL 1', RD_1: '%M60.1' } }]),
+      E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.1' }, { t: 'B', k: 'PUT', inst: 'XP', pins: { ID: '1', ADDR_1: '%M7.2', SD_1: '%M61.6', STATUS: '%MW292' } }])];
+    const sg2 = JSON.parse(JSON.stringify(sol)); sg2.devices = sg2.devices.map((x) => (x.id === a.id ? g2 : x));
+    const r2 = E.compileProject(g2, E.plcContext(sg2, g2)); assert.ok(r2.ok && r2.minFirmware === '0.9.1', 'bites GET/PUT: rendben, fw 0.9.1: ' + msgs(r2));
+    const ba = new E.VM(); ba.load(r2.image); const bb = new E.VM(); bb.load(rb.image);
+    bb.mem[2][5] = 0x08; bb.mem[2][7] = 0xFF; ba.mem[2][61] = 0x00; ba.mem[2][60] = 0xFD;
+    const bl = [{ plc: g2, vm: ba, run: true }, { plc: b, vm: bb, run: true }];
+    ba.mem[2][0] |= 3; ba.scan(0, true);
+    for (let t = 0; t < 8; t++) { E.simComm(bl, 1000 + t * 200); ba.scan(30 + t * 10); }
+    assert.strictEqual(ba.mem[2][60], 0xFF, 'GET: a partner M5.3 (1) a saját M60.1-be, a többi bit érintetlen');
+    assert.strictEqual(bb.mem[2][7], 0xFB, 'PUT: a saját M61.6 (0) a partner M7.2-be, a többi bit érintetlen'); }
   // optimalizált elérésű DB (Studio 0.10.3): abszolút cím és P#DB hibás, a DBD1-jegyzékből kimarad → a partner GET-je 02-es kivétel
   { const o = E.cloneTree(b); const odb = o.blocks.find((x) => x.type === 'DB' && !x.instanceOf); odb.optimized = true;
     const ro = E.compileProject(o, E.plcContext(sol, o)); assert.ok(ro.ok, JSON.stringify(ro.errors.map((e) => e.msg)));
@@ -1053,7 +1069,7 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
     aq.blocks[0].networks[0].root.items[1].pins.ID = 'W#16#1';
     const ctxq = E.plcContext(sq, aq); assert.ok(!ctxq.fieldErrors.some((e) => /szerver/.test(e.msg)), 'a kliens nem kér külön TáltosNet-szervert: ' + JSON.stringify(ctxq.fieldErrors));
     assert.ok(E.compileProject(aq, ctxq).ok, 'ID W#16#1 = 1. kapcsolat'); }
-  assert.strictEqual(E.parsePtr('P#DB3.DBX4.0 INT 5').len, 10); assert.ok(E.parsePtr('P#M1.3 BYTE 2').error); assert.ok(E.parsePtr('%M0.0').error);
+  assert.strictEqual(E.parsePtr('P#DB3.DBX4.0 INT 5').len, 10); assert.ok(E.parsePtr('P#M1.3 BYTE 2').error); assert.ok(E.parsePtr('%M0.3').isBit && E.parsePtr('%M0.3').bit === 3 && E.parsePtr('P#M1.2 BOOL 1').isBit && E.parsePtr('P#M1.2 BOOL 2').error && E.parsePtr('P#M1.2 BYTE 2').error);
   // RS485: egy port nem lehet egyszerre master és slave
   const c = E.createPlc('taltos-c6c', 'PLC_3'); c.device.mbServer = { rtu: true, unit: 3, areas: [{ name: 'A', dir: 'out', words: 1, addr: '%MW0' }] };
   c.device.modbus = Object.assign(E.modbusDefaults(c.device.profile), { enabled: true, items: [{ slave: 1, fc: 4, reg: 1, qty: 1, addr: '%IW20', status: '%IB40', periodMs: 100 }] });

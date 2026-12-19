@@ -240,17 +240,20 @@ hibás, ha a saját PLC-den nincs DB1, és nem kap helyi nevet akkor sem, ha van
 | Mutató M-területre | `P#M200.0 BYTE 1` | %MB200, 1 bájt |
 | Mutató más egységgel | `P#M100.0 WORD 2`, `P#DB2.DBX10.0 REAL 3` | 2 szó = 4 bájt; 3 Real = 12 bájt |
 | Egyszerű cím | `%MW100`, `%MB4`, `%DB1.DBD0` | Bájt, szó vagy duplaszó |
-| Változó (csak a saját oldalon) | `"Kuldes"`, `"Adatok".Puffer` | Bájt-, szó-, duplaszó-változó, vagy **egész tömb** |
+| **Egyetlen bit** | `P#M10.3 BOOL 1`, `P#DB1.DBX4.3 BOOL 1`, `%M10.3` | Egy bit (BOOL) – ilyenkor a másik oldal is egy bit |
+| Változó (csak a saját oldalon) | `"Kuldes"`, `"Adatok".Puffer`, `"Gomb"` | Bool-, bájt-, szó-, duplaszó-változó, vagy **egész tömb** |
 
 Szabályok, amelyeket a fordító ellenőriz:
 
-- A mutató **bájthatáron** kezdődik (`.0`). Egységek: BYTE, CHAR, WORD, INT, DWORD, DINT, REAL, TIME.
+- A mutató **bájthatáron** kezdődik (`.0`), kivéve a **BOOL**-t. Egységek: BOOL, BYTE, CHAR, WORD, INT, DWORD, DINT, REAL, TIME.
+- **BOOL-ból csak egy** vihető (`BOOL 1`, bittömb nem – több bithez BYTE vagy WORD kell). Ha az egyik oldal egy bit, a
+  másik is az legyen (pl. ADDR_1 = `P#M200.0 BOOL 1`, SD_1 = `"Gomb"`). A bit átviteléhez mindkét PLC-n 0.9.1-es firmware kell.
 - **GET:** a saját tároló (RD_i) legalább akkora legyen, mint a kiolvasott terület (ADDR_i). Ha nagyobb, a vége érintetlen marad.
 - **PUT:** a partner területe (ADDR_i) legalább akkora legyen, mint az elküldött (SD_i). Csak az SD_i hossza megy át.
 - A területek együtt legfeljebb annyi bájtot vihetnek, amennyit a lenti táblázat enged.
 - A **PUT** távolról csak M- vagy DB-területet írhat; a partner bemenetei és kimenetei az övéi.
 - A GET olvashat I-, Q-, M- és DB-területet.
-- A helyi terület nem lehet bit, Bool-tömb, változó indexű tömbelem vagy ideiglenes (Temp) változó – a kérés több
+- A helyi terület nem lehet Bool-tömb, változó indexű tömbelem vagy ideiglenes (Temp) változó – a kérés több
   cikluson át tart, ezért állandó helyen kell lennie.
 - A DB-t a **száma** azonosítja (DB1, DB2 …). A partner DB-jének számát és a változók eltolását a partner DB-szerkesztőjében
   látod (*Eltolás* oszlop). Ha a partneren nincs ilyen DB, a DB **optimalizált elérésű**, vagy a terület kilóg belőle,
@@ -376,6 +379,8 @@ PLC-változók:
 - **2. hálózat:** `-| |- "Gomb"` → `-( )- "Kuldes_gomb"`.
 - **3. hálózat – PUT:** REQ ← `"Clock_10Hz"`, ID = `W#16#100` (ugyanaz a kapcsolat – a lenyíló listából választod), ADDR_1 = `P#M200.0 BYTE 1` (a partner %MB200-a),
   SD_1 = `"Kuldes"`, ERROR → `"PUT_hiba"`, STATUS → `"PUT_status"`.
+  *Másik megoldás egyetlen bittel:* ADDR_1 = `P#M200.0 BOOL 1` és SD_1 = `"Gomb"` – így csak a gomb bitje megy át, a partner
+  %MB200 többi bitje érintetlen marad (mindkét PLC-n 0.9.1-es firmware kell).
 - **4. hálózat – a hibakód megőrzése:** `-| |- "GET_hiba"` → MOVE `"GET_status"` → `"GET_hibakod"`.
 - **5. hálózat:** ugyanígy `-| |- "PUT_hiba"` → MOVE `"PUT_status"` → `"PUT_hibakod"`.
 

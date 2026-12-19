@@ -2475,22 +2475,27 @@
 
   // Közvetlen cím a GET/PUT-hoz: P#DB1.DBX0.0 BYTE 10, P#M100.0 WORD 2, vagy egyszerű cím (%MB4, %MW10, %DB2.DBD0).
   // Visszaad: { area, db, off, len, text } vagy { error }
-  const PTR_UNITS = { BYTE: 1, CHAR: 1, WORD: 2, INT: 2, DWORD: 4, DINT: 4, REAL: 4, TIME: 4 };
+  const PTR_UNITS = { BOOL: 1, BYTE: 1, CHAR: 1, WORD: 2, INT: 2, DWORD: 4, DINT: 4, REAL: 4, TIME: 4 };
   function parsePtr(text) {
     const s = String(text || '').trim().toUpperCase().replace(/\s+/g, ' ');
     if (!s) return { error: 'üres' };
     let m = /^P#\s?(?:DB(\d+)\.DBX|([IQM]))\s?(\d+)\.([0-7]) ([A-Z]+) (\d+)$/.exec(s);
     if (m) {
-      if (+m[4] !== 0) return { error: `a terület csak bájthatáron kezdődhet (${m[3]}.0)` };
+      if (m[5] === 'BOOL') {   // egyetlen bit (ipari GET/PUT: BOOL, bittömb nélkül; fw 0.9.1)
+        if (+m[6] !== 1) return { error: 'BOOL-ból csak egy bit vihető (bittömb nem) – több bithez BYTE / WORD kell' };
+        const t = m[1] ? `P#DB${+m[1]}.DBX${+m[3]}.${+m[4]} BOOL 1` : `P#${m[2]}${+m[3]}.${+m[4]} BOOL 1`;
+        return { area: m[1] ? AREA.D : AREA[m[2]], db: m[1] ? +m[1] : 0, off: +m[3], bit: +m[4], isBit: true, len: 1, text: t };
+      }
+      if (+m[4] !== 0) return { error: `a terület csak bájthatáron kezdődhet (${m[3]}.0) – egy bithez BOOL 1 kell` };
       const u = PTR_UNITS[m[5]];
-      if (!u) return { error: `ismeretlen típus a mutatóban: ${m[5]} (BYTE, WORD, INT, DWORD, DINT, REAL)` };
+      if (!u) return { error: `ismeretlen típus a mutatóban: ${m[5]} (BOOL, BYTE, WORD, INT, DWORD, DINT, REAL)` };
       const len = u * (+m[6]);
       return m[1] ? { area: AREA.D, db: +m[1], off: +m[3], len, text: `P#DB${+m[1]}.DBX${+m[3]}.0 ${m[5]} ${+m[6]}` }
         : { area: AREA[m[2]], db: 0, off: +m[3], len, text: `P#${m[2]}${+m[3]}.0 ${m[5]} ${+m[6]}` };
     }
     const a = parseAddress(s);
     if (a) {
-      if (!a.width) return { error: 'bitcím helyett bájt-, szó- vagy duplaszócím kell (vagy P#…)' };
+      if (!a.width) return a.db !== undefined ? { area: AREA.D, db: a.db, off: a.offset, bit: a.bit, isBit: true, len: 1, text: a.text } : { area: a.area, db: 0, off: a.offset, bit: a.bit, isBit: true, len: 1, text: a.text };
       return a.db !== undefined ? { area: AREA.D, db: a.db, off: a.offset, len: a.width, text: a.text } : { area: a.area, db: 0, off: a.offset, len: a.width, text: a.text };
     }
     return { error: `érvénytelen távoli cím: ${text} (pl. P#DB1.DBX0.0 BYTE 10 vagy %MW100)` };
@@ -2549,13 +2554,22 @@
     if (fc === FC_GET || fc === FC_PUT) {
       if (!(srv.flags & 4)) return ex(1);
       if (pdu.length < 7) return ex(3);
-      const area = pdu[1], db = r16(2), off = r16(4), len = pdu[6];
+      // bitátvitel (fw 0.9.1, ipari GET/PUT: egy Bool): a terület bájtja 0x80 | bit << 4 | terület, hossz 1, az adat 0/1
+      const bitMode = !!(pdu[1] & 0x80), bit = (pdu[1] >> 4) & 7;
+      const area = bitMode ? pdu[1] & 0x0F : pdu[1], db = r16(2), off = r16(4), len = pdu[6];
+      if (bitMode && len !== 1) return ex(3);
       if (len < 1 || len > PG_MAX_LEN || (fc === FC_PUT && pdu.length !== 7 + len) || (fc === FC_GET && pdu.length !== 7)) return ex(3);
       let base = -1, size = 0;
       if (area === AREA.I || area === AREA.Q || area === AREA.M) { base = 0; size = AREA_SIZE[area]; }
       else if (area === AREA.D) { const d = (srv.dbs || []).find((x) => x.no === db); if (d) { base = d.off; size = d.size; } }
       if (base < 0 || off + len > size) return ex(2);
       const m = vm.mem[area];
+      if (bitMode) {
+        if (fc === FC_GET) return [FC_GET, 1, (m[base + off] >> bit) & 1];
+        if (area !== AREA.M && area !== AREA.D) return ex(2);
+        m[base + off] = pdu[7] & 1 ? m[base + off] | (1 << bit) : m[base + off] & ~(1 << bit);
+        return [FC_PUT].concat(pdu.slice(1, 7));
+      }
       if (fc === FC_GET) return [FC_GET, len].concat(Array.from(m.subarray(base + off, base + off + len)));
       if (area !== AREA.M && area !== AREA.D) return ex(2);
       m.set(pdu.slice(7, 7 + len), base + off);
@@ -3192,12 +3206,21 @@
           const rp = parsePtr(pins[an]);
           if (rp.error) err(ni, el, `${b.title}: ${an} (távoli cím): ${rp.error}.`, an);
           const ltxt = String(pins[ln] || '').trim();
-          let loc = null, llen = 0;
+          let loc = null, llen = 0, lbit = false;
           if (!ltxt) err(ni, el, `${b.title}: a(z) ${ln} láb (helyi terület) nincs bekötve.`, ln);
           else if (/^P#/i.test(ltxt)) {
             const lp = parsePtr(ltxt);
             if (lp.error) err(ni, el, `${b.title}: ${ln}: ${lp.error}.`, ln);
-            else if (lp.area === AREA.D) {
+            else if (lp.isBit && lp.area === AREA.D) {
+              const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
+              if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
+              else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
+              else if (lp.off >= di.size) err(ni, el, `${b.title}: ${ln}: a bit kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
+              else { loc = { kind: 'mem', type: T.BOOL, area: AREA.D, offset: di.base + lp.off, bit: lp.bit }; llen = 1; lbit = true; }
+            } else if (lp.isBit) {
+              if (lp.off >= AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a bit kilóg a memóriaterületből.`, ln);
+              else { loc = { kind: 'mem', type: T.BOOL, area: lp.area, offset: lp.off, bit: lp.bit }; llen = 1; lbit = true; }
+            } else if (lp.area === AREA.D) {
               const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
               if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
               else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
@@ -3214,13 +3237,17 @@
           } else {
             const o = operandFor(ni, el, ltxt, 0, ln, { writable: isGet });
             if (o && o.kind !== 'mem') err(ni, el, `${b.title}: a(z) ${ln} lábra memóriacím kell (nem állandó).`, ln);
-            else if (o && (o.type === T.BOOL || o.dyn)) err(ni, el, `${b.title}: a(z) ${ln} bájttól kezdődő terület legyen (bájt, szó, duplaszó, Real, vagy P#…; nem bit, nem változó indexű tömbelem).`, ln);
+            else if (o && o.dyn) err(ni, el, `${b.title}: a(z) ${ln} lábra változó indexű tömbelem nem köthető.`, ln);
             else if (o && o.area === AREA.L) err(ni, el, `${b.title}: a(z) ${ln} lábra ideiglenes (Temp) változó nem köthető – a kérés több cikluson át tart.`, ln);
+            else if (o && o.type === T.BOOL) { llen = 1; lbit = true; loc = o; }   // egy bit (fw 0.9.1)
             else if (o) { llen = TYPE_SIZE[o.type]; loc = Object.assign({}, o, { type: T.BYTE }); }
           }
           if (loc && loc.area === AREA.M) maxM = Math.max(maxM, loc.offset + llen);
           let len = 0;
-          if (!rp.error && llen) {
+          if (!rp.error && llen && !!rp.isBit !== lbit) {
+            err(ni, el, rp.isBit ? `${b.title}: az ${an} egyetlen bit (BOOL), ezért a(z) ${ln} is egy Bool változó vagy bitcím legyen.`
+              : `${b.title}: a(z) ${ln} egyetlen bit (Bool), ezért az ${an} is egy bit legyen (pl. P#M10.3 BOOL 1 vagy %M10.3).`, ln);
+          } else if (!rp.error && llen) {
             // TIA V20: GET – a kiolvasott terület (ADDR_i) nem lehet nagyobb a tárolónál (RD_i); PUT – a távoli terület (ADDR_i)
             // legyen legalább akkora, mint a küldött (SD_i). Az átvitt hossz GET-nél az ADDR_i, PUT-nál az SD_i hossza.
             if (isGet && rp.len > llen) err(ni, el, `GET: az ${ln} (${llen} bájt) kisebb, mint a kiolvasandó ${an} terület (${rp.len} bájt).`, ln);
@@ -3229,7 +3256,9 @@
             if (!isGet && rp.area !== AREA.M && rp.area !== AREA.D) err(ni, el, `PUT: távolról csak M- vagy DB-terület írható (${an}; a bemenetek és kimenetek a partner sajátjai).`, an);
           }
           total += len; lens.push(len);
-          areaOps.push(K(T.BYTE, rp.error ? 0 : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc);
+          if (rp.isBit) st.fw091 = true;
+          // bitátvitel: a terület bájtja 0x80 | bit << 4 | terület (a szerver és a VM így ismeri fel)
+          areaOps.push(K(T.BYTE, rp.error ? 0 : rp.isBit ? 0x80 | (rp.bit << 4) | rp.area : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc);
         }
         const umax = pgUserMax(isGet, lens);
         if (total > umax) err(ni, el, `${b.title}: ${n} területpárral egy kérés összesen legfeljebb ${umax} bájt hasznos adatot vihet (most ${total}).`, 'ADDR_1');
@@ -4744,7 +4773,7 @@
             const i = this.jobs.findIndex((j) => !j);
             if (i < 0) return 7;
             const j = { ia, io, put, conn: this.rdVal(ops[0], T.WORD), area: a.area, db: a.db, off: a.off, len: a.len, state: 1, status: 0, data: new Uint8Array(PG_MAX_LEN) };
-            if (put) j.data.set(lb[0].subarray(lb[1], lb[1] + a.len));
+            if (put) { if (a.area & 0x80) j.data[0] = this.rdBool(a.loc) ? 1 : 0; else j.data.set(lb[0].subarray(lb[1], lb[1] + a.len)); }   // 0x80: egy bit (fw 0.9.1)
             this.jobs[i] = j; return 0;
           };
           if (busy) {
@@ -4753,7 +4782,7 @@
             if (!j) { busy = 0; err = 1; code = 9; }
             else if (j.state === 3) {
               this.jobs[i] = null;
-              if (!put) { const lb = locBuf(A(ai)); if (lb) lb[0].set(j.data.subarray(0, A(ai).len), lb[1]); else code = 8; }
+              if (!put) { const a = A(ai), lb = locBuf(a); if (!lb) code = 8; else if (a.area & 0x80) this.wrBool(a.loc, j.data[0] & 1); else lb[0].set(j.data.subarray(0, a.len), lb[1]); }
               if (!code && ai + 1 < na) { ai++; code = issue(ai); }
               else if (!code) { busy = 0; done = 1; }
               if (code) { busy = 0; err = 1; }

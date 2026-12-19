@@ -595,21 +595,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     p.device.mbServer = { tcp: false, rtu: true, unit: 5, putget: true, wdMs: 500, statusAddr: '%IB44', areas: [{ name: 'Ki', dir: 'out', words: 2, addr: '%MW100' }, { name: 'Be', dir: 'in', words: 2, addr: '%MW200' }] };
     const r = T.compileProject(p); assert.ok(r.ok, JSON.stringify(r.errors));
     const hb = T.readImageHeader(r.image); assert.ok(hb.mbServer && hb.mbServer.unit === 5 && hb.mbServer.wins.length === 2, JSON.stringify(hb.mbServer));
-    const reqs = ['0510000200020412345678', '050300000004', '0541020000006402', '0542020000009602aabb', '050300090001', '070300000001', '050600000001', '05410200000000de', '05410200000000df'];   // fw 0.9.1: 222 bájtos GET, 223 → 03
+    const reqs = ['0510000200020412345678', '050300000004', '0541020000006402', '0542020000009602aabb', '050300090001', '070300000001', '050600000001', '05410200000000de', '05410200000000df', '05419200000064' + '01', '05429200000096' + '0100'];   // 0x92 = bit 1, M; GET M100.1, PUT M150.1 := 0   // fw 0.9.1: 222 bájtos GET, 223 → 03
     const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MBS_REQ: reqs.join(';') });
     let err = ''; f.p.stderr.on('data', (d) => { err += d; });
     await sleep(100); await f.link.download(r.image);
     await f.link.write(2, 100, [0xAB, 0xCD, 0x00, 0x01]);
     await sleep(1200);
     const tx = err.split('\n').filter((l) => l.startsWith('MBSTX ')).map((l) => l.slice(6, -4));   // CRC nélkül
-    assert.deepStrictEqual(tx, ['051000020002', '050308abcd00011234' + '5678', '054102abcd', '0542020000009602', '058302', '058602', '0541de' + '00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000abcd000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aabb00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012345678000000000000000000000000000000000000', '05c103'], tx.join(' '));
+    assert.deepStrictEqual(tx, ['051000020002', '050308abcd00011234' + '5678', '054102abcd', '0542020000009602', '058302', '058602', '0541de' + '00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000abcd000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000aabb00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012345678000000000000000000000000000000000000', '05c103', '05410101', '05429200000096' + '01'], tx.join(' '));
     const [m] = await f.link.read([{ area: 2, off: 150, len: 2 }, { area: 2, off: 200, len: 4 }].slice(0, 1));
-    assert.deepStrictEqual(Array.from(m), [0xAA, 0xBB], 'PUT a %MW150-be');
+    assert.deepStrictEqual(Array.from(m), [0xA8, 0xBB], 'PUT a %MW150-be, majd a bites PUT a M150.1-et 0-ra');
     const [ib] = await f.link.read([{ area: 0, off: 44, len: 1 }]); assert.strictEqual(ib[0], 0, 'a master a felügyeleti időn belül kérdezett');
     await sleep(700);
     const [ib2] = await f.link.read([{ area: 0, off: 44, len: 1 }]); assert.strictEqual(ib2[0], 1, 'felügyeleti idő lejárt → 1');
     const inf = await f.link.info();
-    assert.ok(inf.comm.server.flags === 7 && inf.comm.server.requests === 8 && inf.comm.server.exc === 3 && inf.comm.server.putget === 3, JSON.stringify(inf.comm));
+    assert.ok(inf.comm.server.flags === 7 && inf.comm.server.requests === 10 && inf.comm.server.exc === 3 && inf.comm.server.putget === 5, JSON.stringify(inf.comm));
     console.log('  ok  TáltosBus-eszköz: 03/16 az átadási területeken, GET/PUT (222 bájtos GET is), kivételek (02, 06 írásvédett, 03 túl hosszú), más cím néma, felügyeleti idő');
     await f.link.close(); await sleep(50);
   })();

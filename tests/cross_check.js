@@ -107,6 +107,10 @@ function randBox() {
         const n = pick([1, 2, 4, 6]);
         pins['ADDR_' + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, `P#M1020.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#I0.0 BYTE ${n}`, n === 4 ? '%MD40' : `P#Q0.0 BYTE ${n}`]);
         pins[(put ? 'SD_' : 'RD_') + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#M${ri(70, 90)}.0 BYTE ${n}`]);
+        if (rnd() < 0.3) {   // egy bit (fw 0.9.1)
+          pins['ADDR_' + q] = pick([`P#M${ri(20, 60)}.${ri(0, 7)} BOOL 1`, `%M${ri(20, 60)}.${ri(0, 7)}`].concat(put ? [] : [`P#I0.${ri(0, 7)} BOOL 1`]));
+          pins[(put ? 'SD_' : 'RD_') + q] = pick([`%M${ri(70, 90)}.${ri(0, 7)}`, `P#M${ri(70, 90)}.${ri(0, 7)} BOOL 1`]);
+        }
       }
       return b(put ? 'PUT' : 'GET', pins, { n: na });
     }
@@ -131,6 +135,13 @@ function loopbackJobs(vm) {
   while ((i = vm.jobTake()) >= 0) {
     const j = vm.jobs[i];
     if (j.conn !== 1) { vm.jobDone(i, 3); continue; }
+    if (j.area & 0x80) {   // egy bit (fw 0.9.1): 0x80 | bit << 4 | terület
+      const a = j.area & 15, bit = (j.area >> 4) & 7, m = vm.mem[a];
+      if (!m || !(a <= 2 || a === 6) || j.off >= m.length || (j.put && a !== 2 && a !== 6)) { vm.jobDone(i, 5); continue; }
+      if (j.put) { m[j.off] = j.data[0] & 1 ? m[j.off] | (1 << bit) : m[j.off] & ~(1 << bit); vm.jobDone(i, 0); }
+      else vm.jobDone(i, 0, Uint8Array.of((m[j.off] >> bit) & 1));
+      continue;
+    }
     const m = vm.mem[j.area];
     if (!m || !(j.area <= 2 || j.area === 6) || j.off + j.len > m.length) { vm.jobDone(i, 5); continue; }
     if (j.put) { if (j.area !== 2 && j.area !== 6) { vm.jobDone(i, 5); continue; } m.set(j.data.subarray(0, j.len), j.off); vm.jobDone(i, 0); }

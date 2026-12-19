@@ -6921,23 +6921,26 @@
   //  • Blokkparaméterek: olvasási / írási terület a partneren (ADDR_1: kezdőcím + hossz + típus → P#-mutató), tárolási /
   //    küldési terület a saját PLC-n (RD_1 / SD_1: változó szimbolikusan vagy kezdőcím + hossz), legfeljebb 4 területpár, ERROR / STATUS (BUSY nincs – TIA V20).
   // A kézi beírás a lábakon továbbra is megy.
-  const PG_UNITS = ['BYTE', 'WORD', 'INT', 'DWORD', 'DINT', 'REAL', 'CHAR', 'TIME'];
+  const PG_UNITS = ['BOOL', 'BYTE', 'WORD', 'INT', 'DWORD', 'DINT', 'REAL', 'CHAR', 'TIME'];
+  // BOOL = egyetlen bit (ipari GET/PUT, bittömb nélkül): a kezdőcím bitje számít, a darabszám mindig 1
+  const ptrBit = (a) => (a.unit === 'BOOL' ? a.bit || 0 : 0);
   function ptrText(a) {
-    return a.area === 'DB' ? `P#DB${a.db}.DBX${a.off}.0 ${a.unit} ${a.n}` : `P#${a.area}${a.off}.0 ${a.unit} ${a.n}`;
+    const n = a.unit === 'BOOL' ? 1 : a.n;
+    return a.area === 'DB' ? `P#DB${a.db}.DBX${a.off}.${ptrBit(a)} ${a.unit} ${n}` : `P#${a.area}${a.off}.${ptrBit(a)} ${a.unit} ${n}`;
   }
   function ptrFields(text, def) {
-    const m = /^P#\s?(?:DB(\d+)\.DBX|([IQM]))\s?(\d+)\.0 ([A-Z]+) (\d+)$/.exec(String(text || '').trim().toUpperCase().replace(/\s+/g, ' '));
-    if (m && T.PTR_UNITS[m[4]]) return { area: m[1] ? 'DB' : m[2], db: m[1] ? +m[1] : 1, off: +m[3], unit: m[4], n: +m[5] };
-    const p = T.parsePtr(text);   // egyszerű cím: %MW100, %DB1.DBD0, %IW22
+    const m = /^P#\s?(?:DB(\d+)\.DBX|([IQM]))\s?(\d+)\.([0-7]) ([A-Z]+) (\d+)$/.exec(String(text || '').trim().toUpperCase().replace(/\s+/g, ' '));
+    if (m && T.PTR_UNITS[m[5]] && (m[5] === 'BOOL' || m[4] === '0')) return { area: m[1] ? 'DB' : m[2], db: m[1] ? +m[1] : 1, off: +m[3], bit: m[5] === 'BOOL' ? +m[4] : 0, unit: m[5], n: m[5] === 'BOOL' ? 1 : +m[6] };
+    const p = T.parsePtr(text);   // egyszerű cím: %MW100, %DB1.DBD0, %IW22, %M10.3 (bit)
     if (!p.error && String(text).trim()) {
-      const unit = p.len === 1 ? 'BYTE' : p.len === 2 ? 'WORD' : 'DWORD';
+      const unit = p.isBit ? 'BOOL' : p.len === 1 ? 'BYTE' : p.len === 2 ? 'WORD' : 'DWORD';
       const area = p.area === T.AREA.D ? 'DB' : p.area === T.AREA.I ? 'I' : p.area === T.AREA.Q ? 'Q' : 'M';
-      return { area, db: p.db || 1, off: p.off, unit, n: 1 };
+      return { area, db: p.db || 1, off: p.off, bit: p.bit || 0, unit, n: 1 };
     }
     return Object.assign({ area: 'DB', db: 1, off: 0, unit: 'BYTE', n: 1 }, def || {});
   }
   // a terület kezdőcíme szövegként (mint a blokkparaméterek „Kezdőcím” mezője): DB1.DBX0.0, M100.0, I2.0
-  const startText = (a) => (a.area === 'DB' ? `DB${a.db}.DBX${a.off}.0` : `${a.area}${a.off}.0`);
+  const startText = (a) => (a.area === 'DB' ? `DB${a.db}.DBX${a.off}.${ptrBit(a)}` : `${a.area}${a.off}.${ptrBit(a)}`);
   // a „Kezdőcím” mező értelmezése: DB1.DBX0.0, %DB1.DBB4, M100.0, %MB100, %MW100 (szó → hossz 1 WORD), I2.0 …
   function parseStart(text, areas) {
     const s = String(text || '').trim().toUpperCase().replace(/\s+/g, '').replace(/^P#/, '');
@@ -6947,7 +6950,6 @@
     else if ((m = /^%?([IQM])([BWD]?)(\d+)(?:\.([0-7]))?$/.exec(s))) r = { area: m[1], db: 0, off: +m[3], bit: m[4] === undefined ? 0 : +m[4], w: m[2] || 'X', bitForm: !m[2] };
     if (!r) return { error: `érvénytelen kezdőcím: ${text} (pl. DB1.DBX0.0, M100.0)` };
     if (r.bitForm && m[4] === undefined) return { error: `a bitcímhez pont is kell (pl. ${r.area === 'DB' ? 'DB' + r.db + '.DBX' : r.area}${r.off}.0)` };
-    if (r.bit) return { error: 'a terület csak bájthatáron kezdődhet (….0)' };
     if (r.area === 'DB' && !(r.db >= 1 && r.db <= 65535)) return { error: 'a DB száma 1…65535' };
     if (areas && !areas.includes(r.area)) return { error: `itt csak ${areas.join(', ')} terület adható meg` };
     if (r.off > 65535) return { error: 'túl nagy kezdőcím' };
@@ -7098,8 +7100,10 @@
       const st = parseStart(s, null);
       if (!st.error && st.bitForm) {
         if (!['DB', 'M'].includes(st.area)) return { error: 'a saját oldalon kezdőcímmel csak DB- vagy M-terület adható meg (vagy egy változó)' };
-        lo.area = st.area; lo.db = st.db || 1; lo.off = st.off;
-        return { abs: true, bytes: lo.n * T.PTR_UNITS[lo.unit], text: ptrText(lo) };
+        if (st.bit && lo.unit !== 'BOOL') return { error: 'a terület csak bájthatáron kezdődhet (….0) – egy bithez a BOOL típust válaszd' };
+        lo.area = st.area; lo.db = st.db || 1; lo.off = st.off; lo.bit = st.bit;
+        if (lo.unit === 'BOOL') lo.n = 1;
+        return { abs: true, bit: lo.unit === 'BOOL', bytes: lo.n * T.PTR_UNITS[lo.unit], text: ptrText(lo) };
       }
       const v = normalizeOperand(s, 'pin:' + lpre + '1');
       const ctx = symCtxFor(block());
@@ -7108,16 +7112,19 @@
       if (o.unknownTag || o.unknownLocal) return { sym: true, text: v, bytes: 0, note: `„${o.unknownTag || o.unknownLocal}” még nincs definiálva – OK után felveheted.` };
       if (o.error) return { error: o.error };
       if (o.kind !== 'mem') return { error: 'memóriaterület kell, nem állandó' };
-      if (o.type === T.T.BOOL) return { error: 'Bool (bit) nem lehet – bájt, szó, duplaszó, valós vagy egy egész tömb kell' };
+      if (o.type === T.T.BOOL && o.isArr) return { error: 'Bool-tömb nem lehet (egyetlen Bool igen, vagy bájtos terület)' };
       if (o.area === T.AREA.L) return { error: 'ideiglenes (Temp) változó nem lehet – a kérés több cikluson át tart' };
       if (o.dyn) return { error: 'változó indexű tömbelem nem lehet' };
+      if (o.type === T.T.BOOL) return { sym: true, bit: true, text: v, bytes: 1, type: 'Bool (1 bit)' };
       return { sym: true, text: v, bytes: o.isArr ? o.bytes : T.TYPE_SIZE[o.type] || 0, type: o.isArr ? 'tömb' : T.TYPE_NAME[o.type] };
     };
     const remoteInfo = (txt, rm) => {
       const st = parseStart(txt, remAreas);
       if (st.error) return { error: st.error };
-      rm.area = st.area; rm.db = st.db || 1; rm.off = st.off;
-      return { text: ptrText(rm), bytes: rm.n * T.PTR_UNITS[rm.unit] };
+      if (st.bit && rm.unit !== 'BOOL') return { error: 'a terület csak bájthatáron kezdődhet (….0) – egy bithez a BOOL típust válaszd' };
+      rm.area = st.area; rm.db = st.db || 1; rm.off = st.off; rm.bit = st.bit;
+      if (rm.unit === 'BOOL') rm.n = 1;
+      return { text: ptrText(rm), bit: rm.unit === 'BOOL', bytes: rm.n * T.PTR_UNITS[rm.unit] };
     };
     function saveArea() { const d = areasD[ca]; d.rText = rStart.value; d.lText = lStart.value; }
     function selArea(k, noSave) {
@@ -7145,6 +7152,9 @@
       lMsg.textContent = lRes.error ? lRes.error : lRes.abs ? `= ${lRes.bytes} bájt` : lRes.bytes ? `változó: ${lRes.type}, ${lRes.bytes} bájt (a hossz a változóból adódik)` : lRes.note || '';
       lMsg.className = lRes.error ? 'err' : 'hint';
       const msgs = [];
+      rN.disabled = rem.unit === 'BOOL'; if (rem.unit === 'BOOL') rN.value = 1;
+      if (absL && loc.unit === 'BOOL') { lN.disabled = true; lN.value = 1; }
+      if (!rRes.error && !lRes.error && (lRes.bytes || lRes.abs) && !!rRes.bit !== !!lRes.bit) msgs.push(rRes.bit ? 'A partner területe egyetlen bit (BOOL), ezért a saját oldal is egy Bool legyen.' : 'A saját oldal egyetlen bit (Bool), ezért a partner területe is BOOL legyen (Hossz: 1 BOOL).');
       // ipari kézikönyv: GET – a tároló (RD_i) legalább akkora, mint a kiolvasott terület; PUT – a partner területe (ADDR_i) legalább akkora, mint a küldött
       if (!rRes.error && !lRes.error && lRes.bytes && isGet && lRes.bytes < rb) msgs.push(`A tárolási terület (${lRes.bytes} bájt) kisebb, mint a kiolvasandó terület (${rb} bájt).`);
       if (!rRes.error && !lRes.error && lRes.bytes && !isGet && lRes.bytes > rb) msgs.push(`A küldési terület (${lRes.bytes} bájt) nagyobb, mint a partner írási területe (${rb} bájt).`);

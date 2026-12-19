@@ -981,7 +981,7 @@ class VM {
         uint32_t l = alen(q);
         j.ia = ia; j.io = (uint16_t)io; j.put = put; j.conn = (uint16_t)rdVal(ops[0], T_WORD); j.area = (uint8_t)rdVal(ops[3 + q * 5], T_BYTE);
         j.db = (uint16_t)rdVal(ops[4 + q * 5], T_WORD); j.off = (uint16_t)rdVal(ops[5 + q * 5], T_WORD); j.len = (uint8_t)l; j.status = 0;
-        if (put) memcpy(j.data, lm + leo, l);
+        if (put) { if (j.area & 0x80) j.data[0] = rdBool(ops[7 + q * 5]) ? 1 : 0; else memcpy(j.data, lm + leo, l); }   // 0x80: egy bit (fw 0.9.1)
         j.state = 1; return 0;
       };
       if (busy) {
@@ -990,7 +990,7 @@ class VM {
         if (i < 0) { busy = 0; err = 1; code = 9; }
         else if (jobs[i].state == 3) {
           jobs[i].state = 0;
-          if (!put) { uint32_t leo = 0; uint8_t *lm = ai < na ? locOf(ai, leo) : nullptr; if (lm) memcpy(lm + leo, jobs[i].data, alen(ai)); else code = 8; }
+          if (!put) { uint32_t leo = 0; uint8_t *lm = ai < na ? locOf(ai, leo) : nullptr; if (!lm) code = 8; else if ((uint8_t)rdVal(ops[3 + ai * 5], T_BYTE) & 0x80) wrBool(ops[7 + ai * 5], jobs[i].data[0] & 1); else memcpy(lm + leo, jobs[i].data, alen(ai)); }
           if (!code && ai + 1 < na) { ai++; code = issue(ai); }
           else if (!code) { busy = 0; done = 1; }
           if (code) { busy = 0; err = 1; }
