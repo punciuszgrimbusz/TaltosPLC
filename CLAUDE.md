@@ -745,6 +745,25 @@ CALCULATE nincs (a platformok közti bitazonosság nem garantálható). Egész M
 `minFirmware` 0.10.0, ha új VM-típus szerepel (`e.fw0100`). A HMI (webes és panel) az új típusokat még nem köti (fordítási hiba, tipp:
 MOVE/CONV segédváltozóba). P#-mutatóban is (`PTR_UNITS`). Teszt: `core.test.js`, `cross_check.js` (mindig jelen lévő „Nt” DB, NT dobozok).
 
+### Struct, PLC-adattípus (UDT), DTL, String (Studio 0.13.0, fw 0.11.0 – a felhasználó kérésére, 2026-12-19, a V20 eltéréslista 1. pontja)
+**Struktúra**: `T.STRUCT` (20, csak front-end). `parseVarType(s, members)` → `{ type: STRUCT, st: { key, name, size, members[{ name, off, bit,
+type, arr, st, sd, def }] } }`; forrás: inline `Struct` (tagok a változó `members`-ében), **UDT** `"Név"` (`plc.types [{ id, name, comment,
+members }]`, `normalizeProject` alap `[]`), beépített **DTL** (12 bájt: YEAR UInt, MONTH…SECOND USInt, NANOSECOND UDInt – `DTL_MEMBERS`).
+A típusjegyzéket a `useTypes(plc)` állítja (modulszintű, `stCache` törlődik) – fordítás és rajzolás előtt hívni kell. `checkTypes` (UDT-hibák,
+`where: 'udt'`, `udtId`; rekurzió, ismeretlen típus). Elrendezés S7 „standard” (páros igazítás). Operandus-útvonal `"DB".M.a`, `#S[i].b`,
+`"DB".T[#i].x` (`parseOperand`: `.tag` és `[index]` lánc, dinamikus indexnél `dynOff`; struktúratömb változó indexe ≤ 31 bájtos elemig).
+Kezdőérték tagonként a `v.starts[útvonal]`-ban. Egész struktúra MOVE-ja → MOVE_BLK Byte (`compileStructMove`, azonos típus kell). PLC-változó
+nem lehet struktúra; FB/FC-paraméter még nem (csak Static/Temp, DB). UI: típusválasztóban DTL, Struct, „PLC-adattípusok” csoport;
+▸ lenyitás (`structRows`, `data-tw`), tag hozzáadása (`data-stadd`); projektfa „PLC-adattípusok” mappa (`addUdt`, `renameUdt` → a hivatkozások
+átírása, `deleteUdt` a használókat listázza), szerkesztő `udt:<id>` fül (`renderUdtEditor`).
+**String**: `String[n]` (1..254, alap 254), VM-típus 14; elrendezés max + akt. hossz + karakterek, méret `(n+3)&~1` (`stringDesc`, `sd`);
+a fejlécet a dInit írja (`initString`). Csak DB-ben és Static-ban (PLC-változó, Temp, paraméter nem). Állandó: `'szöveg'` (`$'`, `$$`, `$41`)
+→ az állandókészletbe (`strConst`, `kAlloc` – a LReal mellett). Dobozok 146–156: **S_MOVE, LEN, CONCAT, LEFT, RIGHT, MID, FIND, DELETE,
+INSERT, REPLACE, S_CONV** (S_CONV a nyers dt/dt2-t kapja, Char = 16 marad; számformátum mindkét VM-ben azonos), CMP_* String-re is.
+Csonkolás a cél max. hosszára, hibás pozíció/hossz → ENO 0. VM: `sRef/sRead/sWrite`, `strBox` (C++: noinline, verem-pufferek).
+`minFirmware` 0.11.0 (`st.fw0110`). Keresztellenőrzés: a „Nt” DB struktúrái és szövegei (`ntBox`). Teszt: `core.test.js`, `cross_check.js`,
+`tests/ui_struct.py`.
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
@@ -762,7 +781,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

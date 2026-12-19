@@ -12,6 +12,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 namespace tplc {
 
@@ -63,7 +64,11 @@ enum Box : uint8_t {
   B_GET = 142, B_PUT = 143,
   // fw 0.9.0 (Studio 0.10.6): GET/PUT a TIA V20 szerint – ADDR_1..4 / RD_1..4, BUSY nélkül, ipari STATUS-kódok
   B_GET2 = 144, B_PUT2 = 145,
+  // fw 0.11.0 (Studio 0.13.0): szövegutasítások
+  B_S_MOVE = 146, B_LEN = 147, B_CONCAT = 148, B_LEFT = 149, B_RIGHT = 150, B_MID = 151, B_FIND = 152, B_DELETE = 153, B_INSERT = 154, B_REPLACE = 155, B_S_CONV = 156,
 };
+// String (fw 0.11.0): a típuskód a dobozban; a Char csak az S_CONV-ben jelenik meg saját kóddal
+static const uint8_t T_STRING = 14, T_CHAR = 16;
 // PUT/GET-kérések (fw 0.5.0) – a core.js VM.jobs párja: 0 szabad, 1 vár, 2 úton, 3 kész, 4 hiba
 static const uint8_t PG_MAX_JOBS = 8, PG_MAX_LEN = 222;   // 222 = a GET legnagyobb hasznos adathossza egy területtel (fw 0.9.1; előtte 200)
 struct Job { uint8_t state, put, ia, area, len; uint16_t io, conn, db, off, status; uint8_t data[PG_MAX_LEN]; };
@@ -604,6 +609,25 @@ class VM {
     return 0;
   }
   static bool isMem(uint8_t a) { return a <= A_X || a == A_D || a == A_L || a == A_DI; }
+  // String: [0] legnagyobb hossz, [1] tényleges hossz, [2..] karakterek – a területen belül (core.js VM.sRef)
+  struct SRef { uint8_t *m; uint32_t eo; uint16_t max, len; };
+  bool sRef(const Operand &o, SRef &r) {
+    if (!isMem(o.area)) return false;
+    uint32_t eo = 0; uint8_t *m = res(o.area, o.off, eo);
+    uint32_t lim = resLimit(o.area);
+    if (!m || eo + 2 > lim) return false;
+    uint32_t mx = m[eo]; if (mx > lim - eo - 2) mx = lim - eo - 2;
+    r.m = m; r.eo = eo; r.max = (uint16_t)mx; r.len = (uint16_t)(m[eo + 1] < mx ? m[eo + 1] : mx);
+    return true;
+  }
+  int sRead(const Operand &o, uint8_t *buf) { SRef r; if (!sRef(o, r)) return -1; memcpy(buf, r.m + r.eo + 2, r.len); return r.len; }
+  bool sWrite(const Operand &o, const uint8_t *b, int n) {
+    SRef r; if (!sRef(o, r)) return false;
+    int k = n < r.max ? n : r.max;
+    if (k > 0) memmove(r.m + r.eo + 2, b, k);
+    r.m[r.eo + 1] = (uint8_t)k;
+    return k == n;
+  }
   uint8_t getBit(uint8_t a, uint32_t off, uint8_t bit) {
     uint32_t eo; uint8_t *p = res(a, off, eo);
     if (!p || eo >= resLimit(a)) return 0;
@@ -800,6 +824,104 @@ class VM {
     return true;
   }
 
+  __attribute__((noinline)) bool strCmp(uint8_t id, Operand *ops) {
+    uint8_t x[256], y[256];
+    int nx = sRead(ops[0], x), ny = sRead(ops[1], y);
+    if (nx < 0 || ny < 0) return false;
+    int c = 0;
+    for (int i = 0; i < nx && i < ny && !c; i++) c = (int)x[i] - (int)y[i];
+    if (!c) c = nx - ny;
+    switch (id) {
+      case B_CMP_EQ: return c == 0; case B_CMP_NE: return c != 0;
+      case B_CMP_GE: return c >= 0; case B_CMP_LE: return c <= 0;
+      case B_CMP_GT: return c > 0; case B_CMP_LT: return c < 0;
+    }
+    return false;
+  }
+  // Szövegutasítások (core.js VM.strBox párja, bitre azonosan) – visszatérés: ENO
+  __attribute__((noinline)) uint8_t strBox(uint8_t id, uint8_t dt, uint8_t dt2, Operand *ops, uint8_t n) {
+    uint8_t a[256], c[256], r[512];
+    const Operand &out = ops[n - 1];
+    auto I = [&](uint8_t i) -> double { return rdVal(ops[i], T_INT); };
+    switch (id) {
+      case B_S_MOVE: { int na = sRead(ops[0], a); if (na < 0) return 0; sWrite(out, a, na); return 1; }
+      case B_LEN: { int na = sRead(ops[0], a); if (na < 0) return 0; wrVal(out, na, T_INT); return 1; }
+      case B_CONCAT: { int na = sRead(ops[0], a), nc = sRead(ops[1], c); if (na < 0 || nc < 0) return 0; memcpy(r, a, na); memcpy(r + na, c, nc); return sWrite(out, r, na + nc) ? 1 : 0; }
+      case B_LEFT: case B_RIGHT: {
+        int na = sRead(ops[0], a); if (na < 0) return 0;
+        double L = I(1);
+        if (L < 0) { sWrite(out, nullptr, 0); return 0; }
+        int l = L > na ? na : (int)L;
+        sWrite(out, id == B_LEFT ? a : a + (na - l), l);
+        return 1;
+      }
+      case B_MID: {
+        int na = sRead(ops[0], a); if (na < 0) return 0;
+        double L = I(1), P = I(2);
+        if (L < 0 || P < 1 || P > na) { sWrite(out, nullptr, 0); return 0; }
+        int p0 = (int)P - 1; double e = p0 + L; int end = e > na ? na : (int)e;
+        sWrite(out, a + p0, end - p0);
+        return 1;
+      }
+      case B_FIND: {
+        int na = sRead(ops[0], a), nc = sRead(ops[1], c); if (na < 0 || nc < 0) return 0;
+        int pos = 0;
+        if (nc) for (int i = 0; i + nc <= na && !pos; i++) { int q = 0; while (q < nc && a[i + q] == c[q]) q++; if (q == nc) pos = i + 1; }
+        wrVal(out, pos, T_INT);
+        return 1;
+      }
+      case B_DELETE: {
+        int na = sRead(ops[0], a); if (na < 0) return 0;
+        double L = I(1), P = I(2);
+        if (L < 0 || P < 1) { sWrite(out, nullptr, 0); return 0; }
+        if (P > na) { sWrite(out, a, na); return 1; }
+        int p0 = (int)P - 1; double e = p0 + L; int end = e > na ? na : (int)e;
+        memcpy(r, a, p0); memcpy(r + p0, a + end, na - end);
+        sWrite(out, r, p0 + na - end);
+        return 1;
+      }
+      case B_INSERT: {
+        int na = sRead(ops[0], a), nc = sRead(ops[1], c); if (na < 0 || nc < 0) return 0;
+        double P = I(2);
+        if (P < 0 || P > na) { sWrite(out, nullptr, 0); return 0; }
+        int p = (int)P;
+        memcpy(r, a, p); memcpy(r + p, c, nc); memcpy(r + p + nc, a + p, na - p);
+        return sWrite(out, r, na + nc) ? 1 : 0;
+      }
+      case B_REPLACE: {
+        if (n < 5) return 0;
+        int na = sRead(ops[0], a), nc = sRead(ops[1], c); if (na < 0 || nc < 0) return 0;
+        double L = I(2), P = I(3);
+        if (L < 0 || P < 1 || P > na + 1) { sWrite(out, nullptr, 0); return 0; }
+        int p0 = (int)P - 1; double e = p0 + L; int end = e > na ? na : (int)e;
+        memcpy(r, a, p0); memcpy(r + p0, c, nc); memcpy(r + p0 + nc, a + end, na - end);
+        return sWrite(out, r, p0 + nc + na - end) ? 1 : 0;
+      }
+      case B_S_CONV: {
+        if (dt == T_STRING && dt2 == T_STRING) { int na = sRead(ops[0], a); if (na < 0) return 0; sWrite(out, a, na); return 1; }
+        if (dt2 == T_STRING) {
+          double v = rdVal(ops[0], dt == T_CHAR ? (uint8_t)T_USINT : dt);
+          int nr;
+          if (dt == T_CHAR) { r[0] = (uint8_t)((int64_t)v & 255); nr = 1; }
+          else { char tmp[24]; nr = snprintf(tmp, sizeof tmp, "%lld", (long long)v); memcpy(r, tmp, nr); }
+          return sWrite(out, r, nr) ? 1 : 0;
+        }
+        int na = sRead(ops[0], a); if (na < 0) return 0;
+        if (dt2 == T_CHAR) { if (!na) return 0; wrVal(out, a[0], T_USINT); return 1; }
+        int i = 0, nd = 0; bool neg = false; double v = 0;
+        while (i < na && a[i] == 32) i++;
+        if (i < na && (a[i] == 43 || a[i] == 45)) { neg = a[i] == 45; i++; }
+        while (i < na && a[i] >= 48 && a[i] <= 57 && nd < 12) { v = v * 10 + (a[i] - 48); i++; nd++; }
+        if (!nd) return 0;
+        if (neg) v = -v;
+        double lo = 0, hi = 0;
+        if (rangeOf(dt2, lo, hi) && (v < lo || v > hi)) return 0;
+        wrVal(out, v, dt2);
+        return 1;
+      }
+    }
+    return 0;
+  }
   bool execBox(uint8_t id, uint8_t dt, uint8_t dt2, uint16_t inst, Operand *ops, uint8_t n, uint32_t now, const uint8_t *rpn = nullptr, uint8_t rlen = 0) {
     if (sp <= sbase) return die("Ures verem");
     // hibás tömbindex (OP_IDX): a doboz nem hajtódik végre – összehasonlítónál az RLO, egyébként az ENO/kimenet 0
@@ -811,6 +933,10 @@ class VM {
       return true;
     }
     // Összehasonlítók: áramút ÉS feltétel
+    if (id >= B_CMP_EQ && id <= B_CMP_LT && dt == T_STRING) {
+      if (n < 2) return die("Hibas operandusszam");
+      return st[sp - 1] = st[sp - 1] && strCmp(id, ops), true;
+    }
     if (id >= B_CMP_EQ && id <= B_CMP_LT) {
       if (n < 2) return die("Hibas operandusszam");
       double a = rdVal(ops[0], dt), c = rdVal(ops[1], dt);
@@ -1040,6 +1166,7 @@ class VM {
     }
     // EN/ENO dobozok
     if (!en) return push(0);
+    if (id >= B_S_MOVE && id <= B_S_CONV) { if (n < 2) return die("Hibas operandusszam"); return push(strBox(id, dt, dt2, ops, n)); }
     uint8_t eno = 1;
     bool isReal = isRealT(dt), isL = dt == T_LREAL;
     auto rnd = [&](double v) -> double { return isL ? v : fr(v); };   // Real → 32 bit, LReal → 64 bit
