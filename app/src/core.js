@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.11.0';
+  const VERSION = '0.12.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -28,16 +28,31 @@
   const MAX_TRACE = 1024;
   const MAX_IMAGE = 16384;
 
-  const T = { BOOL: 1, BYTE: 2, WORD: 3, DWORD: 4, INT: 5, DINT: 6, REAL: 7, TIME: 8 };
-  const TYPE_BY_NAME = { Bool: 1, Byte: 2, Word: 3, DWord: 4, Int: 5, DInt: 6, Real: 7, Time: 8 };
-  const TYPE_NAME = { 1: 'Bool', 2: 'Byte', 3: 'Word', 4: 'DWord', 5: 'Int', 6: 'DInt', 7: 'Real', 8: 'Time' };
-  const TYPE_SIZE = { 1: 0, 2: 1, 3: 2, 4: 4, 5: 2, 6: 4, 7: 4, 8: 4 };
+  // Adattípusok. 1..8: az eredeti készlet; 9..13 (Studio 0.12.0, fw 0.10.0 – TIA V20): SInt, USInt, UInt, UDInt, LReal.
+  // A VM-ben a típuskód 4 bites (operandus alsó fele, doboz dt-bájtja). A Char, Date és Time_Of_Day csak a fordítóban
+  // külön típus (16..18): a VM-ben USInt / UInt / UDInt (VM_TYPE), mint az S7-ben (Date = napok 1990-01-01 óta,
+  // TOD = ms éjféltől). A 14 (String) és a 15 a későbbi bővítésé.
+  const T = { BOOL: 1, BYTE: 2, WORD: 3, DWORD: 4, INT: 5, DINT: 6, REAL: 7, TIME: 8, SINT: 9, USINT: 10, UINT: 11, UDINT: 12, LREAL: 13, CHAR: 16, DATE: 17, TOD: 18 };
+  const TYPE_BY_NAME = { Bool: 1, Byte: 2, Word: 3, DWord: 4, Int: 5, DInt: 6, Real: 7, Time: 8, SInt: 9, USInt: 10, UInt: 11, UDInt: 12, LReal: 13, Char: 16, Date: 17, Time_Of_Day: 18, TOD: 18 };
+  const TYPE_NAME = { 1: 'Bool', 2: 'Byte', 3: 'Word', 4: 'DWord', 5: 'Int', 6: 'DInt', 7: 'Real', 8: 'Time', 9: 'SInt', 10: 'USInt', 11: 'UInt', 12: 'UDInt', 13: 'LReal', 16: 'Char', 17: 'Date', 18: 'Time_Of_Day' };
+  const TYPE_SIZE = { 1: 0, 2: 1, 3: 2, 4: 4, 5: 2, 6: 4, 7: 4, 8: 4, 9: 1, 10: 1, 11: 2, 12: 4, 13: 8, 16: 1, 17: 2, 18: 4 };
+  const VM_TYPE = { 16: 10, 17: 11, 18: 12 };
+  const vmT = (t) => VM_TYPE[t] || t;
   const TYPE_RANGE = {
     2: [0, 255], 3: [0, 65535], 4: [0, 4294967295],
     5: [-32768, 32767], 6: [-2147483648, 2147483647], 8: [-2147483648, 2147483647],
+    9: [-128, 127], 10: [0, 255], 11: [0, 65535], 12: [0, 4294967295],
+    16: [0, 255], 17: [0, 65378], 18: [0, 86399999],
   };
-  const isIntType = (t) => t === T.INT || t === T.DINT || t === T.TIME;
+  const isIntType = (t) => t === T.INT || t === T.DINT || t === T.TIME || t === T.SINT || t === T.USINT || t === T.UINT || t === T.UDINT;
+  const isInteger = (t) => t === T.INT || t === T.DINT || t === T.SINT || t === T.USINT || t === T.UINT || t === T.UDINT;
+  const isRealT = (t) => t === T.REAL || t === T.LREAL;
   const isBitString = (t) => t === T.BYTE || t === T.WORD || t === T.DWORD;
+  // a 0.10.0-s firmware-t igénylő VM-típusok (9..13)
+  const isNewVmType = (t) => { const v = vmT(t); return v >= 9 && v <= 13; };
+  // egész típusok (a dobozok típuslistáihoz)
+  const INTS = ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'];
+  const NUMS = INTS.concat(['Real', 'LReal']);
 
   // ------------------------------------------------------------------
   // Opkódok (a firmware-ben azonos értékek!)
@@ -63,7 +78,7 @@
   const CLOCK_PERIODS = [100, 200, 400, 500, 800, 1000, 1600, 2000];
   const SYS_BITS = [['FirstScan', 'Első ciklus (OB1 első lefutása után 0)'], ['DiagStatusUpdate', 'Diagnosztikai állapot változott (első ciklusban 1)'], ['AlwaysTRUE', 'Mindig 1'], ['AlwaysFALSE', 'Mindig 0']];
   const CLOCK_BITS = ['Clock_10Hz', 'Clock_5Hz', 'Clock_2.5Hz', 'Clock_2Hz', 'Clock_1.25Hz', 'Clock_1Hz', 'Clock_0.625Hz', 'Clock_0.5Hz'];
-  const ELEM_TYPES = ['Bool', 'Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'];
+  const ELEM_TYPES = ['Bool', 'Byte', 'Word', 'DWord', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Char', 'Date', 'Time_Of_Day'];
   const MAX_CALL_DEPTH = 16;
 
   // ------------------------------------------------------------------
@@ -85,43 +100,43 @@
     TOF: { id: 12, title: 'TOF', sub: 'Time', flowIn: 'IN', flowOut: 'Q', inst: 16, instPrefix: 'IEC_Timer_', in: [P('PT', 'Time')], out: [P('ET', 'Time', { opt: true })], desc: 'Kikapcsolás-késleltetés' },
     TONR: { id: 13, title: 'TONR', sub: 'Time', flowIn: 'IN', flowOut: 'Q', inst: 16, instPrefix: 'IEC_Timer_', in: [P('R', 'Bool'), P('PT', 'Time')], out: [P('ET', 'Time', { opt: true })], desc: 'Tároló bekapcsolás-késleltetés' },
 
-    CTU: { id: 20, title: 'CTU', dtypes: ['Int', 'DInt'], dt: 'Int', flowIn: 'CU', flowOut: 'Q', inst: 8, instPrefix: 'IEC_Counter_', in: [P('R', 'Bool'), P('PV', 'dt')], out: [P('CV', 'dt', { opt: true })], desc: 'Felfelé számláló' },
-    CTD: { id: 21, title: 'CTD', dtypes: ['Int', 'DInt'], dt: 'Int', flowIn: 'CD', flowOut: 'Q', inst: 8, instPrefix: 'IEC_Counter_', in: [P('LD', 'Bool'), P('PV', 'dt')], out: [P('CV', 'dt', { opt: true })], desc: 'Lefelé számláló' },
-    CTUD: { id: 22, title: 'CTUD', dtypes: ['Int', 'DInt'], dt: 'Int', flowIn: 'CU', flowOut: 'QU', inst: 8, instPrefix: 'IEC_Counter_', in: [P('CD', 'Bool'), P('R', 'Bool'), P('LD', 'Bool'), P('PV', 'dt')], out: [P('QD', 'Bool', { opt: true }), P('CV', 'dt', { opt: true })], desc: 'Fel-le számláló' },
+    CTU: { id: 20, title: 'CTU', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', flowIn: 'CU', flowOut: 'Q', inst: 8, instPrefix: 'IEC_Counter_', in: [P('R', 'Bool'), P('PV', 'dt')], out: [P('CV', 'dt', { opt: true })], desc: 'Felfelé számláló' },
+    CTD: { id: 21, title: 'CTD', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', flowIn: 'CD', flowOut: 'Q', inst: 8, instPrefix: 'IEC_Counter_', in: [P('LD', 'Bool'), P('PV', 'dt')], out: [P('CV', 'dt', { opt: true })], desc: 'Lefelé számláló' },
+    CTUD: { id: 22, title: 'CTUD', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', flowIn: 'CU', flowOut: 'QU', inst: 8, instPrefix: 'IEC_Counter_', in: [P('CD', 'Bool'), P('R', 'Bool'), P('LD', 'Bool'), P('PV', 'dt')], out: [P('QD', 'Bool', { opt: true }), P('CV', 'dt', { opt: true })], desc: 'Fel-le számláló' },
 
-    CMP_EQ: { id: 30, title: '==', cmp: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Egyenlő' },
-    CMP_NE: { id: 31, title: '<>', cmp: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nem egyenlő' },
-    CMP_GE: { id: 32, title: '>=', cmp: true, dtypes: ['Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb vagy egyenlő' },
-    CMP_LE: { id: 33, title: '<=', cmp: true, dtypes: ['Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb vagy egyenlő' },
-    CMP_GT: { id: 34, title: '>', cmp: true, dtypes: ['Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb' },
-    CMP_LT: { id: 35, title: '<', cmp: true, dtypes: ['Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb' },
-    IN_RANGE: { id: 36, title: 'IN_RANGE', dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon belül' },
-    OUT_RANGE: { id: 37, title: 'OUT_RANGE', dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon kívül' },
+    CMP_EQ: { id: 30, title: '==', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Egyenlő' },
+    CMP_NE: { id: 31, title: '<>', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nem egyenlő' },
+    CMP_GE: { id: 32, title: '>=', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb vagy egyenlő' },
+    CMP_LE: { id: 33, title: '<=', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb vagy egyenlő' },
+    CMP_GT: { id: 34, title: '>', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb' },
+    CMP_LT: { id: 35, title: '<', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb' },
+    IN_RANGE: { id: 36, title: 'IN_RANGE', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon belül' },
+    OUT_RANGE: { id: 37, title: 'OUT_RANGE', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon kívül' },
 
-    ADD: { id: 40, title: 'ADD', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Összeadás' },
-    SUB: { id: 41, title: 'SUB', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Kivonás' },
-    MUL: { id: 42, title: 'MUL', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Szorzás' },
-    DIV: { id: 43, title: 'DIV', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Osztás' },
-    MOD: { id: 44, title: 'MOD', en: true, dtypes: ['Int', 'DInt'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Osztási maradék' },
-    NEG: { id: 45, title: 'NEG', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Előjelváltás' },
-    ABS: { id: 46, title: 'ABS', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Abszolút érték' },
-    INC: { id: 47, title: 'INC', en: true, dtypes: ['Int', 'DInt'], dt: 'Int', in: [], out: [P('IN/OUT', 'dt', { inout: true })], desc: 'Növelés eggyel' },
-    DEC: { id: 48, title: 'DEC', en: true, dtypes: ['Int', 'DInt'], dt: 'Int', in: [], out: [P('IN/OUT', 'dt', { inout: true })], desc: 'Csökkentés eggyel' },
-    MIN: { id: 49, title: 'MIN', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Minimum' },
-    MAX: { id: 50, title: 'MAX', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Maximum' },
-    LIMIT: { id: 51, title: 'LIMIT', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('MN', 'dt'), P('IN', 'dt'), P('MX', 'dt')], out: [P('OUT', 'dt')], desc: 'Határolás' },
-    SQR: { id: 52, title: 'SQR', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Négyzet' },
-    SQRT: { id: 53, title: 'SQRT', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Négyzetgyök' },
+    ADD: { id: 40, title: 'ADD', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Összeadás' },
+    SUB: { id: 41, title: 'SUB', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Kivonás' },
+    MUL: { id: 42, title: 'MUL', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Szorzás' },
+    DIV: { id: 43, title: 'DIV', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Osztás' },
+    MOD: { id: 44, title: 'MOD', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Osztási maradék' },
+    NEG: { id: 45, title: 'NEG', en: true, dtypes: ['SInt', 'Int', 'DInt', 'Real', 'LReal'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Előjelváltás' },
+    ABS: { id: 46, title: 'ABS', en: true, dtypes: ['SInt', 'Int', 'DInt', 'Real', 'LReal'], dt: 'Int', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Abszolút érték' },
+    INC: { id: 47, title: 'INC', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', in: [], out: [P('IN/OUT', 'dt', { inout: true })], desc: 'Növelés eggyel' },
+    DEC: { id: 48, title: 'DEC', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', in: [], out: [P('IN/OUT', 'dt', { inout: true })], desc: 'Csökkentés eggyel' },
+    MIN: { id: 49, title: 'MIN', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Minimum' },
+    MAX: { id: 50, title: 'MAX', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Maximum' },
+    LIMIT: { id: 51, title: 'LIMIT', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', in: [P('MN', 'dt'), P('IN', 'dt'), P('MX', 'dt')], out: [P('OUT', 'dt')], desc: 'Határolás' },
+    SQR: { id: 52, title: 'SQR', en: true, dtypes: ['Real', 'LReal'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Négyzet' },
+    SQRT: { id: 53, title: 'SQRT', en: true, dtypes: ['Real', 'LReal'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Négyzetgyök' },
 
-    MOVE: { id: 60, title: 'MOVE', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 1, max: 16, def: 1, what: 'Kimenetek száma', seq: [['OUT', 1]], unit: 'kimenet' }, in: [P('IN', 'dt')], out: [P('OUT1', 'dt')], desc: 'Érték másolása (több kimenetre is)' },
+    MOVE: { id: 60, title: 'MOVE', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Bool', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', varPins: { min: 1, max: 16, def: 1, what: 'Kimenetek száma', seq: [['OUT', 1]], unit: 'kimenet' }, in: [P('IN', 'dt')], out: [P('OUT1', 'dt')], desc: 'Érték másolása (több kimenetre is)' },
 
-    CONV: { id: 70, title: 'CONV', en: true, dtypes: ['Int', 'DInt', 'Real', 'Byte', 'Word', 'DWord'], dt: 'Int', dt2types: ['Int', 'DInt', 'Real', 'Byte', 'Word', 'DWord'], dt2: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Konvertálás' },
-    ROUND: { id: 71, title: 'ROUND', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Kerekítés' },
-    TRUNC: { id: 72, title: 'TRUNC', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Egészrész' },
-    CEIL: { id: 73, title: 'CEIL', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Felfelé kerekítés' },
-    FLOOR: { id: 74, title: 'FLOOR', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Lefelé kerekítés' },
-    NORM_X: { id: 75, title: 'NORM_X', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('MIN', 'dt'), P('VALUE', 'dt'), P('MAX', 'dt')], out: [P('OUT', 'Real')], desc: 'Normálás 0..1 közé' },
-    SCALE_X: { id: 76, title: 'SCALE_X', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', in: [P('MIN', 'dt'), P('VALUE', 'Real'), P('MAX', 'dt')], out: [P('OUT', 'dt')], desc: 'Skálázás' },
+    CONV: { id: 70, title: 'CONV', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Byte', 'Word', 'DWord', 'Char'], dt: 'Int', dt2types: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Byte', 'Word', 'DWord', 'Char'], dt2: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Konvertálás' },
+    ROUND: { id: 71, title: 'ROUND', en: true, dtypes: ['Real', 'LReal'], dt: 'Real', dt2types: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Kerekítés' },
+    TRUNC: { id: 72, title: 'TRUNC', en: true, dtypes: ['Real', 'LReal'], dt: 'Real', dt2types: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Egészrész' },
+    CEIL: { id: 73, title: 'CEIL', en: true, dtypes: ['Real', 'LReal'], dt: 'Real', dt2types: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Felfelé kerekítés' },
+    FLOOR: { id: 74, title: 'FLOOR', en: true, dtypes: ['Real', 'LReal'], dt: 'Real', dt2types: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Lefelé kerekítés' },
+    NORM_X: { id: 75, title: 'NORM_X', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real'], dt: 'Int', in: [P('MIN', 'dt'), P('VALUE', 'dt'), P('MAX', 'dt')], out: [P('OUT', 'Real')], desc: 'Normálás 0..1 közé' },
+    SCALE_X: { id: 76, title: 'SCALE_X', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real'], dt: 'Int', in: [P('MIN', 'dt'), P('VALUE', 'Real'), P('MAX', 'dt')], out: [P('OUT', 'dt')], desc: 'Skálázás' },
 
     AND_W: { id: 80, title: 'AND', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti ÉS' },
     OR_W: { id: 81, title: 'OR', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Bitenkénti VAGY' },
@@ -143,19 +158,19 @@
     ATAN: { id: 97, title: 'ATAN', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Arkusz tangens (radiánban)' },
     FRAC: { id: 98, title: 'FRAC', en: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Törtrész' },
     EXPT: { id: 99, title: 'EXPT', en: true, dtypes: ['Real'], dt: 'Real', dt2types: ['Int', 'DInt', 'Real'], dt2: 'Real', dt2sep: ' ** ', in: [P('IN1', 'dt'), P('IN2', 'dt2')], out: [P('OUT', 'dt')], desc: 'Hatványozás (IN1 az IN2-ediken)' },
-    CALCULATE: { id: 100, title: 'CALCULATE', en: true, dtypes: ['Int', 'DInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Képlet számítása (OUT := kifejezés)' },
+    CALCULATE: { id: 100, title: 'CALCULATE', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 1]], unit: 'bemenet' }, in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'dt')], desc: 'Képlet számítása (OUT := kifejezés)' },
     OK: { id: 101, title: 'OK', cmp: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [], desc: 'Érvényes (véges) Real-érték?' },
     NOT_OK: { id: 102, title: 'NOT_OK', cmp: true, dtypes: ['Real'], dt: 'Real', in: [P('IN', 'dt')], out: [], desc: 'Érvénytelen Real-érték (NaN vagy végtelen)?' },
 
     SWAP: { id: 110, title: 'SWAP', en: true, dtypes: ['Word', 'DWord'], dt: 'Word', in: [P('IN', 'dt')], out: [P('OUT', 'dt')], desc: 'Bájtsorrend megfordítása' },
-    MOVE_BLK: { id: 111, title: 'MOVE_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület másolása (COUNT elem az IN címtől az OUT címre)' },
-    UMOVE_BLK: { id: 112, title: 'UMOVE_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület másolása megszakítás nélkül' },
-    FILL_BLK: { id: 113, title: 'FILL_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület feltöltése (COUNT elem az OUT címtől)' },
-    UFILL_BLK: { id: 114, title: 'UFILL_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'Int', 'DInt', 'Real', 'Time'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület feltöltése megszakítás nélkül' },
+    MOVE_BLK: { id: 111, title: 'MOVE_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület másolása (COUNT elem az IN címtől az OUT címre)' },
+    UMOVE_BLK: { id: 112, title: 'UMOVE_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület másolása megszakítás nélkül' },
+    FILL_BLK: { id: 113, title: 'FILL_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület feltöltése (COUNT elem az OUT címtől)' },
+    UFILL_BLK: { id: 114, title: 'UFILL_BLK', en: true, blk: true, dtypes: ['Byte', 'Word', 'DWord', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('IN', 'dt'), P('COUNT', 'Int')], out: [P('OUT', 'dt')], desc: 'Terület feltöltése megszakítás nélkül' },
 
-    SEL: { id: 120, title: 'SEL', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', in: [P('G', 'Bool'), P('IN0', 'dt'), P('IN1', 'dt')], out: [P('OUT', 'dt')], desc: 'Kiválasztás (G = 0 → IN0, G = 1 → IN1)' },
-    MUX: { id: 121, title: 'MUX', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 0]], unit: 'bemenet' }, in: [P('K', 'Int'), P('IN0', 'dt'), P('IN1', 'dt'), P('ELSE', 'dt', { opt: true })], out: [P('OUT', 'dt')], desc: 'Multiplexer (a K-adik bemenet kerül a kimenetre)' },
-    DEMUX: { id: 122, title: 'DEMUX', en: true, dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord', 'Bool'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Kimenetek száma', seq: [['OUT', 0]], unit: 'kimenet' }, in: [P('K', 'Int'), P('IN', 'dt')], out: [P('OUT0', 'dt', { opt: true }), P('OUT1', 'dt', { opt: true }), P('ELSE', 'dt', { opt: true })], desc: 'Demultiplexer (a bemenet a K-adik kimenetre kerül)' },
+    SEL: { id: 120, title: 'SEL', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Bool', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', in: [P('G', 'Bool'), P('IN0', 'dt'), P('IN1', 'dt')], out: [P('OUT', 'dt')], desc: 'Kiválasztás (G = 0 → IN0, G = 1 → IN1)' },
+    MUX: { id: 121, title: 'MUX', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Bool', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Bemenetek száma', seq: [['IN', 0]], unit: 'bemenet' }, in: [P('K', 'Int'), P('IN0', 'dt'), P('IN1', 'dt'), P('ELSE', 'dt', { opt: true })], out: [P('OUT', 'dt')], desc: 'Multiplexer (a K-adik bemenet kerül a kimenetre)' },
+    DEMUX: { id: 122, title: 'DEMUX', en: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Bool', 'Char', 'Date', 'Time_Of_Day'], dt: 'Int', varPins: { min: 2, max: 16, def: 2, what: 'Kimenetek száma', seq: [['OUT', 0]], unit: 'kimenet' }, in: [P('K', 'Int'), P('IN', 'dt')], out: [P('OUT0', 'dt', { opt: true }), P('OUT1', 'dt', { opt: true }), P('ELSE', 'dt', { opt: true })], desc: 'Demultiplexer (a bemenet a K-adik kimenetre kerül)' },
     DECO: { id: 123, title: 'DECO', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'Int')], out: [P('OUT', 'dt')], desc: 'Dekódolás (az OUT IN-edik bitje 1, a többi 0)' },
     ENCO: { id: 124, title: 'ENCO', en: true, dtypes: ['Byte', 'Word', 'DWord'], dt: 'Word', in: [P('IN', 'dt')], out: [P('OUT', 'Int')], desc: 'Kódolás (a legalacsonyabb 1-es bit sorszáma)' },
 
@@ -625,8 +640,14 @@
       if (!type) { errors.push({ where: 'tag', index: i, msg: `"${name}": ismeretlen adattípus (${tg.type}).` }); return; }
       if (!a || a.db !== undefined) { errors.push({ where: 'tag', index: i, msg: `"${name}": érvénytelen cím (${tg.addr || 'üres'}). DB-változót a DB-ben adj meg.` }); return; }
       const need = TYPE_SIZE[type];
+      // LReal: duplaszó-cím (%MD), de 8 bájtot foglal (mint az ipari szerkesztőben)
+      if (type === T.LREAL && a.width === 4) {
+        if (!checkAddrRange({ area: a.area, offset: a.offset, width: 8 })) { errors.push({ where: 'tag', index: i, msg: `"${name}": a cím kívül esik a memóriaterületen (az LReal 8 bájt).` }); return; }
+        map.set(key, { name, type, area: a.area, offset: a.offset, bit: a.bit, addr: a.text, comment: tg.comment || '' });
+        return;
+      }
       if (need !== a.width) {
-        const hint = type === T.BOOL ? 'bitcím kell, pl. %M0.0' : need === 1 ? 'bájtcím kell, pl. %MB0' : need === 2 ? 'szócím kell, pl. %MW0' : 'duplaszó-cím kell, pl. %MD0';
+        const hint = type === T.BOOL ? 'bitcím kell, pl. %M0.0' : type === T.LREAL ? 'duplaszó-cím kell (8 bájtot foglal), pl. %MD0' : need === 1 ? 'bájtcím kell, pl. %MB0' : need === 2 ? 'szócím kell, pl. %MW0' : 'duplaszó-cím kell, pl. %MD0';
         errors.push({ where: 'tag', index: i, msg: `"${name}" (${tg.type}): a cím nem illik a típushoz – ${hint}.` });
         return;
       }
@@ -634,6 +655,69 @@
       map.set(key, { name, type, area: a.area, offset: a.offset, bit: a.bit, addr: a.text, comment: tg.comment || '' });
     });
     return { map, errors };
+  }
+
+  // ------------------------------------------------------------------
+  // Típusos állandók (TIA): SINT#-5, USINT#200, UINT#60000, UDINT#4000000000, INT#, DINT#, LREAL#1.5, REAL#,
+  // CHAR#'A' / 'A' / CHAR#65, D#2024-01-31 / DATE#, TOD#12:30:15.250 / TIME_OF_DAY#
+  // A Date a napok száma 1990-01-01 óta (UInt), a Time_Of_Day az éjfél óta eltelt ms (UDInt) – mint az S7-ben.
+  // ------------------------------------------------------------------
+  const DATE_EPOCH = Date.UTC(1990, 0, 1);
+  function parseDateText(t) {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(t).trim());
+    if (!m) return null;
+    const y = +m[1], mo = +m[2], d = +m[3];
+    const ms = Date.UTC(y, mo - 1, d);
+    const dt = new Date(ms);
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+    const n = Math.round((ms - DATE_EPOCH) / 86400000);
+    return n >= 0 && n <= 65378 ? n : null;
+  }
+  function formatDate(n) { const d = new Date(DATE_EPOCH + (n >>> 0) * 86400000); return 'D#' + d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); }
+  function parseTodText(t) {
+    const m = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,3}))?)?$/.exec(String(t).trim());
+    if (!m) return null;
+    const h = +m[1], mi = +m[2], se = +(m[3] || 0), ms = m[4] ? +(m[4] + '00').slice(0, 3) : 0;
+    if (h > 23 || mi > 59 || se > 59) return null;
+    return ((h * 60 + mi) * 60 + se) * 1000 + ms;
+  }
+  function formatTod(v) {
+    v = v >>> 0;
+    const ms = v % 1000, s = Math.floor(v / 1000) % 60, mi = Math.floor(v / 60000) % 60, h = Math.floor(v / 3600000);
+    return 'TOD#' + String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(ms).padStart(3, '0');
+  }
+  function formatChar(v) { v &= 0xFF; return v >= 32 && v < 127 && v !== 39 ? "'" + String.fromCharCode(v) + "'" : v === 39 ? "'$''" : "'$" + v.toString(16).toUpperCase().padStart(2, '0') + "'"; }
+  function parseCharText(t) {
+    t = String(t).trim();
+    let m = /^'(.)'$/.exec(t);
+    if (m) { const c = m[1].charCodeAt(0); return c <= 255 ? c : null; }
+    m = /^'\$([0-9A-F]{2})'$/i.exec(t);
+    if (m) return parseInt(m[1], 16);
+    if (t === "'$''") return 39;
+    if (/^\d+$/.test(t)) { const v = +t; return v <= 255 ? v : null; }
+    return null;
+  }
+  const TYPED_INT = { SINT: T.SINT, USINT: T.USINT, INT: T.INT, UINT: T.UINT, DINT: T.DINT, UDINT: T.UDINT, BYTE: T.BYTE, WORD: T.WORD, DWORD: T.DWORD };
+  function parseTypedLiteral(s) {
+    let m = /^'.'$|^'\$[0-9A-F]{2}'$|^'\$''$/i.exec(s);
+    if (m) { const v = parseCharText(s); return v === null ? { error: `Érvénytelen karakter: ${s}` } : { kind: 'const', type: T.CHAR, value: v }; }
+    m = /^([A-Z_]+)#(.+)$/i.exec(s);
+    if (!m) return null;
+    const pfx = m[1].toUpperCase(), body = m[2].trim();
+    if (pfx === 'CHAR') { const v = parseCharText(body); return v === null ? { error: `Érvénytelen karakter: ${s}` } : { kind: 'const', type: T.CHAR, value: v }; }
+    if (pfx === 'D' || pfx === 'DATE') { const v = parseDateText(body); return v === null ? { error: `Érvénytelen dátum (D#1990-01-01 … D#2168-12-31): ${s}` } : { kind: 'const', type: T.DATE, value: v }; }
+    if (pfx === 'TOD' || pfx === 'TIME_OF_DAY') { const v = parseTodText(body); return v === null ? { error: `Érvénytelen napszak (TOD#óó:pp:mm.ezr): ${s}` } : { kind: 'const', type: T.TOD, value: v }; }
+    if (pfx === 'LREAL' || pfx === 'REAL') {
+      if (!/^[+-]?(\d+[.,]\d*|[.,]\d+|\d+)(E[+-]?\d+)?$/i.test(body)) return { error: `Érvénytelen valós állandó: ${s}` };
+      const x = parseFloat(body.replace(',', '.'));
+      return pfx === 'LREAL' ? { kind: 'const', type: T.LREAL, value: x, exact: x } : { kind: 'const', type: T.REAL, value: Math.fround(x), exact: x };
+    }
+    if (TYPED_INT[pfx] !== undefined && /^[+-]?\d+$/.test(body)) {
+      const t = TYPED_INT[pfx], v = parseInt(body, 10);
+      if (!constFits(t, v) && !(isBitString(t) && v < 0)) return { error: `Az állandó nem fér el ${TYPE_NAME[t]} típusban: ${s}` };
+      return { kind: 'const', type: t, value: v, typed: true };
+    }
+    return null;
   }
 
   // Operandus szöveg -> {kind:'mem'|'const', type, area, offset, bit, value} vagy {error}
@@ -709,6 +793,7 @@
     }
     const up = s.toUpperCase();
     if (up === 'TRUE' || up === 'FALSE') return { kind: 'const', type: T.BOOL, value: up === 'TRUE' ? 1 : 0 };
+    { const tl = parseTypedLiteral(s); if (tl) return tl; }
     if (/^(T|TIME)#/i.test(s)) {
       const v = parseTime(s);
       if (v === null) return { error: `Érvénytelen időállandó: ${s}` };
@@ -728,12 +813,13 @@
     }
     if (/^[+-]?\d+$/.test(s)) {
       const v = parseInt(s, 10);
-      if (v < -2147483648 || v > 2147483647) return { error: `Túl nagy egész szám: ${s}` };
-      return { kind: 'const', type: (v < -32768 || v > 32767) ? T.DINT : T.INT, value: v };
+      if (v < -2147483648 || v > 4294967295) return { error: `Túl nagy egész szám: ${s}` };
+      return { kind: 'const', type: v > 2147483647 ? T.UDINT : (v < -32768 || v > 32767) ? T.DINT : T.INT, value: v };
     }
-    // tizedesvessző is elfogadott (2,5 = 2.5)
+    // tizedesvessző is elfogadott (2,5 = 2.5); az exact a pontos (LReal) érték
     if (/^[+-]?(\d+[.,]\d*|[.,]\d+|\d+)(E[+-]?\d+)?$/i.test(s)) {
-      return { kind: 'const', type: T.REAL, value: Math.fround(parseFloat(s.replace(',', '.'))) };
+      const x = parseFloat(s.replace(',', '.'));
+      return { kind: 'const', type: T.REAL, value: Math.fround(x), exact: x };
     }
     // időtartam T# nélkül: 2s, 500ms, 1m30s, 1,5s
     if (isBareDuration(s)) {
@@ -776,7 +862,7 @@
       if (M === 'ET') { off = 0; type = T.TIME; } else if (M === 'Q') { off = 12; bit = 1; } else if (M === 'IN') { off = 12; bit = 0; }
     } else if (kind === 'CTU' || kind === 'CTD' || kind === 'CTUD') {
       group = 'counter';
-      if (M === 'CV') { if (ins.dt === 'DInt') { off = 0; type = T.DINT; } else { off = 2; type = T.INT; } }
+      if (M === 'CV') { type = TYPE_BY_NAME[ins.dt] || T.INT; off = 4 - TYPE_SIZE[type]; }
       else if (M === 'CU') { off = 4; bit = 0; } else if (M === 'CD') { off = 4; bit = 1; }
       else if (M === 'QU' || (M === 'Q' && kind === 'CTU')) { off = 4; bit = 2; fw = true; }
       else if (M === 'QD' || (M === 'Q' && kind === 'CTD')) { off = 4; bit = 3; fw = true; }
@@ -796,7 +882,7 @@
 
   // Változó típusa: elemi típus vagy egydimenziós tömb – "Array[0..9] of Int" (Studio 0.5.9)
   // → { type: elemtípus, arr: { lo, hi, n } } vagy null
-  const ARRAY_RE = /^\s*Array\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]\s*of\s+([A-Za-z]+)\s*$/i;
+  const ARRAY_RE = /^\s*Array\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]\s*of\s+([A-Za-z_]+)\s*$/i;
   const ARRAY_MAX = 4096;
   function parseVarType(s) {
     const t = TYPE_BY_NAME[s];
@@ -810,7 +896,7 @@
   }
   const arrayTypeText = (lo, hi, elem) => `Array[${lo}..${hi}] of ${elem}`;
   // tömb kezdő-/alapértékei: elemenként pontosvesszővel (nem Real elemnél vesszővel is) – a szerkesztő elemenként írja
-  const splitArrayValues = (txt, type) => (String(txt == null ? '' : txt).trim() ? String(txt).trim().split(type === T.REAL ? /\s*;\s*/ : /\s*[;,]\s*/) : []);
+  const splitArrayValues = (txt, type) => (String(txt == null ? '' : txt).trim() ? String(txt).trim().split(type === T.REAL || type === T.LREAL || type === T.CHAR ? /\s*;\s*/ : /\s*[;,]\s*/) : []);
   function setArrayValue(txt, type, k, val) {
     const parts = splitArrayValues(txt, type);
     while (parts.length <= k) parts.push('');
@@ -924,23 +1010,27 @@
   function typeCompatible(want, got, isConst) {
     if (want === got) return true;
     if (isConst) {
-      if (isIntType(want) && (got === T.INT || got === T.DINT) && want !== T.TIME) return true;
+      const intConst = got === T.INT || got === T.DINT || got === T.UDINT;
+      if (isInteger(want) && intConst) return true;
       if (want === T.TIME && (got === T.INT || got === T.DINT)) return true;
-      if (want === T.REAL && (got === T.INT || got === T.DINT)) return true;
+      if (isRealT(want) && intConst) return true;
+      if (want === T.LREAL && got === T.REAL) return true;
+      if (want === T.DWORD && got === T.UDINT) return true;
       if (isBitString(want) && (got === T.WORD || got === T.DWORD || got === T.INT || got === T.DINT)) return true;
       if (want === T.INT && got === T.WORD) return true;
       if (want === T.DINT && (got === T.WORD || got === T.DWORD)) return true;
       return false;
     }
     // Azonos szélesség elfogadható (pl. %MW10 Int-ként), de Real és egész nem keverhető
-    if ((want === T.REAL) !== (got === T.REAL)) return false;
+    if (isRealT(want) !== isRealT(got)) return false;
     if (TYPE_SIZE[want] === TYPE_SIZE[got] && TYPE_SIZE[want] > 0) return true;
     return false;
   }
 
   function constFits(type, value) {
-    if (type === T.REAL || type === T.BOOL) return true;
+    if (isRealT(type) || type === T.BOOL) return true;
     const r = TYPE_RANGE[type];
+    if (!r) return false;
     return value >= r[0] && value <= r[1];
   }
 
@@ -2596,7 +2686,7 @@
 
   // Közvetlen cím a GET/PUT-hoz: P#DB1.DBX0.0 BYTE 10, P#M100.0 WORD 2, vagy egyszerű cím (%MB4, %MW10, %DB2.DBD0).
   // Visszaad: { area, db, off, len, text } vagy { error }
-  const PTR_UNITS = { BOOL: 1, BYTE: 1, CHAR: 1, WORD: 2, INT: 2, DWORD: 4, DINT: 4, REAL: 4, TIME: 4 };
+  const PTR_UNITS = { BOOL: 1, BYTE: 1, CHAR: 1, SINT: 1, USINT: 1, WORD: 2, INT: 2, UINT: 2, DATE: 2, DWORD: 4, DINT: 4, UDINT: 4, REAL: 4, TIME: 4, TOD: 4, LREAL: 8 };
   function parsePtr(text) {
     const s = String(text || '').trim().toUpperCase().replace(/\s+/g, ' ');
     if (!s) return { error: 'üres' };
@@ -2609,7 +2699,7 @@
       }
       if (+m[4] !== 0) return { error: `a terület csak bájthatáron kezdődhet (${m[3]}.0) – egy bithez BOOL 1 kell` };
       const u = PTR_UNITS[m[5]];
-      if (!u) return { error: `ismeretlen típus a mutatóban: ${m[5]} (BOOL, BYTE, WORD, INT, DWORD, DINT, REAL)` };
+      if (!u) return { error: `ismeretlen típus a mutatóban: ${m[5]} (BOOL, BYTE, CHAR, SINT, USINT, WORD, INT, UINT, DATE, DWORD, DINT, UDINT, REAL, TIME, TOD, LREAL)` };
       const len = u * (+m[6]);
       return m[1] ? { area: AREA.D, db: +m[1], off: +m[3], len, text: `P#DB${+m[1]}.DBX${+m[3]}.0 ${m[5]} ${+m[6]}` }
         : { area: AREA[m[2]], db: 0, off: +m[3], len, text: `P#${m[2]}${+m[3]}.0 ${m[5]} ${+m[6]}` };
@@ -2806,6 +2896,7 @@
           if (op.local) { errors.push(Object.assign({ msg: `${sc.name}: lokális változó (#) nem köthető HMI-hoz: ${txt}` }, where)); return null; }
           if (op.dyn) { errors.push(Object.assign({ msg: `${sc.name}: HMI-hoz csak állandó indexű tömbelem köthető (pl. "DB".Tömb[3]): ${txt}` }, where)); return null; }
           if ([AREA.I, AREA.Q, AREA.M, AREA.D].indexOf(op.area) < 0) { errors.push(Object.assign({ msg: `${sc.name}: ez a memóriaterület nem érhető el a HMI-ből: ${txt}` }, where)); return null; }
+          if (op.type > T.TIME) { errors.push(Object.assign({ msg: `${sc.name}: ${TYPE_NAME[op.type]} típusú változó még nem köthető HMI-objektumhoz (${txt}); a HMI a Bool, Byte, Word, DWord, Int, DInt, Real és Time típust ismeri. Tipp: MOVE / CONV egy ilyen típusú segédváltozóba.` }, where)); return null; }
           const isBool = op.type === T.BOOL;
           if (want === 'bool' && !isBool) { errors.push(Object.assign({ msg: `${sc.name}: ${what} Bool változót kér (${txt}: ${TYPE_NAME[op.type]}).` }, where)); return null; }
           if (want === 'num' && isBool) { errors.push(Object.assign({ msg: `${sc.name}: ez az objektum számot kér, nem Bool-t (${txt}).` }, where)); return null; }
@@ -2939,9 +3030,12 @@
     patch16(at, v) { this.b[at] = v & 0xFF; this.b[at + 1] = (v >> 8) & 0xFF; }
     operand(o) {
       if (!o) { this.u8(AREA.NONE << 4); this.u8(0); this.u8(0); this.u8(0); this.u8(0); return; }
-      if (o.slot !== undefined) { this.u8(((9 + o.slot) << 4) | o.type); this.u8(0); this.u16(0); this.u8(0); return; }
+      const vt = vmT(o.type);
+      if (isNewVmType(vt)) this.fw0100 = true;
+      if (o.slot !== undefined) { this.u8(((9 + o.slot) << 4) | vt); this.u8(0); this.u16(0); this.u8(0); return; }
       if (o.kind === 'const') {
-        this.u8((AREA.K << 4) | o.type);
+        if (vt === T.LREAL) throw new Error('LReal állandó csak a D-területi állandótárból (fordítóhiba)');
+        this.u8((AREA.K << 4) | vt);
         if (o.type === T.REAL) {
           const f = new Float32Array([o.value]);
           const u = new Uint8Array(f.buffer);
@@ -2949,7 +3043,7 @@
         } else this.i32(o.value | 0);
         return;
       }
-      this.u8((o.area << 4) | o.type);
+      this.u8((o.area << 4) | vt);
       this.u8(o.bit || 0);
       this.u16(o.offset);
       this.u8(0);
@@ -3188,7 +3282,7 @@
       });
     }
     function newShared() {
-      const st = { e: new Emitter(), traceMap: {}, traceCount: 0, instances: new Map(), xTop: 0, hiddenBase: -1, hiddenBits: 0, calls: [], instList: [], pgIds: new Set(), pgDyn: false };
+      const st = { e: new Emitter(), traceMap: {}, traceCount: 0, instances: new Map(), xTop: 0, hiddenBase: -1, hiddenBits: 0, calls: [], instList: [], pgIds: new Set(), pgDyn: false, kbase: 0, kpool: [], kmap: new Map() };
       st.allocX = (size) => { st.xTop = (st.xTop + 3) & ~3; const o = st.xTop; st.xTop += size; return o; };
       return st;
     }
@@ -3266,7 +3360,8 @@
       function emitBox(id, dt, dt2, inst, ops, tail, ni, el) {
         prepIdx(ni, el, ops);
         if (id >= 90) st.fw040 = true;
-        e.u8(OP.BOX); e.u8(id); e.u8(dt); e.u8(dt2); e.u16(inst); e.u8(ops.length);
+        if (isNewVmType(dt) || isNewVmType(dt2)) e.fw0100 = true;
+        e.u8(OP.BOX); e.u8(id); e.u8(vmT(dt)); e.u8(vmT(dt2)); e.u16(inst); e.u8(ops.length);
         ops.forEach((o) => e.operand(o));
         if (tail) { e.u8(tail.length); tail.forEach((x) => e.u8(x)); }
       }
@@ -3409,12 +3504,21 @@
           }
           if (o.kind === 'const') {
             if (!constFits(want, o.value)) { err(ni, el, `${pinName}: az állandó (${text}) nem fér el ${TYPE_NAME[want]} típusban.`, pinName); return null; }
+            // LReal állandó: 8 bájt, a K-operandusba nem fér – a D-terület végi állandótárba kerül (csak olvasható)
+            if (want === T.LREAL) return lrealConst(o.exact !== undefined ? o.exact : o.value);
             o.type = want;
             if (want === T.REAL) o.value = Math.fround(o.value);
           }
         }
         noteUse(o);
         return o;
+      }
+      // LReal állandó az állandótárban (D-terület, az adatblokkok után; a kezdőértékekkel töltődik be)
+      function lrealConst(x) {
+        const key = Object.is(x, -0) ? '-0' : String(x);
+        if (!st.kmap.has(key)) { st.kmap.set(key, st.kpool.length); st.kpool.push(x); }
+        e.fw0100 = true;
+        return { kind: 'mem', type: T.LREAL, area: AREA.D, offset: st.kbase + st.kmap.get(key) * 8, bit: 0, addr: '', kconst: true };
       }
       function trace(el) {
         if (st.traceCount >= MAX_TRACE) return;
@@ -3771,7 +3875,7 @@
       dInitList.push(info);
     }
     if (dTop > AREA_SIZE[AREA.D]) errors.push({ msg: `Elfogyott az adatblokk-memória (${dTop} / ${AREA_SIZE[AREA.D]} bájt).` });
-    const dInit = new Uint8Array(Math.min(dTop, AREA_SIZE[AREA.D]));
+    let dInit = new Uint8Array(Math.min(dTop, AREA_SIZE[AREA.D]));
     for (const info of dInitList) {
       for (const v of info.vars.values()) {
         const txt = v.def === undefined || v.def === null ? '' : String(v.def).trim();
@@ -3801,6 +3905,7 @@
 
     // 2. menet: minden kódblokk lefordítása
     const st = newShared();
+    st.kbase = (dTop + 7) & ~7;
     const symCtx = { map: sym.map, dbs, dbByNum, insts: st.instances, gInsts: st.instances };
     const table = [];
     const fbInstances = [];
@@ -3813,6 +3918,15 @@
       if (r.insts) blockInsts.set(b.id, r.insts);
     });
     const e = st.e;
+    // LReal állandótár a D-terület végén (a DB-k után) – a kezdőértékek részeként töltődik be
+    if (st.kpool.length) {
+      const top = st.kbase + st.kpool.length * 8;
+      if (top > AREA_SIZE[AREA.D]) errors.push({ msg: `Elfogyott az adatblokk-memória az LReal állandók miatt (${top} / ${AREA_SIZE[AREA.D]} bájt).` });
+      const nd = new Uint8Array(Math.min(top, AREA_SIZE[AREA.D]));
+      nd.set(dInit);
+      st.kpool.forEach((x, i) => encodeValue(T.LREAL, x).forEach((bt, q) => { const at = st.kbase + i * 8 + q; if (at < nd.length) nd[at] = bt; }));
+      dInit = nd;
+    }
     // rekurzió és hívatlan blokkok
     const graph = new Map();
     for (const c of st.calls) { if (!graph.has(c.from)) graph.set(c.from, new Set()); graph.get(c.from).add(c.to); }
@@ -4100,7 +4214,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -4338,17 +4452,31 @@
   const floatToBits = (f) => { f32[0] = f; return u32v[0]; };
 
   function wrapType(type, v) {
-    switch (type) {
+    switch (vmT(type)) {
       case T.BOOL: return v ? 1 : 0;
-      case T.BYTE: return v & 0xFF;
-      case T.WORD: return v & 0xFFFF;
-      case T.DWORD: return v >>> 0;
+      case T.BYTE: case T.USINT: return v & 0xFF;
+      case T.WORD: case T.UINT: return v & 0xFFFF;
+      case T.DWORD: case T.UDINT: return v >>> 0;
       case T.INT: return (v << 16) >> 16;
+      case T.SINT: return (v << 24) >> 24;
       case T.DINT: case T.TIME: return v | 0;
       case T.REAL: return Math.fround(v);
+      case T.LREAL: return +v;
     }
     return v;
   }
+  // Real/LReal -> egész a céltípusra: UDInt-nél 0..4294967295 közé telít, a többinél a régi (int32) viselkedés
+  function realToIntT(as, v) {
+    if (vmT(as) !== T.UDINT) return realToInt(v);
+    if (!isFinite(v)) return 0;
+    if (v >= 4294967295) return 4294967295;
+    if (v <= 0) return 0;
+    return Math.trunc(v);
+  }
+  // LReal (8 bájt, big-endian IEEE 754 double)
+  const f64buf = new DataView(new ArrayBuffer(8));
+  function bytesToDouble(m, o) { for (let i = 0; i < 8; i++) f64buf.setUint8(i, m[o + i]); return f64buf.getFloat64(0); }
+  function doubleToBytes(x) { f64buf.setFloat64(0, x !== x ? NaN : x); const out = []; for (let i = 0; i < 8; i++) out.push(f64buf.getUint8(i)); if (x !== x) return [0x7F, 0xF8, 0, 0, 0, 0, 0, 0]; return out; }
   // REAL -> egész konverzió (C-vel azonos: csonkolás, telítés nélkül tartományon belül)
   function realToInt(v) {
     if (!isFinite(v)) return 0;
@@ -4484,11 +4612,14 @@
       let v, src = o.type;
       if (o.area === AREA.K) {
         if (src === T.REAL) v = bitsToFloat(o.raw);
-        else if (src === T.BYTE || src === T.WORD || src === T.DWORD) v = o.raw >>> 0;
-        else v = o.raw | 0;
+        else if (src === T.BYTE || src === T.WORD || src === T.DWORD || src === T.USINT || src === T.UINT || src === T.UDINT) v = wrapType(src, o.raw >>> 0);
+        else v = wrapType(src, o.raw | 0);
       } else if (!this.isMem(o.area)) return 0;
       else if (src === T.BOOL) v = this.getBit(o.area, o.off, o.bit);
-      else {
+      else if (src === T.LREAL) {
+        const [m, eo] = this.res(o.area, o.off);
+        v = m && eo + 8 <= m.length ? bytesToDouble(m, eo) : 0;
+      } else {
         const raw = this.readRaw(o.area, o.off, TYPE_SIZE[src]);
         if (src === T.REAL) v = bitsToFloat(raw);
         else v = wrapType(src, raw);
@@ -4498,7 +4629,8 @@
     convert(v, src, as) {
       if (as === src || !as) return v;
       if (as === T.REAL) return Math.fround(v);
-      if (src === T.REAL) return wrapType(as, realToInt(v));
+      if (as === T.LREAL) return +v;
+      if (src === T.REAL || src === T.LREAL) return wrapType(as, realToIntT(as, v));
       return wrapType(as, v);
     }
     wrVal(o, v, srcType) {
@@ -4507,6 +4639,7 @@
       const x = this.convert(v, srcType, dst);
       if (dst === T.BOOL) { this.setBit(o.area, o.off, o.bit, x); return; }
       if (dst === T.REAL) this.writeRaw(o.area, o.off, 4, floatToBits(x));
+      else if (dst === T.LREAL) { const [m, eo] = this.res(o.area, o.off); if (m && eo + 8 <= m.length) m.set(doubleToBytes(x), eo); }
       else this.writeRaw(o.area, o.off, TYPE_SIZE[dst], x);
     }
     // példánymemória: X (OB/FC) vagy az FB példány-DB-je (0x8000 jelző)
@@ -4808,6 +4941,7 @@
         case 'CTU': case 'CTD': case 'CTUD': {
           // példány: [0] CV, [4] flags (1=CU előző, 2=CD előző)
           let cv = this.xr32(inst);
+          if (dt === T.UDINT) cv >>>= 0;
           let fl = this.xrb(inst + 4);
           const r = TYPE_RANGE[dt] || TYPE_RANGE[T.INT];
           let out;
@@ -4930,7 +5064,9 @@
       // EN/ENO dobozok
       if (!en) { this.push(0); return; }
       let eno = 1;
-      const isReal = dt === T.REAL;
+      const isReal = dt === T.REAL || dt === T.LREAL;
+      // a művelet eredményének kerekítése: Real → 32 bites, LReal → marad 64 bites
+      const rnd = dt === T.LREAL ? (x) => x : Math.fround;
       const rng = TYPE_RANGE[dt];
       const fitInt = (v) => { if (!isReal && rng && (v < rng[0] || v > rng[1])) eno = 0; return wrapType(dt, v); };
       switch (k) {
@@ -4941,13 +5077,13 @@
           for (let q = 1; q < ni; q++) {
             const a = r, bb = this.rdVal(ops[q], dt);
             if (isReal) {
-              if (k === 'ADD') r = Math.fround(a + bb); else if (k === 'SUB') r = Math.fround(a - bb);
-              else if (k === 'MUL') r = Math.fround(a * bb); else if (k === 'DIV') { r = Math.fround(a / bb); if (!isFinite(r)) eno = 0; }
+              if (k === 'ADD') r = rnd(a + bb); else if (k === 'SUB') r = rnd(a - bb);
+              else if (k === 'MUL') r = rnd(a * bb); else if (k === 'DIV') { r = rnd(a / bb); if (!isFinite(r)) eno = 0; }
               else if (k === 'MIN') r = a < bb ? a : bb; else if (k === 'MAX') r = a > bb ? a : bb; // mint a C++ VM (NaN, ±0 is bitre azonos)
             } else {
               if (k === 'ADD') r = fitInt(a + bb);
               else if (k === 'SUB') r = fitInt(a - bb);
-              else if (k === 'MUL') { const exact = a * bb; r = dt === T.INT ? fitInt(exact) : (exact < rng[0] || exact > rng[1] ? (eno = 0, Math.imul(a, bb)) : exact); }
+              else if (k === 'MUL') { const exact = a * bb; r = TYPE_SIZE[dt] <= 2 ? fitInt(exact) : (exact < rng[0] || exact > rng[1] ? (eno = 0, wrapType(dt, Math.imul(a, bb))) : exact); }
               else if (k === 'DIV') { if (bb === 0) { eno = 0; r = 0; } else r = fitInt(Math.trunc(a / bb)); }
               else if (k === 'MOD') { if (bb === 0) { eno = 0; r = 0; } else r = wrapType(dt, a % bb); }
               else if (k === 'MIN') r = Math.min(a, bb); else r = Math.max(a, bb);
@@ -4963,18 +5099,19 @@
           if (mn > mx) eno = 0;
           this.wrVal(ops[3], v < mn ? mn : v > mx ? mx : v, dt); break;
         }
-        case 'SQR': { const a = this.rdVal(ops[0], T.REAL); this.wrVal(ops[1], Math.fround(a * a), T.REAL); break; }
-        case 'SQRT': { const a = this.rdVal(ops[0], T.REAL); if (a < 0) eno = 0; this.wrVal(ops[1], Math.fround(Math.sqrt(a)), T.REAL); break; }
+        case 'SQR': { const rt = dt === T.LREAL ? T.LREAL : T.REAL; const a = this.rdVal(ops[0], rt); this.wrVal(ops[1], rnd(a * a), rt); break; }
+        case 'SQRT': { const rt = dt === T.LREAL ? T.LREAL : T.REAL; const a = this.rdVal(ops[0], rt); if (a < 0) eno = 0; this.wrVal(ops[1], rnd(Math.sqrt(a)), rt); break; }
         case 'MOVE': { const a = this.rdVal(ops[0], dt); for (let q = 1; q < ops.length; q++) this.wrVal(ops[q], a, dt); break; }
         case 'CONV': {
           const a = this.rdVal(ops[0], dt);
           let r;
           const r2 = TYPE_RANGE[dt2];
           if (dt2 === T.REAL) r = Math.fround(a);
-          else if (dt === T.REAL) { // TIA: Real -> egész kerekítéssel
+          else if (dt2 === T.LREAL) r = a;
+          else if (dt === T.REAL || dt === T.LREAL) { // TIA: Real -> egész kerekítéssel
             const iv = roundHalfEven(a);
             if (!isFinite(iv) || iv < r2[0] || iv > r2[1]) eno = 0;
-            r = wrapType(dt2, realToInt(iv));
+            r = wrapType(dt2, realToIntT(dt2, iv));
           } else {
             if (a < r2[0] || a > r2[1]) eno = 0;
             r = wrapType(dt2, a);
@@ -4982,11 +5119,12 @@
           this.wrVal(ops[1], r, dt2); break;
         }
         case 'ROUND': case 'TRUNC': case 'CEIL': case 'FLOOR': {
-          const a = this.rdVal(ops[0], T.REAL);
+          const a = this.rdVal(ops[0], dt === T.LREAL ? T.LREAL : T.REAL);
           let r = k === 'ROUND' ? roundHalfEven(a) : k === 'TRUNC' ? Math.trunc(a) : k === 'CEIL' ? Math.ceil(a) : Math.floor(a);
+          if (dt2 === T.REAL || dt2 === T.LREAL) { this.wrVal(ops[1], dt2 === T.REAL ? Math.fround(r) : r, dt2); break; }
           const r2 = TYPE_RANGE[dt2];
           if (!isFinite(r) || r < r2[0] || r > r2[1]) eno = 0;
-          this.wrVal(ops[1], wrapType(dt2, realToInt(r)), dt2); break;
+          this.wrVal(ops[1], wrapType(dt2, realToIntT(dt2, r)), dt2); break;
         }
         case 'NORM_X': {
           const mn = this.rdVal(ops[0], dt), v = this.rdVal(ops[1], dt), mx = this.rdVal(ops[2], dt);
@@ -5002,7 +5140,7 @@
           let r = Math.fround(Math.fround(v * Math.fround(fmx - fmn)) + fmn);
           if (isReal) this.wrVal(ops[3], r, T.REAL);
           else {
-            const ri = realToInt(roundHalfEven(r));
+            const ri = realToIntT(dt, roundHalfEven(r));
             if (ri < rng[0] || ri > rng[1]) eno = 0;
             this.wrVal(ops[3], wrapType(dt, ri), dt);
           }
@@ -5059,7 +5197,7 @@
               case 0x80: r = fit(a + bb); break;
               case 0x81: r = fit(a - bb); break;
               case 0x82: case 0x91: { const y = t === 0x91 ? a : bb; const ex = a * y;
-                r = isReal || dt === T.INT ? fit(ex) : (ex < rng[0] || ex > rng[1] ? (bad = true, Math.imul(a, y)) : ex); break; }
+                r = isReal || TYPE_SIZE[dt] <= 2 ? fit(ex) : (ex < rng[0] || ex > rng[1] ? (bad = true, wrapType(dt, Math.imul(a, y))) : ex); break; }
               case 0x83: if (isReal) r = Math.fround(a / bb); else if (bb === 0) { bad = true; r = 0; } else r = fit(Math.trunc(a / bb)); break;
               case 0x84: if (bb === 0) { bad = true; r = 0; } else r = isReal ? Math.fround(a % bb) : wrapType(dt, a % bb); break;
               case 0x85: r = fit(-a); break;
@@ -5256,6 +5394,7 @@
     if (o.type === T.BOOL) return (m[o.offset] >> o.bit) & 1;
     const size = TYPE_SIZE[o.type];
     if (o.offset + size > m.length) return null;
+    if (o.type === T.LREAL) return bytesToDouble(m, o.offset);
     let raw;
     if (size === 1) raw = m[o.offset];
     else if (size === 2) raw = (m[o.offset] << 8) | m[o.offset + 1];
@@ -5273,6 +5412,10 @@
     if (fmt === 'BIN') return '2#' + ((v >>> 0).toString(2).padStart(TYPE_SIZE[type] * 8, '0').replace(/(\d{4})(?=\d)/g, '$1_'));
     if (type === T.TIME || fmt === 'Time') return formatTime(v);
     if (type === T.REAL) return (Number.isInteger(v) ? v.toFixed(1) : String(+v.toPrecision(7))).replace('.', ',');
+    if (type === T.LREAL) return (Number.isInteger(v) ? v.toFixed(1) : String(+v.toPrecision(15))).replace('.', ',');
+    if (type === T.CHAR) return formatChar(v);
+    if (type === T.DATE) return formatDate(v);
+    if (type === T.TOD) return formatTod(v);
     return String(v);
   }
   // Érték-szöveg -> nyers érték az operandus típusára (módosításhoz)
@@ -5281,10 +5424,14 @@
     if (o.error || o.kind !== 'const') return null;
     if (type === T.BOOL) return o.value ? 1 : 0;
     if (type === T.REAL) return Math.fround(o.value);
+    if (type === T.LREAL) return o.exact !== undefined ? o.exact : o.value;
+    // Char / Date / Time_Of_Day: csak a saját típusú állandó (pl. 'A', D#2024-01-31, TOD#12:00:00) vagy szám
+    if ((type === T.CHAR || type === T.DATE || type === T.TOD) && o.type !== type && !(o.type === T.INT || o.type === T.DINT)) return null;
     if (!constFits(type, o.value) && !(isBitString(type) && o.value < 0)) return null;
     return wrapType(type, o.value);
   }
   function encodeValue(type, v) {
+    if (type === T.LREAL) return doubleToBytes(+v);
     const size = TYPE_SIZE[type];
     let raw = type === T.REAL ? floatToBits(v) : v >>> 0;
     const out = [];

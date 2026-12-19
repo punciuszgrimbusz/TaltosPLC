@@ -733,6 +733,18 @@ lista) és megfigyelt érték (`data-ai`); a fő sorban összefoglaló (`arrSumm
 (csak olvasható) és FB-interfész (Static alapérték, Temp). Operandus-ajánló `X[lo]`-t ad, átnevezés a tömbindexekben is. `minFirmware` 0.4.1, ha OP_IDX van. Teszt: `core.test.js`, `cross_check.js` (DB/Static/Temp-tömbök,
 változó index, határ, hibás index), `firmware_protocol.test.js`, `tests/ui_arrays.py`.
 
+### Új elemi típusok (Studio 0.12.0, fw 0.10.0 – a felhasználó kérésére, 2026-12-19, a V20 eltéréslista 1. pontja)
+**SInt, USInt, UInt, UDInt, LReal** (VM-típuskód 9..13) és **Char, Date, Time_Of_Day** (csak a front-endben: `T.CHAR/DATE/TOD`
+16..18, a VM-nek `VM_TYPE`/`vmT` → USInt / UInt / UDInt; 14–15 fenntartva, pl. String). Date = napok 1990-01-01 óta, TOD = ms éjfél óta
+(mint az iparban). Típusos állandók (`parseTypedLiteral`): `SINT#…`, `USINT#`, `UINT#`, `UDINT#`, `LREAL#`, `REAL#`, `CHAR#'A'` / `'A'` /
+`'$41'`, `D#2026-12-19` / `DATE#`, `TOD#12:30:15.250` / `TIME_OF_DAY#`; int32 fölötti egész = UDInt. **LReal**: 8 bájt, big-endian double,
+a NaN mindkét VM-ben 0x7FF8000000000000; LReal állandó nem fér az 5 bájtos operandusba → **állandókészlet** a D-terület végén
+(`st.kbase` = a DB-k után 8-ra igazítva, `st.kpool`; a dInit ezzel bővül). PLC-változóként `%MD` címen 8 bájtot foglal (`buildSymbols`).
+LReal-lel: aritmetika, CMP, MIN/MAX/LIMIT, MOVE (+ blokk), CONV, SQR/SQRT, ABS/NEG, ROUND/TRUNC/CEIL/FLOOR – transzcendens függvény és
+CALCULATE nincs (a platformok közti bitazonosság nem garantálható). Egész MUL 32 biten `Math.imul`/`wrapT`, UDInt-számláló `>>> 0`.
+`minFirmware` 0.10.0, ha új VM-típus szerepel (`e.fw0100`). A HMI (webes és panel) az új típusokat még nem köti (fordítási hiba, tipp:
+MOVE/CONV segédváltozóba). P#-mutatóban is (`PTR_UNITS`). Teszt: `core.test.js`, `cross_check.js` (mindig jelen lévő „Nt” DB, NT dobozok).
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon

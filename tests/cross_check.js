@@ -37,10 +37,12 @@ function randBox() {
     'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'ABS', 'INC', 'DEC', 'MIN', 'MAX', 'LIMIT', 'MOVE', 'ADDR', 'MULR', 'DIVR', 'SQRT', 'SQR',
     'CONV', 'ROUND', 'TRUNC', 'CEIL', 'FLOOR', 'NORM_X', 'SCALE_X', 'AND_W', 'OR_W', 'XOR_W', 'INV', 'SHL', 'SHR', 'ROL', 'ROR', 'ADDD', 'MULD',
     // fw 0.4.0
-    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'XADD', 'XAND', 'XMOVE', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT', 'PG', 'PG']);
+    'RFN', 'RFN', 'EXPT', 'CALCI', 'CALCD', 'CALCR', 'SWAP', 'SWAPD', 'MOVE_BLK', 'FILL_BLK', 'SEL', 'MUX', 'DEMUX', 'XADD', 'XAND', 'XMOVE', 'DECO', 'ENCO', 'STP', 'RE_TRIGR', 'JMPB', 'TCOIL', 'RT', 'PG', 'PG',
+    // fw 0.10.0: új elemi típusok
+    'NT', 'NT', 'NT', 'NT', 'NT', 'NT', 'NT', 'NT']);
   const b = (k, pins, x) => {
     const el = Object.assign({ t: 'B', k, dt: E.BOX[k].dt || '', dt2: E.BOX[k].dt2 || '', inst: E.BOX[k].inst ? 'I' + (instN++) : '', pins }, x || {});
-    if (el.inst && SC.bits.length === 0 && k !== 'GET' && k !== 'PUT') (E.TIMER_KINDS.indexOf(k) >= 0 ? TIMERS : k.startsWith('CT') ? COUNTERS : TRIGS).push([el.inst, k]);
+    if (el.inst && SC.bits.length === 0 && k !== 'GET' && k !== 'PUT') (E.TIMER_KINDS.indexOf(k) >= 0 ? TIMERS : k.startsWith('CT') ? COUNTERS : TRIGS).push([el.inst, k, el.dt]);
     return el;
   };
   const time = () => 'T#' + ri(0, 800) + 'ms';
@@ -54,6 +56,7 @@ function randBox() {
     case 'R_TRIG': case 'F_TRIG': return b(kind, {});
     case 'P_TRIG': case 'N_TRIG': return b(kind, { M_BIT: pick(['', '%M3.' + ri(0, 7)]) });
     case 'ADD': case 'SUB': case 'MUL': case 'DIV': case 'MOD': case 'MIN': case 'MAX': return b(kind, { IN1: intOp(), IN2: intOp(), OUT: intOut() });
+    case 'NT': return ntBox(b);
     // Studio 0.7.0 / fw 0.5.1: bővített bemenetek (Insert input) és MOVE több kimenettel
     case 'XADD': { const k = pick(['ADD', 'MUL', 'MIN', 'MAX']), dt = pick(['Int', 'DInt', 'Real']), n = ri(3, 6), pins = {};
       const op = dt === 'Int' ? intOp : dt === 'DInt' ? dintOp : realOp, out = dt === 'Int' ? intOut : dt === 'DInt' ? dintOut : realOut;
@@ -127,6 +130,26 @@ function randBox() {
     case 'RT': return TIMERS.length && SC.bits.length === 0 ? { t: 'O', k: 'RT', inst: ((t) => (typeof t === 'string' ? t : t[0]))(pick(TIMERS)) } : b('MOVE', { IN: intOp(), OUT1: intOut() });
     default: return b(kind, { IN: wordOp(), N: String(ri(0, 18)), OUT: wordOut() }, { dt: pick(['Byte', 'Word', 'DWord']) === 'DWord' ? 'DWord' : 'Word' });
   }
+}
+// új elemi típusok (fw 0.10.0): a mindig jelen lévő "Nt" DB változóin
+const NT_T = { SInt: ['s0', 's1'], USInt: ['u0', 'u1'], UInt: ['w0', 'w1'], UDInt: ['d0', 'd1'], LReal: ['l0', 'l1', 'l2'] };
+const NT_K = { SInt: () => 'SINT#' + ri(-128, 127), USInt: () => String(ri(0, 255)), UInt: () => 'UINT#' + ri(0, 65535), UDInt: () => 'UDINT#' + ri(0, 4294967295), LReal: () => pick(['LREAL#' + (ri(-100000, 100000) / 7).toFixed(6), (ri(-500, 500) / 3).toFixed(4), '0.0', '1.0E200']) };
+const ntOp = (t) => rnd() < 0.7 ? '"Nt".' + pick(NT_T[t]) : NT_K[t]();
+const ntOut = (t) => '"Nt".' + pick(NT_T[t]);
+function ntBox(b) {
+  const t = pick(Object.keys(NT_T)), ints = ['SInt', 'USInt', 'UInt', 'UDInt'];
+  const r = rnd();
+  if (r < 0.35) { const k = pick(t === 'LReal' ? ['ADD', 'SUB', 'MUL', 'DIV', 'MIN', 'MAX'] : ['ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'MIN', 'MAX']); return b(k, { IN1: ntOp(t), IN2: ntOp(t), OUT: ntOut(t) }, { dt: t }); }
+  if (r < 0.5) { const t2 = pick([...ints, 'LReal', 'Int', 'DInt', 'Real']); const src = rnd() < 0.5 ? t : t2, dst = src === t ? t2 : t;
+    const op = (x, o) => NT_T[x] ? (o ? ntOut(x) : ntOp(x)) : x === 'Int' ? (o ? intOut() : intOp()) : x === 'DInt' ? (o ? dintOut() : dintOp()) : (o ? realOut() : realOp());
+    return b('CONV', { IN: op(src), OUT: op(dst, true) }, { dt: src, dt2: dst }); }
+  if (r < 0.6) return b('MOVE', { IN: ntOp(t), OUT1: ntOut(t) }, { dt: t });
+  if (r < 0.7 && t !== 'LReal') return b(pick(['INC', 'DEC']), { 'IN/OUT': ntOut(t) }, { dt: t });
+  if (r < 0.8 && t === 'LReal') return pick([b(pick(['SQR', 'SQRT', 'ABS', 'NEG']), { IN: ntOp(t), OUT: ntOut(t) }, { dt: t }),
+    (() => { const o = pick(ints); return b(pick(['ROUND', 'TRUNC', 'CEIL', 'FLOOR']), { IN: ntOp(t), OUT: ntOut(o) }, { dt: 'LReal', dt2: o }); })()]);
+  if (r < 0.9 && (t === 'SInt' || t === 'LReal')) return b(pick(['ABS', 'NEG']), { IN: ntOp(t), OUT: ntOut(t) }, { dt: t });
+  if (t === 'UDInt' || t === 'UInt') { const k = pick(['CTU', 'CTD']); return b(k, { [k === 'CTU' ? 'R' : 'LD']: bitIn(), PV: NT_K[t](), CV: ntOut(t) }, { dt: t }); }
+  return b('LIMIT', { MN: ntOp(t), IN: ntOp(t), MX: ntOp(t), OUT: ntOut(t) }, { dt: t });
 }
 let LABELS = [], TIMERS = [], COUNTERS = [], TRIGS = [];
 // PUT/GET „visszahurok” – a vm_host.cpp 'J' parancsával azonosan
@@ -254,7 +277,7 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0;
 const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
@@ -265,6 +288,8 @@ for (let k = 0; k < N; k++) {
   const withBlocks = rnd() < 0.7;
   useDB = withBlocks;
   TIMERS = []; COUNTERS = []; TRIGS = []; LABELS = [];
+  // az "Nt" DB elöl, hogy a D-terület összevetett 2048 bájtjába essen
+  p.blocks.push({ name: 'Nt', type: 'DB', number: 9, vars: ['s0', 's1', 'u0', 'u1', 'w0', 'w1', 'd0', 'd1', 'l0', 'l1', 'l2'].map((n) => ({ name: n, type: { s: 'SInt', u: 'USInt', w: 'UInt', d: 'UDInt', l: 'LReal' }[n[0]], start: n[0] === 'l' ? String(ri(-9999, 9999) / 13) : String(ri(0, 127)), comment: '' })) });
   if (withBlocks) p.blocks.push(...genBlocks());
   TIMERS = []; COUNTERS = []; TRIGS = [];
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
@@ -274,7 +299,7 @@ for (let k = 0; k < N; k++) {
   p.blocks[0].networks = Array.from({ length: nNet }, (_, q) => { const nw = E.newNetwork(randNetwork(withBlocks)); if (labelAt.has(q)) nw.label = labelAt.get(q); return nw; });
   // tag-hivatkozás az utolsó hálózatban is (a példány a doboz előtt / után)
   if (TIMERS.length || COUNTERS.length || TRIGS.length) p.blocks[0].networks.unshift(E.newNetwork([{ t: 'C', k: 'NO', op: memberBit() }, { t: 'O', k: '=', op: bitOut() }]));
-  if (COUNTERS.length && rnd() < 0.5) { const c = pick(COUNTERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: '"' + c[0] + '".CV', OUT1: intOut() } }])); }
+  if (COUNTERS.length && rnd() < 0.5) { const c = pick(COUNTERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: NT_T[c[2]] ? c[2] : 'Int', dt2: '', inst: '', pins: { IN: '"' + c[0] + '".CV', OUT1: NT_T[c[2]] ? ntOut(c[2]) : intOut() } }])); }
   if (TIMERS.length && rnd() < 0.5) { const t = pick(TIMERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Time', dt2: '', inst: '', pins: { IN: '"' + (typeof t === 'string' ? t : t[0]) + '".ET', OUT1: '%MD' + (100 + 4 * ri(0, 3)) } }])); }
   // tömbhatár: blokkmásolás pont a tömb végéig / egy elemmel túl (ENO 0)
   if (withBlocks) { const bk = pick(['MOVE_BLK', 'FILL_BLK']); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: bk, dt: 'Int', dt2: '', inst: '', pins: { IN: pick(['"Adat".A["Adat".Ai]', '"Adat".A[%MB21]', bk === 'FILL_BLK' ? '7' : '"Adat".A[-2]']), COUNT: pick([String(ri(0, 9)), '"Adat".i0', String(5 - AI + ri(0, 1)), String(5 - AI + ri(0, 1))]), OUT: pick(['"Adat".W[%MB23]', '"Adat".A["Adat".Ai]', '"Adat".W[%MB21]']) } }, { t: 'O', k: '=', op: '%M4.' + ri(0, 7) }])); }
@@ -283,7 +308,9 @@ for (let k = 0; k < N; k++) {
   const r = E.compileProject(p, { pgConns: [{ id: 1, kind: 0, unit: 1, ip: '', host: 'loop', tmo: 1000 }, { id: 3, kind: 1, unit: 5, ip: '', host: '', tmo: 1000 }] });
   if (!r.ok) { skipped++; if (skipped < 6 || process.env.SHOWALL) console.log('kihagyva:', r.errors[0].msg); continue; }
   if (withBlocks) withCalls++;
-  if (r.minFirmware >= '0.4.0') newInstr++;
+  const fwv = (v) => v.split('.').map(Number).reduce((a, x) => a * 1000 + x, 0);
+  if (fwv(r.minFirmware) >= fwv('0.4.0')) newInstr++;
+  if (fwv(r.minFirmware) >= fwv('0.10.0')) newTypes++;
   if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
   for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
@@ -316,5 +343,5 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal (${skipped} kihagyva fordítási hiba miatt).`);
 if (process.env.SHOWALL) console.log(seen);

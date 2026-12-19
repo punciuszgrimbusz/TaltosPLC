@@ -16,7 +16,8 @@
 namespace tplc {
 
 enum Area : uint8_t { A_I = 0, A_Q = 1, A_M = 2, A_X = 3, A_K = 4, A_T = 5, A_D = 6, A_L = 7, A_DI = 8, A_NONE = 15 };
-enum Type : uint8_t { T_BOOL = 1, T_BYTE, T_WORD, T_DWORD, T_INT, T_DINT, T_REAL, T_TIME };
+// 9..13: fw 0.10.0 (Studio 0.12.0) – SInt, USInt, UInt, UDInt, LReal (a Char / Date / TOD a fordítóban USInt / UInt / UDInt)
+enum Type : uint8_t { T_BOOL = 1, T_BYTE, T_WORD, T_DWORD, T_INT, T_DINT, T_REAL, T_TIME, T_SINT, T_USINT, T_UINT, T_UDINT, T_LREAL };
 
 static const uint16_t SIZE_I = 64, SIZE_Q = 64, SIZE_M = 1024, SIZE_X = 2048, SIZE_D = 8192, SIZE_L = 2048;
 static const uint8_t MAX_CALL_DEPTH = 16;
@@ -266,18 +267,20 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
 // így a két implementáció pontosan ugyanazt számolja)
 // ---------------------------------------------------------------
 static inline uint8_t typeSize(uint8_t t) {
-  switch (t) { case T_BYTE: return 1; case T_WORD: case T_INT: return 2; case T_BOOL: return 0; default: return 4; }
+  switch (t) { case T_BYTE: case T_SINT: case T_USINT: return 1; case T_WORD: case T_INT: case T_UINT: return 2; case T_BOOL: return 0; case T_LREAL: return 8; default: return 4; }
 }
 static inline bool rangeOf(uint8_t t, double &lo, double &hi) {
   switch (t) {
-    case T_BYTE: lo = 0; hi = 255; return true;
-    case T_WORD: lo = 0; hi = 65535; return true;
-    case T_DWORD: lo = 0; hi = 4294967295.0; return true;
+    case T_BYTE: case T_USINT: lo = 0; hi = 255; return true;
+    case T_WORD: case T_UINT: lo = 0; hi = 65535; return true;
+    case T_DWORD: case T_UDINT: lo = 0; hi = 4294967295.0; return true;
     case T_INT: lo = -32768; hi = 32767; return true;
+    case T_SINT: lo = -128; hi = 127; return true;
     case T_DINT: case T_TIME: lo = -2147483648.0; hi = 2147483647.0; return true;
   }
   return false;
 }
+static inline bool isRealT(uint8_t t) { return t == T_REAL || t == T_LREAL; }
 // JS ToInt32 / ToUint32 megfelelője
 static inline uint32_t toU32(double v) {
   if (!isfinite(v)) return 0;
@@ -289,12 +292,14 @@ static inline uint32_t toU32(double v) {
 static inline double wrapT(uint8_t t, double v) {
   switch (t) {
     case T_BOOL: return v != 0 ? 1 : 0;
-    case T_BYTE: return (double)(toU32(v) & 0xFFu);
-    case T_WORD: return (double)(toU32(v) & 0xFFFFu);
-    case T_DWORD: return (double)toU32(v);
+    case T_BYTE: case T_USINT: return (double)(toU32(v) & 0xFFu);
+    case T_WORD: case T_UINT: return (double)(toU32(v) & 0xFFFFu);
+    case T_DWORD: case T_UDINT: return (double)toU32(v);
     case T_INT: return (double)(int16_t)(uint16_t)(toU32(v) & 0xFFFFu);
+    case T_SINT: return (double)(int8_t)(uint8_t)(toU32(v) & 0xFFu);
     case T_DINT: case T_TIME: return (double)(int32_t)toU32(v);
     case T_REAL: return (double)(float)v;
+    case T_LREAL: return v;
   }
   return v;
 }
@@ -302,6 +307,14 @@ static inline double realToInt(double v) {
   if (!isfinite(v)) return 0;
   if (v >= 2147483647.0) return 2147483647.0;
   if (v <= -2147483648.0) return -2147483648.0;
+  return trunc(v);
+}
+// Real/LReal -> egész a céltípusra (UDInt: 0..4294967295 közé telít) – mint a JS realToIntT
+static inline double realToIntT(uint8_t as, double v) {
+  if (as != T_UDINT) return realToInt(v);
+  if (!isfinite(v)) return 0;
+  if (v >= 4294967295.0) return 4294967295.0;
+  if (v <= 0) return 0;
   return trunc(v);
 }
 static inline double roundHalfEven(double x) {
@@ -655,17 +668,32 @@ class VM {
   double convert(double v, uint8_t src, uint8_t as) {
     if (as == src || !as) return v;
     if (as == T_REAL) return fr(v);
-    if (src == T_REAL) return wrapT(as, realToInt(v));
+    if (as == T_LREAL) return v;
+    if (isRealT(src)) return wrapT(as, realToIntT(as, v));
     return wrapT(as, v);
+  }
+  // LReal: 8 bájt big-endian IEEE 754 double
+  double rd64(uint8_t a, uint32_t off) {
+    uint32_t eo; uint8_t *p = res(a, off, eo);
+    if (!p || eo + 8 > resLimit(a)) return 0;
+    uint64_t u = 0; for (int i = 0; i < 8; i++) u = (u << 8) | p[eo + i];
+    double d; memcpy(&d, &u, 8); return d;
+  }
+  void wr64(uint8_t a, uint32_t off, double d) {
+    uint32_t eo; uint8_t *p = res(a, off, eo);
+    if (!p || eo + 8 > resLimit(a)) return;
+    uint64_t u; if (d != d) u = 0x7FF8000000000000ull; else memcpy(&u, &d, 8);
+    for (int i = 7; i >= 0; i--) { p[eo + i] = (uint8_t)(u & 0xFF); u >>= 8; }
   }
   double rdVal(const Operand &o, uint8_t as) {
     double v; uint8_t src = o.type;
     if (o.area != A_K && !isMem(o.area)) return 0;
     if (o.area == A_K) {
       if (src == T_REAL) v = bitsToFloat(o.raw);
-      else if (src == T_BYTE || src == T_WORD || src == T_DWORD) v = (double)o.raw;
-      else v = (double)(int32_t)o.raw;
+      else if (src == T_BYTE || src == T_WORD || src == T_DWORD || src == T_USINT || src == T_UINT || src == T_UDINT) v = wrapT(src, (double)o.raw);
+      else v = wrapT(src, (double)(int32_t)o.raw);
     } else if (src == T_BOOL) v = getBit(o.area, o.off, o.bit);
+    else if (src == T_LREAL) v = rd64(o.area, o.off);
     else {
       uint32_t raw = readRaw(o.area, o.off, typeSize(src));
       if (src == T_REAL) v = bitsToFloat(raw);
@@ -679,6 +707,7 @@ class VM {
     double x = convert(v, srcType, dst);
     if (dst == T_BOOL) { setBit(o.area, o.off, o.bit, x != 0); return; }
     if (dst == T_REAL) writeRaw(o.area, o.off, 4, floatToBits((float)x));
+    else if (dst == T_LREAL) wr64(o.area, o.off, x);
     else writeRaw(o.area, o.off, typeSize(dst), toU32(x));
   }
   // példánymemória: X (OB/FC) vagy az aktuális FB példány-DB-je (0x8000 jelző)
@@ -744,8 +773,8 @@ class VM {
         case 0x81: r = fit(a - b); break;
         case 0x82: case 0x91: {
           double y = t == 0x91 ? a : b, ex = a * y;
-          if (isReal || dt == T_INT) r = fit(ex);
-          else if (ex < lo || ex > hi) { bad = true; r = (double)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)y); }
+          if (isReal || typeSize(dt) <= 2) r = fit(ex);
+          else if (ex < lo || ex > hi) { bad = true; r = wrapT(dt, (double)(uint32_t)(toU32(a) * toU32(y))); }
           else r = ex;
           break;
         }
@@ -871,7 +900,7 @@ class VM {
         return push(q);
       }
       case B_CTU: case B_CTD: case B_CTUD: {
-        int64_t cv = xr32(inst);
+        int64_t cv = dt == T_UDINT ? (int64_t)(uint32_t)xr32(inst) : (int64_t)xr32(inst);
         uint8_t fl = xrb(inst + 4);
         double lo, hi; if (!rangeOf(dt, lo, hi)) rangeOf(T_INT, lo, hi);
         bool out;
@@ -880,14 +909,14 @@ class VM {
           if (rs) cv = 0; else if (en && !(fl & 1) && cv < hi) cv++;
           out = cv >= pv;
           fl = (fl & ~5) | (en ? 1 : 0) | (out ? 4 : 0);
-          xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
+          xw32(inst, (int32_t)(uint32_t)cv); xwb(inst + 4, fl);
           wrVal(ops[2], (double)cv, dt);
         } else if (id == B_CTD) {
           uint8_t ld = rdBool(ops[0]); double pv = rdVal(ops[1], dt);
           if (ld) cv = (int64_t)pv; else if (en && !(fl & 2) && cv > lo) cv--;
           out = cv <= 0;
           fl = (fl & ~10) | (en ? 2 : 0) | (out ? 8 : 0);
-          xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
+          xw32(inst, (int32_t)(uint32_t)cv); xwb(inst + 4, fl);
           wrVal(ops[2], (double)cv, dt);
         } else {
           uint8_t cd = rdBool(ops[0]), rs = rdBool(ops[1]), ld = rdBool(ops[2]);
@@ -900,7 +929,7 @@ class VM {
           }
           out = cv >= pv;
           fl = (en ? 1 : 0) | (cd ? 2 : 0) | (out ? 4 : 0) | (cv <= 0 ? 8 : 0);
-          xw32(inst, (int32_t)cv); xwb(inst + 4, fl);
+          xw32(inst, (int32_t)(uint32_t)cv); xwb(inst + 4, fl);
           wrBool(ops[4], cv <= 0);
           wrVal(ops[5], (double)cv, dt);
         }
@@ -1012,7 +1041,8 @@ class VM {
     // EN/ENO dobozok
     if (!en) return push(0);
     uint8_t eno = 1;
-    bool isReal = dt == T_REAL;
+    bool isReal = isRealT(dt), isL = dt == T_LREAL;
+    auto rnd = [&](double v) -> double { return isL ? v : fr(v); };   // Real → 32 bit, LReal → 64 bit
     double lo = 0, hi = 0; bool hasRng = rangeOf(dt, lo, hi);
     auto fitInt = [&](double v) -> double { if (!isReal && hasRng && (v < lo || v > hi)) eno = 0; return wrapT(dt, v); };
     switch (id) {
@@ -1024,9 +1054,9 @@ class VM {
         for (uint8_t q = 1; q < ni; q++) {
           double a = r, b = rdVal(ops[q], dt);
           if (isReal) {
-            if (id == B_ADD) r = fr(a + b); else if (id == B_SUB) r = fr(a - b);
-            else if (id == B_MUL) r = fr(a * b);
-            else if (id == B_DIV) { r = fr(a / b); if (!isfinite(r)) eno = 0; }
+            if (id == B_ADD) r = rnd(a + b); else if (id == B_SUB) r = rnd(a - b);
+            else if (id == B_MUL) r = rnd(a * b);
+            else if (id == B_DIV) { r = rnd(a / b); if (!isfinite(r)) eno = 0; }
             else if (id == B_MIN) r = a < b ? a : b; else if (id == B_MAX) r = a > b ? a : b;
             else return die("MOD nem Real");
           } else {
@@ -1034,8 +1064,8 @@ class VM {
             else if (id == B_SUB) r = fitInt(a - b);
             else if (id == B_MUL) {
               double exact = a * b;
-              if (dt == T_INT) r = fitInt(exact);
-              else if (exact < lo || exact > hi) { eno = 0; r = (double)(int32_t)((uint32_t)(int32_t)a * (uint32_t)(int32_t)b); }
+              if (typeSize(dt) <= 2) r = fitInt(exact);
+              else if (exact < lo || exact > hi) { eno = 0; r = wrapT(dt, (double)(uint32_t)(toU32(a) * toU32(b))); }
               else r = exact;
             } else if (id == B_DIV) { if (b == 0) { eno = 0; r = 0; } else r = fitInt(trunc(a / b)); }
             else if (id == B_MOD) { if (b == 0) { eno = 0; r = 0; } else r = wrapT(dt, (double)((int64_t)a % (int64_t)b)); }
@@ -1052,17 +1082,18 @@ class VM {
         if (mn > mx) eno = 0;
         wrVal(ops[3], v < mn ? mn : (v > mx ? mx : v), dt); break;
       }
-      case B_SQR: { double a = rdVal(ops[0], T_REAL); wrVal(ops[1], fr(a * a), T_REAL); break; }
-      case B_SQRT: { double a = rdVal(ops[0], T_REAL); if (a < 0) eno = 0; wrVal(ops[1], fr(sqrt(a)), T_REAL); break; }
+      case B_SQR: { uint8_t rt = isL ? T_LREAL : T_REAL; double a = rdVal(ops[0], rt); wrVal(ops[1], rnd(a * a), rt); break; }
+      case B_SQRT: { uint8_t rt = isL ? T_LREAL : T_REAL; double a = rdVal(ops[0], rt); if (a < 0) eno = 0; wrVal(ops[1], rnd(sqrt(a)), rt); break; }
       case B_MOVE: { double a = rdVal(ops[0], dt); for (uint8_t q = 1; q < n; q++) wrVal(ops[q], a, dt); break; }
       case B_CONV: {
         double a = rdVal(ops[0], dt), r;
         double lo2 = 0, hi2 = 0; rangeOf(dt2, lo2, hi2);
         if (dt2 == T_REAL) r = fr(a);
-        else if (dt == T_REAL) {
+        else if (dt2 == T_LREAL) r = a;
+        else if (isRealT(dt)) {
           double iv = roundHalfEven(a);
           if (!isfinite(iv) || iv < lo2 || iv > hi2) eno = 0;
-          r = wrapT(dt2, realToInt(iv));
+          r = wrapT(dt2, realToIntT(dt2, iv));
         } else {
           if (a < lo2 || a > hi2) eno = 0;
           r = wrapT(dt2, a);
@@ -1070,11 +1101,12 @@ class VM {
         wrVal(ops[1], r, dt2); break;
       }
       case B_ROUND: case B_TRUNC: case B_CEIL: case B_FLOOR: {
-        double a = rdVal(ops[0], T_REAL);
+        double a = rdVal(ops[0], isL ? T_LREAL : T_REAL);
         double r = id == B_ROUND ? roundHalfEven(a) : id == B_TRUNC ? trunc(a) : id == B_CEIL ? ceil(a) : floor(a);
+        if (isRealT(dt2)) { wrVal(ops[1], dt2 == T_REAL ? fr(r) : r, dt2); break; }
         double lo2 = 0, hi2 = 0; rangeOf(dt2, lo2, hi2);
         if (!isfinite(r) || r < lo2 || r > hi2) eno = 0;
-        wrVal(ops[1], wrapT(dt2, realToInt(r)), dt2); break;
+        wrVal(ops[1], wrapT(dt2, realToIntT(dt2, r)), dt2); break;
       }
       case B_NORM_X: {
         double fmn = fr(rdVal(ops[0], dt)), fv = fr(rdVal(ops[1], dt)), fmx = fr(rdVal(ops[2], dt));
@@ -1088,7 +1120,7 @@ class VM {
         double r = fr(fr(v * fr(fmx - fmn)) + fmn);
         if (isReal) wrVal(ops[3], r, T_REAL);
         else {
-          double ri = realToInt(roundHalfEven(r));
+          double ri = realToIntT(dt, roundHalfEven(r));
           if (ri < lo || ri > hi) eno = 0;
           wrVal(ops[3], wrapT(dt, ri), dt);
         }
