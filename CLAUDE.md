@@ -245,6 +245,17 @@ leszármazottja helyét DOM-útvonal szerint (`scrollSig`: tag#id.első-osztály
 visszaállítja (rAF-ban még egyszer). Használja: `renderTree` (mindig), `renderEditor` (azonos nézetnél – az `ED_SCROLLERS` lista
 helyett), `renderCards`, `renderInsp` (azonos fülnél). Új, egészében újrarajzolt panelnél ezt használd. Teszt: `tests/ui_scroll.py`.
 
+### Kereszthivatkozások és programinformáció (Studio 0.11.0 – a felhasználó kérésére, 2026-12-19, a V20 eltéréslista 4. pontja)
+`crossRefs(plc, compiled)` (core.js): minden operandus-hivatkozás `{ key, kind 'mem'|'inst'|'block', name, addr, block, blockId,
+blockType, blockNum, net, elem, access 'R'|'W'|'RW'|'call', as }`; a `key` címre egyedi (`terület:eltolás:bit|-:méret`), így a
+szimbolikus és az abszolút hivatkozás egy objektum; a lokális változók blokkonként külön. Elérés: érintkező R, tekercs W, P/N élbit
+RW, doboz bemenet R / kimenet W (`inout` RW, SR/RS OP W), blokkhívás a hívott blokk interfésze szerint, időzítő-példány RW.
+`assignmentList(plc, compiled)` → I/Q/M bájtonként bitek (r/w), bájt/szó/duplaszó elérés, PLC-változók, rendszer-/órajel-bájt.
+UI: Eszközök menü + F11 + jobb klikk az elemen („Kereszthivatkozások: …”) → `xref` fül (szűrő, kibontható csoportok, ugrás a
+hálózatra a `gotoMessage`-dzsel, „Használaton kívüli PLC-változók is”, ⚠ ha egy bitet több helyen ír a program); a projektfában
+„Programinformáció” (`pinfo` fül: Hívási struktúra – rekurzióval, hívás helyével –, Kiosztási lista – I/Q/M, a lábhoz rendelt
+bitek jelölve –, Erőforrások). Teszt: `core.test.js`, `tests/ui_xref.py`.
+
 ### Változótáblák táblázatszerű szerkesztése (Studio 0.6.6 – a felhasználó kérésére, 2026-12-16)
 `app/src/vargrid.js` (`TPLC_GRID(env)`, a ui.js-ben `G`): a PLC-változók, a globális DB és a blokk-interfész táblája Excel/TIA-szerű.
 Sor: `tr[data-gk="kulcs"][data-gi="index"]` (kulcs: `tags`, `db:<id>`, `if:<id>:<szakasz>`; az „új változó” sor is, `data-gi` = hossz),
@@ -739,7 +750,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
