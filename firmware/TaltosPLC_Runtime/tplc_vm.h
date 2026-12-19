@@ -60,11 +60,19 @@ enum Box : uint8_t {
   B_RE_TRIGR = 130, B_STP = 131, B_RT = 132,
   // fw 0.5.0 (Studio 0.6.0): PUT/GET
   B_GET = 142, B_PUT = 143,
+  // fw 0.9.0 (Studio 0.10.6): GET/PUT a TIA V20 szerint – ADDR_1..4 / RD_1..4, BUSY nélkül, ipari STATUS-kódok
+  B_GET2 = 144, B_PUT2 = 145,
 };
 // PUT/GET-kérések (fw 0.5.0) – a core.js VM.jobs párja: 0 szabad, 1 vár, 2 úton, 3 kész, 4 hiba
 static const uint8_t PG_MAX_JOBS = 8, PG_MAX_LEN = 200;
 struct Job { uint8_t state, put, ia, area, len; uint16_t io, conn, db, off, status; uint8_t data[PG_MAX_LEN]; };
 static const uint8_t MAX_BOX_OPS = 32;
+// GET/PUT STATUS a TIA V20 szerint (a core.js pgTiaStatus párja): belső átviteli kód → ipari kód
+static inline uint16_t pgTiaStatus(uint16_t c) {
+  if (!c) return 0;
+  if (c & 0x80) return 2;
+  return c == 4 ? 2 : c == 5 ? 8 : c == 6 ? 4 : c == 7 ? 20 : c == 8 ? 10 : 1;
+}
 
 enum PinKind : uint8_t { PK_DI = 1, PK_DO = 2, PK_AI = 3, PK_STATUS = 4, PK_PFAIL = 5 };
 // DI bemeneti szűrés (flags 2..5. bit = index), ms – mint az S7-1200 (alap 6,4 ms); 0 = nincs szűrés
@@ -944,6 +952,62 @@ class VM {
         wrBool(ops[6], busy); wrBool(ops[7], err); wrVal(ops[8], (double)status, T_WORD);
         return push(done);
       }
+    }
+    if (id == B_GET2 || id == B_PUT2) {
+      // a core.js VM 'GET2'/'PUT2' párja (bitre azonos): ops: ID, ERROR, STATUS, területenként 5 (terület, DB, eltolás, hossz,
+      // helyi kezdőcím); példány: [0] jelzők (bit0 előző REQ, bit1 foglalt), [1] aktuális terület, [2..3] belső kód
+      if (n < 8) return die("Hibas operandusszam");
+      uint32_t io; uint8_t ia = instArea(inst, io);
+      bool put = id == B_PUT2;
+      uint8_t na = (uint8_t)((n - 3) / 5); if (na > 4) na = 4;
+      uint8_t fl = (uint8_t)readRaw(ia, io, 1), ai = (uint8_t)readRaw(ia, io + 1, 1);
+      uint16_t code = 0;
+      uint8_t busy = (fl >> 1) & 1, done = 0, err = 0, warn = 0;
+      auto alen = [&](uint8_t q) -> uint32_t { return (uint32_t)rdVal(ops[6 + q * 5], T_WORD); };
+      auto locOf = [&](uint8_t q, uint32_t &leo) -> uint8_t * {
+        const Operand &loc = ops[7 + q * 5];
+        uint8_t *lm = isMem(loc.area) ? res(loc.area, loc.off, leo) : nullptr;
+        uint32_t l = alen(q);
+        return lm && l && leo + l <= resLimit(loc.area) ? lm : nullptr;
+      };
+      auto issue = [&](uint8_t q) -> uint16_t {
+        uint32_t leo = 0; uint8_t *lm = locOf(q, leo);
+        if (!lm) return 8;
+        if (!jobs) jobs = (Job *)calloc(PG_MAX_JOBS, sizeof(Job));
+        int i = -1;
+        if (jobs) for (int k = 0; k < PG_MAX_JOBS; k++) if (!jobs[k].state) { i = k; break; }
+        if (i < 0) return 7;
+        Job &j = jobs[i];
+        uint32_t l = alen(q);
+        j.ia = ia; j.io = (uint16_t)io; j.put = put; j.conn = (uint16_t)rdVal(ops[0], T_WORD); j.area = (uint8_t)rdVal(ops[3 + q * 5], T_BYTE);
+        j.db = (uint16_t)rdVal(ops[4 + q * 5], T_WORD); j.off = (uint16_t)rdVal(ops[5 + q * 5], T_WORD); j.len = (uint8_t)l; j.status = 0;
+        if (put) memcpy(j.data, lm + leo, l);
+        j.state = 1; return 0;
+      };
+      if (busy) {
+        int i = -1;
+        if (jobs) for (int k = 0; k < PG_MAX_JOBS; k++) if (jobs[k].state && jobs[k].ia == ia && jobs[k].io == io) { i = k; break; }
+        if (i < 0) { busy = 0; err = 1; code = 9; }
+        else if (jobs[i].state == 3) {
+          jobs[i].state = 0;
+          if (!put) { uint32_t leo = 0; uint8_t *lm = ai < na ? locOf(ai, leo) : nullptr; if (lm) memcpy(lm + leo, jobs[i].data, alen(ai)); else code = 8; }
+          if (!code && ai + 1 < na) { ai++; code = issue(ai); }
+          else if (!code) { busy = 0; done = 1; }
+          if (code) { busy = 0; err = 1; }
+        } else if (jobs[i].state == 4) { busy = 0; err = 1; code = jobs[i].status; jobs[i].state = 0; }
+        if (busy && en && !(fl & 1)) warn = 1;
+      } else if (en && !(fl & 1)) {
+        int32_t tot = 0;
+        for (uint8_t q = 0; q < na; q++) { uint32_t l = alen(q); if (l < 1) tot = -1000000000; tot += (int32_t)l; }
+        if (na < 1 || tot < 1 || tot > PG_MAX_LEN) code = 6;
+        else { ai = 0; code = issue(0); }
+        if (code) err = 1; else busy = 1;
+      }
+      fl = (en ? 1 : 0) | (busy ? 2 : 0);
+      writeRaw(ia, io, 1, fl); writeRaw(ia, io + 1, 1, ai); writeRaw(ia, io + 2, 2, code);
+      uint16_t status = err ? pgTiaStatus(code) : busy ? (warn ? 11 : 25) : 0;
+      wrBool(ops[1], err); wrVal(ops[2], (double)status, T_WORD);
+      return push(done);
     }
     // EN/ENO dobozok
     if (!en) return push(0);

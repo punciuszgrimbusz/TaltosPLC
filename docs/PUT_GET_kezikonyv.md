@@ -1,6 +1,6 @@
 # Táltos PUT/GET kézikönyv – adatcsere két PLC között TáltosNeten
 
-*Lépésről lépésre haladó útmutató a TaltosPLC Studióhoz (Studio 0.10.5-től, firmware 0.8.0-tól)*
+*Lépésről lépésre haladó útmutató a TaltosPLC Studióhoz (Studio 0.10.6-tól, firmware 0.9.0-tól)*
 
 Ebben a gyakorlatban két PLC beszélget egymással WiFin: a **PLC_C6C** (Táltos C6C) másodpercenként kiolvassa a
 **PLC_S3** (Táltos S3) egyik adatblokkját (**GET**), és egy nyomógomb állapotát beírja a PLC_S3 memóriájába (**PUT**),
@@ -11,7 +11,7 @@ kapcsolat a kapcsolattáblában, engedély a partneren, utasítás a programban,
 > *Eszközkonfiguráció → Védelem és biztonság → PUT/GET-hozzáférés engedélyezése*; (3) a partner DB-jén *Optimalizált
 > elérés* ki; (4) a kliens programjában GET/PUT doboz → a doboz sarkában lévő ikon → *Kapcsolati paraméterek*: partner
 > kiválasztása (az ID magától W#16#100 lesz) → *Blokkparaméterek*: a partner kezdőcíme + hossz, a saját változó;
-> (5) fordítás, mindkét PLC letöltése, STATUS figyelése.
+> (5) fordítás, mindkét PLC letöltése, ERROR / STATUS figyelése.
 
 > **Nincs még két PLC-d?** Az egész feladat kipróbálható a beépített **szimulátorban**: a projekt minden szimulált PLC-je
 > ugyanúgy cserél adatot, mint a valódiak. A 9. fejezet szerint érdemes ott kezdeni. A gyakorlat két C6C-vel (vagy
@@ -71,8 +71,9 @@ ott nem kell utasítás, a Studio maga tartja frissen az adatokat.
 
 ## 2. Amire szükség van
 
-- **TaltosPLC Studio 0.10.5** vagy újabb (webes változat Chrome-ban / Edge-ben, vagy az asztali alkalmazás).
-- **Firmware 0.8.0** vagy újabb mindkét PLC-n. A PUT/GET 0.5.0-tól megy, de az IP-cím projektből való letöltéséhez 0.8.0
+- **TaltosPLC Studio 0.10.6** vagy újabb (webes változat Chrome-ban / Edge-ben, vagy az asztali alkalmazás).
+- **Firmware 0.9.0** vagy újabb a GET/PUT-ot futtató PLC-n (a partneren 0.8.0 is elég). A 0.9.0-tól a GET/PUT pontosan az ipari
+  szabvány szerint működik (több területpár, BUSY nélkül, szabványos STATUS-kódok); az IP-cím projektből való letöltéséhez 0.8.0
   kell. A firmware a *PLC → Firmware telepítése az ESP32-re (USB)…* menüpontból telepíthető, WiFin a
   *Firmware-frissítés WiFin…* menüponttal frissíthető.
 - Egy **WiFi-hálózat**, amelyen mindkét PLC rajta van (iskolai/otthoni router, vagy az egyik PLC saját hálózata – lásd a
@@ -200,17 +201,23 @@ példány-adatblokkot is ad neki (`GET_DB`, `PUT_DB` …) – ebben tárolja, ho
 
 | Láb | Irány | Típus | Jelentése |
 |---|---|---|---|
-| **REQ** | be | Bool | **Felfutó élre** indul egy kérés. Amíg a kérés fut (BUSY = 1), az újabb élek nem számítanak. |
+| **REQ** | be | Bool | **Felfutó élre** indul egy kérés. Amíg a kérés fut (STATUS = 25), az újabb élek nem indítanak újat (STATUS 11). |
 | **ID** | be | Word | A kapcsolat azonosítója (pl. `W#16#100`) – a kapcsolati paraméterek írják be. |
-| **ADDR_1** | be | mutató | A **partner** területe, ahonnan olvasunk (lásd lent). |
-| **RD_1** | be | mutató | A **saját** terület, ahová a kapott adat kerül. A hossza egyezzen az ADDR_1-ével. |
-| **NDR** | ki | Bool | *New Data Received*: egy ciklus hosszan 1, amikor az új adat megérkezett az RD_1-be. |
-| **BUSY** | ki | Bool | 1, amíg a kérés folyamatban van. *Nem kötelező.* |
+| **ADDR_1 … ADDR_4** | be | mutató | A **partner** területei, ahonnan olvasunk (lásd lent). Alapból csak az ADDR_1 látszik. |
+| **RD_1 … RD_4** | be | mutató | A **saját** területek, ahová a kapott adat kerül. Az RD_i hossza egyezzen az ADDR_i-ével. |
+| **NDR** | ki | Bool | *New Data Received*: egy ciklus hosszan 1, amikor minden terület adata megérkezett. |
 | **ERROR** | ki | Bool | Egy ciklus hosszan 1, ha a kérés hibával zárult. *Nem kötelező.* |
-| **STATUS** | ki | Word | 0 = rendben, különben a hiba kódja (13. fejezet). A következő kérés indulásáig megmarad. *Nem kötelező.* |
+| **STATUS** | ki | Word | Részletes állapot (13. fejezet): 25 = folyamatban, ERROR = 1 mellett a hiba kódja. **Egy ciklusig érvényes.** *Nem kötelező.* |
+
+**BUSY nincs** – ahogy az ipari szabvány szerinti GET/PUT-nál sem: a folyamatban lévő kérést a STATUS = 25 mutatja. (A régebbi
+Studióban volt BUSY kimenet; ha egy régi projektben be volt kötve, betöltéskor lekerül, és a napló jelzi.)
+
+**Több terület egy kéréssel:** a doboz alatti sárga ✱ jellel (vagy jobb klikk egy ADDR/RD lábon → beszúrás) további
+területpár vehető fel, legfeljebb négy: ADDR_2 ↔ RD_2 … ADDR_4 ↔ RD_4. Egy kérés összesen legfeljebb 200 bájt lehet. Az
+NDR csak akkor 1, ha minden pár megérkezett.
 
 A nem kötelező kimenetek üresen `...`-ként látszanak (szürkén) – ez nem hiba. A kötelező bemenet üresen piros `<??.?>`.
-Az **ADDR_1** a *partner* címe, ezért a Studio nem a saját változóid között keresi: a `P#DB1.DBX0.0 BYTE 4` akkor sem
+Az **ADDR_i** a *partner* címe, ezért a Studio nem a saját változóid között keresi: a `P#DB1.DBX0.0 BYTE 4` akkor sem
 hibás, ha a saját PLC-den nincs DB1, és nem kap helyi nevet akkor sem, ha van.
 
 ### PUT – írás a partnerbe
@@ -219,10 +226,10 @@ hibás, ha a saját PLC-den nincs DB1, és nem kap helyi nevet akkor sem, ha van
 |---|---|---|---|
 | **REQ** | be | Bool | Felfutó élre indul a kérés. |
 | **ID** | be | Word | A kapcsolat azonosítója (pl. `W#16#100`). |
-| **ADDR_1** | be | mutató | A **partner** területe, ahová írunk – **csak M- vagy DB-terület** lehet. |
-| **SD_1** | be | mutató | A **saját** terület, amit elküldünk (az indítás pillanatában másolja ki). |
-| **DONE** | ki | Bool | Egy ciklus hosszan 1, ha a partner nyugtázta az írást. |
-| **BUSY**, **ERROR**, **STATUS** | ki | | Ugyanaz, mint a GET-nél. |
+| **ADDR_1 … ADDR_4** | be | mutató | A **partner** területei, ahová írunk – **csak M- vagy DB-terület** lehet. |
+| **SD_1 … SD_4** | be | mutató | A **saját** területek, amiket elküldünk (az indításkor másolja ki). |
+| **DONE** | ki | Bool | Egy ciklus hosszan 1, ha a partner minden terület írását nyugtázta. |
+| **ERROR**, **STATUS** | ki | | Ugyanaz, mint a GET-nél. |
 
 ### A területek megadása
 
@@ -237,14 +244,14 @@ hibás, ha a saját PLC-den nincs DB1, és nem kap helyi nevet akkor sem, ha van
 Szabályok, amelyeket a fordító ellenőriz:
 
 - A mutató **bájthatáron** kezdődik (`.0`). Egységek: BYTE, CHAR, WORD, INT, DWORD, DINT, REAL, TIME.
-- A távoli és a helyi terület **hossza egyezzen**, és legfeljebb **200 bájt** lehet egy kérésben.
+- Az ADDR_i és az RD_i / SD_i **hossza egyezzen**, és a területek együtt legfeljebb **200 bájtot** vihetnek egy kérésben.
 - A **PUT** távolról csak M- vagy DB-területet írhat; a partner bemenetei és kimenetei az övéi.
 - A GET olvashat I-, Q-, M- és DB-területet.
 - A helyi terület nem lehet bit, Bool-tömb, változó indexű tömbelem vagy ideiglenes (Temp) változó – a kérés több
   cikluson át tart, ezért állandó helyen kell lennie.
 - A DB-t a **száma** azonosítja (DB1, DB2 …). A partner DB-jének számát és a változók eltolását a partner DB-szerkesztőjében
   látod (*Eltolás* oszlop). Ha a partneren nincs ilyen DB, a DB **optimalizált elérésű**, vagy a terület kilóg belőle,
-  a STATUS 5 lesz.
+  ERROR = 1 és STATUS 8 (hozzáférési hiba a partnernél) lesz.
 - Csak **szabványos elérésű** DB érhető el kívülről (a DB-szerkesztőben az *Optimalizált elérés* jelölő kikapcsolva). Az
   optimalizált DB-nek nincs rögzített belső címe, ezért abszolút címmel (`%DB1.DBW0`, `P#DB1…`) a saját programból sem
   hivatkozhatsz rá – a fordító ezt hibaként jelzi.
@@ -270,16 +277,18 @@ A mutatót nem kell fejből beírnod. Nyisd meg a doboz konfigurációját (saro
 és válts a **Blokkparaméterek** fülre:
 
 1. **Kérés indítása (REQ)** – a doboz előtti logika felfutó éle; itt csak emlékeztető.
-2. **Olvasási terület a partneren (ADDR_1)** – GET-nél; PUT-nál *Írási terület*:
+2. **Területpár** – alapból egy (ADDR_1 ↔ RD_1). A **+ Terület** gombbal legfeljebb négy lehet; a listából választod ki, melyiket
+   szerkeszted, a *Terület törlése* a kiválasztottat veszi le.
+3. **Olvasási terület a partneren (ADDR_i)** – GET-nél; PUT-nál *Írási terület*:
    - **Kezdőcím:** a partner abszolút címe, pl. `DB1.DBX0.0`, `M200.0`, GET-nél `I2.0` vagy `Q0.0` is. Az egyszerű
      címet is érti (`%MW200` → M200.0).
    - **Hossz:** darab × típus (BYTE, WORD, INT, DWORD, DINT, REAL, CHAR, TIME). Alatta élőben látod a kész mutatót és a
      hosszt bájtban.
-3. **Tárolási terület a saját PLC-n (RD_1)** – PUT-nál *Küldési terület (SD_1)*:
+4. **Tárolási terület a saját PLC-n (RD_i)** – PUT-nál *Küldési terület (SD_i)*:
    - vagy egy **változó** (szimbolikusan, a változólistából, pl. `"S3_adatok".Fogadott` vagy egy tömb) – a hossza a
      típusából adódik, ilyenkor a DB maradhat **optimalizált** is;
    - vagy egy **kezdőcím** (pl. `DB1.DBX0.0`, `M50.0`) a hosszal – ehhez a saját DB-nek is szabványos elérésűnek kell lennie.
-4. **Kimenetek** – BUSY, ERROR, STATUS változója (nem kötelezők; a STATUS-t hibakereséshez érdemes bekötni).
+5. **Kimenetek** – ERROR és STATUS változója (nem kötelezők; hibakereséshez érdemes bekötni).
 
 Ha a két oldal hossza eltér, az ablak azonnal szól. Az **OK** után a mezőkből összerakott szöveg kerül a doboz lábaira –
 ugyanaz, mintha kézzel írtad volna be, és kézzel később is átírhatod. A partner DB-jének számát és az eltolást itt is a
@@ -298,7 +307,7 @@ kapcsolatra több is hivatkozhat).
 
 > **Tipp a REQ-hez:** ciklikus lekérdezéshez kösd a REQ-et az órajel-memória egy bitjére (pl. `"Clock_1Hz"` – az
 > Eszközkonfiguráció → *Rendszer- és órajel-memória* résznél kapcsolható be). Minden felfutó élnél indul egy kérés; ha az
-> előző még fut, az él kimarad, így a partnert nem lehet túlterhelni.
+> előző még fut, az él kimarad (STATUS 11), így a partnert nem lehet túlterhelni.
 
 ---
 
@@ -341,26 +350,29 @@ PLC-változók:
 | Gomb | Bool | %I0.0 | nyomógomb |
 | Kuldes | Byte | %MB20 | ezt a bájtot küldi a PUT |
 | Kuldes_gomb | Bool | %M20.0 | a Kuldes bájt 0. bitje |
-| GET_hiba / GET_foglalt / GET_kesz | Bool | %M30.0 / %M30.3 / %M30.2 | |
-| GET_status | Word | %MW32 | |
-| PUT_hiba / PUT_foglalt | Bool | %M30.1 / %M30.4 | |
-| PUT_status | Word | %MW34 | |
+| GET_hiba / GET_kesz | Bool | %M30.0 / %M30.2 | |
+| GET_status / GET_hibakod | Word | %MW32 / %MW36 | a STATUS (egy ciklusig) / az utolsó hibakód |
+| PUT_hiba | Bool | %M30.1 | |
+| PUT_status / PUT_hibakod | Word | %MW34 / %MW38 | |
 
 - **1. hálózat – GET:** REQ ← `"Clock_1Hz"`, ID = `W#16#100` (a kapcsolati paraméterekben a PLC_S3 kiválasztásakor jön), ADDR_1 = `P#DB1.DBX0.0 BYTE 4` (a partner „Adatok” DB-je),
-  RD_1 = `P#DB1.DBX0.0 BYTE 4` (a saját „S3_adatok” DB), BUSY → `"GET_foglalt"`, ERROR → `"GET_hiba"`,
+  RD_1 = `P#DB1.DBX0.0 BYTE 4` (a saját „S3_adatok” DB), ERROR → `"GET_hiba"`,
   STATUS → `"GET_status"`, NDR → `-(S)- "GET_kesz"` (jelzi, hogy legalább egyszer megjött az adat).
 - **2. hálózat:** `-| |- "Gomb"` → `-( )- "Kuldes_gomb"`.
 - **3. hálózat – PUT:** REQ ← `"Clock_10Hz"`, ID = `W#16#100` (ugyanaz a kapcsolat – a lenyíló listából választod), ADDR_1 = `P#M200.0 BYTE 1` (a partner %MB200-a),
-  SD_1 = `"Kuldes"`, BUSY → `"PUT_foglalt"`, ERROR → `"PUT_hiba"`, STATUS → `"PUT_status"`.
+  SD_1 = `"Kuldes"`, ERROR → `"PUT_hiba"`, STATUS → `"PUT_status"`.
+- **4. hálózat – a hibakód megőrzése:** `-| |- "GET_hiba"` → MOVE `"GET_status"` → `"GET_hibakod"`.
+- **5. hálózat:** ugyanígy `-| |- "PUT_hiba"` → MOVE `"PUT_status"` → `"PUT_hibakod"`.
 
 ![A kliens programja: GET és PUT](img/putget/04_program.png)
 
 Fordítsd le mindkét PLC-t (aktiváld, majd **Fordítás**, Ctrl+B). Az **Info** fülön 0 hibának kell lennie; a partneren
 megmarad egy figyelmeztetés a jelszó nélküli Modbusról – ez szándékos emlékeztető.
 
-> **Miért ERROR helyett STATUS?** Az ERROR csak egyetlen ciklus hosszan 1, megfigyelésben szinte sosem látod. A STATUS
-> megtartja a hibakódot a következő kérés indulásáig, ezért hibakereséskor azt figyeld. Ha a hiba tényét is meg akarod
-> őrizni, az ERROR-ral állíts be (S) egy bitet.
+> **Miért kell a 4. és az 5. hálózat?** Az ERROR és a STATUS – az ipari szabvány szerint – csak abban az egy ciklusban érvényes,
+> amelyben a kérés lezárult; megfigyelésben szinte sosem látod őket. Ezért szokás az ERROR = 1 ciklusában a STATUS-t egy
+> saját változóba másolni (MOVE), és hibakereséskor azt figyelni. A megfigyelésben a STATUS 25 is jól látszik: ilyenkor
+> éppen fut egy kérés.
 
 ### Második példa: egy terepi eszköz mért értéke a másik PLC-n (XY-MD02)
 
@@ -419,13 +431,13 @@ logikáját látod.
 4. Az **Online eszközök** fülön kapcsold be a PLC_C6C `%I0.0` bemenetét (vagy **Kapcsolgatás** módban kattints a „Gomb”
    érintkezőre).
 
-Elvárt eredmény: a `GET_status` 0, a `GET_kesz` 1, az `"S3_adatok".Szamlalo` másodpercenként nő; a PLC_S3 programjában a
+Elvárt eredmény: a `GET_hibakod` 0 marad, a `GET_kesz` 1, az `"S3_adatok".Szamlalo` másodpercenként nő; a PLC_S3 programjában a
 `Tavoli_gomb` és a `Lampa` követi a PLC_C6C gombját.
 
 ![Megfigyelés: a GET és a PUT rendben (STATUS 0)](img/putget/06_megfigyeles.png)
 
 A szimulátor a projekt összes szimulált PLC-je között továbbítja a kéréseket, ugyanazzal a szabályrendszerrel, mint a
-firmware: a hiányzó engedély STATUS 4-et ad, a rossz DB-szám STATUS 5-öt, a túl hosszú terület fordítási hibát.
+firmware: a hiányzó engedély STATUS 2-t ad, a rossz DB-szám STATUS 8-at, a túl hosszú terület fordítási hibát.
 Érdemes szándékosan elrontani egy-egy beállítást, és megnézni, milyen kódot kapsz.
 
 ---
@@ -445,7 +457,7 @@ Mindkét PLC-n: WiFi-mód **Meglévő hálózat**, válaszd ki a hálózatot (*H
 - Olyan címet válassz, amit a router DHCP-je **nem oszt ki** (sok routernél a .100–.199 tartomány a DHCP-é; a
   .200 fölötti címek általában szabadok – ezt a router beállításainál ellenőrizd).
 - **Iskolai és vendég-hálózatokon** gyakran be van kapcsolva a *kliensleválasztás* (client isolation): az eszközök a
-  routeren keresztül elérik az internetet, de **egymást nem**. Ilyenkor a PLC-k nem tudnak beszélgetni (STATUS 3 vagy 1),
+  routeren keresztül elérik az internetet, de **egymást nem**. Ilyenkor a PLC-k nem tudnak beszélgetni (STATUS 1),
   és a Studio sem éri el őket WiFin. Ilyen helyen a B) megoldás működik.
 
 ### B) Az egyik PLC saját hálózata
@@ -484,8 +496,8 @@ első kérései már sikeresek lesznek.
 ## 12. Megfigyelés
 
 - **A programban:** nyisd meg a PLC_C6C **Main** blokkját, **Megfigyelés** (Ctrl+M). A GET/PUT doboz kimenetei mellett
-  látod a BUSY, ERROR és STATUS értékét. A partner programját egyszerre nem figyelheted – ehhez kapcsolódj át a PLC_S3-ra.
-- **Megfigyelőtábla:** *Megfigyelőtáblák → Új megfigyelőtábla*, és vedd fel: `"GET_status"`, `"PUT_status"`,
+  látod az ERROR és a STATUS értékét (fut a kérés: 25). A partner programját egyszerre nem figyelheted – ehhez kapcsolódj át a PLC_S3-ra.
+- **Megfigyelőtábla:** *Megfigyelőtáblák → Új megfigyelőtábla*, és vedd fel: `"GET_hibakod"`, `"PUT_hibakod"`,
   `"S3_adatok".Szamlalo`, `"S3_adatok".Homerseklet`, `"GET_kesz"`. Itt a STATUS értéke is jól követhető.
 - **Diagnosztika:** online kapcsolatban az alsó panel **Diagnosztika** fülén a kliensen a *PUT/GET (saját)* sor a
   sikeres és hibás kérések számát mutatja, a partneren a *Modbus-szerver* sor a kiszolgált PUT/GET-kérésekét. Ha a
@@ -497,28 +509,29 @@ első kérései már sikeresek lesznek.
 
 ### A STATUS kódjai
 
-| STATUS | Jelentése | Mit nézz meg |
-|---|---|---|
-| **0** | Rendben | – |
-| **1** | A partner nem válaszol (időtúllépés, 1 s) | Fut-e a partner, ugyanazon a WiFin van-e; a partner WiFi-állapota a *Hálózat és biztonság (online)* ablakban. |
-| **2** | Hibás válaszkeret | Tényleg TaltosPLC-e a partner a megadott címen (nem más Modbus-eszköz)? |
-| **3** | Nincs ilyen kapcsolat (ID), vagy nincs hálózat | Az ID (pl. W#16#100) szerepel-e a kapcsolattáblában; a kliens WiFi-je csatlakozva van-e; a partner IP-címe elérhető-e (nem tud TCP-kapcsolatot nyitni). |
-| **4** | A partner nem engedélyezi a PUT/GET-hozzáférést | A partner Eszközkonfigurációjában: *Védelem és biztonság → PUT/GET-hozzáférés engedélyezése*, majd **töltsd le a partnert**. |
-| **5** | Érvénytelen cím a partnernél | Van-e a partneren ilyen számú DB, ki van-e rajta kapcsolva az *Optimalizált elérés*, és belefér-e a terület (DB mérete, eltolás). |
-| **6** | Érvénytelen hossz (1…200 bájt) | A mutató hossza. |
-| **7** | Túl sok egyidejű kérés (legfeljebb 8) | Kevesebb doboz induljon egyszerre, vagy ritkább REQ. |
-| **8** | A helyi terület érvénytelen | RD_1 / SD_1 a saját memórián belül van-e. |
-| **9** | A kérés megszakadt | Letöltés vagy memóriatörlés történt kérés közben – a következő kérés már rendben lesz. |
-| **16#81…** | A partner Modbus-kivétele | A kód alsó 7 bitje a kivétel száma; ritka, a partner firmware-verzióját nézd. |
+A kódok az ipari szabvány szerinti GET/PUT kódjai (decimálisan). Az ERROR és a STATUS csak egy ciklusig érvényes – lásd a
+mintaprogram 4. és 5. hálózatát.
+
+| ERROR | STATUS | Jelentése | Mit nézz meg |
+|---|---|---|---|
+| 0 | **0** | Nincs hiba (a kérés kész, vagy nincs kérés) | – |
+| 0 | **11** | Az új kérés hatástalan, mert az előző még fut | Ritkább REQ (pl. lassabb órajelbit). Nem hiba, csak figyelmeztetés. |
+| 0 | **25** | A kommunikáció elindult, a kérés folyamatban | Normális; ha sokáig így marad, a partner lassan vagy nem válaszol. |
+| 1 | **1** | Kommunikációs hiba: nincs meg a kapcsolat, megszakadt, a partner nem válaszol (1 s), vagy nincs ilyen ID | Fut-e a partner, ugyanazon a WiFin van-e, jó-e a projektbeli IP-címe; az ID (pl. W#16#100) szerepel-e a kapcsolattáblában, és le van-e töltve. |
+| 1 | **2** | A partner negatívan nyugtázta a kérést – leggyakrabban: **nincs engedélyezve rajta a PUT/GET-hozzáférés** | A partner Eszközkonfigurációjában: *Védelem és biztonság → PUT/GET-hozzáférés engedélyezése*, majd **töltsd le a partnert**. |
+| 1 | **4** | A helyi és a távoli terület nem illik össze (hossz, darab), vagy túl hosszú a kérés | Az ADDR_i és az RD_i / SD_i hossza; összesen legfeljebb 200 bájt. |
+| 1 | **8** | Hozzáférési hiba a partnernél | Van-e a partneren ilyen számú DB, ki van-e rajta kapcsolva az *Optimalizált elérés*, és belefér-e a terület (DB mérete, eltolás). |
+| 1 | **10** | A saját memória nem érhető el | Az RD_i / SD_i a saját memórián belül van-e (pl. törölt DB). |
+| 1 | **20** | Túl sok egyidejű kérés (legfeljebb 8) | Kevesebb doboz induljon egyszerre, vagy ritkább REQ. |
 
 ### Gyakori helyzetek
 
-- **A BUSY folyamatosan 1, aztán STATUS 1.** A partner nem érhető el: rossz IP, más WiFi, a partner ki van kapcsolva,
+- **A STATUS sokáig 25, aztán ERROR = 1, STATUS 1.** A partner nem érhető el: rossz IP, más WiFi, a partner ki van kapcsolva,
   vagy kliensleválasztás van a hálózaton (10. fejezet). Próbáld ki: a laptopról, ugyanarról a WiFiről, az *Online
   kapcsolat WiFin* ablak megtalálja-e a partnert.
-- **STATUS 3 rögtön, BUSY nélkül.** A kliens WiFi-je nem csatlakozott (nézd meg a *Hálózat és biztonság (online)*
+- **ERROR = 1, STATUS 1 rögtön, 25 nélkül.** A kliens WiFi-je nem csatlakozott (nézd meg a *Hálózat és biztonság (online)*
   ablakban), vagy az ID nincs a letöltött kapcsolattáblában (fordítás + letöltés kell, ha a táblát módosítottad).
-- **STATUS 4.** A PUT/GET-engedélyt bekapcsoltad, de a partnert nem töltötted le újra – az engedély a programmal együtt
+- **STATUS 2.** A PUT/GET-engedélyt bekapcsoltad, de a partnert nem töltötted le újra – az engedély a programmal együtt
   kerül a PLC-re.
 - **A fordító figyelmeztet: „a partner IP-címe nincs a projektben”.** A partner TáltosNet-interfészén *IP-cím beállítása a
   projektben* kell. Nélküle a kliens a partner eszköznevével (mDNS, `<név>.local`) próbálkozik, ami nem minden hálózaton
@@ -536,7 +549,7 @@ első kérései már sikeresek lesznek.
 ## 14. Összefoglaló ellenőrzőlista
 
 **Mindkét PLC-n**
-- [ ] Firmware 0.8.0 vagy újabb.
+- [ ] Firmware 0.9.0 vagy újabb (a partneren 0.8.0 is elég).
 - [ ] TáltosNet-interfész: ugyanaz az alhálózat (`TaltosNet_1`), IP-cím a projektben, eltérő címek, azonos maszk.
 - [ ] WiFi: ugyanarra a hálózatra csatlakoznak (*Hálózat és biztonság (online)* → WiFi).
 
@@ -549,7 +562,7 @@ első kérései már sikeresek lesznek.
 - [ ] GET/PUT doboz → Kapcsolati paraméterek: partner kiválasztva, ID (W#16#100 …) a dobozon, Hálózat = TáltosNet.
 - [ ] Blokkparaméterek: a partner kezdőcíme és hossza, a saját terület; a két hossz egyezik, PUT csak M/DB-be ír.
 - [ ] REQ felfutó éllel (pl. órajel-memória).
-- [ ] STATUS egy változóba kötve, hogy lásd a hibát.
+- [ ] ERROR és STATUS bekötve, a hibakód ERROR = 1-nél egy változóba mentve (MOVE).
 - [ ] Letöltve, RUN.
 
 ---

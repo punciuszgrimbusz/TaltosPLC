@@ -100,10 +100,15 @@ function randBox() {
     case 'ENCO': return b(kind, { IN: wordOp(), OUT: intOut() });
     case 'STP': case 'RE_TRIGR': return b(kind, {});
     case 'PG': { // PUT/GET (fw 0.5.0): az 1-es kapcsolat a „visszahurok” (saját memória), a 2-es ismeretlen
-      const put = rnd() < 0.5, n = pick([1, 2, 4, 6]);
-      const rem = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, `P#M1020.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#I0.0 BYTE ${n}`, n === 4 ? '%MD40' : `P#Q0.0 BYTE ${n}`]);
-      const loc = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#M${ri(70, 90)}.0 BYTE ${n}`]);
-      return b(put ? 'PUT' : 'GET', { ID: pick(['1', '1', '3', '%MW20']), ADDR_1: rem, [put ? 'SD_1' : 'RD_1']: loc, BUSY: pick(['', bitOut()]), ERROR: pick(['', bitOut()]), STATUS: pick(['', wordOut()]) });
+      // Studio 0.10.6 / fw 0.9.0: 1–4 területpár, BUSY nélkül, ipari STATUS-kódok
+      const put = rnd() < 0.5, na = pick([1, 1, 2, 3, 4]);
+      const pins = { ID: pick(['1', '1', '3', '%MW20']), ERROR: pick(['', bitOut()]), STATUS: pick(['', wordOut()]) };
+      for (let q = 1; q <= na; q++) {
+        const n = pick([1, 2, 4, 6]);
+        pins['ADDR_' + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, `P#M1020.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#I0.0 BYTE ${n}`, n === 4 ? '%MD40' : `P#Q0.0 BYTE ${n}`]);
+        pins[(put ? 'SD_' : 'RD_') + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#M${ri(70, 90)}.0 BYTE ${n}`]);
+      }
+      return b(put ? 'PUT' : 'GET', pins, { n: na });
     }
     case 'JMPB': {
       if (!LABELS.length) return b('MOVE', { IN: intOp(), OUT1: intOut() });

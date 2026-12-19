@@ -24,12 +24,15 @@ PROJ = """() => { const T = window.TPLC; const sol = T.createSolution('PUT_GET_p
   k.blocks.push({ id: 'kdb', type: 'DB', number: 1, name: 'S3_adatok', optimized: false, vars: [{ name: 'Szamlalo', type: 'Int', start: '0' }, { name: 'Homerseklet', type: 'Int', start: '0' }] });
   k.tags.push({ name: 'Gomb', type: 'Bool', addr: '%I0.0', comment: 'nyomógomb' }, { name: 'Kuldes', type: 'Byte', addr: '%MB20', comment: 'ezt a bájtot küldi a PUT' },
     { name: 'Kuldes_gomb', type: 'Bool', addr: '%M20.0', comment: '' }, { name: 'GET_hiba', type: 'Bool', addr: '%M30.0', comment: '' }, { name: 'PUT_hiba', type: 'Bool', addr: '%M30.1', comment: '' },
-    { name: 'GET_kesz', type: 'Bool', addr: '%M30.2', comment: '' }, { name: 'GET_foglalt', type: 'Bool', addr: '%M30.3', comment: '' }, { name: 'PUT_foglalt', type: 'Bool', addr: '%M30.4', comment: '' },
-    { name: 'GET_status', type: 'Word', addr: '%MW32', comment: '' }, { name: 'PUT_status', type: 'Word', addr: '%MW34', comment: '' });
+    { name: 'GET_kesz', type: 'Bool', addr: '%M30.2', comment: '' },
+    { name: 'GET_status', type: 'Word', addr: '%MW32', comment: '' }, { name: 'PUT_status', type: 'Word', addr: '%MW34', comment: '' },
+    { name: 'GET_hibakod', type: 'Word', addr: '%MW36', comment: 'az utolsó hibakód' }, { name: 'PUT_hibakod', type: 'Word', addr: '%MW38', comment: 'az utolsó hibakód' });
   k.blocks[0].networks = [
-    T.newNetwork([{ t: 'C', k: 'NO', op: '"Clock_1Hz"' }, { t: 'B', k: 'GET', inst: 'GET_DB', pins: { ID: 'W#16#100', ADDR_1: 'P#DB1.DBX0.0 BYTE 4', RD_1: 'P#DB1.DBX0.0 BYTE 4', BUSY: '"GET_foglalt"', ERROR: '"GET_hiba"', STATUS: '"GET_status"' } }, { t: 'O', k: 'S', op: '"GET_kesz"' }]),
+    T.newNetwork([{ t: 'C', k: 'NO', op: '"Clock_1Hz"' }, { t: 'B', k: 'GET', inst: 'GET_DB', pins: { ID: 'W#16#100', ADDR_1: 'P#DB1.DBX0.0 BYTE 4', RD_1: 'P#DB1.DBX0.0 BYTE 4', ERROR: '"GET_hiba"', STATUS: '"GET_status"' } }, { t: 'O', k: 'S', op: '"GET_kesz"' }]),
     T.newNetwork([{ t: 'C', k: 'NO', op: '"Gomb"' }, { t: 'O', k: '=', op: '"Kuldes_gomb"' }]),
-    T.newNetwork([{ t: 'C', k: 'NO', op: '"Clock_10Hz"' }, { t: 'B', k: 'PUT', inst: 'PUT_DB', pins: { ID: 'W#16#100', ADDR_1: 'P#M200.0 BYTE 1', SD_1: '"Kuldes"', BUSY: '"PUT_foglalt"', ERROR: '"PUT_hiba"', STATUS: '"PUT_status"' } }])];
+    T.newNetwork([{ t: 'C', k: 'NO', op: '"Clock_10Hz"' }, { t: 'B', k: 'PUT', inst: 'PUT_DB', pins: { ID: 'W#16#100', ADDR_1: 'P#M200.0 BYTE 1', SD_1: '"Kuldes"', ERROR: '"PUT_hiba"', STATUS: '"PUT_status"' } }]),
+    T.newNetwork([{ t: 'C', k: 'NO', op: '"GET_hiba"' }, { t: 'B', k: 'MOVE', dt: 'Word', pins: { IN: '"GET_status"', OUT1: '"GET_hibakod"' } }]),
+    T.newNetwork([{ t: 'C', k: 'NO', op: '"PUT_hiba"' }, { t: 'B', k: 'MOVE', dt: 'Word', pins: { IN: '"PUT_status"', OUT1: '"PUT_hibakod"' } }])];
   k.blocks[0].networks[0].title = 'GET: a PLC_S3 „Adatok” DB-jének 4 bájtja másodpercenként'; k.blocks[0].networks[2].title = 'PUT: a „Kuldes” bájt a PLC_S3 %MB200-ába';
   k.device.netPos = { x: 40, y: 30 }; s.device.netPos = { x: 330, y: 30 };
   sol.devices.push(k, s); window.TaltosStudio.loadProject(sol, ''); }"""

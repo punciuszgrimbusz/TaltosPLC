@@ -948,7 +948,7 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
   assert.ok(!rbad.ok && rbad.errors.some((e) => /W#16#7 \(7\) azonosítójú kapcsolat/.test(e.msg)) && rbad.errors.length >= 2, JSON.stringify(rbad.errors.map((e) => e.msg)));
   const ra = E.compileProject(a, E.plcContext(sol, a)), rb = E.compileProject(b, E.plcContext(sol, b));
   assert.ok(ra.ok, JSON.stringify(ra.errors)); assert.ok(rb.ok, JSON.stringify(rb.errors));
-  assert.strictEqual(ra.minFirmware, '0.8.0'); assert.strictEqual(rb.minFirmware, '0.8.0'); { const q = E.cloneTree(a); q.device.netIf = { ipMode: 'device', nameMode: 'device' }; assert.strictEqual(E.compileProject(q, E.plcContext(sol, q)).minFirmware, '0.5.0', 'IP a projektben nélkül: 0.5.0'); };
+  assert.strictEqual(ra.minFirmware, '0.9.0', 'GET/PUT (TIA V20 szerint): fw 0.9.0'); assert.strictEqual(rb.minFirmware, '0.8.0'); { const q = E.cloneTree(b); q.device.netIf = { ipMode: 'device', nameMode: 'device' }; assert.strictEqual(E.compileProject(q, E.plcContext(sol, q)).minFirmware, '0.5.0', 'IP a projektben nélkül: 0.5.0'); };
   const ha = E.readImageHeader(ra.image), hb = E.readImageHeader(rb.image);
   assert.strictEqual(ha.tcpLinks.length, 1); assert.strictEqual(ha.pgConns.length, 1); assert.strictEqual(ha.pgConns[0].id, 1);
   assert.ok(hb.mbServer && hb.mbServer.flags === 5 && hb.mbServer.wins.length === 2 && hb.mbServer.dbs.length >= 1, JSON.stringify(hb.mbServer));
@@ -972,6 +972,38 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
   assert.strictEqual(vb.mem[0][44], 0, 'a szerver felügyelete rendben');
   assert.deepStrictEqual([vb.mem[2][100], vb.mem[2][101]], [0xCA, 0xFE], 'PUT %MW20 → távoli %MW100');
   assert.strictEqual((va.mem[2][10] << 8) | va.mem[2][11], 0, 'GET STATUS 0');
+  // Studio 0.10.6 / fw 0.9.0 (TIA V20): nincs BUSY, folyamatban STATUS 25, foglalt állapotban új REQ → 11, ipari hibakódok,
+  // több területpár (ADDR_1..4 / RD_1..4) egymás után
+  { const g = E.cloneTree(a);
+    g.blocks.push({ type: 'DB', name: 'Loc2', number: 3, vars: [{ name: 'w', type: 'Word' }, { name: 'd', type: 'DInt' }] });
+    g.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'GET', inst: 'G1', n: 2, pins: { ID: '1', ADDR_1: '%MW100', ADDR_2: 'P#DB1.DBX2.0 BYTE 4', RD_1: '"Loc2".w', RD_2: '"Loc2".d', ERROR: '%M12.0', STATUS: '%MW10' } }]),
+      E.newNetwork([{ t: 'C', k: 'NO', op: '%M0.1' }, { t: 'B', k: 'GET', inst: 'G2', pins: { ID: '9', ADDR_1: '%MW100', RD_1: '%MW30', ERROR: '%M12.1', STATUS: '%MW14' } }])];
+    const sg = JSON.parse(JSON.stringify(sol)); sg.devices = sg.devices.map((x) => (x.id === a.id ? g : x));
+    g.device.conns.push({ id: 9, name: 'K9', conn: 'wifi', partner: '', ip: '192.168.0.99' });
+    const rgm = E.compileProject(g, E.plcContext(sg, g)); assert.ok(rgm.ok, JSON.stringify(rgm.errors.map((e) => e.msg)));
+    const ga = new E.VM(); ga.load(rgm.image); const gb = new E.VM(); gb.load(rb.image);
+    gb.mem[2][100] = 0x12; gb.mem[2][101] = 0x34; gb.mem[6][2] = 1; gb.mem[6][3] = 2; gb.mem[6][4] = 3; gb.mem[6][5] = 4;
+    const st = () => (ga.mem[2][10] << 8) | ga.mem[2][11];
+    const gl = [{ plc: g, vm: ga, run: true }, { plc: b, vm: gb, run: true }];
+    ga.mem[2][0] |= 1; ga.scan(0, true);
+    assert.strictEqual(st(), 25, 'REQ után STATUS 25 (folyamatban): ' + st());
+    ga.mem[2][0] &= ~1; ga.scan(10); ga.mem[2][0] |= 1; ga.scan(20);
+    assert.strictEqual(st(), 11, 'foglalt állapotban új REQ: STATUS 11');
+    let seen = [];
+    for (let t = 0; t < 8; t++) { E.simComm(gl, 1000 + t * 200); ga.scan(30 + t * 10); seen.push(st()); }
+    assert.ok(seen.indexOf(0) >= 0, 'kész után STATUS 0: ' + seen);
+    const dmem = ga.mem[6];
+    assert.ok(Array.from(dmem).join(',').indexOf('18,52,1,2,3,4') >= 0, 'mindkét terület megérkezett (Loc2.w = 16#1234, Loc2.d = 16#01020304)');
+    // ismeretlen partner (nincs hálózat / nem válaszol) → ERROR 1, STATUS 1
+    ga.mem[2][0] |= 2; let s2 = [], e2 = [];
+    for (let t = 0; t < 12; t++) { ga.scan(200 + t * 10); E.simComm(gl, 3000 + t * 400); s2.push((ga.mem[2][14] << 8) | ga.mem[2][15]); e2.push(ga.mem[2][12] & 2 ? 1 : 0); }
+    assert.ok(s2.indexOf(1) >= 0 && e2.indexOf(1) >= 0, 'elérhetetlen partner: ERROR 1, STATUS 1: ' + s2 + ' / ' + e2);
+    assert.deepStrictEqual([E.pgTiaStatus(0), E.pgTiaStatus(1), E.pgTiaStatus(3), E.pgTiaStatus(4), E.pgTiaStatus(5), E.pgTiaStatus(6), E.pgTiaStatus(7), E.pgTiaStatus(8), E.pgTiaStatus(0x83)], [0, 1, 1, 2, 8, 4, 20, 10, 2]);
+    // régi projekt BUSY-lába: betöltéskor lekerül
+    const old = { format: 'taltosplc-project', version: 2, name: 'x', devices: [E.cloneTree(a)] };
+    old.devices[0].blocks[0].networks[0].root.items[1].pins.BUSY = '%M50.0';
+    const ns = E.normalizeSolution(old); const op = E.plcsOf(ns)[0];
+    assert.ok(!('BUSY' in op.blocks[0].networks[0].root.items[1].pins) && op.pgBusyDropped && op.pgBusyDropped.length === 1, 'BUSY lekerült és jelezve'); }
   // optimalizált elérésű DB (Studio 0.10.3): abszolút cím és P#DB hibás, a DBD1-jegyzékből kimarad → a partner GET-je 02-es kivétel
   { const o = E.cloneTree(b); const odb = o.blocks.find((x) => x.type === 'DB' && !x.instanceOf); odb.optimized = true;
     const ro = E.compileProject(o, E.plcContext(sol, o)); assert.ok(ro.ok, JSON.stringify(ro.errors.map((e) => e.msg)));

@@ -162,8 +162,12 @@
     RE_TRIGR: { id: 130, title: 'RE_TRIGR', en: true, in: [], out: [], desc: 'A ciklusidő-felügyelet újraindítása' },
     STP: { id: 131, title: 'STP', en: true, in: [], out: [], desc: 'A CPU STOP állapotba kapcsolása (a ciklus végén)' },
     // --- Studio 0.6.0 / fw 0.5.0: PUT/GET – távoli PLC memóriájának olvasása / írása (a kapcsolat: device.conns, ID) ---
-    GET: { id: 142, title: 'GET', remote: true, flowIn: 'REQ', flowOut: 'NDR', inst: 8, instPrefix: 'GET_DB', in: [P('ID', 'Word'), P('ADDR_1', 'Ptr'), P('RD_1', 'Ptr')], out: [P('BUSY', 'Bool', { opt: true }), P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Adatok olvasása egy másik PLC memóriájából (PUT/GET-kapcsolaton, REQ felfutó élére)' },
-    PUT: { id: 143, title: 'PUT', remote: true, flowIn: 'REQ', flowOut: 'DONE', inst: 8, instPrefix: 'PUT_DB', in: [P('ID', 'Word'), P('ADDR_1', 'Ptr'), P('SD_1', 'Ptr')], out: [P('BUSY', 'Bool', { opt: true }), P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Adatok írása egy másik PLC memóriájába (PUT/GET-kapcsolaton, REQ felfutó élére)' },
+    // GET / PUT (TIA V20 szerint, Studio 0.10.6): REQ, ID, ADDR_1..4 / RD_1..4 (SD_1..4), NDR/DONE, ERROR, STATUS – BUSY nincs
+    // (a folyamatban lévő kérést a STATUS = 25 jelzi). A 142/143-as (0.6.0-s, BUSY-s, egy területes) dobozkód a régi programképeké.
+    GET: { id: 142, title: 'GET', remote: true, flowIn: 'REQ', flowOut: 'NDR', inst: 8, instPrefix: 'GET_DB', varPins: { min: 1, max: 4, def: 1, what: 'Területek száma', seq: [['ADDR_', 1], ['RD_', 1]], unit: 'terület' }, in: [P('ID', 'Word'), P('ADDR_1', 'Ptr'), P('RD_1', 'Ptr')], out: [P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Adatok olvasása egy másik PLC memóriájából (PUT/GET-kapcsolaton, REQ felfutó élére)' },
+    PUT: { id: 143, title: 'PUT', remote: true, flowIn: 'REQ', flowOut: 'DONE', inst: 8, instPrefix: 'PUT_DB', varPins: { min: 1, max: 4, def: 1, what: 'Területek száma', seq: [['ADDR_', 1], ['SD_', 1]], unit: 'terület' }, in: [P('ID', 'Word'), P('ADDR_1', 'Ptr'), P('SD_1', 'Ptr')], out: [P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Adatok írása egy másik PLC memóriájába (PUT/GET-kapcsolaton, REQ felfutó élére)' },
+    GET2: { id: 144, title: 'GET', internal: true, flowIn: 'REQ', flowOut: 'NDR', in: [], out: [], desc: 'GET (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
+    PUT2: { id: 145, title: 'PUT', internal: true, flowIn: 'REQ', flowOut: 'DONE', in: [], out: [], desc: 'PUT (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     RT: { id: 132, title: 'RT', internal: true, flowIn: 'EN', flowOut: '', in: [], out: [], desc: 'Időzítő nullázása (a -(RT)- tekercs belső doboza)' },
     JMP_LIST: { id: 140, title: 'JMP_LIST', jump: true, flowIn: 'EN', flowOut: '', varPins: { min: 2, max: 16, def: 2, what: 'Célok száma', seq: [['DEST', 0]], unit: 'cél' }, in: [P('K', 'Int')], out: [P('DEST0', 'Label', { opt: true }), P('DEST1', 'Label', { opt: true })], desc: 'Ugráslista (ugrás a K-adik címkére)' },
     SWITCH: { id: 141, title: 'SWITCH', jump: true, flowIn: 'EN', flowOut: '', dtypes: ['Int', 'DInt', 'Real', 'Time', 'Byte', 'Word', 'DWord'], dt: 'Int', varPins: { min: 1, max: 16, def: 2, what: 'Összehasonlítások száma', seq: [['IN', 0], ['DEST', 0]], unit: 'összehasonlítás' }, in: [P('K', 'dt'), P('IN0', 'dt', { label: '==' }), P('IN1', 'dt', { label: '==' })], out: [P('DEST0', 'Label', { opt: true }), P('DEST1', 'Label', { opt: true }), P('ELSE', 'Label', { opt: true })], desc: 'Ugráselosztó (K összehasonlítása, ugrás az első teljesülőhöz)' },
@@ -211,6 +215,7 @@
       case 'MUX': pins = { in: [P('K', 'Int')].concat(rng.map((i) => P('IN' + i, 'dt')), [P('ELSE', 'dt', { opt: true })]), out: [P('OUT', 'dt')] }; break;
       case 'DEMUX': pins = { in: [P('K', 'Int'), P('IN', 'dt')], out: rng.map((i) => P('OUT' + i, 'dt', { opt: true })).concat([P('ELSE', 'dt', { opt: true })]) }; break;
       case 'JMP_LIST': pins = { in: [P('K', 'Int')], out: rng.map((i) => P('DEST' + i, 'Label', { opt: true })) }; break;
+      case 'GET': case 'PUT': { const ln = b.key === 'GET' ? 'RD_' : 'SD_'; pins = { in: [P('ID', 'Word')].concat(rng.map((i) => P('ADDR_' + (i + 1), 'Ptr')), rng.map((i) => P(ln + (i + 1), 'Ptr'))), out: [P('ERROR', 'Bool', { opt: true }), P('STATUS', 'Word', { opt: true })] }; break; }
       case 'SWITCH': pins = { in: [P('K', 'dt')].concat(rng.map((i) => P('IN' + i, 'dt', { label: switchCmpOf(el, i) }))), out: rng.map((i) => P('DEST' + i, 'Label', { opt: true })).concat([P('ELSE', 'Label', { opt: true })]) }; break;
     }
     const d = Object.assign({}, b, pins, { n });
@@ -2350,6 +2355,26 @@
     4: 'a partner nem engedélyezi a PUT/GET-hozzáférést', 5: 'érvénytelen cím a partnernél (nincs ilyen DB, vagy kilóg a területből)',
     6: 'érvénytelen hossz (1…200 bájt)', 7: 'túl sok egyidejű kérés (legfeljebb 8)', 8: 'a helyi terület érvénytelen', 9: 'a kérés megszakadt (letöltés / memóriatörlés)',
   };
+  // A GET/PUT doboz STATUS kimenete (Studio 0.10.6 / fw 0.9.0-tól) az ipari szabvány szerinti kódokat adja (TIA V20 GET/PUT):
+  // ERROR = 0: 0 kész / nincs kérés, 11 az új kérést elutasította (az előző még fut), 25 a kérés folyamatban;
+  // ERROR = 1: 1 kommunikációs hiba, 2 a partner negatívan nyugtázott (pl. nincs PUT/GET-engedély), 4 a helyi és a távoli
+  // terület nem illik össze (hossz, darab), 8 hozzáférési hiba a partnernél, 10 a helyi memória nem érhető el, 20 túl sok
+  // egyidejű kérés. A belső (átviteli) kódokat (PG_STATUS) a VM fordítja át: pgTiaStatus – a C++ VM-ben azonosan.
+  const PG_TIA_STATUS = {
+    0: 'nincs hiba (a kérés kész, vagy nincs kérés)', 11: 'figyelmeztetés: az új kérés hatástalan, mert az előző még nem fejeződött be',
+    25: 'a kommunikáció elindult, a kérés folyamatban', 1: 'kommunikációs hiba: a kapcsolat nincs meg, megszakadt, vagy a partner nem válaszol',
+    2: 'a partner negatívan nyugtázta a kérést (pl. nincs engedélyezve rajta a PUT/GET-hozzáférés)',
+    4: 'a helyi és a távoli terület nem illik össze (hossz, darabszám), vagy túl hosszú a kérés',
+    8: 'hozzáférési hiba a partnernél (nincs ilyen DB, optimalizált elérésű, vagy kilóg a területből)',
+    10: 'a helyi memória nem érhető el', 20: 'túl sok egyidejű kérés',
+  };
+  function pgTiaStatus(code) {
+    code &= 0xFFFF;
+    if (!code) return 0;
+    if (code & 0x80) return 2;
+    return code === 4 ? 2 : code === 5 ? 8 : code === 6 ? 4 : code === 7 ? 20 : code === 8 ? 10 : 1;
+  }
+  function pgTiaStatusText(v) { v &= 0xFFFF; return PG_TIA_STATUS[v] || 'ismeretlen (' + v + ')'; }
   function pgStatusText(v) { v &= 0xFFFF; if (PG_STATUS[v]) return PG_STATUS[v]; if (v & 0x80) return 'Modbus-kivétel ' + (v & 0x7F) + (MB_EXC[v & 0x7F] ? ' (' + MB_EXC[v & 0x7F] + ')' : ''); return 'ismeretlen (' + v + ')'; }
   // a partner Modbus-kivétele → STATUS
   const pgExcStatus = (code) => (code === 1 ? 4 : code === 2 ? 5 : code === 3 ? 6 : 0x80 | (code & 0x7F));
@@ -3137,8 +3162,9 @@
         trace(el);
       }
 
-      // GET / PUT (0.6.0): a távoli PLC memóriájának olvasása / írása a kapcsolattábla egy kapcsolatán (ID).
-      // Operandusok: ID, távoli terület (K), távoli DB-szám (K), távoli eltolás (K), hossz (K), helyi kezdőcím, BUSY, ERROR, STATUS
+      // GET / PUT (0.6.0; Studio 0.10.6-tól TIA V20 szerint): a távoli PLC memóriájának olvasása / írása a kapcsolattábla egy
+      // kapcsolatán (ID), legfeljebb 4 területpárral (ADDR_i ↔ RD_i / SD_i). Bájtkód: GET2/PUT2 (144/145, fw 0.9.0).
+      // Operandusok: ID, ERROR, STATUS, majd területenként: távoli terület (K), DB-szám (K), eltolás (K), hossz (K), helyi kezdőcím
       function compileRemote(ni, el, b) {
         const pins = el.pins || {};
         const isGet = b.key === 'GET';
@@ -3150,47 +3176,54 @@
           idOp = operandFor(ni, el, pins.ID, T.WORD, 'ID');
           if (idOp && idOp.kind === 'const') st.pgIds.add(idOp.value); else if (idOp) st.pgDyn = true;
         }
-        const rp = parsePtr(pins.ADDR_1);
-        if (rp.error) err(ni, el, `${b.title}: ADDR_1 (távoli cím): ${rp.error}.`, 'ADDR_1');
-        const ln = isGet ? 'RD_1' : 'SD_1';
-        const ltxt = String(pins[ln] || '').trim();
-        let loc = null, llen = 0;
-        if (!ltxt) err(ni, el, `${b.title}: a(z) ${ln} láb (helyi terület) nincs bekötve.`, ln);
-        else if (/^P#/i.test(ltxt)) {
-          const lp = parsePtr(ltxt);
-          if (lp.error) err(ni, el, `${b.title}: ${ln}: ${lp.error}.`, ln);
-          else if (lp.area === AREA.D) {
-            const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
-            if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
-            else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
-            else if (lp.off + lp.len > di.size) err(ni, el, `${b.title}: ${ln}: a terület (${lp.len} bájt) kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
-            else { loc = { kind: 'mem', type: T.BYTE, area: AREA.D, offset: di.base + lp.off, bit: 0 }; llen = lp.len; }
-          } else if (lp.off + lp.len > AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a terület kilóg a memóriaterületből.`, ln);
-          else { loc = { kind: 'mem', type: T.BYTE, area: lp.area, offset: lp.off, bit: 0 }; llen = lp.len; }
-        } else if ((() => { const w = parseOperandRaw(ltxt, ctx); return !w.error && w.arr && w.kind === 'mem'; })()) {
-          // egész tömb (TIA: Variant a tömbre) – a terület az első elemtől az utolsóig, Bool-tömb nélkül
-          const w = parseOperandRaw(ltxt, ctx);
-          if (w.type === T.BOOL) err(ni, el, `${b.title}: a(z) ${ln} lábra Bool-tömb nem köthető (bájtos terület kell).`, ln);
-          else if (w.area === AREA.L) err(ni, el, `${b.title}: a(z) ${ln} lábra ideiglenes (Temp) tömb nem köthető – a kérés több cikluson át tart.`, ln);
-          else { loc = { kind: 'mem', type: T.BYTE, area: w.area, offset: w.offset, bit: 0 }; llen = TYPE_SIZE[w.type] * w.arr.n; }
-        } else {
-          const o = operandFor(ni, el, ltxt, 0, ln, { writable: isGet });
-          if (o && o.kind !== 'mem') err(ni, el, `${b.title}: a(z) ${ln} lábra memóriacím kell (nem állandó).`, ln);
-          else if (o && (o.type === T.BOOL || o.dyn)) err(ni, el, `${b.title}: a(z) ${ln} bájttól kezdődő terület legyen (bájt, szó, duplaszó, vagy P#…; nem bit, nem változó indexű tömbelem).`, ln);
-          else if (o) { llen = TYPE_SIZE[o.type]; loc = Object.assign({}, o, { type: T.BYTE }); }
+        const n = varPinCount(el, b);
+        const areaOps = [];
+        let total = 0;
+        for (let k = 1; k <= n; k++) {
+          const an = 'ADDR_' + k, ln = (isGet ? 'RD_' : 'SD_') + k;
+          const rp = parsePtr(pins[an]);
+          if (rp.error) err(ni, el, `${b.title}: ${an} (távoli cím): ${rp.error}.`, an);
+          const ltxt = String(pins[ln] || '').trim();
+          let loc = null, llen = 0;
+          if (!ltxt) err(ni, el, `${b.title}: a(z) ${ln} láb (helyi terület) nincs bekötve.`, ln);
+          else if (/^P#/i.test(ltxt)) {
+            const lp = parsePtr(ltxt);
+            if (lp.error) err(ni, el, `${b.title}: ${ln}: ${lp.error}.`, ln);
+            else if (lp.area === AREA.D) {
+              const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
+              if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
+              else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
+              else if (lp.off + lp.len > di.size) err(ni, el, `${b.title}: ${ln}: a terület (${lp.len} bájt) kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
+              else { loc = { kind: 'mem', type: T.BYTE, area: AREA.D, offset: di.base + lp.off, bit: 0 }; llen = lp.len; }
+            } else if (lp.off + lp.len > AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a terület kilóg a memóriaterületből.`, ln);
+            else { loc = { kind: 'mem', type: T.BYTE, area: lp.area, offset: lp.off, bit: 0 }; llen = lp.len; }
+          } else if ((() => { const w = parseOperandRaw(ltxt, ctx); return !w.error && w.arr && w.kind === 'mem'; })()) {
+            // egész tömb (TIA: Variant a tömbre) – a terület az első elemtől az utolsóig, Bool-tömb nélkül
+            const w = parseOperandRaw(ltxt, ctx);
+            if (w.type === T.BOOL) err(ni, el, `${b.title}: a(z) ${ln} lábra Bool-tömb nem köthető (bájtos terület kell).`, ln);
+            else if (w.area === AREA.L) err(ni, el, `${b.title}: a(z) ${ln} lábra ideiglenes (Temp) tömb nem köthető – a kérés több cikluson át tart.`, ln);
+            else { loc = { kind: 'mem', type: T.BYTE, area: w.area, offset: w.offset, bit: 0 }; llen = TYPE_SIZE[w.type] * w.arr.n; }
+          } else {
+            const o = operandFor(ni, el, ltxt, 0, ln, { writable: isGet });
+            if (o && o.kind !== 'mem') err(ni, el, `${b.title}: a(z) ${ln} lábra memóriacím kell (nem állandó).`, ln);
+            else if (o && (o.type === T.BOOL || o.dyn)) err(ni, el, `${b.title}: a(z) ${ln} bájttól kezdődő terület legyen (bájt, szó, duplaszó, Real, vagy P#…; nem bit, nem változó indexű tömbelem).`, ln);
+            else if (o && o.area === AREA.L) err(ni, el, `${b.title}: a(z) ${ln} lábra ideiglenes (Temp) változó nem köthető – a kérés több cikluson át tart.`, ln);
+            else if (o) { llen = TYPE_SIZE[o.type]; loc = Object.assign({}, o, { type: T.BYTE }); }
+          }
+          if (loc && loc.area === AREA.M) maxM = Math.max(maxM, loc.offset + llen);
+          let len = 0;
+          if (!rp.error && llen) {
+            if (rp.len !== llen) err(ni, el, `${b.title}: a távoli (${an}, ${rp.len} bájt) és a helyi terület (${ln}, ${llen} bájt) hossza eltér.`, an);
+            len = Math.min(rp.len, llen);
+            if (!isGet && rp.area !== AREA.M && rp.area !== AREA.D) err(ni, el, `PUT: távolról csak M- vagy DB-terület írható (${an}; a bemenetek és kimenetek a partner sajátjai).`, an);
+          }
+          total += len;
+          areaOps.push(K(T.BYTE, rp.error ? 0 : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc);
         }
-        if (loc && loc.area === AREA.M) maxM = Math.max(maxM, loc.offset + llen);
-        let len = 0;
-        if (!rp.error && llen) {
-          if (rp.len !== llen) err(ni, el, `${b.title}: a távoli (ADDR_1, ${rp.len} bájt) és a helyi terület (${ln}, ${llen} bájt) hossza eltér.`, 'ADDR_1');
-          len = Math.min(rp.len, llen);
-          if (len > PG_MAX_LEN) err(ni, el, `${b.title}: egy kérés legfeljebb ${PG_MAX_LEN} bájt lehet (most ${len}).`, 'ADDR_1');
-          if (!isGet && rp.area !== AREA.M && rp.area !== AREA.D) err(ni, el, 'PUT: távolról csak M- vagy DB-terület írható (a bemenetek és kimenetek a partner sajátjai).', 'ADDR_1');
-        }
-        const outs = ['BUSY', 'ERROR', 'STATUS'].map((pn) => (String(pins[pn] || '').trim() ? operandFor(ni, el, pins[pn], pn === 'STATUS' ? T.WORD : T.BOOL, pn, { writable: true }) : null));
-        const ops = [idOp, K(T.BYTE, rp.error ? 0 : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc].concat(outs);
-        st.fw050 = true;
-        emitBox(b.id, 0, 0, inst, ops, null, ni, el);
+        if (total > PG_MAX_LEN) err(ni, el, `${b.title}: egy kérés összesen legfeljebb ${PG_MAX_LEN} bájt lehet (most ${total}).`, 'ADDR_1');
+        const outs = ['ERROR', 'STATUS'].map((pn) => (String(pins[pn] || '').trim() ? operandFor(ni, el, pins[pn], pn === 'STATUS' ? T.WORD : T.BOOL, pn, { writable: true }) : null));
+        st.fw050 = true; st.fw090 = true;
+        emitBox(BOX[isGet ? 'GET2' : 'PUT2'].id, 0, 0, inst, [idOp].concat(outs, areaOps), null, ni, el);
         trace(el);
       }
 
@@ -3904,7 +3937,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -4060,6 +4093,14 @@
       for (const sname of IFACE_SECTIONS[b.type] || []) b.iface[sname] = b.iface[sname] || [];
       if (b.type === 'FC' && !b.iface.Return) b.iface.Return = 'Void';
       for (const n of b.networks) { if (!n.id) n.id = newId(); if (!n.root) n.root = { t: 'S', items: [] }; ensureIds(n.root); }
+      // Studio 0.10.6: a GET/PUT-nak (TIA V20 szerint) nincs BUSY kimenete – a régi bekötést elvesszük, és a betöltés jelzi
+      for (const n of b.networks) walk(n.root, (el) => {
+        if (el && el.t === 'B' && (el.k === 'GET' || el.k === 'PUT') && el.pins && 'BUSY' in el.pins) {
+          const v = String(el.pins.BUSY || '').trim();
+          delete el.pins.BUSY;
+          if (v) { const list = p.pgBusyDropped || []; list.push(`${b.name}: ${el.k} BUSY = ${v}`); Object.defineProperty(p, 'pgBusyDropped', { value: list, enumerable: false, configurable: true }); }
+        }
+      });
     }
     p.watch = p.watch || [];
     p.tags = p.tags || [];
@@ -4673,6 +4714,51 @@
           this.wrBool(ops[6], busy); this.wrBool(ops[7], err); this.wrVal(ops[8], status, T.WORD);
           this.push(done); return;
         }
+        case 'GET2': case 'PUT2': {
+          // TIA V20 szerinti GET/PUT (fw 0.9.0, a tplc_vm.h B_GET2 párja): ops: ID, ERROR, STATUS, területenként 5 (terület, DB,
+          // eltolás, hossz, helyi kezdőcím). A területek egymás után mennek, egy-egy kérésként (ugyanazzal a példánnyal);
+          // NDR/DONE az utolsó után. Példány: [0] jelzők (bit0 előző REQ, bit1 foglalt), [1] az aktuális terület, [2..3] belső kód.
+          // STATUS: ipari kódok (pgTiaStatus) – 25 folyamatban, 11 új REQ foglalt állapotban; ERROR és STATUS egy ciklusig érvényes.
+          const [ia, io] = this.instRef(inst);
+          const put = k === 'PUT2', na = Math.max(0, Math.min(4, Math.floor((ops.length - 3) / 5)));
+          let fl = this.readRaw(ia, io, 1), ai = this.readRaw(ia, io + 1, 1), code = 0;
+          let busy = (fl >> 1) & 1, done = 0, err = 0, warn = 0;
+          const A = (q) => ({ area: this.rdVal(ops[3 + q * 5], T.BYTE), db: this.rdVal(ops[4 + q * 5], T.WORD), off: this.rdVal(ops[5 + q * 5], T.WORD), len: this.rdVal(ops[6 + q * 5], T.WORD), loc: ops[7 + q * 5] });
+          const locBuf = (a) => { const loc = a.loc; if (!loc || !this.isMem(loc.area)) return null; const [m, o] = this.res(loc.area, loc.off); return m && a.len && o + a.len <= m.length ? [m, o] : null; };
+          const issue = (q) => {
+            const a = A(q), lb = locBuf(a);
+            if (!lb) return 8;
+            const i = this.jobs.findIndex((j) => !j);
+            if (i < 0) return 7;
+            const j = { ia, io, put, conn: this.rdVal(ops[0], T.WORD), area: a.area, db: a.db, off: a.off, len: a.len, state: 1, status: 0, data: new Uint8Array(PG_MAX_LEN) };
+            if (put) j.data.set(lb[0].subarray(lb[1], lb[1] + a.len));
+            this.jobs[i] = j; return 0;
+          };
+          if (busy) {
+            const i = this.jobs.findIndex((j) => j && j.ia === ia && j.io === io);
+            const j = i >= 0 ? this.jobs[i] : null;
+            if (!j) { busy = 0; err = 1; code = 9; }
+            else if (j.state === 3) {
+              this.jobs[i] = null;
+              if (!put) { const lb = locBuf(A(ai)); if (lb) lb[0].set(j.data.subarray(0, A(ai).len), lb[1]); else code = 8; }
+              if (!code && ai + 1 < na) { ai++; code = issue(ai); }
+              else if (!code) { busy = 0; done = 1; }
+              if (code) { busy = 0; err = 1; }
+            } else if (j.state === 4) { busy = 0; err = 1; code = j.status; this.jobs[i] = null; }
+            if (busy && en && !(fl & 1)) warn = 1;
+          } else if (en && !(fl & 1)) {
+            let tot = 0;
+            for (let q = 0; q < na; q++) { const l = A(q).len; if (l < 1) tot = -1e9; tot += l; }
+            if (na < 1 || tot < 1 || tot > PG_MAX_LEN) code = 6;
+            else { ai = 0; code = issue(0); }
+            if (code) err = 1; else busy = 1;
+          }
+          fl = (en ? 1 : 0) | (busy ? 2 : 0);
+          this.writeRaw(ia, io, 1, fl); this.writeRaw(ia, io + 1, 1, ai); this.writeRaw(ia, io + 2, 2, code);
+          const status = err ? pgTiaStatus(code) : busy ? (warn ? 11 : 25) : 0;
+          this.wrBool(ops[1], err); this.wrVal(ops[2], status, T.WORD);
+          this.push(done); return;
+        }
         case 'RT': { // időzítő nullázása (-(RT)- tekercs): a teljes példány törlődik
           if (en) for (let i = 0; i < 16; i++) this.xwb(inst + i, 0);
           this.push(en); return;
@@ -5096,7 +5182,7 @@
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
-    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
+    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
