@@ -1146,4 +1146,57 @@ test('Kereszthivatkozások és kiosztási lista (0.11.0)', () => {
   assert.ok(a.M.get(5).tags.indexOf('Nemhasznalt') >= 0, 'a változótábla foglalása is látszik');
   assert.ok(!a.M.get(5).bits[0].r, 'de a program nem használja');
 });
+test('Új elemi típusok: SInt, USInt, UInt, UDInt, LReal, Char, Date, TOD (0.12.0)', () => {
+  // típusos állandók
+  const k = (t) => E.parseOperand(t, null);
+  assert.strictEqual(k('SINT#-5').type, E.T.SINT); assert.strictEqual(k('SINT#-5').value, -5);
+  assert.ok(k('SINT#200').error, 'SInt tartomány');
+  assert.strictEqual(k('UDINT#4000000000').value, 4000000000);
+  assert.strictEqual(k('4000000000').type, E.T.UDINT, 'int32 fölötti egész = UDInt');
+  assert.strictEqual(k("'A'").value, 65); assert.strictEqual(k("CHAR#'$41'").value, 65);
+  assert.strictEqual(k('D#1990-01-01').value, 0); assert.strictEqual(k('DATE#2000-01-01').value, 3652);
+  assert.ok(k('D#2026-02-30').error, 'nem létező nap');
+  assert.strictEqual(k('TOD#12:30:15.250').value, 45015250);
+  assert.strictEqual(k('LREAL#0.1').exact, 0.1);
+  assert.strictEqual(E.formatValue(65, E.T.CHAR), "'A'");
+  assert.strictEqual(E.formatValue(3652, E.T.DATE), 'D#2000-01-01');
+  assert.strictEqual(E.formatValue(45015250, E.T.TOD), 'TOD#12:30:15.250');
+  assert.deepStrictEqual(E.encodeValue(E.T.LREAL, 1.5), [0x3F, 0xF8, 0, 0, 0, 0, 0, 0]);
+  // PLC-változók: az LReal %MD címen 8 bájtot foglal
+  const p = proj([['L', 'LReal', '%MD100'], ['L2', 'LReal', '%MD108'], ['U', 'UInt', '%MW10'], ['S', 'SInt', '%MB12'], ['C', 'Char', '%MB13'], ['Dt', 'Date', '%MW14'], ['Td', 'Time_Of_Day', '%MD16'], ['Ud', 'UDInt', '%MD20'], ['B', 'Bool', '%M0.0']], [
+    [BX('ADD', { IN1: '"L"', IN2: 'LREAL#0.1', OUT: '"L"' }, { dt: 'LReal' })],
+    [BX('MUL', { IN1: '"L"', IN2: '"L"', OUT: '"L2"' }, { dt: 'LReal' })],
+    [BX('ADD', { IN1: '"U"', IN2: 'UINT#30000', OUT: '"U"' }, { dt: 'UInt' })],
+    [BX('SUB', { IN1: '"S"', IN2: '100', OUT: '"S"' }, { dt: 'SInt' })],
+    [BX('ADD', { IN1: '"Ud"', IN2: 'UDINT#3000000000', OUT: '"Ud"' }, { dt: 'UDInt' })],
+    [BX('MOVE', { IN: "'Z'", OUT1: '"C"' }, { dt: 'Char' })],
+    [BX('MOVE', { IN: 'D#2026-12-19', OUT1: '"Dt"' }, { dt: 'Date' })],
+    [BX('CMP_GT', { IN1: '"Td"', IN2: 'TOD#10:00:00' }, { dt: 'Time_Of_Day' }), CO('=', '"B"')],
+  ]);
+  const io = mk(p);
+  assert.strictEqual(io.r.minFirmware, '0.10.0');
+  io.set('"Td"', 11 * 3600000);
+  io.scan(0); io.scan(10);
+  assert.strictEqual(io.get('"L"'), 0.1 + 0.1, 'LReal: dupla pontosság (nem float)');
+  assert.strictEqual(io.get('"L2"'), (0.1 + 0.1) * (0.1 + 0.1));
+  assert.strictEqual(io.get('"U"'), 60000);
+  assert.strictEqual(io.get('"S"'), 56, 'SInt: túlcsordulás körbefordul (-200 → 56)');
+  assert.strictEqual(io.get('"Ud"'), (6000000000 % 4294967296));
+  assert.strictEqual(E.formatValue(io.get('"C"'), E.T.CHAR), "'Z'");
+  assert.strictEqual(E.formatValue(io.get('"Dt"'), E.T.DATE), 'D#2026-12-19');
+  assert.strictEqual(io.get('"B"'), 1);
+  // típushiba: LReal-ba Int-et nem lehet MOVE-olni, a HMI nem köt új típust
+  const bad = E.compileProject(proj([['L', 'LReal', '%MD100'], ['I', 'Int', '%MW0']], [[BX('MOVE', { IN: '"I"', OUT1: '"L"' }, { dt: 'Int' })]]));
+  assert.ok(!bad.ok);
+  const bad2 = E.compileProject(proj([['L', 'LReal', '%MW100']], []));
+  assert.ok(!bad2.ok && /8 bájt/.test(bad2.errors[0].msg));
+  // DB-ben: LReal kezdőérték, Char, Date
+  const q = proj([], [[BX('CONV', { IN: '"D".l', OUT: '"D".s' }, { dt: 'LReal', dt2: 'SInt' })]]);
+  q.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 's', type: 'SInt' }, { name: 'l', type: 'LReal', start: '-3.75' }, { name: 'c', type: 'Char', start: "'x'" }, { name: 'd', type: 'Date', start: 'D#2026-12-19' }] });
+  const qi = mk(q); qi.scan(0);
+  const dm = qi.vm.mem[6];
+  assert.strictEqual(dm[0], 0xFC, 'CONV LReal → SInt kerekít (-3,75 → -4)');
+  assert.ok(Array.from(dm.slice(0, 32)).indexOf(120) > 0, "Char kezdőérték 'x'");
+  assert.strictEqual(E.parsePtr('P#DB1.DBX0.0 LREAL 2').len, 16);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
