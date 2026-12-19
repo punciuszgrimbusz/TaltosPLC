@@ -108,7 +108,7 @@ function randBox() {
       const pins = { ID: pick(['1', '1', '3', '%MW20']), ERROR: pick(['', bitOut()]), STATUS: pick(['', wordOut()]) };
       for (let q = 1; q <= na; q++) {
         const n = pick([1, 2, 4, 6]);
-        pins['ADDR_' + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, `P#M1020.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#I0.0 BYTE ${n}`, n === 4 ? '%MD40' : `P#Q0.0 BYTE ${n}`]);
+        pins['ADDR_' + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, `P#M1020.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : put ? `P#M${ri(20, 60)}.0 BYTE ${n}` : `P#I0.0 BYTE ${n}`, n === 4 ? '%MD40' : put ? `P#M1020.0 BYTE ${n}` : `P#Q0.0 BYTE ${n}`]);
         pins[(put ? 'SD_' : 'RD_') + q] = pick([`P#M${ri(20, 60)}.0 BYTE ${n}`, n === 2 ? '%MW' + (20 + 2 * ri(0, 8)) : `P#M${ri(70, 90)}.0 BYTE ${n}`]);
         if (rnd() < 0.3) {   // egy bit (fw 0.9.1)
           pins['ADDR_' + q] = pick([`P#M${ri(20, 60)}.${ri(0, 7)} BOOL 1`, `%M${ri(20, 60)}.${ri(0, 7)}`].concat(put ? [] : [`P#I0.${ri(0, 7)} BOOL 1`]));
@@ -134,11 +134,39 @@ function randBox() {
 // új elemi típusok (fw 0.10.0): a mindig jelen lévő "Nt" DB változóin
 const NT_T = { SInt: ['s0', 's1'], USInt: ['u0', 'u1'], UInt: ['w0', 'w1'], UDInt: ['d0', 'd1'], LReal: ['l0', 'l1', 'l2'] };
 const NT_K = { SInt: () => 'SINT#' + ri(-128, 127), USInt: () => String(ri(0, 255)), UInt: () => 'UINT#' + ri(0, 65535), UDInt: () => 'UDINT#' + ri(0, 4294967295), LReal: () => pick(['LREAL#' + (ri(-100000, 100000) / 7).toFixed(6), (ri(-500, 500) / 3).toFixed(4), '0.0', '1.0E200']) };
+const NT_MEM = [{ name: 'a', type: 'Int', start: '7' }, { name: 'b', type: 'Bool', start: 'TRUE' }, { name: 'c', type: 'LReal', start: '2.5' }, { name: 's', type: 'String[3]', start: "'pq'" }];
 const ntOp = (t) => rnd() < 0.7 ? '"Nt".' + pick(NT_T[t]) : NT_K[t]();
 const ntOut = (t) => '"Nt".' + pick(NT_T[t]);
 function ntBox(b) {
   const t = pick(Object.keys(NT_T)), ints = ['SInt', 'USInt', 'UInt', 'UDInt'];
   const r = rnd();
+  // szövegek (Studio 0.13.0 / fw 0.11.0)
+  if (rnd() < 0.3) {
+    const sv = () => pick(['"Nt".t1', '"Nt".t2', `"Nt".ta[${ri(0, 2)}]`, '"Nt".ta[%MB22]', '"Nt".P.s']);
+    const sl = () => pick([sv(), sv(), `'${pick(['', 'a', 'xy', 'Hello', 'abcdefghij', "b$'c"])}'`]);
+    const iv = () => pick([String(ri(-2, 12)), String(ri(0, 6)), '%MW' + (20 + 2 * ri(0, 8))]);
+    const q = rnd();
+    if (q < 0.12) return b('S_MOVE', { IN: sl(), OUT: sv() });
+    if (q < 0.2) return b('LEN', { IN: sl(), OUT: intOut() });
+    if (q < 0.32) return b('CONCAT', { IN1: sl(), IN2: sl(), OUT: sv() });
+    if (q < 0.42) return b(pick(['LEFT', 'RIGHT']), { IN: sl(), L: iv(), OUT: sv() });
+    if (q < 0.52) return b(pick(['MID', 'DELETE']), { IN: sl(), L: iv(), P: iv(), OUT: sv() });
+    if (q < 0.6) return b('FIND', { IN1: sl(), IN2: sl(), OUT: intOut() });
+    if (q < 0.68) return b('INSERT', { IN1: sl(), IN2: sl(), P: iv(), OUT: sv() });
+    if (q < 0.76) return b('REPLACE', { IN1: sl(), IN2: sl(), L: iv(), P: iv(), OUT: sv() });
+    if (q < 0.84) { const t2 = pick(['Int', 'DInt', 'USInt', 'SInt', 'UDInt', 'Char']); return b('S_CONV', { IN: t2 === 'Char' ? '"Nt".c0' : t2 === 'Int' ? intOp() : NT_T[t2] ? ntOp(t2) : dintOp(), OUT: sv() }, { dt: t2, dt2: 'String' }); }
+    if (q < 0.92) { const t2 = pick(['Int', 'USInt', 'SInt', 'UDInt', 'Char']); return b('S_CONV', { IN: pick([sv(), "' -42x'", "'+7'", "'300'", "'abc'"]), OUT: t2 === 'Char' ? '"Nt".c0' : t2 === 'Int' ? intOut() : ntOut(t2) }, { dt: 'String', dt2: t2 }); }
+    return b('S_MOVE', { IN: sl(), OUT: sv() });
+  }
+  // struktúratömb (Studio 0.13.0): tagok állandó és változó indexszel, egész elem másolása
+  if (rnd() < 0.3) {
+    const ix = () => pick([String(ri(0, 3)), '%MB22', '"Nt".u0', String(ri(0, 3))]);
+    const q = rnd();
+    if (q < 0.4) return b('ADD', { IN1: `"Nt".S[${ix()}].a`, IN2: intOp(), OUT: `"Nt".S[${ix()}].a` }, { dt: 'Int' });
+    if (q < 0.6) return b('MUL', { IN1: `"Nt".S[${ix()}].c`, IN2: ntOp('LReal'), OUT: `"Nt".S[${ix()}].c` }, { dt: 'LReal' });
+    if (q < 0.8) return b('MOVE', { IN: `"Nt".S[${ri(0, 3)}]`, OUT1: `"Nt".S[${ri(0, 3)}]` }, { dt: 'Int' });
+    return b('MOVE', { IN: `"Nt".P.a`, OUT1: `"Nt".S[${ix()}].a` }, { dt: 'Int' });
+  }
   if (r < 0.35) { const k = pick(t === 'LReal' ? ['ADD', 'SUB', 'MUL', 'DIV', 'MIN', 'MAX'] : ['ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'MIN', 'MAX']); return b(k, { IN1: ntOp(t), IN2: ntOp(t), OUT: ntOut(t) }, { dt: t }); }
   if (r < 0.5) { const t2 = pick([...ints, 'LReal', 'Int', 'DInt', 'Real']); const src = rnd() < 0.5 ? t : t2, dst = src === t ? t2 : t;
     const op = (x, o) => NT_T[x] ? (o ? ntOut(x) : ntOp(x)) : x === 'Int' ? (o ? intOut() : intOp()) : x === 'DInt' ? (o ? dintOut() : dintOp()) : (o ? realOut() : realOp());
@@ -197,6 +225,7 @@ function randLogic(depth) {
     else if (r < 0.3) items.push({ t: 'C', k: 'NOT', op: '' });
     else if (r < 0.38) items.push({ t: 'B', k: pick(['CMP_GT', 'CMP_EQ', 'CMP_LE', 'CMP_NE']), dt: 'Int', dt2: '', inst: '', pins: { IN1: intOp(), IN2: intOp() } });
     else if (r < 0.42) items.push({ t: 'B', k: 'IN_RANGE', dt: 'Int', dt2: '', inst: '', pins: { MIN: intOp(), VAL: intOp(), MAX: intOp() } });
+    else if (r < 0.45 && rnd() < 0.5) items.push({ t: 'B', k: pick(['CMP_EQ', 'CMP_NE', 'CMP_LT', 'CMP_GE', 'CMP_GT', 'CMP_LE']), dt: 'String', dt2: '', inst: '', pins: { IN1: pick(['"Nt".t1', '"Nt".t2', `"Nt".ta[${ri(0, 2)}]`, "'abc'", "'Hello'"]), IN2: pick(['"Nt".t1', '"Nt".ta[%MB22]', "'ab'", "''"]) } });
     else if (r < 0.45) items.push({ t: 'B', k: pick(['OK', 'NOT_OK']), dt: 'Real', dt2: '', inst: '', pins: { IN: realOp() } });
     else if (r < 0.52 && SC.bits.length === 0 && (TIMERS.length || COUNTERS.length || TRIGS.length)) items.push({ t: 'C', k: pick(['NO', 'NC']), op: memberBit() });
     else items.push({ t: 'C', k: pick(['NO', 'NC']), op: bitIn() });
@@ -289,7 +318,9 @@ for (let k = 0; k < N; k++) {
   useDB = withBlocks;
   TIMERS = []; COUNTERS = []; TRIGS = []; LABELS = [];
   // az "Nt" DB elöl, hogy a D-terület összevetett 2048 bájtjába essen
-  p.blocks.push({ name: 'Nt', type: 'DB', number: 9, vars: ['s0', 's1', 'u0', 'u1', 'w0', 'w1', 'd0', 'd1', 'l0', 'l1', 'l2'].map((n) => ({ name: n, type: { s: 'SInt', u: 'USInt', w: 'UInt', d: 'UDInt', l: 'LReal' }[n[0]], start: n[0] === 'l' ? String(ri(-9999, 9999) / 13) : String(ri(0, 127)), comment: '' })) });
+  p.blocks.push({ name: 'Nt', type: 'DB', number: 9, vars: ['s0', 's1', 'u0', 'u1', 'w0', 'w1', 'd0', 'd1', 'l0', 'l1', 'l2'].map((n) => ({ name: n, type: { s: 'SInt', u: 'USInt', w: 'UInt', d: 'UDInt', l: 'LReal' }[n[0]], start: n[0] === 'l' ? String(ri(-9999, 9999) / 13) : String(ri(0, 127)), comment: '' }))
+    .concat([{ name: 'S', type: 'Array[0..3] of Struct', members: NT_MEM }, { name: 'P', type: 'Struct', members: NT_MEM, starts: { a: String(ri(-50, 50)) } },
+      { name: 't1', type: 'String[8]', start: "'abc'" }, { name: 't2', type: 'String[12]', start: "'Hello W'" }, { name: 'ta', type: 'Array[0..2] of String[5]', start: "'xy';'z'" }, { name: 'c0', type: 'Char', start: "'Q'" }]) });
   if (withBlocks) p.blocks.push(...genBlocks());
   TIMERS = []; COUNTERS = []; TRIGS = [];
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };

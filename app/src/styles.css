@@ -873,3 +873,12 @@ table.assign-t td.as-bit.hw { background: rgba(23,163,74,.10); }
 .res-bar { width: 160px; height: 8px; border-radius: 4px; background: rgba(127,127,127,.2); overflow: hidden; }
 .res-bar i { display: block; height: 100%; background: var(--sel); }
 label.chk-l { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
+/* Struktúrák (Studio 0.13.0): a tagok sorai behúzva */
+tr.st-mem td.arr-name, tr.st-mem td.st-name { white-space: nowrap; display: flex; align-items: center; gap: 2px; }
+tr.st-mem .st-sp { display: inline-block; width: 18px; }
+tr.st-mem .st-n, tr.st-mem .st-t { padding: 0 6px; color: var(--muted); }
+tr.st-mem td { background: color-mix(in srgb, var(--panel) 70%, transparent); }
+tr.st-add td { padding: 1px 0; }
+.st-hint { padding: 0 6px; font-style: italic; }
+.type-str { display: inline-flex; align-items: center; gap: 4px; }
+.type-str .str-len { width: 52px; }

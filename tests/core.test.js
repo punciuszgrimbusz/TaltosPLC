@@ -26,7 +26,7 @@ function mk(p) {
   const r = E.compileProject(p);
   assert.ok(r.ok, 'fordítási hiba: ' + JSON.stringify(r.errors));
   const vm = new E.VM(); vm.load(r.image);
-  const sym = r.symbols;
+  const sym = r.symCtx || r.symbols;
   const io = {
     vm, r,
     set(name, v) { const o = E.parseOperand(name, sym); if (o.type === E.T.BOOL) vm.setBit(o.area, o.offset, o.bit, v); else vm.wrVal({ area: o.area, off: o.offset, bit: o.bit, type: o.type }, v, o.type); },
@@ -838,7 +838,7 @@ test('0.5.9 tömbök: típus, elrendezés, kezdőértékek, állandó és válto
   assert.deepStrictEqual(E.parseVarType('Array[1..5] of Real'), { type: E.T.REAL, arr: { lo: 1, hi: 5, n: 5 } });
   assert.deepStrictEqual(E.parseVarType(' array [ -2 .. 3 ] OF bool ').arr, { lo: -2, hi: 3, n: 6 });
   assert.strictEqual(E.parseVarType('Int').type, E.T.INT);
-  for (const bad of ['Array[5..1] of Int', 'Array[0..9] of String', 'Array[0..4096] of Int', 'Array[0..9]']) assert.strictEqual(E.parseVarType(bad), null, bad);
+  for (const bad of ['Array[5..1] of Int', 'Array[0..9] of Foo', 'Array[0..4096] of Int', 'Array[0..9]']) assert.strictEqual(E.parseVarType(bad), null, bad);
   // elrendezés: a tömb páros címen kezdődik, Bool-tömb bitenként, utána páros címre igazít
   const lay = E.layoutVars([{ type: 'Bool' }, { type: 'Array[0..9] of Bool' }, { type: 'Byte' }, { type: 'Array[1..3] of Int' }, { type: 'Bool' }], 0);
   assert.deepStrictEqual(lay.entries.map((x) => x.off), [0, 2, 4, 6, 12]); assert.strictEqual(lay.size, 14);
@@ -1198,5 +1198,75 @@ test('Új elemi típusok: SInt, USInt, UInt, UDInt, LReal, Char, Date, TOD (0.12
   assert.strictEqual(dm[0], 0xFC, 'CONV LReal → SInt kerekít (-3,75 → -4)');
   assert.ok(Array.from(dm.slice(0, 32)).indexOf(120) > 0, "Char kezdőérték 'x'");
   assert.strictEqual(E.parsePtr('P#DB1.DBX0.0 LREAL 2').len, 16);
+});
+test('Struktúrák: PLC-adattípus, Struct, DTL, tömb struktúrából (0.13.0)', () => {
+  const p = proj([['I', 'Int', '%MW10'], ['X', 'Bool', '%M0.0']], []);
+  p.types = [{ id: 'u1', name: 'Motor', members: [{ name: 'On', type: 'Bool', start: 'TRUE' }, { name: 'Speed', type: 'Int', start: '5' }, { name: 'T', type: 'DTL' }, { name: 'Hist', type: 'Array[0..3] of Int', start: '1;2' }] }];
+  p.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 'M1', type: '"Motor"', starts: { Speed: '77', 'T.YEAR': '2026' } }, { name: 'M2', type: '"Motor"' }, { name: 'Ms', type: 'Array[1..3] of "Motor"' },
+    { name: 'St', type: 'Struct', members: [{ name: 'a', type: 'Int', start: '3' }, { name: 'b', type: 'Bool' }, { name: 'In', type: 'Struct', members: [{ name: 'z', type: 'LReal', start: '0.5' }] }] }] });
+  p.blocks.push({ name: 'Fb', type: 'FB', number: 1, lang: 'LAD', iface: { Input: [], Output: [], InOut: [], Static: [{ name: 'Mot', type: '"Motor"', starts: { Speed: '9' } }], Temp: [{ name: 'Tm', type: 'DTL' }] },
+    networks: [E.newNetwork([BX('ADD', { IN1: '#Mot.Speed', IN2: '1', OUT: '#Mot.Speed' })]), E.newNetwork([BX('MOVE', { IN: '#Mot.T', OUT1: '#Tm' }), CO('=', '%M1.0')])] });
+  p.blocks.push({ name: 'Fb_DB', type: 'DB', number: 2, instanceOf: 'Fb' });
+  p.blocks[0].networks = [
+    [BX('MOVE', { IN: '"D".M1', OUT1: '"D".Ms[2]' })],
+    [BX('ADD', { IN1: '"D".Ms[2].Speed', IN2: '1', OUT: '"D".M2.Speed' })],
+    [BX('MOVE', { IN: '"D".Ms["I"].Hist[1]', OUT1: '"D".St.a' })],
+    [NO('"D".Ms[3].On'), CO('=', '"X"')],
+    [{ t: 'B', k: 'CALL', block: 'Fb', inst: 'Fb_DB', pins: {} }],
+  ].map((items) => E.newNetwork(items));
+  const io = mk(p);
+  io.set('"I"', 2);
+  io.scan(0);
+  assert.strictEqual(io.get('"D".M1.Speed'), 77, 'kezdőérték a DB-ben felülírva');
+  assert.strictEqual(io.get('"D".M1.T.YEAR'), 2026);
+  assert.strictEqual(io.get('"D".M2.T.YEAR'), 1970, 'DTL alapérték');
+  assert.strictEqual(io.get('"D".Ms[2].Speed'), 77, 'MOVE: teljes struktúra');
+  assert.strictEqual(io.get('"D".M2.Speed'), 78);
+  assert.strictEqual(io.get('"D".St.a'), 2, 'változó indexű struktúraelem tagjának tömbeleme');
+  assert.strictEqual(io.get('"D".St.In.z'), 0.5, 'beágyazott Struct');
+  assert.strictEqual(io.get('"X"'), 1, 'Bool tag struktúratömbben');
+  assert.strictEqual(io.get('"Fb_DB".Mot.Speed'), 10, 'FB Static UDT, alapérték felülírva, példány-DB-ből olvasva');
+  assert.strictEqual(E.parseVarType('"Motor"').st.size, 24);
+  // hibák
+  const err = (pins) => { const q = JSON.parse(JSON.stringify(p)); q.blocks[0].networks = [E.newNetwork([BX('MOVE', pins)])]; return E.compileProject(q).errors.map((e) => e.msg).join(' | '); };
+  assert.ok(/típusban nincs ilyen tag/.test(err({ IN: '"D".M1.Nincs', OUT1: '%MW0' })));
+  assert.ok(/eltérő adattípus/.test(err({ IN: '"D".M1', OUT1: '"D".St' })));
+  assert.ok(/típuseltérés/.test(err({ IN: '"D".M1', OUT1: '%MW0' })) || /struktúrát csak/.test(err({ IN: '"D".M1', OUT1: '%MW0' })));
+  const q = JSON.parse(JSON.stringify(p)); q.types.push({ id: 'u2', name: 'Kor', members: [{ name: 'k', type: '"Kor"' }] });
+  assert.ok(/önmagát/.test(E.compileProject(q).errors.map((e) => e.msg).join('|')), 'önhivatkozó típus');
+  // lapított nevek a kereszthivatkozásban
+  const x = E.crossRefs(p, io.r);
+  assert.ok(x.some((r) => r.name === '"D".M1.Speed' || r.name === '"D".Ms[2].Speed'));
+});
+test('String és szövegutasítások (0.13.0, fw 0.11.0)', () => {
+  const p = proj([['N', 'Int', '%MW10'], ['X', 'Bool', '%M0.0'], ['C', 'Char', '%MB20']], []);
+  p.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 'a', type: 'String[10]', start: "'Hello'" }, { name: 'b', type: 'String', start: 'World' }, { name: 'c', type: 'String[8]' },
+    { name: 'arr', type: 'Array[0..2] of String[4]', start: "'ab';'cd'" }, { name: 'n', type: 'Int' }, { name: 'p', type: 'Int' }, { name: 'm', type: 'String[20]' }] });
+  const S = (k, pins, x) => BX(k, pins, x);
+  p.blocks[0].networks = [
+    [S('CONCAT', { IN1: '"D".a', IN2: "' & '", OUT: '"D".m' })], [S('CONCAT', { IN1: '"D".m', IN2: '"D".b', OUT: '"D".m' })],
+    [S('S_MOVE', { IN: '"D".m', OUT: '"D".c' })], [S('LEN', { IN: '"D".m', OUT: '"D".n' })], [S('FIND', { IN1: '"D".m', IN2: "'Wor'", OUT: '"D".p' })],
+    [S('S_CONV', { IN: '-123', OUT: '"D".arr[2]' }, { dt: 'Int', dt2: 'String' })], [S('S_CONV', { IN: "' 42x'", OUT: '"N"' }, { dt: 'String', dt2: 'Int' })],
+    [S('CMP_LT', { IN1: '"D".arr[0]', IN2: '"D".arr[1]' }, { dt: 'String' }), CO('=', '"X"')], [S('S_CONV', { IN: '"D".b', OUT: '"C"' }, { dt: 'String', dt2: 'Char' })],
+    [S('MID', { IN: '"D".m', L: '3', P: '2', OUT: '"D".arr[1]' })],
+  ].map((items) => E.newNetwork(items));
+  const io = mk(p);
+  assert.strictEqual(io.r.minFirmware, '0.11.0');
+  io.scan(0);
+  const str = (t) => E.formatValue(io.get(t), E.T.STRING);
+  assert.strictEqual(str('"D".m'), "'Hello & World'");
+  assert.strictEqual(str('"D".c'), "'Hello & '", 'S_MOVE: a cél hosszára vágva');
+  assert.strictEqual(str('"D".arr[2]'), "'-123'");
+  assert.strictEqual(str('"D".arr[1]'), "'ell'");
+  assert.strictEqual(io.get('"D".n'), 13); assert.strictEqual(io.get('"D".p'), 9);
+  assert.strictEqual(io.get('"N"'), 42); assert.strictEqual(io.get('"X"'), 1); assert.strictEqual(io.get('"C"'), 87);
+  // hibák: String PLC-változó, túl hosszú kezdőérték, Temp, S_CONV szám→szám
+  assert.ok(!E.compileProject(proj([['S', 'String', '%MW0']], [])).ok);
+  const q = proj([], []); q.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 's', type: 'String[2]', start: "'abc'" }] });
+  assert.ok(/hosszabb/.test(E.compileProject(q).errors.map((e) => e.msg).join('|')));
+  const r = proj([], [[S('S_CONV', { IN: '1', OUT: '%MW0' }, { dt: 'Int', dt2: 'Int' })]]);
+  assert.ok(/String legyen/.test(E.compileProject(r).errors.map((e) => e.msg).join('|')));
+  assert.strictEqual(E.parseOperand("'it''s'", null).bytes.length, 4);
+  assert.strictEqual(E.formatString([104, 39, 10]), "'h$'$0A'");
 });
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

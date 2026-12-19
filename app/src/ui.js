@@ -229,6 +229,7 @@
     }
     if (!S.project) { S.compiled = null; S.hmiC = null; S.panelC = []; S.errIds = new Set(); updateTagList(); return; }
     try { S.compiled = T.compileProject(S.project, T.plcContext(S.sol, S.project)); } catch (e) { console.error(e); S.compiled = null; }
+    T.useTypes(S.project);
     S.errIds = new Set();
     if (S.compiled) S.compiled.errors.forEach((e) => { if (e.elem) S.errIds.add(e.elem); });
     try { S.hmiC = T.hmiHasContent(S.project) ? T.compileHmi(S.project, S.compiled) : null; } catch (e) { console.error(e); S.hmiC = null; }
@@ -478,6 +479,11 @@
               });
             }),
           ] }),
+          treeItem(k('udtF'), IC.folder, 'PLC-adattípusok', { depth: 2, kids: () => [
+            treeItem(k('addudt'), IC.add, 'Új adattípus hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addUdt(); } }),
+            ...(p.types || []).map((u) => treeItem(k('u-' + u.id), IC.tags, `${u.name}`, { depth: 3, on: act && S.active === 'udt:' + u.id, f: go('udt:' + u.id), title: u.comment || 'PLC-adattípus (struktúra)',
+              ctx: act ? (e) => ctxMenu(e.clientX, e.clientY, [{ head: u.name }, { l: 'Megnyitás', f: () => openTab('udt:' + u.id) }, { l: 'Átnevezés…', f: () => renameUdt(u) }, '-', { l: 'Törlés', f: () => deleteUdt(u) }]) : undefined })),
+          ] }),
           treeItem(k('tagsF'), IC.folder, 'PLC-változók', { depth: 2, kids: () => [
             treeItem(k('tags'), IC.tags, 'Alapértelmezett változótábla', { depth: 3, on: act && S.active === 'tags', f: go('tags'), badge: p.tags.length }),
           ] }),
@@ -571,6 +577,7 @@
     else if (id === 'device') t = 'Eszközkonfiguráció';
     else if (id === 'xref') t = 'Kereszthivatkozások';
     else if (id === 'pinfo') t = 'Programinformáció';
+    else if (id.startsWith('udt:')) { const u = (p.types || []).find((x) => x.id === id.slice(4)); t = u ? u.name + ' [PLC-adattípus]' : '?'; }
     else if (id === 'hmidev') t = (p.hmi ? p.hmi.name : 'HMI') + ' – beállítások';
     else if (id.startsWith('watch:')) { const w = p.watch[+id.slice(6)]; t = w ? w.name : '?'; }
     else if (id.startsWith('hmi:')) { const r = hmiScreenOf(p, id.slice(4)); t = r ? (r.own.type === 'hmipanel' ? r.own.name + ': ' : 'HMI: ') + r.sc.name : '?'; }
@@ -584,6 +591,7 @@
     if (id.startsWith('watch:')) return !!p.watch[+id.slice(6)];
     if (id.startsWith('block:')) return p.blocks.some((x) => x.id === id.slice(6));
     if (id.startsWith('hmi:')) return !!hmiScreenOf(p, id.slice(4));
+    if (id.startsWith('udt:')) return (p.types || []).some((u) => u.id === id.slice(4));
     if (id === 'hmidev') return !!p.hmi;
     return true;
   }
@@ -638,6 +646,7 @@
   }
   function renderEditorBody(ed) {
     closeOpEditor();
+    if (S.project) T.useTypes(S.project);
     closeCtxMenu();
     ed.innerHTML = '';
     ed.classList.remove('toggle-mode');
@@ -653,6 +662,7 @@
     else if (a.startsWith('watch:')) renderWatchEditor(ed, +a.slice(6));
     else if (a === 'xref') renderXref(ed);
     else if (a === 'pinfo') renderProgInfo(ed);
+    else if (a.startsWith('udt:')) renderUdtEditor(ed, (S.project.types || []).find((u) => u.id === a.slice(4)));
     else if (a.startsWith('hmi:')) HE.renderScreenEditor(ed, a.slice(4));
   }
 
@@ -767,10 +777,28 @@
 
   // Adattípus-választó: elemi típusok, és ha lehet, tömb. Az „Array” választásakor kis lenyíló ablak kéri az elemtípust
   // és a határokat (arrayPopover); kész tömbnél a típus gombja ugyanezt nyitja újra.
-  function typeSelect(cur, onSet, allowArr) {
+  // a választható struktúratípusok: DTL, Struct (helyben megadott tagokkal), és a PLC-adattípusok ("Név")
+  const udtNames = () => ((S.project && S.project.types) || []).filter((u) => u && String(u.name || '').trim()).map((u) => '"' + String(u.name).trim() + '"');
+  function typeSelect(cur, onSet, allowArr, noStr) {
+    // String[n]: a választó „String”, mellette a legnagyobb hossz (1..254)
+    const sdesc = noStr ? null : T.stringDesc(cur);
+    if (sdesc && !/^\s*array/i.test(String(cur))) {
+      const inner = typeSelect('String', (t) => onSet(t), allowArr, true);
+      const len = h('input', { type: 'number', class: 'str-len', min: 1, max: 254, value: sdesc.str, title: 'A szöveg legnagyobb hossza (1–254 karakter) – String[n]',
+        onchange: (e) => { const n = Math.max(1, Math.min(254, parseInt(e.target.value, 10) || 254)); onSet(n === 254 ? 'String' : `String[${n}]`); } });
+      return h('span', { class: 'type-str' }, inner, len);
+    }
     const pt = T.parseVarType(cur);
-    const isArr = !!(pt && pt.arr);
+    const isArr = !!(pt && pt.arr) || /^\s*array\s*\[/i.test(String(cur || ''));
     const opts = T.ELEM_TYPES.map((t) => h('option', { value: t, selected: t === cur }, t));
+    if (allowArr) {
+      opts.push(h('option', { value: 'DTL', selected: cur === 'DTL' }, 'DTL (dátum és idő)'));
+      opts.push(h('option', { value: 'Struct', selected: /^\s*struct\s*$/i.test(cur || '') }, 'Struct (struktúra)'));
+      const us = udtNames();
+      if (us.length) opts.push(h('optgroup', { label: 'PLC-adattípusok' }, us.map((u) => h('option', { value: u, selected: u.toLowerCase() === String(cur || '').trim().toLowerCase() }, u))));
+    }
+    if (!isArr && cur && !opts.some((o) => o.tagName === 'OPTION' && o.value === cur) && !udtNames().some((u) => u.toLowerCase() === String(cur).trim().toLowerCase()))
+      opts.push(h('option', { value: cur, selected: true }, cur + (T.parseVarType(cur) ? '' : ' (ismeretlen)')));
     if (allowArr || isArr) opts.push(h('option', { value: '__arr', selected: isArr }, 'Array (tömb)'));
     const sel = h('select', { onchange: (e) => {
       if (e.target.value !== '__arr') { closeArrPop(); onSet(e.target.value); return; }
@@ -787,8 +815,10 @@
     closeArrPop();
     const pt = T.parseVarType(cur);
     const a = pt && pt.arr;
-    const elem0 = pt ? T.TYPE_NAME[pt.type] : 'Int';
-    const elemS = h('select', { class: 'arr-elem' }, T.ELEM_TYPES.map((t) => h('option', { value: t, selected: t === elem0 }, t)));
+    const am = /^\s*Array\s*\[[^\]]*\]\s*of\s+(.+?)\s*$/i.exec(String(cur || ''));
+    const elem0 = am ? am[1] : pt ? T.TYPE_NAME[pt.type] : 'Int';
+    const elemList = T.ELEM_TYPES.concat(['DTL', 'Struct'], udtNames());
+    const elemS = h('select', { class: 'arr-elem' }, elemList.map((t) => h('option', { value: t, selected: t.toLowerCase() === String(elem0).toLowerCase() }, t)));
     const loI = h('input', { type: 'number', class: 'arr-lo', value: a ? a.lo : 0, step: 1 });
     const hiI = h('input', { type: 'number', class: 'arr-hi', value: a ? a.hi : 9, step: 1 });
     const info = h('div', { class: 'arr-info' });
@@ -850,11 +880,52 @@
   const triSvg = (down) => `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="${down ? 'M1 3h10L6 10z' : 'M3 1v10l7-5z'}"/></svg>`;
   const arrIsOpen = (b, name) => !!(S.arrOpen && S.arrOpen.has(arrKey(b, name)));
   // a lenyitó háromszög és a név
-  function arrNameCell(b, v, nameEl) {
-    const pt = T.parseVarType(v.type);
-    if (!pt || !pt.arr) return h('td', {}, nameEl);
-    const open = arrIsOpen(b, v.name);
-    return h('td', { class: 'arr-name' }, h('button', { class: 'arr-tw', title: open ? 'Elemek elrejtése' : `Elemek megjelenítése (${pt.arr.n})`, 'data-open': open ? '1' : '0', html: triSvg(open), onclick: () => arrToggle(b, v.name) }), nameEl);
+  function arrNameCell(b, v, nameEl, key, depth) {
+    const pt = T.parseVarType(v.type, v.members);
+    const k = key || v.name;
+    const pad = depth ? { paddingLeft: (depth * 16) + 'px' } : null;
+    if (!pt || (!pt.arr && !pt.st)) return h('td', { class: depth ? 'st-name' : '', style: pad }, depth ? h('span', { class: 'st-sp' }) : null, nameEl);
+    const open = arrIsOpen(b, k);
+    const tip = pt.arr ? `Elemek ${open ? 'elrejtése' : 'megjelenítése (' + pt.arr.n + ')'}` : `Tagok ${open ? 'elrejtése' : 'megjelenítése (' + pt.st.members.length + ')'}`;
+    return h('td', { class: 'arr-name', style: pad }, h('button', { class: 'arr-tw', title: tip, 'data-open': open ? '1' : '0', 'data-tw': k, html: triSvg(open), onclick: () => arrToggle(b, k) }), nameEl);
+  }
+  // Struktúra tagjainak sorai (lenyitva): mk(tag) adja a sor celláit; a beágyazott (nem tömb) struktúrák is lenyithatók.
+  // tag = { m, raw, list, full (pl. "Motor.T"), path (a legfelső változóhoz képest), depth, inline (a tagok itt szerkeszthetők) }
+  function structRows(b, v, mk, opts) {
+    opts = opts || {};
+    const full = opts.full || v.name, path = opts.path || '', depth = opts.depth || 1;
+    const pt = T.parseVarType(v.type, v.members);
+    if (!pt || !pt.st || pt.arr || !arrIsOpen(b, full)) return [];
+    const inline = /^\s*struct\s*$/i.test(v.type) && Array.isArray(v.members) && opts.edit !== false;
+    const out = [];
+    for (const m of pt.st.members) {
+      const f2 = full + '.' + m.name, p2 = path ? path + '.' + m.name : m.name;
+      const tag = { m, raw: m.raw, list: inline ? v.members : null, full: f2, path: p2, depth, inline };
+      out.push(h('tr', { class: 'st-mem', 'data-stm': f2 }, mk(tag)));
+      if (m.st && !m.arr) out.push(...structRows(b, { name: m.name, type: m.typeText, members: m.raw && m.raw.members }, mk, { full: f2, path: p2, depth: depth + 1, edit: inline ? opts.edit : false }));
+    }
+    if (inline && opts.addRow) out.push(opts.addRow(v, depth, full));
+    return out;
+  }
+  // új tag hozzáadása a helyben megadott struktúrához
+  function structAddRow(b, v, depth, cols, full) {
+    return h('tr', { class: 'st-add' }, h('td', {}, ''), h('td', { colspan: cols - 1, style: { paddingLeft: (depth * 16 + 6) + 'px' } },
+      h('button', { class: 'addrow', 'data-stadd': full, title: 'Új tag a struktúrában', onclick: () => mutate(() => { v.members.push({ name: uniqueMemberName(v.members), type: 'Bool', start: '', comment: '' }); }) }, '+ új tag')));
+  }
+  const uniqueMemberName = (list) => { const used = new Set(list.map((x) => lcName(x.name))); for (let n = 1; n < 999; n++) if (!used.has('tag_' + n)) return 'Tag_' + n; return 'Tag_' + Date.now(); };
+  // típusváltáskor a Struct (és a Struct-tömb) üres taglistát kap
+  function ensureMembers(v) {
+    if (/^\s*struct\s*$/i.test(v.type) || /of\s+struct\s*$/i.test(v.type)) { if (!Array.isArray(v.members) || !v.members.length) v.members = [{ name: 'Tag_1', type: 'Bool', start: '', comment: '' }]; }
+    else if (v.members) delete v.members;
+    if (v.starts && !T.isStructTypeText(v.type)) delete v.starts;
+  }
+  // egy tag (nem a legfelső változó) mezőinek szerkesztése
+  function memberCells(b, tag, cols) {
+    const { m, raw, list, depth } = tag;
+    const name = tag.inline ? h('input', { value: m.name, 'data-c': 'name', onchange: (e) => { const nv = e.target.value.trim(); if (nv && nv !== raw.name) mutate(() => { raw.name = nv; }); } }) : h('span', { class: 'st-n' }, m.name);
+    const type = tag.inline ? typeSelect(raw.type, (t) => mutate(() => { raw.type = t; ensureMembers(raw); }), true) : h('span', { class: 'st-t' }, m.typeText);
+    const del = tag.inline ? h('button', { class: 'del', title: 'Tag törlése', onclick: () => mutate(() => { const i = list.indexOf(raw); if (i >= 0) list.splice(i, 1); }) }, '✕') : null;
+    return { name: arrNameCell(b, { name: m.name, type: m.typeText, members: raw && raw.members }, name, tag.full, depth), type, del };
   }
   // a tömb értékeinek összefoglalója a fő sorban (az elemeket lenyitva lehet szerkeszteni)
   function arrSummary(b, v, txt) {
@@ -887,7 +958,7 @@
   }
   // a lenyitott tömb elemsorai; cols(i, k) adja a sor celláit (k = 0-tól számolt sorszám)
   function arrElemRows(b, v, cols) {
-    const pt = T.parseVarType(v.type);
+    const pt = T.parseVarType(v.type, v.members);
     if (!pt || !pt.arr || !arrIsOpen(b, v.name)) return [];
     const out = [];
     const n = Math.min(pt.arr.n, ARR_ROWS_MAX);
@@ -940,23 +1011,35 @@
       list.forEach((v, i) => {
         const loc = lay && lay.locals.get(String(v.name || '').toLowerCase());
         const offTxt = loc ? (loc.type === T.T.BOOL ? `${loc.offset}.${loc.bit}` : `${loc.offset}.0`) : '';
-        const isArr = !!(T.parseVarType(v.type) || {}).arr;
+        const vpt = T.parseVarType(v.type, v.members) || {};
+        const isArr = !!vpt.arr, isSt = !!vpt.st && !vpt.arr;
         rows.push(h('tr', { 'data-if': sn + ':' + i, 'data-gk': 'if:' + b.id + ':' + sn, 'data-gi': i },
           h('td', { class: 'num' }, sn === 'Temp' ? 'L' : isFB ? 'DI' : 'L'),
           arrNameCell(b, v, h('input', { value: v.name, 'data-c': 'name', onchange: (e) => setV(sn, i, 'name', e.target.value.trim()) })),
           h('td', {}, cellC(typeSelect(v.type, (t) => setV(sn, i, 'type', t), sn === 'Static' || sn === 'Temp'), 'type')),
-          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : isArr ? arrSummary(b, v, v.default) : h('input', { value: v.default || '', placeholder: 'alapérték', 'data-c': 'default', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
+          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : vpt.st ? h('span', { class: 'hint st-hint' }, isSt ? 'tagonként ▸' : vpt.st.name + ' elemek') : isArr ? arrSummary(b, v, v.default) : h('input', { value: v.default || '', placeholder: 'alapérték', 'data-c': 'default', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
           h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '' }),
           h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', 'data-c': 'comment', onchange: (e) => setV(sn, i, 'comment', e.target.value) })),
           h('td', { class: 'act', title: offTxt ? 'Eltolás: ' + offTxt : '' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
         rows.push(...arrElemRows(b, v, (ix, k, pt) => [
           h('td', { class: 'num' }, ''),
           h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`),
-          h('td', { class: 'arr-etype' }, T.TYPE_NAME[pt.type]),
-          isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–')
+          h('td', { class: 'arr-etype' }, pt.st ? pt.st.name : T.TYPE_NAME[pt.type]),
+          isFB ? h('td', {}, sn === 'Temp' || pt.st ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–')
             : arrElemInput('if|' + b.id + '|' + sn + '|' + v.name, T.splitArrayValues(v.default, pt.type)[k] || '', (val) => setV(sn, i, 'default', T.setArrayValue(v.default, pt.type, k, val)), k)) : null,
           h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '', 'data-ai': ix }),
           h('td', {}, ''), h('td', {}, '')]));
+        rows.push(...structRows(b, v, (tag) => {
+          const c = memberCells(b, tag);
+          const leaf = !tag.m.st && !tag.m.arr;
+          const ov = v.starts && v.starts[tag.path];
+          return [h('td', { class: 'num' }, ''), c.name, h('td', {}, c.type),
+            isFB ? h('td', {}, sn === 'Temp' || !leaf ? h('span', { class: 'hint', style: { padding: '0 6px' } }, sn === 'Temp' ? '–' : '') : h('input', { value: ov || '', placeholder: tag.m.def ? String(tag.m.def) : 'alapérték', 'data-stv': tag.path,
+              onchange: (e) => { const val = e.target.value.trim(); mutate(() => { const sv = Object.assign({}, v.starts || {}); if (val) sv[tag.path] = val; else delete sv[tag.path]; if (Object.keys(sv).length) v.starts = sv; else delete v.starts; }); } })) : null,
+            h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? tag.full : '' }),
+            h('td', {}, tag.inline ? h('input', { value: tag.raw.comment || '', placeholder: 'megjegyzés', onchange: (e) => mutate(() => { tag.raw.comment = e.target.value; }) }) : h('span', { class: 'hint' }, tag.m.comment || '')),
+            h('td', { class: 'act' }, c.del)];
+        }, { addRow: (sv, depth, full) => structAddRow(b, sv, depth, isFB ? 7 : 6, full) }));
       });
     }
     if (b.type === 'FC') {
@@ -996,6 +1079,7 @@
     if (old === v) return;
     mutate(() => {
       list[i][f] = v;
+      if (f === 'type') ensureMembers(list[i]);
       if (f === 'name' && old) {
         // hivatkozások: #Régi a blokkon belül, paraméterlábak a hívásokban, "Példány".Régi
         // tömbindexben is (#A[#Régi]): minden előfordulás, ha utána nem betű/szám jön
@@ -1032,7 +1116,7 @@
     const offElem = (name, ix) => {
       const v = info && info.vars.get(String(name || '').toLowerCase());
       if (!v || !v.arr) return '';
-      const a = T.arrayElemAddr(v.rel, v.bit, v.type, v.arr, ix);
+      const a = T.arrayElemAddr(v.rel, v.bit, v.type, v.arr, ix, v.st);
       return `${a.off}.${a.bit}`;
     };
     if (db.instanceOf) {
@@ -1042,35 +1126,56 @@
         if (!list.length) continue;
         rows.push(h('tr', { class: 'sec' }, h('td', { colspan: 6 }, h('b', {}, sn))));
         list.forEach((v) => {
-          const isArr = !!(T.parseVarType(v.type) || {}).arr;
+          const vpt = T.parseVarType(v.type, v.members) || {};
+          const isArr = !!vpt.arr;
           rows.push(h('tr', {}, h('td', { class: 'num' }, ''), arrNameCell(db, v, h('span', { style: { padding: '0 6px' } }, v.name)), h('td', { style: { padding: '0 6px' } }, v.type), h('td', { class: 'num' }, offOf(v.name)),
-            h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, isArr ? arrSummary(db, v, v.default) : v.default || ''), h('td', { class: 'val', 'data-dbv': v.name })));
-          rows.push(...arrElemRows(db, v, (ix, k, pt) => [h('td', { class: 'num' }, ''), h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`), h('td', { class: 'arr-etype' }, T.TYPE_NAME[pt.type]),
-            h('td', { class: 'num' }, offElem(v.name, ix)), h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, T.splitArrayValues(v.default, pt.type)[k] || ''), h('td', { class: 'val', 'data-dbv': v.name, 'data-ai': ix })]));
+            h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, vpt.st ? '' : isArr ? arrSummary(db, v, v.default) : v.default || ''), h('td', { class: 'val', 'data-dbv': v.name })));
+          rows.push(...arrElemRows(db, v, (ix, k, pt) => [h('td', { class: 'num' }, ''), h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`), h('td', { class: 'arr-etype' }, pt.st ? pt.st.name : T.TYPE_NAME[pt.type]),
+            h('td', { class: 'num' }, offElem(v.name, ix)), h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, pt.st ? '' : T.splitArrayValues(v.default, pt.type)[k] || ''), h('td', { class: 'val', 'data-dbv': v.name, 'data-ai': ix })]));
+          rows.push(...structRows(db, v, (tag) => {
+            const c = memberCells(db, Object.assign({}, tag, { inline: false }));
+            const mv = info && info.vars.get(tag.full.toLowerCase());
+            return [h('td', { class: 'num' }, ''), c.name, h('td', { style: { padding: '0 6px' } }, tag.m.typeText), h('td', { class: 'num' }, mv ? (mv.type === T.T.BOOL ? `${mv.rel}.${mv.bit}` : `${mv.rel}.0`) : ''),
+              h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, mv && mv.def != null ? String(mv.def) : ''), h('td', { class: 'val', 'data-dbv': tag.full })];
+          }, { edit: false }));
         });
       }
       if (info && info.size) rows.push(h('tr', {}, h('td', { colspan: 6, class: 'hint', style: { padding: '4px 8px' } }, `Méret: ${info.size} bájt (benne az FB belső időzítői/számlálói és élbitjei).`)));
     } else {
       const list = db.vars;
       list.forEach((v, i) => {
-        const isArr = !!(T.parseVarType(v.type) || {}).arr;
+        const vpt = T.parseVarType(v.type, v.members) || {};
+        const isArr = !!vpt.arr, isSt = !!vpt.st && !vpt.arr;
         rows.push(h('tr', { 'data-gk': 'db:' + db.id, 'data-gi': i },
           h('td', { class: 'num' }, i + 1),
           arrNameCell(db, v, h('input', { value: v.name, 'data-c': 'name', onchange: (e) => dbVarSet(db, i, 'name', e.target.value.trim()) })),
           h('td', {}, cellC(typeSelect(v.type, (t) => dbVarSet(db, i, 'type', t), true), 'type')),
           h('td', { class: 'off' }, offOf(v.name)),
-          h('td', {}, isArr ? arrSummary(db, v, v.start) : h('input', { value: v.start || '', placeholder: 'kezdőérték', 'data-c': 'start', onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
+          h('td', {}, isArr ? (vpt.st ? h('span', { class: 'hint st-hint' }, vpt.st.name + ' elemek') : arrSummary(db, v, v.start)) : isSt ? h('span', { class: 'hint st-hint' }, 'tagonként ▸') : h('input', { value: v.start || '', placeholder: 'kezdőérték', 'data-c': 'start', onchange: (e) => dbVarSet(db, i, 'start', e.target.value.trim()) })),
           h('td', { class: 'val', 'data-dbv': v.name }),
           h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', 'data-c': 'comment', onchange: (e) => dbVarSet(db, i, 'comment', e.target.value) })),
           h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
         rows.push(...arrElemRows(db, v, (ix, k, pt) => [
           h('td', { class: 'num' }, ''),
           h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`),
-          h('td', { class: 'arr-etype' }, T.TYPE_NAME[pt.type]),
+          h('td', { class: 'arr-etype' }, pt.st ? pt.st.name : T.TYPE_NAME[pt.type]),
           h('td', { class: 'num off' }, offElem(v.name, ix)),
-          h('td', {}, arrElemInput('db|' + db.id + '|' + v.name, T.splitArrayValues(v.start, pt.type)[k] || '', (val) => dbVarSet(db, i, 'start', T.setArrayValue(db.vars[i].start, pt.type, k, val)), k)),
+          h('td', {}, pt.st ? '' : arrElemInput('db|' + db.id + '|' + v.name, T.splitArrayValues(v.start, pt.type)[k] || '', (val) => dbVarSet(db, i, 'start', T.setArrayValue(db.vars[i].start, pt.type, k, val)), k)),
           h('td', { class: 'val', 'data-dbv': v.name, 'data-ai': ix }),
           h('td', {}, ''), h('td', {}, '')]));
+        rows.push(...structRows(db, v, (tag) => {
+          const c = memberCells(db, tag);
+          const mv = info && info.vars.get(tag.full.toLowerCase());
+          const leaf = !tag.m.st && !tag.m.arr;
+          const ov = v.starts && v.starts[tag.path];
+          return [h('td', { class: 'num' }, ''), c.name, h('td', {}, c.type),
+            h('td', { class: 'num off' }, mv ? (mv.type === T.T.BOOL ? `${mv.rel}.${mv.bit}` : `${mv.rel}.0`) : ''),
+            h('td', {}, leaf ? h('input', { value: ov || '', placeholder: tag.m.def ? String(tag.m.def) : 'kezdőérték', 'data-stv': tag.path, title: 'Kezdőérték ebben a DB-ben (üresen a típus alapértéke)',
+              onchange: (e) => { const val = e.target.value.trim(); mutate(() => { const sv = Object.assign({}, v.starts || {}); if (val) sv[tag.path] = val; else delete sv[tag.path]; if (Object.keys(sv).length) v.starts = sv; else delete v.starts; }); } }) : ''),
+            h('td', { class: 'val', 'data-dbv': tag.full }),
+            h('td', {}, tag.inline ? h('input', { value: tag.raw.comment || '', placeholder: 'megjegyzés', onchange: (e) => mutate(() => { tag.raw.comment = e.target.value; }) }) : h('span', { class: 'hint' }, tag.m.comment || '')),
+            h('td', { class: 'act' }, c.del)];
+        }, { addRow: (sv, depth, full) => structAddRow(db, sv, depth, 8, full) }));
       });
       rows.push(h('tr', { class: 'new', 'data-gk': 'db:' + db.id, 'data-gi': list.length }, h('td', { class: 'num' }, '+'), h('td', { colspan: 7 }, h('input', { placeholder: '<Új változó – írd be a nevét>', 'data-c': 'name', onchange: (e) => {
         const nm = e.target.value.trim(); if (!nm) return;
@@ -1118,11 +1223,125 @@
     if (old === v) return;
     mutate(() => {
       db.vars[i][f] = v;
+      if (f === 'type') ensureMembers(db.vars[i]);
       if (f === 'name' && old) {
         const re = new RegExp('"' + reEsc(db.name) + '"\\."?' + reEsc(old) + '"?(?![\\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ])', 'gi');
         replaceOperands((x) => x.replace(re, `"${db.name}".${v}`));
       }
     });
+  }
+
+  // ---------- PLC-adattípusok (UDT, Studio 0.13.0) ----------
+  function uniqueUdtName(base) {
+    const used = new Set((S.project.types || []).map((u) => lcName(u.name)));
+    for (let n = 1; n < 999; n++) if (!used.has(lcName(base + '_' + n))) return base + '_' + n;
+    return base + '_' + Date.now();
+  }
+  function addUdt() {
+    const u = { id: T.newId(), name: uniqueUdtName('Adattipus'), comment: '', members: [{ name: 'Tag_1', type: 'Bool', start: '', comment: '' }] };
+    S.treeOpen.add(S.project.id + ':udtF');
+    mutate(() => { S.project.types = S.project.types || []; S.project.types.push(u); }, { render: false });
+    openTab('udt:' + u.id);
+  }
+  // a típusra mutató hivatkozások (változók, tagok, tömbök) átírása
+  function retypeAll(fn) {
+    const fix = (v) => { if (!v) return; if (typeof v.type === 'string') v.type = fn(v.type); (v.members || []).forEach(fix); };
+    for (const bl of S.project.blocks) {
+      (bl.vars || []).forEach(fix);
+      if (bl.iface) for (const k of Object.keys(bl.iface)) if (Array.isArray(bl.iface[k])) bl.iface[k].forEach(fix);
+    }
+    for (const u of S.project.types || []) (u.members || []).forEach(fix);
+  }
+  function udtUsers(u) {
+    const re = new RegExp('"' + reEsc(u.name) + '"', 'i'), out = [];
+    const chk = (v, where) => { if (!v) return; if (re.test(String(v.type || ''))) out.push(where + '.' + v.name); (v.members || []).forEach((m) => chk(m, where + '.' + v.name)); };
+    for (const bl of S.project.blocks) {
+      (bl.vars || []).forEach((v) => chk(v, bl.name));
+      if (bl.iface) for (const k of Object.keys(bl.iface)) if (Array.isArray(bl.iface[k])) bl.iface[k].forEach((v) => chk(v, bl.name));
+    }
+    for (const x of S.project.types || []) if (x !== u) (x.members || []).forEach((v) => chk(v, x.name));
+    return out;
+  }
+  function setUdtName(u, nn) {
+    nn = String(nn || '').trim();
+    const old = u.name;
+    if (!nn || nn === old) return false;
+    if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nn)) { toast('Érvénytelen név.', 'err'); return false; }
+    if ((S.project.types || []).some((x) => x !== u && lcName(x.name) === lcName(nn))) { toast('Már létezik ilyen nevű PLC-adattípus.', 'err'); return false; }
+    const re = new RegExp('"' + reEsc(old) + '"', 'gi');
+    mutate(() => { u.name = nn; retypeAll((t) => t.replace(re, '"' + nn + '"')); });
+    return true;
+  }
+  async function renameUdt(u) {
+    const inp = h('input', { value: u.name, style: { width: '100%' } });
+    const ok = await modal('PLC-adattípus átnevezése', h('div', {}, h('div', { class: 'row' }, h('label', {}, 'Új név'), inp), h('p', { class: 'hint' }, 'A típust használó változók is az új nevet kapják.')), [{ label: 'Mégse', value: false }, { label: 'Átnevezés', value: true, cls: 'pri' }], { enter: true });
+    if (ok) setUdtName(u, inp.value);
+  }
+  async function deleteUdt(u) {
+    const users = udtUsers(u);
+    const ok = await modal('PLC-adattípus törlése', h('div', {}, h('p', {}, `Törlöd a(z) "${u.name}" PLC-adattípust?`),
+      users.length ? h('p', { class: 'hint' }, `Használja: ${users.slice(0, 8).join(', ')}${users.length > 8 ? ' …' : ''} – ezek a változók fordítási hibát adnak, amíg más típust nem kapnak.`) : null),
+      [{ label: 'Mégse', value: false }, { label: 'Törlés', value: true, cls: 'pri' }]);
+    if (!ok) return;
+    mutate(() => { S.project.types = S.project.types.filter((x) => x !== u); });
+  }
+  function renderUdtEditor(ed, u) {
+    if (!u) return;
+    const errs = S.compiled ? S.compiled.errors.filter((e) => e.where === 'udt' && e.udtId === u.id) : [];
+    const head = h('div', { class: 'edbar' },
+      h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, 'PLC-adattípus'),
+      h('input', { id: 'udt-name', value: u.name, style: { width: '180px' }, title: 'A típus neve – hivatkozás a változók típusánál: "' + u.name + '"', onchange: (e) => { if (!setUdtName(u, e.target.value)) e.target.value = u.name; } }),
+      h('input', { id: 'udt-comment', value: u.comment || '', placeholder: 'megjegyzés', style: { width: '260px', marginLeft: '8px' }, onchange: (e) => mutate(() => { u.comment = e.target.value; }) }),
+      h('div', { class: 'grow' }));
+    const rows = [];
+    const list = u.members = u.members || [];
+    const pt = T.parseVarType('"' + u.name + '"');
+    list.forEach((v, i) => {
+      const vpt = T.parseVarType(v.type, v.members) || {};
+      const lay = pt && pt.st && pt.st.members.find((m) => m.raw === v);
+      rows.push(h('tr', { 'data-gk': 'udt:' + u.id, 'data-gi': i },
+        h('td', { class: 'num' }, i + 1),
+        arrNameCell(u, v, h('input', { value: v.name, 'data-c': 'name', onchange: (e) => udtMemberSet(u, i, 'name', e.target.value.trim()) })),
+        h('td', {}, cellC(typeSelect(v.type, (t) => udtMemberSet(u, i, 'type', t), true), 'type')),
+        h('td', { class: 'num off' }, lay ? (lay.type === T.T.BOOL ? `${lay.off}.${lay.bit}` : `${lay.off}.0`) : ''),
+        h('td', {}, vpt.st ? h('span', { class: 'hint st-hint' }, vpt.arr ? vpt.st.name + ' elemek' : 'tagonként ▸') : vpt.arr ? arrSummary(u, v, v.start) : h('input', { value: v.start || '', placeholder: 'alapérték', 'data-c': 'start', onchange: (e) => udtMemberSet(u, i, 'start', e.target.value.trim()) })),
+        h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', 'data-c': 'comment', onchange: (e) => udtMemberSet(u, i, 'comment', e.target.value) })),
+        h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => list.splice(i, 1)) }, '✕'))));
+      rows.push(...arrElemRows(u, v, (ix, k, ept) => [h('td', { class: 'num' }, ''), h('td', { class: 'arr-iname' }, `${v.name}[${ix}]`), h('td', { class: 'arr-etype' }, ept.st ? ept.st.name : T.TYPE_NAME[ept.type]), h('td', {}, ''),
+        h('td', {}, ept.st ? '' : arrElemInput('udt|' + u.id + '|' + v.name, T.splitArrayValues(v.start, ept.type)[k] || '', (val) => udtMemberSet(u, i, 'start', T.setArrayValue(list[i].start, ept.type, k, val)), k)), h('td', {}, ''), h('td', {}, '')]));
+      rows.push(...structRows(u, v, (tag) => {
+        const c = memberCells(u, tag);
+        const leaf = !tag.m.st && !tag.m.arr;
+        return [h('td', { class: 'num' }, ''), c.name, h('td', {}, c.type), h('td', { class: 'num off' }, ''),
+          h('td', {}, leaf && tag.inline ? h('input', { value: tag.raw.start || '', placeholder: 'alapérték', onchange: (e) => mutate(() => { tag.raw.start = e.target.value.trim(); }) }) : h('span', { class: 'hint' }, leaf && tag.m.def != null ? String(tag.m.def) : '')),
+          h('td', {}, tag.inline ? h('input', { value: tag.raw.comment || '', placeholder: 'megjegyzés', onchange: (e) => mutate(() => { tag.raw.comment = e.target.value; }) }) : h('span', { class: 'hint' }, tag.m.comment || '')),
+          h('td', { class: 'act' }, c.del)];
+      }, { addRow: (sv, depth, full) => structAddRow(u, sv, depth, 7, full) }));
+    });
+    rows.push(h('tr', { class: 'new', 'data-gk': 'udt:' + u.id, 'data-gi': list.length }, h('td', { class: 'num' }, '+'), h('td', { colspan: 6 }, h('input', { placeholder: '<Új tag – írd be a nevét>', 'data-c': 'name', onchange: (e) => {
+      const nm = e.target.value.trim(); if (!nm) return;
+      mutate(() => list.push({ name: nm, type: 'Bool', start: '', comment: '' }));
+    } }))));
+    const table = h('table', { class: 'grid udt-t' }, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', { class: 'off' }, 'Eltolás'), h('th', {}, 'Alapérték'), h('th', {}, 'Megjegyzés'), h('th', {}))), h('tbody', {}, rows));
+    head.insertBefore(G.toolbar('udt:' + u.id), head.querySelector('.grow').nextSibling);
+    ed.append(head,
+      errs.length ? h('div', { class: 'tblwrap', id: 'udt-errs' }, errs.map((e) => h('div', { class: 'msg err' }, '⚠ ' + e.msg))) : null,
+      h('div', { class: 'tblwrap' }, table),
+      h('div', { class: 'tblwrap hint' }, `Méret: ${pt && pt.st ? pt.st.size + ' bájt' : '–'}. Használat: egy DB vagy FB változójának típusa legyen "${u.name}" (vagy Array[…] of "${u.name}"); hivatkozás a tagokra: "DB".Változó.Tag. Az alapértékek a típust használó változók kezdőértékei, a DB-ben tagonként felülírhatók.`));
+    G.attach(table, udtGridSpec(u.id));
+  }
+  function udtGridSpec(id) {
+    const u = () => ((S.project && S.project.types) || []).find((x) => x.id === id) || { members: [] };
+    return {
+      key: 'udt:' + id, list: () => (u().members = u().members || []), tsv: ['name', 'type', 'start', 'comment'], fillCol: 'name',
+      make: () => ({ name: 'Tag_1', type: 'Bool', start: '', comment: '' }),
+      usedNames: () => new Set(u().members.map((v) => lcName(v.name))),
+      fromObj: (o) => ({ name: String(o.name || '').trim(), type: validType(o.type, true) ? o.type : 'Bool', start: o.start !== undefined ? o.start : (o.default || ''), comment: o.comment || '' }),
+    };
+  }
+  function udtMemberSet(u, i, f, v) {
+    if (u.members[i][f] === v) return;
+    mutate(() => { u.members[i][f] = v; if (f === 'type') ensureMembers(u.members[i]); });
   }
 
   // ---------- új blokk, átnevezés, törlés ----------
@@ -1752,6 +1971,9 @@
         if (pt && pt.arr) out.push({ text: `#${v.name}[${pt.arr.lo}]`, name: v.name, type: T.TYPE_NAME[pt.type], detail: sn + ' · ' + v.type, comment: v.comment || '', group: 0 });
         else out.push({ text: '#' + v.name, name: v.name, type: v.type, detail: sn, comment: v.comment || '', group: 0 });
       }
+      // struktúrák tagjai (#Motor.Fordulat) a fordítás lapított lokálisaiból
+      const ifl = S.compiled && S.compiled.ifaces && S.compiled.ifaces[b.id];
+      if (ifl) for (const loc of ifl.locals.values()) if (loc.member) out.push({ text: '#' + loc.name + (loc.arr ? `[${loc.arr.lo}]` : ''), name: loc.name, type: loc.st ? loc.st.name : T.TYPE_NAME[loc.type], detail: loc.section + ' · tag', comment: '', group: 0 });
       if (b.type === 'FC' && b.iface.Return && b.iface.Return !== 'Void') out.push({ text: '#Ret_Val', name: 'Ret_Val', type: b.iface.Return, detail: 'Return', comment: '', group: 0 });
     }
     for (const t of S.project.tags) if (t.name) {
@@ -1763,7 +1985,8 @@
         const src = S.project.blocks.find((x) => x.type === 'DB' && x.name === d.name);
         for (const v of d.vars.values()) {
           const sv = src && src.vars ? src.vars.find((x) => x.name === v.name) : null;
-          if (v.arr) out.push({ text: `"${d.name}".${v.name}[${v.arr.lo}]`, name: v.name, type: T.TYPE_NAME[v.type], detail: T.arrayTypeText(v.arr.lo, v.arr.hi, T.TYPE_NAME[v.type]), comment: (sv && sv.comment) || '', group: 2, db: d.name });
+          if (v.st && !v.arr) { out.push({ text: `"${d.name}".${v.name}`, name: v.name, type: v.st.name, detail: 'struktúra', comment: (sv && sv.comment) || '', group: 2, db: d.name }); continue; }
+          if (v.arr) out.push({ text: `"${d.name}".${v.name}[${v.arr.lo}]`, name: v.name, type: v.st ? v.st.name : T.TYPE_NAME[v.type], detail: T.arrayTypeText(v.arr.lo, v.arr.hi, T.TYPE_NAME[v.type]), comment: (sv && sv.comment) || '', group: 2, db: d.name });
           else out.push({ text: `"${d.name}".${v.name}`, name: v.name, type: T.TYPE_NAME[v.type], detail: d.optimized ? 'optimalizált' : T.dbAddrText(d.num, v.rel, v.bit, v.type), comment: (sv && sv.comment) || '', group: 2, db: d.name });
         }
       }
@@ -2813,6 +3036,7 @@
         const info = S.compiled.dbs.get(ab.name.toLowerCase());
         $$('#editor td[data-dbv]').forEach((td) => {
           const v = info && info.vars.get(td.dataset.dbv.toLowerCase());
+          if (v && v.st) { setValCell(td, ''); return; }
           if (mem && v && v.arr && td.dataset.ai !== undefined) { setValCell(td, elemValueText(mem, 6, v.abs, v.bit, v.type, v.arr, +td.dataset.ai)); return; }
           if (mem && v && v.arr) { setValCell(td, arrayValueText(mem, 6, v.abs, v.bit, v.type, v.arr)); return; }
           setValCell(td, mem && v ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: 6, offset: v.abs, bit: v.bit, type: v.type }), v.type) : '');
@@ -2823,6 +3047,7 @@
       const ifc = S.compiled.ifaces[ab.id];
       $$('#editor td[data-ifv]').forEach((td) => {
         const loc = ifc && td.dataset.ifv && ifc.locals.get(td.dataset.ifv.toLowerCase());
+        if (loc && loc.st) { setValCell(td, ''); return; }
         if (mem && loc && loc.arr && base !== null && td.dataset.ai !== undefined) { setValCell(td, elemValueText(mem, loc.area, loc.offset, loc.bit, loc.type, loc.arr, +td.dataset.ai, base)); return; }
         if (mem && loc && loc.arr && base !== null) { setValCell(td, arrayValueText(mem, loc.area, loc.offset, loc.bit, loc.type, loc.arr, base)); return; }
         setValCell(td, mem && loc && base !== null ? T.formatValue(T.readOperandValue(mem, { kind: 'mem', area: loc.area, offset: loc.offset, bit: loc.bit, type: loc.type }, base), loc.type) : '');
@@ -3717,6 +3942,7 @@
   }
   function gotoMessage(e) {
     if (e.where === 'hmi') { if (e.screen) openTab('hmi:' + e.screen); return; }
+    if (e.where === 'udt' && e.udtId) { openTab('udt:' + e.udtId); return; }
     if (e.where === 'tag') { openTab('tags'); setTimeout(() => { const r = $(`#editor tr[data-row="${e.index}"] input`); if (r) r.focus(); }, 30); return; }
     if (e.where === 'device') { openTab('device'); return; }
     if (e.blockId && !(e.network !== undefined)) { const b = blockById(e.blockId); if (b) openTab(blockTab(b)); return; }
