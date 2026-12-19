@@ -402,8 +402,46 @@
     h('span', { class: 'tw' }, hasKids ? (open ? '▾' : '▸') : ''), h('span', { html: icon }), h('span', { class: 'tl' }, label), opts.badge !== undefined ? h('span', { class: 'badge' }, opts.badge) : null);
     return [row, hasKids && open ? opts.kids() : null];
   }
-  function renderTree() {
-    const tr = $('#tree');
+  // Görgetés megtartása újrarajzoláskor (Studio 0.10.4 – a felhasználó hibajelentése, 2026-12-19: a projektfában és máshol
+  // is kattintás után a görgető a tetejére ugrott, mert az újrarajzolás új elemeket tett a régiek helyére). A gyökér és minden
+  // elgörgetett leszármazottja helyét a DOM-útvonala (tag#id.első-osztály + hányadik ilyen testvér) szerint menti, az új fában
+  // ugyanezen az úton visszaállítja.
+  function scrollSig(el) { return el.tagName + (el.id ? '#' + el.id : '') + (el.classList && el.classList.length ? '.' + el.classList[0] : ''); }
+  function scrollPath(el, root) {
+    const path = [];
+    for (let x = el; x && x !== root; x = x.parentElement) {
+      const sig = scrollSig(x); let n = 0;
+      for (let y = x.previousElementSibling; y; y = y.previousElementSibling) if (scrollSig(y) === sig) n++;
+      path.unshift([sig, n]);
+    }
+    return path;
+  }
+  function saveScrolls(root) {
+    if (!root) return null;
+    const out = [];
+    if (root.scrollTop || root.scrollLeft) out.push({ path: [], t: root.scrollTop, l: root.scrollLeft });
+    for (const x of root.querySelectorAll('*')) if (x.scrollTop || x.scrollLeft) out.push({ path: scrollPath(x, root), t: x.scrollTop, l: x.scrollLeft });
+    return out;
+  }
+  function restoreScrolls(root, saved) {
+    if (!root || !saved) return;
+    for (const s of saved) {
+      let x = root;
+      for (const [sig, n] of s.path) {
+        let k = -1, f = null;
+        for (const c of x.children) if (scrollSig(c) === sig && ++k === n) { f = c; break; }
+        x = f; if (!x) break;
+      }
+      if (x) { x.scrollTop = s.t; x.scrollLeft = s.l; }
+    }
+  }
+  function keepScrolls(root, fn, same = true) {
+    const saved = same ? saveScrolls(root) : null;
+    fn();
+    if (saved && saved.length) { restoreScrolls(root, saved); requestAnimationFrame(() => restoreScrolls(root, saved)); }
+  }
+  function renderTree() { const tr = $('#tree'); keepScrolls(tr, () => renderTreeBody(tr)); }
+  function renderTreeBody(tr) {
     tr.innerHTML = '';
     const sol = S.sol;
     const plcNodes = plcs().map((p) => {
@@ -578,19 +616,14 @@
   // ---------------- Szerkesztő terület ----------------
   // A szerkesztő görgethető részei: újrarajzoláskor (pl. jelölő pipálása után) a görgetés a helyén marad (Studio 0.6.3 –
   // addig minden kattintás után a lap tetejére ugrott)
-  const ED_SCROLLERS = '.nv-main, .nv-canvas, .nv-side, .tdd-wrap, .hmi-cwrap, .hmi-props';
   function renderEditor() {
     const ed = $('#editor');
     const key = (S.project ? S.project.id : '') + '~' + (S.active || '');
-    const keep = ed.dataset.view === key ? { t: ed.scrollTop, l: ed.scrollLeft, inner: Array.from(ed.querySelectorAll(ED_SCROLLERS)).map((x) => [x.scrollTop, x.scrollLeft]) } : null;
+    const saved = ed.dataset.view === key ? saveScrolls(ed) : null;
     renderEditorBody(ed);
     ed.dataset.view = key;
-    if (!keep) return;
-    const restore = () => {
-      if (ed.dataset.view !== key) return;
-      ed.scrollTop = keep.t; ed.scrollLeft = keep.l;
-      Array.from(ed.querySelectorAll(ED_SCROLLERS)).forEach((x, i) => { const k = keep.inner[i]; if (k) { x.scrollTop = k[0]; x.scrollLeft = k[1]; } });
-    };
+    if (!saved || !saved.length) return;
+    const restore = () => { if (ed.dataset.view === key) restoreScrolls(ed, saved); };
     restore();
     requestAnimationFrame(restore);   // a hálózati vászon mérete csak a rajzolás után áll be
   }
@@ -3430,8 +3463,9 @@
   function renderInsp() {
     const el = $('#insp');
     // a görgetési pozíció megmarad, ha ugyanazt a fület rajzoljuk újra (pl. a ciklusszám frissítésekor)
-    const oldBody = el.querySelector('.ibody');
-    const keepScroll = oldBody && el.dataset.tab === S.insp ? oldBody.scrollTop : 0;
+    keepScrolls(el, () => renderInspBody(el), el.dataset.tab === S.insp);
+  }
+  function renderInspBody(el) {
     el.innerHTML = '';
     const errs = S.compiled ? S.compiled.errors.length : 0, warns = S.compiled ? S.compiled.warnings.length : 0;
     const tabs = h('div', { class: 'tabs2' },
@@ -3465,7 +3499,6 @@
     } else body.append(S.project ? diagPanel() : h('div', { class: 'hint' }, 'Nincs aktív PLC.'));
     el.append(tabs, body);
     el.dataset.tab = S.insp;
-    if (keepScroll) body.scrollTop = keepScroll;
   }
   function msgRow(kind, e) {
     return h('div', { class: 'msg ' + kind, onclick: () => gotoMessage(e) }, h('span', { class: 'ic' }, kind === 'err' ? '✕' : '!'), h('span', { class: 't' }, e.block || ''), h('span', {}, e.msg));
@@ -3771,8 +3804,9 @@
   // ==================================================================
   function renderCards() {
     const c = $('#cards');
-    const oldBody = c.querySelector('.cbody');
-    const keepScroll = oldBody && c.dataset.tab === S.card ? oldBody.scrollTop : 0;
+    keepScrolls(c, () => renderCardsBody(c), c.dataset.tab === S.card);
+  }
+  function renderCardsBody(c) {
     c.innerHTML = '';
     // HMI-képernyő szerkesztésekor (0.5.7) a PLC-utasítások helyén a HMI-elemek katalógusa
     const hmiKind = !!(S.active && S.active.startsWith('hmi:'));
@@ -3785,7 +3819,6 @@
     else if (S.card === 'instr') { if (hmiKind) HE.renderPalette(body); else renderInstructions(body); } else renderOnlineCard(body);
     c.append(body);
     c.dataset.tab = S.card;
-    if (keepScroll) body.scrollTop = keepScroll;
   }
   function renderInstructions(body) {
     const fbd = block().lang === 'FBD';

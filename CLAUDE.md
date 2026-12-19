@@ -239,6 +239,12 @@ az „Automatikus címkiosztás” jelölő (`autoAddr`) csak opció, és van eg
 `renderEditor` újrarajzoláskor megtartja a szerkesztő és a belső görgethető részek (`ED_SCROLLERS`) helyzetét, ha a nézet nem
 változott – addig minden jelölő pipálása a lap tetejére ugrott. Teszt: `tests/ui_addr.py`.
 
+**Görgetés megtartása mindenhol** (Studio 0.10.4, a felhasználó hibajelentése, 2026-12-19: a projektfában és máshol is kattintás
+után a görgető a tetejére ugrott): `keepScrolls(gyökér, fn, ugyanaz)` / `saveScrolls` / `restoreScrolls` – a gyökér és minden elgörgetett
+leszármazottja helyét DOM-útvonal szerint (`scrollSig`: tag#id.első-osztály + sorszám az ilyen testvérek között) menti és az új fában
+visszaállítja (rAF-ban még egyszer). Használja: `renderTree` (mindig), `renderEditor` (azonos nézetnél – az `ED_SCROLLERS` lista
+helyett), `renderCards`, `renderInsp` (azonos fülnél). Új, egészében újrarajzolt panelnél ezt használd. Teszt: `tests/ui_scroll.py`.
+
 ### Változótáblák táblázatszerű szerkesztése (Studio 0.6.6 – a felhasználó kérésére, 2026-12-16)
 `app/src/vargrid.js` (`TPLC_GRID(env)`, a ui.js-ben `G`): a PLC-változók, a globális DB és a blokk-interfész táblája Excel/TIA-szerű.
 Sor: `tr[data-gk="kulcs"][data-gi="index"]` (kulcs: `tags`, `db:<id>`, `if:<id>:<szakasz>`; az „új változó” sor is, `data-gi` = hossz),
@@ -695,7 +701,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
