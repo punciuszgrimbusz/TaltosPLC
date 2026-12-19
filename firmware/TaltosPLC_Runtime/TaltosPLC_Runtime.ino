@@ -38,7 +38,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.9.0"
+#define TPLC_FW_VERSION "0.9.1"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -179,7 +179,7 @@ static bool tcpRun = false;
 struct PgConn { uint16_t id, port, tmo; uint8_t kind, unit, ip[4]; char name[27]; };
 static PgConn pgConns[8];
 static uint8_t pgConnN = 0;
-struct PgXfer { volatile uint8_t st; uint8_t conn, len, pduLen; uint16_t status; uint32_t epoch; uint8_t pdu[8 + 200], data[200]; };   // st: 0 szabad, 1 a hálózatnak, 2 kész
+struct PgXfer { volatile uint8_t st; uint8_t conn, len, pduLen; uint16_t status; uint32_t epoch; uint8_t pdu[8 + PG_MAX_LEN], data[PG_MAX_LEN]; };   // st: 0 szabad, 1 a hálózatnak, 2 kész
 static PgXfer *pgx = nullptr;
 static uint32_t pgEpoch = 1, pgRtuEpoch = 0;
 static int8_t pgRtuJob = -1;

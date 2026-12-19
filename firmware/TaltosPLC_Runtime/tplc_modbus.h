@@ -113,7 +113,7 @@ struct Master {
   static const uint8_t JOB_CUR = 0xFE;
   uint8_t jobState;              // 0 nincs, 1 vár, 2 úton, 3 kész (jobStatus, jobResp)
   uint8_t jobSlave, jobPrevCur, jobLen, jobRespLen; uint16_t jobStatus;
-  uint8_t jobPdu[8 + 200], jobResp[200];
+  uint8_t jobPdu[8 + 222], jobResp[222];
   uint8_t lastErrItem, lastErr;
   uint8_t lastSt[MAX_ITEMS];     // tételenként az utolsó állapot – a változás a diagnosztikai naplóba kerül
   uint8_t evItem, evSt, evPrev;  // a legutóbbi állapotváltás (evItem = 0xFF: nincs új)
@@ -412,8 +412,11 @@ struct Server {
     if (fc == FC_GET || fc == FC_PUT) {
       if (!(flags & F_PUTGET)) return ex(1);
       if (len < 7) return ex(3);
-      uint8_t area = p[1], n = p[6]; uint16_t db = R(2), off = R(4);
-      if (n < 1 || n > 200 || (fc == FC_PUT && len != 7 + n) || (fc == FC_GET && len != 7)) return ex(3);
+      // bitátvitel (fw 0.9.1): a terület bájtja 0x80 | bit << 4 | terület, hossz 1, az adat 0/1 (a core.js mbServe párja)
+      bool bitMode = (p[1] & 0x80) != 0; uint8_t bit = (p[1] >> 4) & 7;
+      uint8_t area = bitMode ? (uint8_t)(p[1] & 0x0F) : p[1], n = p[6]; uint16_t db = R(2), off = R(4);
+      if (bitMode && n != 1) return ex(3);
+      if (n < 1 || n > 222 || (fc == FC_PUT && len != 7 + n) || (fc == FC_GET && len != 7)) return ex(3);
       uint32_t base = 0, size = 0; bool found = false;
       if (area <= 2) { uint16_t sz; if (mem.area(area, sz)) { size = sz; found = true; } }   // I, Q, M
       else if (area == 6) for (uint16_t i = 0; i < nDb && dbd; i++) { const uint8_t *e = dbd + i * 6; if ((e[0] | (e[1] << 8)) == db) { base = e[2] | (e[3] << 8); size = e[4] | (e[5] << 8); found = true; break; } }
@@ -421,6 +424,13 @@ struct Server {
       uint8_t *m = bytes(mem, area, (uint16_t)(base + off), n);
       if (!m) return ex(2);
       cPg++;
+      if (bitMode) {
+        if (fc == FC_GET) { out[0] = FC_GET; out[1] = 1; out[2] = (uint8_t)((m[0] >> bit) & 1); return 3; }
+        if (area != 2 && area != 6) return ex(2);
+        if (p[7] & 1) m[0] |= (uint8_t)(1 << bit); else m[0] &= (uint8_t)~(1 << bit);
+        memcpy(out, p, 7);
+        return 7;
+      }
       if (fc == FC_GET) { out[0] = FC_GET; out[1] = n; memcpy(out + 2, m, n); return (uint16_t)(2 + n); }
       if (area != 2 && area != 6) return ex(2);
       memcpy(m, p + 7, n);

@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.10.6';
+  const VERSION = '0.10.7';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2346,14 +2346,22 @@
   // ------------------------------------------------------------------
   const MB_TCP_PORT = 502;
   const FC_GET = 65, FC_PUT = 66;
-  const PG_MAX_LEN = 200, PG_MAX_JOBS = 8, PG_MAX_CONNS = 8;
+  const PG_MAX_LEN = 222, PG_MAX_JOBS = 8, PG_MAX_CONNS = 8;
+  // A GET/PUT legnagyobb hasznos adathossza (bájt, az összes területpár együtt) a területpárok száma szerint – az ipari
+  // kézikönyv kis CPU-ra vonatkozó táblázata (240 bájtos adatblokk): GET 222/218/214/210, PUT 212/196/180/164; minden
+  // páratlan hosszú terület egy bájttal csökkenti (Studio 0.10.7, fw 0.9.1 – előtte 200 bájt összesen).
+  const PG_USER_MAX = { GET: [222, 218, 214, 210], PUT: [212, 196, 180, 164] };
+  function pgUserMax(isGet, lens) {
+    const n = Math.max(1, Math.min(4, lens.length));
+    return PG_USER_MAX[isGet ? 'GET' : 'PUT'][n - 1] - lens.filter((l) => l % 2).length;
+  }
   const MBS_MAX_AREAS = 16, MBS_MAX_WORDS = 120, MBT_MAX_PARTNERS = 4, MBT_MAX_ITEMS = 16;
   const COMM_KINDS = { rtu: 'TáltosBus (RS485 – Modbus RTU)', wifi: 'TáltosNet (WiFi – Modbus TCP)' };
   // GET/PUT STATUS (Word): 0 = rendben; 1.. = hibakód; 16#80|kód = a partner Modbus-kivétele
   const PG_STATUS = {
     0: 'rendben', 1: 'a partner nem válaszol (időtúllépés)', 2: 'hibás válaszkeret', 3: 'nincs ilyen kapcsolat (ID), vagy nincs hálózat',
     4: 'a partner nem engedélyezi a PUT/GET-hozzáférést', 5: 'érvénytelen cím a partnernél (nincs ilyen DB, vagy kilóg a területből)',
-    6: 'érvénytelen hossz (1…200 bájt)', 7: 'túl sok egyidejű kérés (legfeljebb 8)', 8: 'a helyi terület érvénytelen', 9: 'a kérés megszakadt (letöltés / memóriatörlés)',
+    6: 'érvénytelen hossz (1…222 bájt)', 7: 'túl sok egyidejű kérés (legfeljebb 8)', 8: 'a helyi terület érvénytelen', 9: 'a kérés megszakadt (letöltés / memóriatörlés)',
   };
   // A GET/PUT doboz STATUS kimenete (Studio 0.10.6 / fw 0.9.0-tól) az ipari szabvány szerinti kódokat adja (TIA V20 GET/PUT):
   // ERROR = 0: 0 kész / nincs kérés, 11 az új kérést elutasította (az előző még fut), 25 a kérés folyamatban;
@@ -2467,22 +2475,27 @@
 
   // Közvetlen cím a GET/PUT-hoz: P#DB1.DBX0.0 BYTE 10, P#M100.0 WORD 2, vagy egyszerű cím (%MB4, %MW10, %DB2.DBD0).
   // Visszaad: { area, db, off, len, text } vagy { error }
-  const PTR_UNITS = { BYTE: 1, CHAR: 1, WORD: 2, INT: 2, DWORD: 4, DINT: 4, REAL: 4, TIME: 4 };
+  const PTR_UNITS = { BOOL: 1, BYTE: 1, CHAR: 1, WORD: 2, INT: 2, DWORD: 4, DINT: 4, REAL: 4, TIME: 4 };
   function parsePtr(text) {
     const s = String(text || '').trim().toUpperCase().replace(/\s+/g, ' ');
     if (!s) return { error: 'üres' };
     let m = /^P#\s?(?:DB(\d+)\.DBX|([IQM]))\s?(\d+)\.([0-7]) ([A-Z]+) (\d+)$/.exec(s);
     if (m) {
-      if (+m[4] !== 0) return { error: `a terület csak bájthatáron kezdődhet (${m[3]}.0)` };
+      if (m[5] === 'BOOL') {   // egyetlen bit (ipari GET/PUT: BOOL, bittömb nélkül; fw 0.9.1)
+        if (+m[6] !== 1) return { error: 'BOOL-ból csak egy bit vihető (bittömb nem) – több bithez BYTE / WORD kell' };
+        const t = m[1] ? `P#DB${+m[1]}.DBX${+m[3]}.${+m[4]} BOOL 1` : `P#${m[2]}${+m[3]}.${+m[4]} BOOL 1`;
+        return { area: m[1] ? AREA.D : AREA[m[2]], db: m[1] ? +m[1] : 0, off: +m[3], bit: +m[4], isBit: true, len: 1, text: t };
+      }
+      if (+m[4] !== 0) return { error: `a terület csak bájthatáron kezdődhet (${m[3]}.0) – egy bithez BOOL 1 kell` };
       const u = PTR_UNITS[m[5]];
-      if (!u) return { error: `ismeretlen típus a mutatóban: ${m[5]} (BYTE, WORD, INT, DWORD, DINT, REAL)` };
+      if (!u) return { error: `ismeretlen típus a mutatóban: ${m[5]} (BOOL, BYTE, WORD, INT, DWORD, DINT, REAL)` };
       const len = u * (+m[6]);
       return m[1] ? { area: AREA.D, db: +m[1], off: +m[3], len, text: `P#DB${+m[1]}.DBX${+m[3]}.0 ${m[5]} ${+m[6]}` }
         : { area: AREA[m[2]], db: 0, off: +m[3], len, text: `P#${m[2]}${+m[3]}.0 ${m[5]} ${+m[6]}` };
     }
     const a = parseAddress(s);
     if (a) {
-      if (!a.width) return { error: 'bitcím helyett bájt-, szó- vagy duplaszócím kell (vagy P#…)' };
+      if (!a.width) return a.db !== undefined ? { area: AREA.D, db: a.db, off: a.offset, bit: a.bit, isBit: true, len: 1, text: a.text } : { area: a.area, db: 0, off: a.offset, bit: a.bit, isBit: true, len: 1, text: a.text };
       return a.db !== undefined ? { area: AREA.D, db: a.db, off: a.offset, len: a.width, text: a.text } : { area: a.area, db: 0, off: a.offset, len: a.width, text: a.text };
     }
     return { error: `érvénytelen távoli cím: ${text} (pl. P#DB1.DBX0.0 BYTE 10 vagy %MW100)` };
@@ -2541,13 +2554,22 @@
     if (fc === FC_GET || fc === FC_PUT) {
       if (!(srv.flags & 4)) return ex(1);
       if (pdu.length < 7) return ex(3);
-      const area = pdu[1], db = r16(2), off = r16(4), len = pdu[6];
+      // bitátvitel (fw 0.9.1, ipari GET/PUT: egy Bool): a terület bájtja 0x80 | bit << 4 | terület, hossz 1, az adat 0/1
+      const bitMode = !!(pdu[1] & 0x80), bit = (pdu[1] >> 4) & 7;
+      const area = bitMode ? pdu[1] & 0x0F : pdu[1], db = r16(2), off = r16(4), len = pdu[6];
+      if (bitMode && len !== 1) return ex(3);
       if (len < 1 || len > PG_MAX_LEN || (fc === FC_PUT && pdu.length !== 7 + len) || (fc === FC_GET && pdu.length !== 7)) return ex(3);
       let base = -1, size = 0;
       if (area === AREA.I || area === AREA.Q || area === AREA.M) { base = 0; size = AREA_SIZE[area]; }
       else if (area === AREA.D) { const d = (srv.dbs || []).find((x) => x.no === db); if (d) { base = d.off; size = d.size; } }
       if (base < 0 || off + len > size) return ex(2);
       const m = vm.mem[area];
+      if (bitMode) {
+        if (fc === FC_GET) return [FC_GET, 1, (m[base + off] >> bit) & 1];
+        if (area !== AREA.M && area !== AREA.D) return ex(2);
+        m[base + off] = pdu[7] & 1 ? m[base + off] | (1 << bit) : m[base + off] & ~(1 << bit);
+        return [FC_PUT].concat(pdu.slice(1, 7));
+      }
       if (fc === FC_GET) return [FC_GET, len].concat(Array.from(m.subarray(base + off, base + off + len)));
       if (area !== AREA.M && area !== AREA.D) return ex(2);
       m.set(pdu.slice(7, 7 + len), base + off);
@@ -3177,19 +3199,28 @@
           if (idOp && idOp.kind === 'const') st.pgIds.add(idOp.value); else if (idOp) st.pgDyn = true;
         }
         const n = varPinCount(el, b);
-        const areaOps = [];
+        const areaOps = [], lens = [];
         let total = 0;
         for (let k = 1; k <= n; k++) {
           const an = 'ADDR_' + k, ln = (isGet ? 'RD_' : 'SD_') + k;
           const rp = parsePtr(pins[an]);
           if (rp.error) err(ni, el, `${b.title}: ${an} (távoli cím): ${rp.error}.`, an);
           const ltxt = String(pins[ln] || '').trim();
-          let loc = null, llen = 0;
+          let loc = null, llen = 0, lbit = false;
           if (!ltxt) err(ni, el, `${b.title}: a(z) ${ln} láb (helyi terület) nincs bekötve.`, ln);
           else if (/^P#/i.test(ltxt)) {
             const lp = parsePtr(ltxt);
             if (lp.error) err(ni, el, `${b.title}: ${ln}: ${lp.error}.`, ln);
-            else if (lp.area === AREA.D) {
+            else if (lp.isBit && lp.area === AREA.D) {
+              const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
+              if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
+              else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
+              else if (lp.off >= di.size) err(ni, el, `${b.title}: ${ln}: a bit kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
+              else { loc = { kind: 'mem', type: T.BOOL, area: AREA.D, offset: di.base + lp.off, bit: lp.bit }; llen = 1; lbit = true; }
+            } else if (lp.isBit) {
+              if (lp.off >= AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a bit kilóg a memóriaterületből.`, ln);
+              else { loc = { kind: 'mem', type: T.BOOL, area: lp.area, offset: lp.off, bit: lp.bit }; llen = 1; lbit = true; }
+            } else if (lp.area === AREA.D) {
               const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
               if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
               else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
@@ -3206,21 +3237,32 @@
           } else {
             const o = operandFor(ni, el, ltxt, 0, ln, { writable: isGet });
             if (o && o.kind !== 'mem') err(ni, el, `${b.title}: a(z) ${ln} lábra memóriacím kell (nem állandó).`, ln);
-            else if (o && (o.type === T.BOOL || o.dyn)) err(ni, el, `${b.title}: a(z) ${ln} bájttól kezdődő terület legyen (bájt, szó, duplaszó, Real, vagy P#…; nem bit, nem változó indexű tömbelem).`, ln);
+            else if (o && o.dyn) err(ni, el, `${b.title}: a(z) ${ln} lábra változó indexű tömbelem nem köthető.`, ln);
             else if (o && o.area === AREA.L) err(ni, el, `${b.title}: a(z) ${ln} lábra ideiglenes (Temp) változó nem köthető – a kérés több cikluson át tart.`, ln);
+            else if (o && o.type === T.BOOL) { llen = 1; lbit = true; loc = o; }   // egy bit (fw 0.9.1)
             else if (o) { llen = TYPE_SIZE[o.type]; loc = Object.assign({}, o, { type: T.BYTE }); }
           }
           if (loc && loc.area === AREA.M) maxM = Math.max(maxM, loc.offset + llen);
           let len = 0;
-          if (!rp.error && llen) {
-            if (rp.len !== llen) err(ni, el, `${b.title}: a távoli (${an}, ${rp.len} bájt) és a helyi terület (${ln}, ${llen} bájt) hossza eltér.`, an);
+          if (!rp.error && llen && !!rp.isBit !== lbit) {
+            err(ni, el, rp.isBit ? `${b.title}: az ${an} egyetlen bit (BOOL), ezért a(z) ${ln} is egy Bool változó vagy bitcím legyen.`
+              : `${b.title}: a(z) ${ln} egyetlen bit (Bool), ezért az ${an} is egy bit legyen (pl. P#M10.3 BOOL 1 vagy %M10.3).`, ln);
+          } else if (!rp.error && llen) {
+            // TIA V20: GET – a kiolvasott terület (ADDR_i) nem lehet nagyobb a tárolónál (RD_i); PUT – a távoli terület (ADDR_i)
+            // legyen legalább akkora, mint a küldött (SD_i). Az átvitt hossz GET-nél az ADDR_i, PUT-nál az SD_i hossza.
+            if (isGet && rp.len > llen) err(ni, el, `GET: az ${ln} (${llen} bájt) kisebb, mint a kiolvasandó ${an} terület (${rp.len} bájt).`, ln);
+            if (!isGet && llen > rp.len) err(ni, el, `PUT: az ${ln} (${llen} bájt) nagyobb, mint a partner ${an} területe (${rp.len} bájt).`, ln);
             len = Math.min(rp.len, llen);
             if (!isGet && rp.area !== AREA.M && rp.area !== AREA.D) err(ni, el, `PUT: távolról csak M- vagy DB-terület írható (${an}; a bemenetek és kimenetek a partner sajátjai).`, an);
           }
-          total += len;
-          areaOps.push(K(T.BYTE, rp.error ? 0 : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc);
+          total += len; lens.push(len);
+          if (rp.isBit) st.fw091 = true;
+          // bitátvitel: a terület bájtja 0x80 | bit << 4 | terület (a szerver és a VM így ismeri fel)
+          areaOps.push(K(T.BYTE, rp.error ? 0 : rp.isBit ? 0x80 | (rp.bit << 4) | rp.area : rp.area), K(T.WORD, rp.error ? 0 : rp.db), K(T.WORD, rp.error ? 0 : rp.off), K(T.WORD, len), loc);
         }
-        if (total > PG_MAX_LEN) err(ni, el, `${b.title}: egy kérés összesen legfeljebb ${PG_MAX_LEN} bájt lehet (most ${total}).`, 'ADDR_1');
+        const umax = pgUserMax(isGet, lens);
+        if (total > umax) err(ni, el, `${b.title}: ${n} területpárral egy kérés összesen legfeljebb ${umax} bájt hasznos adatot vihet (most ${total}).`, 'ADDR_1');
+        if (lens.some((l) => l > 200)) st.fw091 = true;
         const outs = ['ERROR', 'STATUS'].map((pn) => (String(pins[pn] || '').trim() ? operandFor(ni, el, pins[pn], pn === 'STATUS' ? T.WORD : T.BOOL, pn, { writable: true }) : null));
         st.fw050 = true; st.fw090 = true;
         emitBox(BOX[isGet ? 'GET2' : 'PUT2'].id, 0, 0, inst, [idOp].concat(outs, areaOps), null, ni, el);
@@ -3937,7 +3979,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -4731,7 +4773,7 @@
             const i = this.jobs.findIndex((j) => !j);
             if (i < 0) return 7;
             const j = { ia, io, put, conn: this.rdVal(ops[0], T.WORD), area: a.area, db: a.db, off: a.off, len: a.len, state: 1, status: 0, data: new Uint8Array(PG_MAX_LEN) };
-            if (put) j.data.set(lb[0].subarray(lb[1], lb[1] + a.len));
+            if (put) { if (a.area & 0x80) j.data[0] = this.rdBool(a.loc) ? 1 : 0; else j.data.set(lb[0].subarray(lb[1], lb[1] + a.len)); }   // 0x80: egy bit (fw 0.9.1)
             this.jobs[i] = j; return 0;
           };
           if (busy) {
@@ -4740,7 +4782,7 @@
             if (!j) { busy = 0; err = 1; code = 9; }
             else if (j.state === 3) {
               this.jobs[i] = null;
-              if (!put) { const lb = locBuf(A(ai)); if (lb) lb[0].set(j.data.subarray(0, A(ai).len), lb[1]); else code = 8; }
+              if (!put) { const a = A(ai), lb = locBuf(a); if (!lb) code = 8; else if (a.area & 0x80) this.wrBool(a.loc, j.data[0] & 1); else lb[0].set(j.data.subarray(0, a.len), lb[1]); }
               if (!code && ai + 1 < na) { ai++; code = issue(ai); }
               else if (!code) { busy = 0; done = 1; }
               if (code) { busy = 0; err = 1; }
@@ -5182,7 +5224,7 @@
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
-    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
+    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
