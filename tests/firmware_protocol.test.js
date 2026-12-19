@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.8.0');
+  assert.strictEqual(info.firmware, '0.9.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -561,9 +561,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'PUT', inst: 'P1', pins: { ID: '1', ADDR_1: 'P#M20.0 BYTE 4', SD_1: 'P#M60.0 BYTE 4', STATUS: '%MW2' } }, { t: 'O', k: 'S', op: '%M1.0' }]),
       T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.1' }, { t: 'B', k: 'GET', inst: 'G1', pins: { ID: '1', ADDR_1: 'P#M8.0 BYTE 16', RD_1: 'P#M40.0 BYTE 16', STATUS: '%MW4' } }, { t: 'O', k: '=', op: '%M1.1' }]),
       T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.2' }, { t: 'B', k: 'GET', inst: 'G2', pins: { ID: '1', ADDR_1: 'P#DB9.DBX0.0 BYTE 2', RD_1: 'P#M70.0 BYTE 2', STATUS: '%MW6', ERROR: '%M1.2' } }]),
+      // a STATUS (TIA szerint) csak egy ciklusig érvényes: ERROR = 1-nél eltesszük
+      T.newNetwork([{ t: 'C', k: 'NO', op: '%M1.2' }, { t: 'B', k: 'MOVE', pins: { IN: '%MW6', OUT1: '%MW76' } }]),
     ];
     const ra = T.compileProject(a, T.plcContext(sol, a)); assert.ok(ra.ok, JSON.stringify(ra.errors));
-    assert.strictEqual(ra.minFirmware, '0.8.0');
+    assert.strictEqual(ra.minFirmware, '0.9.0');
     const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_MBS_PEER: '5' });
     await sleep(100); await f.link.download(ra.image); await sleep(400);
     const ia = +/\d+/.exec(L.iAddr)[0], qa = +/\d+/.exec(L.qAddr)[0], sa = +/\d+/.exec(L.statusAddr)[0];
@@ -580,10 +582,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.strictEqual((m[4] << 8) | m[5], 0, 'GET STATUS 0');
     assert.deepStrictEqual(Array.from(m.slice(40, 48)), [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88], 'a master Q-képe a slave fogadott területén (M8..15)');
     assert.deepStrictEqual(Array.from(m.slice(52, 56)), [0xDE, 0xAD, 0xBE, 0xEF], 'PUT → a slave M20..23, GET-tel visszaolvasva');
-    assert.strictEqual((m[6] << 8) | m[7], 5, 'nem létező DB → STATUS 5 (hibás cím)');
+    assert.strictEqual((m[76] << 8) | m[77], 8, 'nem létező DB → STATUS 8 (hozzáférési hiba a partnernél, TIA V20)');
     const inf = await f.link.info();
     assert.ok(inf.comm && inf.comm.pgOk >= 2 && inf.comm.pgErr >= 1, JSON.stringify(inf.comm));
-    console.log(`  ok  TáltosBus: PLC–PLC ciklikus adatcsere (8 bájt ki/be), PUT/GET RS485-ön, hibás cím → 5; ${inf.comm.pgOk} sikeres PUT/GET`);
+    console.log(`  ok  TáltosBus: PLC–PLC ciklikus adatcsere (8 bájt ki/be), PUT/GET RS485-ön, hibás cím → 8; ${inf.comm.pgOk} sikeres PUT/GET`);
     await f.link.close(); await sleep(50);
   })();
 
@@ -789,7 +791,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.8.0');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.9.0');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -838,7 +840,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
     await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
     assert.strictEqual((await L2.netInfo()).users, 3);
-    assert.strictEqual((await NL.info()).firmware, '0.8.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    assert.strictEqual((await NL.info()).firmware, '0.9.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
     await NL.trustDel('01020304');
     assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');

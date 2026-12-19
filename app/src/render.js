@@ -48,7 +48,7 @@
     S('path', { d: `M${x + 3} ${y + 4}h6M${x + 3} ${y + 8}h6M${x + 5} ${y + 2.5}v3M${x + 7} ${y + 6.5}v3` }, ig);
     S('title', {}, ig).textContent = 'Konfiguráció: kapcsolati paraméterek és blokkparaméterek';
   }
-  const pinOpts = (b, w) => { const p = (w && w.pin) || w; const remote = !!(b && b.remote && p && p.n === 'ADDR_1'); return p && (p.opt || remote) ? { opt: !!p.opt, remote } : null; };
+  const pinOpts = (b, w) => { const p = (w && w.pin) || w; const remote = !!(b && b.remote && p && /^ADDR_\d+$/.test(p.n)); return p && (p.opt || remote) ? { opt: !!p.opt, remote } : null; };
   function monValue(o, ctx) {
     if (!ctx.monitor || !o || o.kind !== 'mem') return null;
     const v = T.readOperandValue(ctx.monitor.mem, o, ctx.monitor.diBase);
@@ -76,7 +76,7 @@
     S('rect', { x: rx, y: y - 25, width: w, height: 30, class: 'op-hit' }, grp);
     if (d.l1) txt(grp, x, y - 13, d.l1, 'op-addr', a);
     txt(grp, x, y, d.l2, 'op-name', a);
-    if (d.cls === 'op-remote') S('title', {}, grp).textContent = 'Távoli terület a partner PLC-n (ADDR_1) – nem a saját memória';
+    if (d.cls === 'op-remote') S('title', {}, grp).textContent = 'Távoli terület a partner PLC-n (ADDR_i) – nem a saját memória';
     else if (d.cls === 'op-opt') S('title', {}, grp).textContent = 'Nem kötelező kimenet – kattints, ha változóba kötnéd';
     d.raw = opRaw(d, ctx);
     if (d.raw !== null && d.o.type === T.T.BOOL && opts.pill !== false) {

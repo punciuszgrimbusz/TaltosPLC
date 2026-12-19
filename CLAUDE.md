@@ -397,7 +397,7 @@ két alap területet is felvesz). A master kérései `linkRequests` (olvasás �
 **PUT/GET** (Siemens PUT/GET-szerű, a név általános – nem védjegy): `GET`/`PUT` doboz (BOX id 142/143, „Kommunikáció”), lábak REQ
 (él), ID (Word, a `device.conns` táblából: `{ id, name, conn, partner (PLC id | ''), host, ip, unit }`), ADDR_1 (távoli: `parsePtr` –
 `P#DB1.DBX0.0 BYTE 10`, `P#M100.0 WORD 2`, `%MW100`), RD_1/SD_1 (helyi: P#, operandus vagy egész tömb, nem Temp), NDR/DONE (1 ciklus),
-BUSY, ERROR, STATUS (`PG_STATUS`: 0 ok, 1 időtúllépés, 2 hibás keret, 3 nincs kapcsolat/hálózat, 4 a partner nem engedi, 5 hibás cím,
+ERROR, STATUS (0.10.6-tól ipari kódok, lásd lent; belül `PG_STATUS`: 0 ok, 1 időtúllépés, 2 hibás keret, 3 nincs kapcsolat/hálózat, 4 a partner nem engedi, 5 hibás cím,
 6 hibás hossz, 7 túl sok kérés, 8 helyi terület, 9 megszakítva). ≤ 200 bájt/kérés, ≤ 8 egyidejű kérés (VM `jobs`, mindkét VM-ben
 bitre azonosan: `jobTake`/`jobDone`; a keresztellenőrzés `J` sorral visszacsatolva teszteli), PUT csak távoli M/DB-be, a partneren
 `putget: true` kell. Protokoll: saját funkciókódok **65 (GET) / 66 (PUT)**, PDU `[fc, terület, db u16, eltolás u16, hossz, adat…]`
@@ -549,6 +549,17 @@ Connection mechanisms): Eszközkonfiguráció „Védelem és biztonság – Kap
 szerver-módtól függetlenül; a `putget` magában is bekapcsolja a TCP-szervert (`srvTcp` → MBS1 bit0, firmware-csere nélkül), a
 kliens nem kér külön „TáltosNet-szervert” a partneren (RTU-n a slave mód kell). **Kapcsolatok nézet**: a PUT/GET-kapcsolat narancs
 vonal (`netSel.kind = 'pgc'`, id `<plcId>~<ID>`, `pgConnProps`, Delete = `deletePgConn`). Kézikönyv-képek: `tools/docshots_putget.py`.
+Studio 0.10.6 (a felhasználó kérésére): a létrán az RD_1/SD_1 lábon is van operandus-választó (▾ lista, `ptrLocal` a `startOpEdit`-ben;
+Ptr típusú láb, ezért addig kimaradt), az ADDR_i-n szándékosan nincs.
+**GET/PUT a TIA V20 leírása szerint** (Studio 0.10.6, fw 0.9.0 – a felhasználó kérésére, 2026-12-19: „minden funkcióban a TIA V20-at
+kövessük, amíg mást nem mondok”): **nincs BUSY** (a régi bekötést a `normalizeProject` leveszi, `pgBusyDropped` → betöltési üzenet);
+**ADDR_1..4 ↔ RD_1..4 / SD_1..4** (`varPins` páros sorozat, ✱ / jobb klikk; a konfigurációs ablakban `#pgp-area`, `+ Terület`), egy kérés
+összesen ≤ 200 bájt; **ipari STATUS-kódok** (`PG_TIA_STATUS`, `pgTiaStatus` – a belső átviteli kódokból a VM fordítja: 1 komm. hiba,
+2 negatív nyugta / nincs PUT/GET-engedély, 4 terület nem illik, 8 hozzáférési hiba a partnernél, 10 helyi memória, 20 túl sok kérés;
+ERROR = 0 mellett 25 folyamatban, 11 új REQ foglalt állapotban); az ERROR és a STATUS **egy ciklusig érvényes**. Bájtkód: új dobozkód
+**GET2/PUT2 (144/145)** – `ID, ERROR, STATUS, területenként (terület, DB, eltolás, hossz, helyi cím)`; a területek egymás után, külön
+kérésként mennek ugyanazzal a példánnyal (példány [1] = aktuális terület), így az átvitel (szimulátor, firmware) nem változott; a
+142/143 a régi programképeké. `minFirmware` 0.9.0, ha GET/PUT van (`st.fw090`). JS és C++ VM bitre azonos (`cross_check` 1–4 pár).
 Teszt: `tests/ui_pgparams.py`, `core.test.js`.
 **Optimalizált elérés** (Studio 0.10.3, a felhasználó döntése): globális DB-n `db.optimized` (új DB-n alapból `true`, régi
 projektben hiányzik = szabványos). A belső elrendezés változatlan (szabványos), csak a láthatóság és az elérés más: a
