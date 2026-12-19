@@ -3,6 +3,8 @@
 # IP/név: figyelmeztetés), a cím a PLC-re kerül (zár), online kiosztás, online–offline összevetés blokkonként.
 # A PC-n futó firmware ellen (tests/serial_bridge.js). Futtatás: python3 tests/ui_ipcfg.py [kimeneti_mappa]
 import sys, os, subprocess, json
+import re as _re
+FW_VER = _re.search(r'TPLC_FW_VERSION "([^"]+)"', open(__import__('os').path.join(__import__('os').path.dirname(__file__), '..', 'firmware', 'TaltosPLC_Runtime', 'TaltosPLC_Runtime.ino'), encoding='utf-8').read()).group(1)
 from playwright.sync_api import sync_playwright
 
 out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
@@ -97,7 +99,7 @@ try:
         ok(S('return S.project.device.name') == 'PLC_1', 'PLC_1 aktív')
         pg.evaluate("() => { const T = window.TPLC; const S = window.TaltosStudio.S; S.target = 'plc'; }")
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1500)
-        ok(S('return !!S.link') and S('return S.plc.firmware') == '0.9.1', 'online kapcsolat (USB), firmware 0.9.1')
+        ok(S('return !!S.link') and S('return S.plc.firmware') == FW_VER, 'online kapcsolat (USB), firmware ' + FW_VER)
         # letöltés előnézete
         pg.keyboard.press('Control+l'); pg.wait_for_timeout(1500)
         chk = pg.locator('#dl-checks')

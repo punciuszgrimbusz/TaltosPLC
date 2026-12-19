@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.11.0');
+  assert.strictEqual(info.firmware, '0.12.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -57,6 +57,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const [md] = await L.read([{ area: 2, off: 10, len: 4 }]);
   assert.strictEqual((md[0] << 24 | md[1] << 16 | md[2] << 8 | md[3]) >>> 0, 300);
   console.log('  ok  RUN + TON időzítés valós időben');
+
+  // PLC-óra (fw 0.12.0): beállítatlanul 2012-01-01, a Studio beállítja, az idő halad; helyi idő UTC+1 (alap időzóna)
+  let tg = await L.timeGet();
+  assert.strictEqual(tg.src, 0); assert.ok(tg.utc >= 1325376000000 && tg.utc < 1325376000000 + 600000, 'beállítatlan óra: 2012-01-01');
+  const setAt = Date.UTC(2026, 11, 19, 10, 0, 0);
+  await L.timeSet(setAt);
+  await sleep(200);
+  tg = await L.timeGet();
+  assert.strictEqual(tg.src, 1); assert.ok(tg.utc >= setAt + 150 && tg.utc < setAt + 2000, 'az óra halad: ' + (tg.utc - setAt));
+  assert.strictEqual(tg.local - tg.utc, 3600000); assert.strictEqual(tg.off, 60); assert.strictEqual(tg.dst, false);
+  console.log('  ok  PLC-óra: olvasás, beállítás (C_TIME)');
 
   for (let i = 0; i < 3; i++) { await L.writeBit(0, 0, 1, 1); await sleep(30); await L.writeBit(0, 0, 1, 0); await sleep(30); }
   const [mw, tr] = await L.read([{ area: 2, off: 20, len: 2 }, { area: 5, off: 0, len: 1 }]);
@@ -791,7 +802,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.11.0');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.12.0');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -840,7 +851,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
     await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
     assert.strictEqual((await L2.netInfo()).users, 3);
-    assert.strictEqual((await NL.info()).firmware, '0.11.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    assert.strictEqual((await NL.info()).firmware, '0.12.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
     await NL.trustDel('01020304');
     assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');

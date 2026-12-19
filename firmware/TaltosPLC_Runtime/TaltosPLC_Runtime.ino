@@ -32,13 +32,15 @@
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include "esp_random.h"
+#include "esp_sntp.h"
 #endif
+#include <sys/time.h>
 // Firmware-frissítés hálózaton (OTA, fw 0.6.0): a másik alkalmazás-partícióba ír (Default partíciós séma: app0/app1)
 #if !defined(TPLC_SIM)
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.11.0"
+#define TPLC_FW_VERSION "0.12.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -774,6 +776,46 @@ static void hpSetup() {
 #endif
 }
 
+// --------------------------------------------------------------------------
+// PLC-óra (fw 0.12.0; TIA: Pontos idő, Időszinkronizálás). A VM órája (RD_SYS_T…) a monoton időhöz mért UTC; forrása:
+// a rendszeróra indításkor (ESP32: szoftveres újraindulás után megmarad, tápkimaradás után nem), a Studio (C_TIME),
+// az NTP (WiFi-állomáson) vagy a program (WR_SYS_T / WR_LOC_T). Beállítatlanul 2012-01-01 00:00 UTC-ről indul.
+// --------------------------------------------------------------------------
+static uint8_t clkSrc = 0;            // 0 nincs beállítva, 1 Studio, 2 NTP, 3 program, 4 indításkor a rendszerórából
+static volatile bool ntpSynced = false;
+static uint32_t ntpLastMs = 0;
+#if defined(TPLC_SIM)
+static int64_t simUtc = 0; static uint32_t simAt = 0;    // a PC-s tesztben nem állítjuk a gép óráját
+static int64_t sysTimeGet() { return simUtc ? simUtc + (int64_t)(uint32_t)(millis() - simAt) : 0; }
+static void sysTimeSet(int64_t ms) { simUtc = ms; simAt = millis(); }
+#else
+static int64_t sysTimeGet() { struct timeval tv; gettimeofday(&tv, nullptr); return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000; }
+static void sysTimeSet(int64_t ms) { struct timeval tv; tv.tv_sec = (time_t)(ms / 1000); tv.tv_usec = (suseconds_t)((ms % 1000) * 1000); settimeofday(&tv, nullptr); }
+#endif
+static const int64_t CLK_VALID_MIN = 1577836800000LL;   // 2020-01-01: ennél korábbi rendszeridő = nincs beállítva
+static void clockInit() {
+  int64_t t = sysTimeGet();
+  if (t >= CLK_VALID_MIN) { vm.setClock(t, monoMs()); clkSrc = 4; }
+}
+static void clockSet(int64_t utc, uint8_t src) { sysTimeSet(utc); vm.setClock(utc, monoMs()); clkSrc = src; }
+// a ciklus után: a program állította az órát → a rendszeróra is; az NTP szinkronizált → a VM órája
+static void clockPoll() {
+  if (vm.clkWritten) { vm.clkWritten = false; sysTimeSet(vm.clockUtc(monoMs())); clkSrc = 3; }
+  if (ntpSynced) { ntpSynced = false; int64_t t = sysTimeGet(); if (t >= CLK_VALID_MIN) { vm.setClock(t, monoMs()); clkSrc = 2; ntpLastMs = millis(); } }
+}
+// NTP-kiszolgálók a programképből ('TMZ1'); a hálózati taszk indítja, ha a WiFi-állomás kapcsolódott
+static char ntpSrv[3][16];
+static uint8_t ntpN = 0; static uint32_t ntpIntS = 10;
+static volatile uint16_t ntpGen = 0;
+static void ntpLoad() {
+  uint8_t n = 0;
+  if (info.tmz && (info.tmz[4] & 2)) {
+    for (uint8_t i = 0; i < info.tmz[15] && i < 4 && n < 3; i++) { const uint8_t *a = info.tmz + 18 + i * 4; snprintf(ntpSrv[n++], 16, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]); }
+    ntpIntS = info.tmz[16] | (info.tmz[17] << 8);
+  }
+  ntpN = n; ntpGen = ntpGen + 1;
+}
+
 static bool loadImage(const uint8_t *img, uint32_t len) {
   ImageInfo h;
   if (parseImage(img, len, h) != 0) return false;
@@ -792,6 +834,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   hpSetup();
   tcpSetup();
   pgSetup();
+  ntpLoad();
   hasProg = true;
   return true;
 }
@@ -1525,6 +1568,18 @@ static void pgPoll() {
 }
 static volatile uint32_t netBeatMs = 0;      // a hálózati taszk életjele (0.3.8)
 static TaskHandle_t netTaskH = nullptr;
+static void ntpCb(struct timeval *) { ntpSynced = true; }
+static void ntpPoll() {
+  static uint16_t seen = 0xFFFF; static bool started = false;
+  bool want = ntpN && netStatus == 2;
+  if (seen != ntpGen || (started && !want)) { if (started) { esp_sntp_stop(); started = false; } seen = ntpGen; }
+  if (want && !started) {
+    sntp_set_time_sync_notification_cb(ntpCb);
+    esp_sntp_set_sync_interval((ntpIntS < 15 ? 15 : ntpIntS) * 1000u);   // az ESP-IDF 15 s-nál sűrűbben nem kérdez
+    configTime(0, 0, ntpSrv[0], ntpN > 1 ? ntpSrv[1] : nullptr, ntpN > 2 ? ntpSrv[2] : nullptr);
+    started = true;
+  }
+}
 static void netTask(void *) {
   for (;;) {
     netBeatMs = millis();
@@ -1534,6 +1589,7 @@ static void netTask(void *) {
     CRUMB_NET(7); mbsTcpPoll();
     CRUMB_NET(8); mtPoll();
     CRUMB_NET(9); pgPoll();
+    ntpPoll();
     CRUMB_NET(5); vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -1551,7 +1607,8 @@ enum Cmd : uint8_t {
   C_NET_SET = 0x40, C_NET_INFO = 0x41, C_USERS_SET = 0x42, C_NET_SCAN = 0x43, C_NET_SIM = 0x4F, C_DIAG_LOG = 0x50,
   C_IDENT = 0x51,                                            // 0.6.1: LED villogtatása (az eszköz azonosítása)
   C_TRUST_ADD = 0x52, C_TRUST_LIST = 0x53, C_TRUST_DEL = 0x54,   // 0.7.0: megbízható gépek (felvenni csak USB-n)
-  C_IP_SET = 0x55,                                           // 0.8.0: IP-cím és eszköznév kiosztása online (TIA: Assign IP / name)
+  C_IP_SET = 0x55,
+  C_TIME = 0x56,                                             // 0.12.0: a PLC órája (olvasás; 8 bájttal: beállítás UTC ms-ban)                                           // 0.8.0: IP-cím és eszköznév kiosztása online (TIA: Assign IP / name)
   C_OTA_BEGIN = 0x60, C_OTA_DATA = 0x61, C_OTA_END = 0x62,   // 0.6.0: firmware-frissítés (hálózaton és USB-n is)
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6, S_LOCKED = 7 };
@@ -1950,6 +2007,27 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     // ---- diagnosztikai napló (0.3.4): p = u32 „ettől a sorszámtól”; válasz: u32 következő sorszám, u32 első, db (≤ 64),
     //      db × 20 bájt (ms u32, ütem u32, típus, a, b u16, c u32, d u32) – a régebbiek a körpufferből már kikerülhettek
     case C_IDENT: identStart(); reply(cmd, S_OK); break;   // 0.6.1: LED villogtatása 5 s-ig
+    // ---- PLC-óra (0.12.0, TIA: Online és diagnosztika → Idő beállítása): üresen olvas, 8 bájttal (UTC ms, LE) beállít.
+    //      Válasz: állapot, UTC ms u64, helyi ms u64, forrás, NTP (0 ki, 1 vár, 2 szinkron), időzóna-eltolás i16 (perc), nyári idő most, NTP kora (s, u16)
+    case C_TIME: {
+      if (n == 8) {
+        int64_t u = 0; for (int i = 7; i >= 0; i--) u = (u << 8) | p[i];
+        if (u < 0 || u > 9000000000000LL) { reply(cmd, S_BADARG); break; }
+        clockSet(u, 1); reply(cmd, S_OK); break;
+      }
+      if (n != 0) { reply(cmd, S_BADARG); break; }
+      uint8_t o[24] = { 0 };
+      uint32_t now = monoMs();
+      int64_t u = vm.clockUtc(now), l = tm::tzLocal(vm.tz, u);
+      o[0] = S_OK;
+      for (int i = 0; i < 8; i++) { o[1 + i] = (uint8_t)(u >> (8 * i)); o[9 + i] = (uint8_t)(l >> (8 * i)); }
+      o[17] = clkSrc; o[18] = !ntpN ? 0 : (clkSrc == 2 ? 2 : 1);
+      o[19] = (uint8_t)vm.tz.off; o[20] = (uint8_t)((uint16_t)vm.tz.off >> 8); o[21] = tm::tzIsDst(vm.tz, u) ? 1 : 0;
+      uint32_t age = clkSrc == 2 ? (millis() - ntpLastMs) / 1000 : 0xFFFF; if (age > 0xFFFF) age = 0xFFFF;
+      o[22] = (uint8_t)age; o[23] = (uint8_t)(age >> 8);
+      sendFrame(cmd | 0x80, o, 24);
+      break;
+    }
     case C_DIAG_LOG: {
       uint8_t *o = rbuf;
       uint32_t from = n >= 4 ? getLE32(p) : 0;
@@ -2079,7 +2157,7 @@ static uint8_t engCmdOk(uint8_t c) {
   switch (c) {
     case C_INFO: case C_STOP: case C_RUN: case C_MEMRESET: case C_DL_BEGIN: case C_DL_DATA: case C_DL_END:
     case C_READ: case C_WRITE: case C_WRITE_BIT: case C_FORCE: case C_FORCE_CLEAR:
-    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_FILE_READ: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT: return 1;
+    case C_FILE_BEGIN: case C_FILE_DATA: case C_FILE_END: case C_FILE_DEL: case C_FILE_READ: case C_NET_INFO: case C_DIAG_LOG: case C_IDENT: case C_TIME: return 1;
     case C_OTA_BEGIN: case C_OTA_DATA: case C_OTA_END: case C_IP_SET:
     case C_NET_SET: case C_USERS_SET: case C_NET_SCAN: case C_TRUST_LIST: case C_TRUST_DEL: return 2;
     default: return 0;
@@ -2168,6 +2246,7 @@ static void setupWatchdog() {
 
 void setup() {
   vm.onRetrig = []() { wdStartUs = monoUs(); esp_task_wdt_reset(); };   // RE_TRIGR (fw 0.4.0)
+  clockInit();
   Serial.setRxBufferSize(2048);
   Serial.begin(115200);
   // Ha a lap watchdog vagy összeomlás miatt indult újra, NEM indulunk magától RUN-ba:
@@ -2216,6 +2295,7 @@ void setup() {
 
 void loop() {
   clockGuard();
+  clockPoll();
   // sikeres firmware-frissítés után újraindítás (a válasz addigra kiment)
   if (otaRestartAt && (int32_t)(millis() - otaRestartAt) >= 0) {
     otaRestartAt = 0;

@@ -140,6 +140,32 @@ const ntOut = (t) => '"Nt".' + pick(NT_T[t]);
 function ntBox(b) {
   const t = pick(Object.keys(NT_T)), ints = ['SInt', 'USInt', 'UInt', 'UDInt'];
   const r = rnd();
+  // dátum és idő (Studio 0.14.0 / fw 0.12.0)
+  if (rnd() < 0.25) {
+    const xv = () => pick(['"Nt".x0', '"Nt".x1', '"Nt".x2']);
+    const p2 = (v) => String(v).padStart(2, '0');
+    const xk = () => `DTL#${ri(1970, 2262)}-${p2(ri(1, 12))}-${p2(ri(1, 28))}-${p2(ri(0, 23))}:${p2(ri(0, 59))}:${p2(ri(0, 59))}` + (rnd() < 0.3 ? '.' + ri(0, 999999999) : '');
+    const xl = () => rnd() < 0.7 ? xv() : xk();
+    const tk = () => pick(['"Nt".tim', 'T#' + ri(0, 50000) + 'ms', 'T#-' + ri(0, 5) + 'd', 'T#24d', '%MD' + (20 + 4 * ri(0, 3))]);
+    const dk = () => pick(['"Nt".dat', 'D#' + ri(1990, 2168) + '-0' + ri(1, 9) + '-1' + ri(0, 9), '"Nt".w0']);
+    const ok = () => pick(['"Nt".tod', 'TOD#' + p2(ri(0, 23)) + ':' + p2(ri(0, 59)) + ':00.' + ri(0, 999), '"Nt".d0']);
+    const q = rnd();
+    if (q < 0.1) return b(pick(['RD_SYS_T', 'RD_LOC_T']), { RET_VAL: pick(['', intOut()]), OUT: xv() });
+    if (q < 0.16) return b('WR_SYS_T', { IN: xl(), RET_VAL: intOut() });
+    if (q < 0.2) return b('WR_LOC_T', { LOCTIME: xl(), DST: pick(['', '%M2.1', 'TRUE']), RET_VAL: intOut() });
+    if (q < 0.34) { const d = pick(['DTL', 'Time_Of_Day', 'Time']); return b(pick(['T_ADD', 'T_SUB']), { IN1: d === 'DTL' ? xl() : d === 'Time' ? tk() : ok(), IN2: tk(), OUT: d === 'DTL' ? xv() : d === 'Time' ? '"Nt".tim' : '"Nt".tod' }, { dt: d }); }
+    if (q < 0.46) { const d = pick(['DTL', 'Date', 'Time_Of_Day']); return b('T_DIFF', { IN1: d === 'DTL' ? xl() : d === 'Date' ? dk() : ok(), IN2: d === 'DTL' ? xl() : d === 'Date' ? dk() : ok(), OUT: '"Nt".tim' }, { dt: d }); }
+    if (q < 0.54) return b('T_COMBINE', { IN1: dk(), IN2: ok(), OUT: xv() });
+    if (q < 0.7) {
+      const pr = pick([['DTL', 'Date'], ['DTL', 'Time_Of_Day'], ['Date', 'DTL'], ['Time', 'DInt'], ['DInt', 'Time'], ['Time', 'Int'], ['UDInt', 'Time'], ['Date', 'Int'], ['Time_Of_Day', 'DInt'], ['UDInt', 'Time_Of_Day'], ['DInt', 'Date']]);
+      const src = { DTL: xl, Date: dk, Time: tk, DInt: dintOp, Int: intOp, UDInt: () => ntOp('UDInt'), Time_Of_Day: ok }[pr[0]]();
+      const dst = { DTL: xv, Date: () => '"Nt".dat', Time: () => '"Nt".tim', DInt: dintOut, Int: intOut, Time_Of_Day: () => '"Nt".tod' }[pr[1]]();
+      return b('T_CONV', { IN: src, OUT: dst }, { dt: pr[0], dt2: pr[1] });
+    }
+    if (q < 0.78) return b('TIME_TCK', { RET_VAL: '"Nt".tim' });
+    if (q < 0.86) return b('MOVE', { IN: String(ri(0, 32)), OUT1: xv() + '.' + pick(['MONTH', 'DAY', 'HOUR', 'SECOND']) }, { dt: 'USInt' });
+    return b('T_COMBINE', { IN1: dk(), IN2: ok(), OUT: xv() });
+  }
   // szövegek (Studio 0.13.0 / fw 0.11.0)
   if (rnd() < 0.3) {
     const sv = () => pick(['"Nt".t1', '"Nt".t2', `"Nt".ta[${ri(0, 2)}]`, '"Nt".ta[%MB22]', '"Nt".P.s']);
@@ -225,6 +251,7 @@ function randLogic(depth) {
     else if (r < 0.3) items.push({ t: 'C', k: 'NOT', op: '' });
     else if (r < 0.38) items.push({ t: 'B', k: pick(['CMP_GT', 'CMP_EQ', 'CMP_LE', 'CMP_NE']), dt: 'Int', dt2: '', inst: '', pins: { IN1: intOp(), IN2: intOp() } });
     else if (r < 0.42) items.push({ t: 'B', k: 'IN_RANGE', dt: 'Int', dt2: '', inst: '', pins: { MIN: intOp(), VAL: intOp(), MAX: intOp() } });
+    else if (r < 0.45 && rnd() < 0.25) items.push({ t: 'B', k: pick(['CMP_EQ', 'CMP_NE', 'CMP_LT', 'CMP_GE', 'CMP_GT', 'CMP_LE']), dt: 'DTL', dt2: '', inst: '', pins: { IN1: pick(['"Nt".x0', '"Nt".x1', 'DTL#2012-01-01-00:00:05']), IN2: pick(['"Nt".x2', '"Nt".x1', 'DTL#2026-12-19-12:00:00']) } });
     else if (r < 0.45 && rnd() < 0.5) items.push({ t: 'B', k: pick(['CMP_EQ', 'CMP_NE', 'CMP_LT', 'CMP_GE', 'CMP_GT', 'CMP_LE']), dt: 'String', dt2: '', inst: '', pins: { IN1: pick(['"Nt".t1', '"Nt".t2', `"Nt".ta[${ri(0, 2)}]`, "'abc'", "'Hello'"]), IN2: pick(['"Nt".t1', '"Nt".ta[%MB22]', "'ab'", "''"]) } });
     else if (r < 0.45) items.push({ t: 'B', k: pick(['OK', 'NOT_OK']), dt: 'Real', dt2: '', inst: '', pins: { IN: realOp() } });
     else if (r < 0.52 && SC.bits.length === 0 && (TIMERS.length || COUNTERS.length || TRIGS.length)) items.push({ t: 'C', k: pick(['NO', 'NC']), op: memberBit() });
@@ -306,7 +333,7 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0;
 const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
@@ -320,7 +347,9 @@ for (let k = 0; k < N; k++) {
   // az "Nt" DB elöl, hogy a D-terület összevetett 2048 bájtjába essen
   p.blocks.push({ name: 'Nt', type: 'DB', number: 9, vars: ['s0', 's1', 'u0', 'u1', 'w0', 'w1', 'd0', 'd1', 'l0', 'l1', 'l2'].map((n) => ({ name: n, type: { s: 'SInt', u: 'USInt', w: 'UInt', d: 'UDInt', l: 'LReal' }[n[0]], start: n[0] === 'l' ? String(ri(-9999, 9999) / 13) : String(ri(0, 127)), comment: '' }))
     .concat([{ name: 'S', type: 'Array[0..3] of Struct', members: NT_MEM }, { name: 'P', type: 'Struct', members: NT_MEM, starts: { a: String(ri(-50, 50)) } },
-      { name: 't1', type: 'String[8]', start: "'abc'" }, { name: 't2', type: 'String[12]', start: "'Hello W'" }, { name: 'ta', type: 'Array[0..2] of String[5]', start: "'xy';'z'" }, { name: 'c0', type: 'Char', start: "'Q'" }]) });
+      { name: 't1', type: 'String[8]', start: "'abc'" }, { name: 't2', type: 'String[12]', start: "'Hello W'" }, { name: 'ta', type: 'Array[0..2] of String[5]', start: "'xy';'z'" }, { name: 'c0', type: 'Char', start: "'Q'" },
+      { name: 'x0', type: 'DTL' }, { name: 'x1', type: 'DTL' }, { name: 'x2', type: 'DTL' }, { name: 'dat', type: 'Date', start: 'D#2026-12-19' }, { name: 'tod', type: 'Time_Of_Day', start: 'TOD#23:59:00' }, { name: 'tim', type: 'Time', start: 'T#1h' }]) });
+  if (rnd() < 0.5) p.device.clock = { off: pick([60, -300, 330, 0, 840]), dst: rnd() < 0.7, dstOff: pick([60, 30]), start: [ri(1, 12), ri(1, 5), ri(1, 7), ri(0, 23), 0], end: [ri(1, 12), ri(1, 5), ri(1, 7), ri(0, 23), 30] };
   if (withBlocks) p.blocks.push(...genBlocks());
   TIMERS = []; COUNTERS = []; TRIGS = [];
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
@@ -342,6 +371,7 @@ for (let k = 0; k < N; k++) {
   const fwv = (v) => v.split('.').map(Number).reduce((a, x) => a * 1000 + x, 0);
   if (fwv(r.minFirmware) >= fwv('0.4.0')) newInstr++;
   if (fwv(r.minFirmware) >= fwv('0.10.0')) newTypes++;
+  if (fwv(r.minFirmware) >= fwv('0.12.0')) withTime++;
   if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
   for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
@@ -374,5 +404,5 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással (${skipped} kihagyva fordítási hiba miatt).`);
 if (process.env.SHOWALL) console.log(seen);

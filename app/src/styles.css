@@ -882,3 +882,7 @@ tr.st-add td { padding: 1px 0; }
 .st-hint { padding: 0 6px; font-style: italic; }
 .type-str { display: inline-flex; align-items: center; gap: 4px; }
 .type-str .str-len { width: 52px; }
+/* Pontos idő (Studio 0.14.0) */
+.clk-rule, .clk-ntp { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.tm-dlg .devform b { font-family: var(--mono); }
+.tm-dlg h5 { margin: 12px 0 6px; }

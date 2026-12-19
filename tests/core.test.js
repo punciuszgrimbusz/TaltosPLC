@@ -1269,4 +1269,59 @@ test('String és szövegutasítások (0.13.0, fw 0.11.0)', () => {
   assert.strictEqual(E.parseOperand("'it''s'", null).bytes.length, 4);
   assert.strictEqual(E.formatString([104, 39, 10]), "'h$'$0A'");
 });
+test('Dátum- és időutasítások, PLC-óra (0.14.0, fw 0.12.0)', () => {
+  const p = proj([['X', 'Bool', '%M0.0'], ['Y', 'Bool', '%M0.1'], ['R', 'Int', '%MW10'], ['T1', 'Time', '%MD20'], ['DA', 'Date', '%MW30'], ['TD', 'Time_Of_Day', '%MD32'], ['N', 'DInt', '%MD40'], ['TK', 'Time', '%MD44']], []);
+  p.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 'now', type: 'DTL' }, { name: 'loc', type: 'DTL' }, { name: 'a', type: 'DTL' }, { name: 'b', type: 'DTL' }, { name: 'c', type: 'DTL' }, { name: 'set', type: 'DTL' }] });
+  const S = (k, pins, x) => BX(k, pins, x);
+  p.blocks[0].networks = [
+    [S('RD_SYS_T', { RET_VAL: '"R"', OUT: '"D".now' })], [S('RD_LOC_T', { OUT: '"D".loc' })],
+    [S('T_ADD', { IN1: 'DTL#2026-12-31-23:00:00', IN2: 'T#2h30m', OUT: '"D".a' }, { dt: 'DTL' })],
+    [S('T_SUB', { IN1: 'TOD#01:00:00', IN2: 'T#2h', OUT: '"TD"' }, { dt: 'Time_Of_Day' })],
+    [S('T_DIFF', { IN1: '"D".a', IN2: 'DTL#2026-12-31-23:00:00', OUT: '"T1"' }, { dt: 'DTL' })],
+    [S('T_CONV', { IN: '"D".a', OUT: '"DA"' }, { dt: 'DTL', dt2: 'Date' })],
+    [S('T_COMBINE', { IN1: 'D#2024-02-29', IN2: 'TOD#12:34:56.789', OUT: '"D".b' })],
+    [S('T_CONV', { IN: '"T1"', OUT: '"N"' }, { dt: 'Time', dt2: 'DInt' })],
+    [S('CMP_GT', { IN1: '"D".a', IN2: '"D".b' }, { dt: 'DTL' }), CO('=', '"X"')],
+    [S('TIME_TCK', { RET_VAL: '"TK"' })],
+    [{ t: 'C', k: 'NO', op: '"Y"' }, S('WR_SYS_T', { IN: 'DTL#2030-05-06-07:08:09', RET_VAL: '"R"' })],
+  ].map((items) => E.newNetwork(items));
+  const io = mk(p);
+  assert.strictEqual(io.r.minFirmware, '0.12.0');
+  const dtl = (t) => { const o = E.parseOperand(t, io.r.symCtx || io.r.symbols); return E.formatDtl(Array.from(io.vm.mem[6].subarray(o.offset, o.offset + 12))); };
+  io.scan(1000);
+  assert.strictEqual(dtl('"D".now'), 'DTL#2012-01-01-00:00:01', 'beállítatlan óra: 2012-01-01');
+  assert.strictEqual(dtl('"D".loc'), 'DTL#2012-01-01-01:00:01', 'UTC+1 télen');
+  assert.strictEqual(dtl('"D".a'), 'DTL#2027-01-01-01:30:00');
+  assert.strictEqual(io.get('"TD"'), 23 * 3600000, 'TOD körbefordul');
+  assert.strictEqual(io.get('"T1"'), 9000000); assert.strictEqual(io.get('"N"'), 9000000);
+  assert.strictEqual(io.get('"DA"'), Math.round((Date.UTC(2027, 0, 1) - Date.UTC(1990, 0, 1)) / 86400000));
+  assert.strictEqual(dtl('"D".b'), 'DTL#2024-02-29-12:34:56.789');
+  assert.strictEqual(io.get('"X"'), 1);
+  assert.strictEqual(io.get('"TK"'), 1000);
+  // nyári idő (júliusban UTC+2), WR_SYS_T
+  io.vm.setClock(Date.UTC(2026, 6, 1, 10, 0, 0), 2000);
+  io.scan(2000);
+  assert.strictEqual(dtl('"D".loc'), 'DTL#2026-07-01-12:00:00');
+  io.set('"Y"', 1); io.scan(3000); io.set('"Y"', 0);
+  assert.strictEqual(io.get('"R"'), 0); assert.ok(io.vm.clkWritten);
+  io.scan(4000);
+  assert.strictEqual(dtl('"D".now'), 'DTL#2030-05-06-07:08:10');
+  // hibás DTL → RET_VAL 16#8082 (hónap)
+  const q = proj([['R', 'Int', '%MW10']], []);
+  q.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 'x', type: 'DTL' }] });
+  q.blocks[0].networks = [E.newNetwork([S('WR_SYS_T', { IN: '"D".x', RET_VAL: '"R"' })])];
+  const io2 = mk(q); io2.vm.mem[6][2] = 13; io2.scan(0);
+  assert.strictEqual(io2.get('"R"') & 0xFFFF, 0x8082);
+  // fordítási hibák: nem DTL a DTL lábon, rossz T_CONV-pár, hibás időzóna
+  const bad = proj([['R', 'Int', '%MW10']], [[S('RD_SYS_T', { OUT: '"R"' })], [S('T_CONV', { IN: '1', OUT: '"R"' }, { dt: 'Date', dt2: 'Time' })]]);
+  const msgs = E.compileProject(bad).errors.map((e) => e.msg).join('|');
+  assert.ok(/DTL kell/.test(msgs) && /T_CONV/.test(msgs), msgs);
+  const tzp = proj([], []); tzp.device.clock = { off: 900 };
+  assert.ok(/Pontos idő/.test(E.compileProject(tzp).errors.map((e) => e.msg).join('|')));
+  // időzóna a programképben (TMZ1) – a VM ezt használja
+  const z = proj([], [[S('RD_LOC_T', { OUT: '"D".x' })]]); z.blocks.push({ name: 'D', type: 'DB', number: 1, vars: [{ name: 'x', type: 'DTL' }] });
+  z.device.clock = { off: -300, dst: false, ntp: true, ntpServers: ['192.168.0.1'] };
+  const zr = E.compileProject(z); assert.ok(zr.ok, JSON.stringify(zr.errors));
+  const vm = new E.VM(); vm.load(zr.image); assert.strictEqual(vm.tz.off, -300); assert.strictEqual(vm.header.ntp.servers[0], '192.168.0.1');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.13.0';
+  const VERSION = '0.14.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -104,12 +104,12 @@
     CTD: { id: 21, title: 'CTD', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', flowIn: 'CD', flowOut: 'Q', inst: 8, instPrefix: 'IEC_Counter_', in: [P('LD', 'Bool'), P('PV', 'dt')], out: [P('CV', 'dt', { opt: true })], desc: 'Lefelé számláló' },
     CTUD: { id: 22, title: 'CTUD', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', flowIn: 'CU', flowOut: 'QU', inst: 8, instPrefix: 'IEC_Counter_', in: [P('CD', 'Bool'), P('R', 'Bool'), P('LD', 'Bool'), P('PV', 'dt')], out: [P('QD', 'Bool', { opt: true }), P('CV', 'dt', { opt: true })], desc: 'Fel-le számláló' },
 
-    CMP_EQ: { id: 30, title: '==', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Egyenlő' },
-    CMP_NE: { id: 31, title: '<>', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nem egyenlő' },
-    CMP_GE: { id: 32, title: '>=', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb vagy egyenlő' },
-    CMP_LE: { id: 33, title: '<=', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb vagy egyenlő' },
-    CMP_GT: { id: 34, title: '>', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb' },
-    CMP_LT: { id: 35, title: '<', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb' },
+    CMP_EQ: { id: 30, title: '==', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String', 'DTL'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Egyenlő' },
+    CMP_NE: { id: 31, title: '<>', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String', 'DTL'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nem egyenlő' },
+    CMP_GE: { id: 32, title: '>=', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String', 'DTL'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb vagy egyenlő' },
+    CMP_LE: { id: 33, title: '<=', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String', 'DTL'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb vagy egyenlő' },
+    CMP_GT: { id: 34, title: '>', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String', 'DTL'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Nagyobb' },
+    CMP_LT: { id: 35, title: '<', cmp: true, dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal', 'Time', 'Byte', 'Word', 'DWord', 'Char', 'Date', 'Time_Of_Day', 'String', 'DTL'], dt: 'Int', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [], desc: 'Kisebb' },
     IN_RANGE: { id: 36, title: 'IN_RANGE', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon belül' },
     OUT_RANGE: { id: 37, title: 'OUT_RANGE', dtypes: ['SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt', 'Real', 'LReal'], dt: 'Int', flowIn: '', flowOut: '', in: [P('MIN', 'dt'), P('VAL', 'dt'), P('MAX', 'dt')], out: [], desc: 'Érték tartományon kívül' },
 
@@ -193,6 +193,17 @@
     INSERT: { id: 154, title: 'INSERT', en: true, str: true, in: [P('IN1', 'String'), P('IN2', 'String'), P('P', 'Int')], out: [P('OUT', 'String')], desc: 'Szöveg beszúrása (IN2 az IN1 P. karaktere után)' },
     REPLACE: { id: 155, title: 'REPLACE', en: true, str: true, in: [P('IN1', 'String'), P('IN2', 'String'), P('L', 'Int'), P('P', 'Int')], out: [P('OUT', 'String')], desc: 'Karakterek cseréje (IN1 P. karakterétől L darab helyett IN2)' },
     S_CONV: { id: 156, title: 'S_CONV', en: true, str: true, dtypes: ['String', 'Char', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt: 'Int', dt2types: ['String', 'Char', 'SInt', 'Int', 'DInt', 'USInt', 'UInt', 'UDInt'], dt2: 'String', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Szöveg és szám/karakter átalakítása' },
+    // Dátum és idő (Studio 0.14.0 / fw 0.12.0): DTL = 12 bájtos beépített struktúra, Date = napok 1990-01-01 óta, TOD = ms éjféltől
+    T_CONV: { id: 157, title: 'T_CONV', en: true, tm: true, dtypes: ['Time', 'DInt', 'Int', 'UDInt', 'Date', 'Time_Of_Day', 'DTL'], dt: 'Time', dt2types: ['Time', 'DInt', 'Int', 'UDInt', 'Date', 'Time_Of_Day', 'DTL'], dt2: 'DInt', in: [P('IN', 'dt')], out: [P('OUT', 'dt2')], desc: 'Idő- és dátumtípusok átalakítása' },
+    T_ADD: { id: 158, title: 'T_ADD', en: true, tm: true, dtypes: ['Time', 'Time_Of_Day', 'DTL'], dt: 'Time', dt2types: ['Time'], dt2: 'Time', dt2sep: ' + ', in: [P('IN1', 'dt'), P('IN2', 'Time')], out: [P('OUT', 'dt')], desc: 'Időtartam hozzáadása' },
+    T_SUB: { id: 159, title: 'T_SUB', en: true, tm: true, dtypes: ['Time', 'Time_Of_Day', 'DTL'], dt: 'Time', dt2types: ['Time'], dt2: 'Time', dt2sep: ' - ', in: [P('IN1', 'dt'), P('IN2', 'Time')], out: [P('OUT', 'dt')], desc: 'Időtartam kivonása' },
+    T_DIFF: { id: 160, title: 'T_DIFF', en: true, tm: true, dtypes: ['DTL', 'Date', 'Time_Of_Day'], dt: 'DTL', dt2types: ['Time'], dt2: 'Time', in: [P('IN1', 'dt'), P('IN2', 'dt')], out: [P('OUT', 'Time')], desc: 'Két időpont különbsége (IN1 − IN2)' },
+    T_COMBINE: { id: 161, title: 'T_COMBINE', en: true, tm: true, in: [P('IN1', 'Date'), P('IN2', 'Time_Of_Day')], out: [P('OUT', 'DTL')], desc: 'Dátum és napszak összevonása DTL-be' },
+    RD_SYS_T: { id: 162, title: 'RD_SYS_T', en: true, tm: true, clock: true, in: [], out: [P('RET_VAL', 'Int', { opt: true }), P('OUT', 'DTL')], desc: 'A CPU órájának olvasása (rendszeridő, UTC)' },
+    RD_LOC_T: { id: 163, title: 'RD_LOC_T', en: true, tm: true, clock: true, in: [], out: [P('RET_VAL', 'Int', { opt: true }), P('OUT', 'DTL')], desc: 'A helyi idő olvasása (időzóna és nyári idő szerint)' },
+    WR_SYS_T: { id: 164, title: 'WR_SYS_T', en: true, tm: true, clock: true, in: [P('IN', 'DTL')], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'A CPU órájának beállítása (rendszeridő, UTC)' },
+    WR_LOC_T: { id: 165, title: 'WR_LOC_T', en: true, tm: true, clock: true, in: [P('LOCTIME', 'DTL'), P('DST', 'Bool')], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'A CPU órájának beállítása helyi időben' },
+    TIME_TCK: { id: 166, title: 'TIME_TCK', en: true, tm: true, in: [], out: [P('RET_VAL', 'Time')], desc: 'Rendszeridő-számláló (ms, 0..2147483647, körbefordul)' },
     GET2: { id: 144, title: 'GET', internal: true, flowIn: 'REQ', flowOut: 'NDR', in: [], out: [], desc: 'GET (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     PUT2: { id: 145, title: 'PUT', internal: true, flowIn: 'REQ', flowOut: 'DONE', in: [], out: [], desc: 'PUT (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     RT: { id: 132, title: 'RT', internal: true, flowIn: 'EN', flowOut: '', in: [], out: [], desc: 'Időzítő nullázása (a -(RT)- tekercs belső doboza)' },
@@ -382,6 +393,7 @@
     { cat: 'Matematikai függvények', items: ['CALCULATE', 'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'INC', 'DEC', 'ABS', 'MIN', 'MAX', 'LIMIT', 'SQR', 'SQRT', 'LN', 'EXP', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'FRAC', 'EXPT'].map((k) => BI(k)) },
     { cat: 'Mozgatás', items: ['MOVE', 'MOVE_BLK', 'UMOVE_BLK', 'FILL_BLK', 'UFILL_BLK', 'SWAP'].map((k) => BI(k)) },
     { cat: 'Szöveg (String)', items: ['S_MOVE', 'S_CONV', 'LEN', 'CONCAT', 'LEFT', 'RIGHT', 'MID', 'FIND', 'DELETE', 'INSERT', 'REPLACE'].map((k) => BI(k)) },
+    { cat: 'Dátum és idő', items: ['T_CONV', 'T_ADD', 'T_SUB', 'T_DIFF', 'T_COMBINE', 'RD_SYS_T', 'RD_LOC_T', 'WR_SYS_T', 'WR_LOC_T', 'TIME_TCK'].map((k) => BI(k)) },
     { cat: 'Konvertálás', items: ['CONV', 'ROUND', 'TRUNC', 'CEIL', 'FLOOR', 'NORM_X', 'SCALE_X'].map((k) => BI(k)) },
     { cat: 'Programvezérlés', items: [
       Object.assign({ name: '-(JMP)', desc: COILS.JMP.desc }, O('JMP')),
@@ -700,6 +712,104 @@
     const ms = v % 1000, s = Math.floor(v / 1000) % 60, mi = Math.floor(v / 60000) % 60, h = Math.floor(v / 3600000);
     return 'TOD#' + String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(ms).padStart(3, '0');
   }
+  // ------------------------------------------------------------------
+  // Dátum és idő (Studio 0.14.0, fw 0.12.0) – a C++ VM (tplc_vm.h, tm::) bitre azonos párja; csak egész műveletek.
+  // DTL: YEAR UInt, MONTH, DAY, WEEKDAY (1 = vasárnap), HOUR, MINUTE, SECOND USInt, NANOSECOND UDInt (12 bájt, big-endian).
+  // Belül: napok 1970-01-01 óta + ms a napon belül (így a double is pontos marad).
+  // ------------------------------------------------------------------
+  const DTL_T = 20;                  // a doboz dt-bájtja DTL-nél (= T.STRUCT kódja)
+  const DAY_MS = 86400000;
+  const DATE_DAYS0 = 7305;           // 1990-01-01 napja 1970-től
+  const CLOCK_DEFAULT_UTC = 1325376000000;   // beállítatlan óra: 2012-01-01 00:00:00 UTC
+  const idiv = (a, b) => Math.floor(a / b);
+  const imod = (a, b) => a - Math.floor(a / b) * b;
+  function daysFromCivil(y, m, d) {
+    y -= m <= 2 ? 1 : 0;
+    const era = idiv(y, 400), yoe = y - era * 400;
+    const doy = idiv(153 * (m + (m > 2 ? -3 : 9)) + 2, 5) + d - 1;
+    const doe = yoe * 365 + idiv(yoe, 4) - idiv(yoe, 100) + doy;
+    return era * 146097 + doe - 719468;
+  }
+  function civilFromDays(z) {
+    z += 719468;
+    const era = idiv(z, 146097), doe = z - era * 146097;
+    const yoe = idiv(doe - idiv(doe, 1460) + idiv(doe, 36524) - idiv(doe, 146096), 365);
+    const doy = doe - (365 * yoe + idiv(yoe, 4) - idiv(yoe, 100));
+    const mp = idiv(5 * doy + 2, 153);
+    const d = doy - idiv(153 * mp + 2, 5) + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d];
+  }
+  const monthDays = (y, m) => (m === 2 ? ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28) : [31, 0, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]);
+  // DTL bájtjai → { days, ms, ns (a ms alatti rész) } vagy hibakód (1 év … 7 nanoszekundum – a WR_SYS_T 16#8081..8087-e)
+  function dtlDecode(b) {
+    const y = (b[0] << 8) | b[1], mo = b[2], d = b[3], h = b[5], mi = b[6], se = b[7];
+    const ns = ((b[8] << 24) | (b[9] << 16) | (b[10] << 8) | b[11]) >>> 0;
+    if (y < 1970 || y > 2262) return 1;
+    if (mo < 1 || mo > 12) return 2;
+    if (d < 1 || d > monthDays(y, mo)) return 3;
+    if (h > 23) return 4;
+    if (mi > 59) return 5;
+    if (se > 59) return 6;
+    if (ns > 999999999) return 7;
+    return { days: daysFromCivil(y, mo, d), ms: ((h * 60 + mi) * 60 + se) * 1000 + Math.floor(ns / 1000000), ns: ns % 1000000 };
+  }
+  // napok + ms (+ ms alatti ns) → DTL bájtjai; null, ha kívül esik (1970..2262)
+  function dtlEncode(days, ms, ns) {
+    days += idiv(ms, DAY_MS); ms = imod(ms, DAY_MS);
+    const [y, mo, d] = civilFromDays(days);
+    if (y < 1970 || y > 2262) return null;
+    const n = (ms % 1000) * 1000000 + (ns || 0);
+    const s = Math.floor(ms / 1000);
+    return [y >> 8, y & 255, mo, d, imod(days + 4, 7) + 1, Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60, (n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  }
+  function parseDtlLiteral(t) {
+    const m = /^DTL#(\d{4})-(\d{1,2})-(\d{1,2})(?:-(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d{1,9}))?)?)?$/i.exec(String(t).trim());
+    if (!m) return null;
+    const y = +m[1], ns = m[7] ? +(m[7] + '00000000').slice(0, 9) : 0;
+    const b = [y >> 8, y & 255, +m[2], +m[3], 0, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), (ns >>> 24) & 255, (ns >>> 16) & 255, (ns >>> 8) & 255, ns & 255];
+    const r = dtlDecode(b);
+    if (typeof r === 'number') return null;
+    b[4] = imod(r.days + 4, 7) + 1;
+    return b;
+  }
+  function formatDtl(b) {
+    if (!b || b.length < 12) return '';
+    const p2 = (v) => String(v).padStart(2, '0');
+    const ns = ((b[8] << 24) | (b[9] << 16) | (b[10] << 8) | b[11]) >>> 0;
+    return `DTL#${(b[0] << 8) | b[1]}-${p2(b[2])}-${p2(b[3])}-${p2(b[5])}:${p2(b[6])}:${p2(b[7])}` + (ns ? '.' + String(ns).padStart(9, '0').replace(/0+$/, '') : '');
+  }
+  // T_CONV: megengedett átalakítások
+  function tConvOk(a, b) {
+    const num = (t) => t === T.DINT || t === T.INT || t === T.UDINT;
+    if (a === b) return a !== DTL_T;
+    if (a === T.TIME) return num(b);
+    if (b === T.TIME) return num(a);
+    if (a === T.DATE || a === T.TOD) return num(b) || (a === T.DATE && b === DTL_T);
+    if (b === T.DATE || b === T.TOD) return num(a) || a === DTL_T;
+    return false;
+  }
+  // Időzóna (TIA: Eszközkonfiguráció → Pontos idő): eltolás percben, nyári idő szabálya (hónap, hét 1..5 – 5 = utolsó –,
+  // a hét napja 1 = vasárnap, óra, perc). A kezdés helyi téli, a vége helyi nyári időben. Alap: UTC+1, márc. utolsó vasárnap 2:00 – okt. utolsó vasárnap 3:00.
+  const TZ_DEFAULT = { off: 60, dst: true, dstOff: 60, start: [3, 5, 1, 2, 0], end: [10, 5, 1, 3, 0] };
+  function tzRuleDay(y, r) {
+    const m = r[0], t = r[2] - 1;
+    if (r[1] >= 5) {
+      const dl = daysFromCivil(y, m, monthDays(y, m));
+      return dl - imod(imod(dl + 4, 7) - t, 7);
+    }
+    const d1 = daysFromCivil(y, m, 1);
+    return d1 + imod(t - imod(d1 + 4, 7), 7) + (r[1] - 1) * 7;
+  }
+  // nyári idő van-e az adott UTC-időpontban (ms)
+  function tzIsDst(tz, utc) {
+    if (!tz.dst) return false;
+    const off = tz.off * 60000;
+    const y = civilFromDays(idiv(utc + off, DAY_MS))[0];
+    const at = (r, extra) => tzRuleDay(y, r) * DAY_MS + (r[3] * 60 + r[4]) * 60000 - off - extra;
+    const s0 = at(tz.start, 0), e0 = at(tz.end, tz.dstOff * 60000);
+    return s0 < e0 ? utc >= s0 && utc < e0 : utc >= s0 || utc < e0;
+  }
+  const tzLocal = (tz, utc) => utc + tz.off * 60000 + (tzIsDst(tz, utc) ? tz.dstOff * 60000 : 0);
   // String-állandó tartalma → bájtok (Latin-1; $-jelölés)
   function parseStringText(t) {
     const out = [];
@@ -2205,6 +2315,53 @@
     return t;
   }
 
+  // Pontos idő (Studio 0.14.0, fw 0.12.0; TIA: Eszközkonfiguráció → Pontos idő / Időszinkronizálás)
+  // device.clock = { off (perc), dst, dstOff (perc), start/end [hónap, hét 1..5, nap 1..7 (1 = vasárnap), óra, perc], ntp, ntpServers [4 IP], ntpIntervalS }
+  function clockCfgOf(dev) {
+    const c = (dev && dev.clock) || {};
+    const rule = (r, d) => (Array.isArray(r) && r.length === 5 ? r.map((v) => v | 0) : d.slice());
+    return {
+      off: Number.isFinite(c.off) ? c.off | 0 : TZ_DEFAULT.off,
+      dst: c.dst === undefined ? TZ_DEFAULT.dst : !!c.dst,
+      dstOff: Number.isFinite(c.dstOff) ? c.dstOff | 0 : TZ_DEFAULT.dstOff,
+      start: rule(c.start, TZ_DEFAULT.start), end: rule(c.end, TZ_DEFAULT.end),
+      ntp: !!c.ntp, ntpServers: [0, 1, 2, 3].map((i) => String((c.ntpServers || [])[i] || '').trim()),
+      ntpIntervalS: Number.isFinite(c.ntpIntervalS) ? c.ntpIntervalS | 0 : 10,
+    };
+  }
+  function checkClockCfg(c) {
+    const out = [];
+    if (c.off < -720 || c.off > 840) out.push('az időzóna eltolása −12:00 … +14:00 lehet.');
+    if (c.dst) {
+      if (c.dstOff < 0 || c.dstOff > 120) out.push('a nyári időszámítás eltolása 0 … 120 perc lehet.');
+      for (const [nm, r] of [['kezdete', c.start], ['vége', c.end]])
+        if (!(r[0] >= 1 && r[0] <= 12 && r[1] >= 1 && r[1] <= 5 && r[2] >= 1 && r[2] <= 7 && r[3] >= 0 && r[3] <= 23 && r[4] >= 0 && r[4] <= 59)) out.push(`a nyári idő ${nm} hibás.`);
+    }
+    if (c.ntp) {
+      const ips = c.ntpServers.filter(Boolean);
+      if (!ips.length) out.push('az NTP-hez legalább egy kiszolgáló IP-címe kell.');
+      ips.forEach((ip) => { if (!IPV4_RE.test(ip)) out.push(`hibás NTP-kiszolgáló cím: ${ip} (IPv4-cím kell).`); });
+      if (c.ntpIntervalS < 10 || c.ntpIntervalS > 86400) out.push('az NTP frissítési ideje 10 … 86400 s lehet.');
+    }
+    return out;
+  }
+  const clockIsDefault = (c) => !c.ntp && c.off === TZ_DEFAULT.off && c.dst === TZ_DEFAULT.dst && c.dstOff === TZ_DEFAULT.dstOff && c.start.join() === TZ_DEFAULT.start.join() && c.end.join() === TZ_DEFAULT.end.join();
+  // 'TMZ1' függelék (38 bájt): eltolás i16, nyári eltolás i16, jelzők (bit0 nyári idő, bit1 NTP), kezdet[5], vég[5], NTP-db, időköz u16, 4 × ip[4]
+  function tmzTrailer(dev, used) {
+    const c = clockCfgOf(dev);
+    if (!used && clockIsDefault(c)) return new Uint8Array(0);
+    const t = new Uint8Array(38);
+    t.set([0x54, 0x4D, 0x5A, 0x31], 0);
+    const w16 = (o, v) => { t[o] = v & 255; t[o + 1] = (v >> 8) & 255; };
+    w16(4, c.off); w16(6, c.dstOff);
+    const ips = c.ntp ? c.ntpServers.filter((ip) => IPV4_RE.test(ip)) : [];
+    t[8] = (c.dst ? 1 : 0) | (ips.length ? 2 : 0);
+    t.set(c.start, 9); t.set(c.end, 14);
+    t[19] = ips.length; w16(20, c.ntpIntervalS);
+    ips.forEach((ip, i) => t.set(ip.split('.').map(Number), 22 + i * 4));
+    return t;
+  }
+
   // A panelre letöltendő projekt (a panel-firmware ebből rajzol): a HMI futtatási modellje + a változók regiszterei + aláírás.
   // compiled: a PLC fordítása (a HMI-változók címeihez). Visszaad: { ok, errors, warnings, project, json }
   function compilePanel(sol, panel, compiled) {
@@ -3627,7 +3784,7 @@
         if (id >= 90) st.fw040 = true;
         if (isNewVmType(dt) || isNewVmType(dt2)) e.fw0100 = true;
         // S_CONV: a Char saját kóddal (16) megy, hogy a VM megkülönböztesse a USInt-től
-        const keepT = id === BOX.S_CONV.id;
+        const keepT = id === BOX.S_CONV.id || (id >= BOX.T_CONV.id && id <= BOX.TIME_TCK.id) || dt === DTL_T;
         e.u8(OP.BOX); e.u8(id); e.u8(keepT ? dt : vmT(dt)); e.u8(keepT ? dt2 : vmT(dt2)); e.u16(inst); e.u8(ops.length);
         ops.forEach((o) => e.operand(o));
         if (tail) { e.u8(tail.length); tail.forEach((x) => e.u8(x)); }
@@ -3799,6 +3956,22 @@
         }
         noteUse(o);
         return o;
+      }
+      // DTL operandus (Studio 0.14.0): a DTL típusú struktúra (vagy DTL#… állandó) címe, a VM 12 bájtot olvas/ír onnan
+      function dtlOperand(ni, el, text, pinName, writable) {
+        const t = String(text || '').trim();
+        if (/^DTL#/i.test(t)) {
+          if (writable) { err(ni, el, `${pinName}: állandóba nem lehet írni.`, pinName); return null; }
+          const v = parseDtlLiteral(t);
+          if (!v) { err(ni, el, `${pinName}: hibás DTL-állandó (${t}) – például DTL#2026-12-19-12:30:00.`, pinName); return null; }
+          return { kind: 'mem', type: T.BYTE, area: AREA.D, offset: kAlloc('T' + v.join(','), v, 2), bit: 0, addr: '', kconst: true };
+        }
+        const o = parseOperand(t, ctx);
+        if (o.error) { err(ni, el, `${pinName}: ${o.error}`, pinName); return null; }
+        if (!o.st || o.st.key !== 'DTL' || o.kind !== 'mem') { err(ni, el, `${pinName}: típuseltérés – DTL kell, de ${o.st ? o.st.name : TYPE_NAME[o.type] || '?'} (${t}).`, pinName); return null; }
+        if (writable && o.readOnly) { err(ni, el, `${pinName}: csak olvasható (${t}).`, pinName); return null; }
+        noteUse(o);
+        return Object.assign({}, o, { type: T.BYTE, st: undefined });
       }
       // LReal állandó az állandótárban (D-terület, az adatblokkok után; a kezdőértékekkel töltődik be)
       function lrealConst(x) {
@@ -4025,9 +4198,12 @@
           if (b.dtypes && b.dtypes.indexOf(dtName) < 0) { err(ni, el, `${b.title}: érvénytelen adattípus (${dtName || '???'}).`); dtName = b.dtypes[0]; }
           let dt2Name = el.dt2 || b.dt2 || '';
           if (b.dt2types && b.dt2types.indexOf(dt2Name) < 0) { err(ni, el, `${b.title}: érvénytelen céltípus (${dt2Name || '???'}).`); dt2Name = b.dt2types[0]; }
-          const dt = TYPE_BY_NAME[dtName] || 0;
-          const dt2 = TYPE_BY_NAME[dt2Name] || 0;
+          const dt = dtName === 'DTL' ? DTL_T : TYPE_BY_NAME[dtName] || 0;
+          const dt2 = dt2Name === 'DTL' ? DTL_T : TYPE_BY_NAME[dt2Name] || 0;
           if (b.str || dt === T.STRING) st.fw0110 = true;
+          if (b.tm || dt === DTL_T) st.fw0120 = true;
+          if (b.clock) st.usesClock = true;
+          if (el.k === 'T_CONV' && !tConvOk(dt, dt2)) err(ni, el, `T_CONV: ${dtName} → ${dt2Name} átalakítás nincs (Time ↔ egész, Date/TOD ↔ egész, DTL → Date / TOD, Date → DTL).`);
           if (el.k === 'S_CONV' && dt !== T.STRING && dt2 !== T.STRING) err(ni, el, 'S_CONV: az egyik oldal String legyen (számot / karaktert szöveggé vagy szöveget számmá alakít).');
           if (b.jump) { compileJump(ni, el, b, dt); return; }
           if (b.remote) { compileRemote(ni, el, b); return; }
@@ -4047,6 +4223,8 @@
               ops.push(null);
               continue;
             }
+            const isDtl = pin.t === 'DTL' || (pin.t === 'dt' && dt === DTL_T) || (pin.t === 'dt2' && dt2 === DTL_T);
+            if (isDtl) { ops.push(dtlOperand(ni, el, txt, pin.n, isOut || pin.inout)); continue; }
             ops.push(operandFor(ni, el, txt, want, pin.n, { writable: isOut || pin.inout }));
           }
           if (b.blk) {
@@ -4504,7 +4682,10 @@
     // ---- TáltosNet-interfész (0.10.0): 'IPC1' – IP-cím / eszköznév a projektből (a firmware letöltéskor alkalmazza) ----
     for (const m of checkNetIf(dev)) errors.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', netIf: true, msg: `TáltosNet-interfész: ${m}` });
     const ipcBytes = ipcTrailer(dev);
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length;
+    for (const m of checkClockCfg(clockCfgOf(dev))) errors.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', clock: true, msg: `Pontos idő: ${m}` });
+    const tmzBytes = tmzTrailer(dev, st.usesClock);
+    if (tmzBytes.length) st.fw0120 = true;
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -4535,7 +4716,7 @@
     img.set(mbTrailer, p); p += mbTrailer.length;
     img.set(hpTrailer, p); p += hpTrailer.length;
     img.set(ptTrailer, p); p += ptTrailer.length;
-    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes]) { img.set(tr, p); p += tr.length; }
+    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes]) { img.set(tr, p); p += tr.length; }
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -4543,7 +4724,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -4646,6 +4827,13 @@
       const f = img[t + 4], q = (o) => Array.from(img.slice(o, o + 4)).join('.'), nm = img.slice(t + 17, t + 49), z = nm.indexOf(0);
       h.netIf = { ipProject: !!(f & 1), nameProject: !!(f & 2), ip: f & 1 ? q(t + 5) : '', mask: f & 1 ? q(t + 9) : '', gw: f & 4 ? q(t + 13) : '', name: f & 2 ? new TextDecoder().decode(z >= 0 ? nm.slice(0, z) : nm) : '' };
       t += 49;
+    }
+    if (img.length >= t + 38 && tag('TMZ1')) {
+      const s16 = (o) => (r16(o) << 16) >> 16;
+      h.tz = { off: s16(t + 4), dstOff: s16(t + 6), dst: !!(img[t + 8] & 1), start: Array.from(img.slice(t + 9, t + 14)), end: Array.from(img.slice(t + 14, t + 19)) };
+      h.ntp = { on: !!(img[t + 8] & 2), servers: [], intervalS: r16(t + 20) };
+      for (let i = 0; i < img[t + 19] && i < 4; i++) h.ntp.servers.push(Array.from(img.slice(t + 22 + i * 4, t + 26 + i * 4)).join('.'));
+      t += 38;
     }
     return h;
   }
@@ -4830,6 +5018,8 @@
       this.forceMask = { 0: new Uint8Array(64), 1: new Uint8Array(64) };
       this.forceVal = { 0: new Uint8Array(64), 1: new Uint8Array(64) };
       this.clearJobs();
+      this.clkUtc = CLOCK_DEFAULT_UTC; this.clkAt = 0; this.clkWritten = false;
+      this.tz = TZ_DEFAULT;
     }
     // PUT/GET-kérések (0.6.0, a firmware tplc_vm.h VM::Job párja): a GET/PUT doboz REQ élére egy szabad helyet foglal
     // (1 = vár), az átvitel (szimulátor / firmware) kiveszi (2 = úton), és a ciklusok között lezárja (3 = kész, 4 = hiba).
@@ -4847,6 +5037,7 @@
       if (!h) throw new Error('Érvénytelen programkép (régi formátum? fordítsd újra)');
       if (crc32(img, 36) !== h.crc) throw new Error('Programkép CRC hiba');
       this.header = h;
+      this.tz = h.tz || TZ_DEFAULT;
       this.code = img.subarray(h.codeAt, h.codeAt + h.codeLen);
       this.blocks = h.blocks;
       this.dInit = img.slice(h.dInitAt, h.dInitAt + h.dSize);
@@ -5183,6 +5374,87 @@
       }
     }
 
+    // --- PLC-óra (fw 0.12.0): UTC ms = clkUtc + (now − clkAt); a firmware / szimulátor a setClock-kal állítja ---
+    setClock(utc, now) { this.clkUtc = Math.floor(utc); this.clkAt = now >>> 0; }
+    clockUtc(now) { return this.clkUtc + (((now >>> 0) - this.clkAt) >>> 0); }
+    dtlRead(o) {
+      if (!o || !this.isMem(o.area)) return null;
+      const [m, eo] = this.res(o.area, o.off);
+      return m && eo + 12 <= m.length ? Array.from(m.subarray(eo, eo + 12)) : null;
+    }
+    dtlWrite(o, b) {
+      if (!o || !b || !this.isMem(o.area)) return;
+      const [m, eo] = this.res(o.area, o.off);
+      if (m && eo + 12 <= m.length) m.set(b, eo);
+    }
+    // Dátum- és időutasítások (fw 0.12.0) – a C++ VM tmBox párja; visszatérés: ENO
+    tmBox(k, dt, dt2, ops, now) {
+      const out = ops[ops.length - 1];
+      const I32 = (v) => v >= -2147483648 && v <= 2147483647;
+      const rdT = (o, t) => this.rdVal(o, t === T.DATE ? T.UINT : t === T.TOD ? T.UDINT : t);
+      const wrT = (o, v, t) => this.wrVal(o, v, t === T.DATE ? T.UINT : t === T.TOD ? T.UDINT : t);
+      const dtl = (o) => { const b = this.dtlRead(o); if (!b) return null; const r = dtlDecode(b); return typeof r === 'number' ? null : r; };
+      const ret = (o, code) => { if (o) this.wrVal(o, code ? code - 0x10000 : 0, T.INT); };
+      switch (k) {
+        case 'T_CONV': {
+          if (dt === DTL_T) {
+            const a = dtl(ops[0]); if (!a) return 0;
+            if (dt2 === T.DATE) { const d = a.days - DATE_DAYS0; if (d < 0 || d > 65378) return 0; wrT(out, d, T.DATE); return 1; }
+            wrT(out, a.ms, T.TOD); return 1;
+          }
+          const v = rdT(ops[0], dt);
+          if (dt2 === DTL_T) { const b = dtlEncode(v + DATE_DAYS0, 0, 0); if (!b) return 0; this.dtlWrite(out, b); return 1; }
+          const r = TYPE_RANGE[dt2];
+          if (r && (v < r[0] || v > r[1])) return 0;
+          wrT(out, v, dt2); return 1;
+        }
+        case 'T_ADD': case 'T_SUB': {
+          const t = this.rdVal(ops[1], T.TIME) * (k === 'T_SUB' ? -1 : 1);
+          if (dt === DTL_T) {
+            const a = dtl(ops[0]); if (!a) return 0;
+            const b = dtlEncode(a.days, a.ms + t, a.ns); if (!b) return 0;
+            this.dtlWrite(out, b); return 1;
+          }
+          if (dt === T.TOD) { wrT(out, imod(rdT(ops[0], T.TOD) + t, DAY_MS), T.TOD); return 1; }
+          const r = this.rdVal(ops[0], T.TIME) + t;
+          if (!I32(r)) return 0;
+          this.wrVal(out, r, T.TIME); return 1;
+        }
+        case 'T_DIFF': {
+          let r;
+          if (dt === DTL_T) { const a = dtl(ops[0]), c = dtl(ops[1]); if (!a || !c) return 0; r = (a.days - c.days) * DAY_MS + (a.ms - c.ms); }
+          else if (dt === T.DATE) r = (rdT(ops[0], T.DATE) - rdT(ops[1], T.DATE)) * DAY_MS;
+          else r = rdT(ops[0], T.TOD) - rdT(ops[1], T.TOD);
+          if (!I32(r)) return 0;
+          this.wrVal(out, r, T.TIME); return 1;
+        }
+        case 'T_COMBINE': {
+          const d = rdT(ops[0], T.DATE), t = rdT(ops[1], T.TOD);
+          if (t >= DAY_MS) return 0;
+          const b = dtlEncode(d + DATE_DAYS0, t, 0); if (!b) return 0;
+          this.dtlWrite(out, b); return 1;
+        }
+        case 'RD_SYS_T': case 'RD_LOC_T': {
+          let u = this.clockUtc(now);
+          if (k === 'RD_LOC_T') u = tzLocal(this.tz, u);
+          const b = dtlEncode(idiv(u, DAY_MS), imod(u, DAY_MS), 0);
+          if (!b) { ret(ops[0], 0x8080); return 0; }
+          this.dtlWrite(ops[1], b); ret(ops[0], 0); return 1;
+        }
+        case 'WR_SYS_T': case 'WR_LOC_T': {
+          const b = this.dtlRead(ops[0]);
+          const a = b ? dtlDecode(b) : 1;
+          if (typeof a === 'number') { ret(out, 0x8080 + a); return 0; }
+          let u = a.days * DAY_MS + a.ms;
+          if (k === 'WR_LOC_T') u -= (this.tz.off + (this.tz.dst && ops[1] && this.rdVal(ops[1], T.BOOL) ? this.tz.dstOff : 0)) * 60000;
+          if (u < 0) { ret(out, 0x8081); return 0; }
+          this.setClock(u, now); this.clkWritten = true;
+          ret(out, 0); return 1;
+        }
+        case 'TIME_TCK': this.wrVal(out, (now >>> 0) & 0x7FFFFFFF, T.TIME); return 1;
+      }
+      return 0;
+    }
     // Szövegutasítások (fw 0.11.0) – a C++ VM strBox-szal bitre azonosan; visszatérés: ENO
     strBox(k, dt, dt2, ops) {
       const I = (o) => { const v = this.rdVal(o, T.INT); return v; };
@@ -5271,6 +5543,22 @@
         return;
       }
       // Összehasonlítók: áramút ÉS feltétel
+      if (b.cmp && dt === DTL_T) {
+        // DTL összehasonlítása: év … nanoszekundum (a hét napja nem számít); érvénytelen DTL → hamis
+        const x = this.dtlRead(ops[0]), y = this.dtlRead(ops[1]);
+        let r = false;
+        if (x && y && typeof dtlDecode(x) !== 'number' && typeof dtlDecode(y) !== 'number') {
+          let c = 0;
+          for (const i of [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11]) if (!c) c = x[i] - y[i];
+          switch (k) {
+            case 'CMP_EQ': r = c === 0; break; case 'CMP_NE': r = c !== 0; break;
+            case 'CMP_GE': r = c >= 0; break; case 'CMP_LE': r = c <= 0; break;
+            case 'CMP_GT': r = c > 0; break; case 'CMP_LT': r = c < 0; break;
+          }
+        }
+        this.setTop(this.top() && r);
+        return;
+      }
       if (b.cmp && dt === T.STRING) {
         // szövegek összehasonlítása karakterkódonként (rövidebb előtag a kisebb)
         const x = this.sRead(ops[0]), y = this.sRead(ops[1]);
@@ -5511,6 +5799,7 @@
       const rng = TYPE_RANGE[dt];
       const fitInt = (v) => { if (!isReal && rng && (v < rng[0] || v > rng[1])) eno = 0; return wrapType(dt, v); };
       if (b.str) { this.push(this.strBox(k, dt, dt2, ops)); return; }
+      if (b.tm) { this.push(this.tmBox(k, dt, dt2, ops, now)); return; }
       switch (k) {
         case 'ADD': case 'SUB': case 'MUL': case 'DIV': case 'MOD': case 'MIN': case 'MAX': {
           // bővíthető (ADD, MUL, MIN, MAX): IN1..INn, OUT – balról jobbra, lépésenként ugyanúgy, mint két bemenetnél
@@ -5899,6 +6188,7 @@
     READ: 0x20, WRITE: 0x21, WRITE_BIT: 0x22, FORCE: 0x23, FORCE_CLEAR: 0x24,
     FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33, FILE_READ: 0x34,   // fw 0.8.0: visszaolvasás (/proj.sig)
     IP_SET: 0x55,                                                                         // fw 0.8.0: IP-cím / eszköznév kiosztása online
+    TIME: 0x56,                                                                           // fw 0.12.0: a PLC órája (olvasás / beállítás)
     NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, DIAG_LOG: 0x50, USERS_SET: 0x42, NET_SIM: 0x4F, IDENT: 0x51,   // fw 0.6.1: LED villogtatása
     TRUST_ADD: 0x52, TRUST_LIST: 0x53, TRUST_DEL: 0x54,   // fw 0.7.0: megbízható gépek (felvenni csak USB-n)
     OTA_BEGIN: 0x60, OTA_DATA: 0x61, OTA_END: 0x62,   // fw 0.6.0: firmware-frissítés (WiFin és USB-n)
@@ -5938,6 +6228,7 @@
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     useTypes, structOf, DTL_MEMBERS, isStructTypeText, checkTypes, flatStruct, stringDesc, formatString, parseStringText,
+    DTL_T, CLOCK_DEFAULT_UTC, TZ_DEFAULT, daysFromCivil, civilFromDays, dtlDecode, dtlEncode, parseDtlLiteral, formatDtl, tzIsDst, tzLocal, clockCfgOf, checkClockCfg, tConvOk,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
