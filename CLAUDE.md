@@ -549,6 +549,8 @@ Connection mechanisms): Eszközkonfiguráció „Védelem és biztonság – Kap
 szerver-módtól függetlenül; a `putget` magában is bekapcsolja a TCP-szervert (`srvTcp` → MBS1 bit0, firmware-csere nélkül), a
 kliens nem kér külön „TáltosNet-szervert” a partneren (RTU-n a slave mód kell). **Kapcsolatok nézet**: a PUT/GET-kapcsolat narancs
 vonal (`netSel.kind = 'pgc'`, id `<plcId>~<ID>`, `pgConnProps`, Delete = `deletePgConn`). Kézikönyv-képek: `tools/docshots_putget.py`.
+Studio 0.10.6 (a felhasználó kérésére): a létrán az RD_1/SD_1 lábon is van operandus-választó (▾ lista, `ptrLocal` a `startOpEdit`-ben;
+Ptr típusú láb, ezért addig kimaradt), az ADDR_1-en szándékosan nincs.
 Teszt: `tests/ui_pgparams.py`, `core.test.js`.
 **Optimalizált elérés** (Studio 0.10.3, a felhasználó döntése): globális DB-n `db.optimized` (új DB-n alapból `true`, régi
 projektben hiányzik = szabványos). A belső elrendezés változatlan (szabványos), csak a láthatóság és az elérés más: a

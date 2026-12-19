@@ -1970,7 +1970,10 @@
         if (nk) { const nEl = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nk)}"]`); if (nEl) startOpEdit(ni, nk, nEl); }
       }
     };
-    if (!plainField(field) && expectedType(el, field) !== null || field === 'op') {
+    // GET/PUT: a helyi terület (RD_1 / SD_1) bármilyen típusú változó lehet – ugyanaz a lenyíló lista, mint a többi lábnál;
+    // a távoli ADDR_1 a partner címe, ahhoz a saját változóink nem ajánlhatók (mint az iparban)
+    const ptrLocal = el.t === 'B' && field.startsWith('pin:') && /^(RD|SD)_\d+$/.test(field.slice(4)) && boxDefOf(el).remote;
+    if (!plainField(field) && expectedType(el, field) !== null || field === 'op' || ptrLocal) {
       const sg = attachSuggest(input, { want: expectedType(el, field), openNow: !input.value, onPick: (text, move) => { input.value = text; commit(move); } });
       // TIA-szerű lenyíló gomb a mező jobb szélén: a változók listája (felül a PLC-változók, alattuk az adatblokkok)
       const dd = h('button', { class: 'op-dd', tabindex: '-1', title: 'Változók listája (Le nyíl)', html: triSvg(true),

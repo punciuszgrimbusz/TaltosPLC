@@ -289,6 +289,9 @@ partner projektjéből kell tudnod: a Studio – ahogy az iparban is – nem né
 
 A helyi oldalon (RD_1 / SD_1) ugyanígy adhatsz meg mutatót, de kényelmesebb egy **ugyanolyan típusú változó** (pl. egy Real,
 ha 4 bájtos Realt olvasol) – a lényeg, hogy a két oldal hossza egyezzen.
+A változót a létrán közvetlenül a dobozon is megadhatod: kattints az RD_1 (SD_1) lábra, és a mező jobb szélén lévő ▾
+gombbal (vagy a Le nyíllal) ugyanabból a lenyíló listából választhatsz, mint bármelyik másik lábnál – felül a PLC-változók,
+alattuk az adatblokkok mappaként. Az ADDR_1-nél ilyen lista nincs, mert az a **partner** címe, nem a saját változód.
 
 Egyszerre legfeljebb **8 kérés** lehet úton egy PLC-ből (több GET/PUT doboz is lehet a programban, és ugyanarra a
 kapcsolatra több is hivatkozhat).
