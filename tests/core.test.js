@@ -1117,4 +1117,33 @@ test('bővíthető be- és kimenetek (Insert input/output, 0.7.0)', () => {
   p.blocks[0].networks = [E.newNetwork([B('ADD', { IN1: '1', IN2: '2', OUT: '%MW0' }, { n: 2 })]), E.newNetwork([B('MOVE', { IN: '1', OUT1: '%MW2' })])];
   assert.strictEqual(E.compileProject(p).minFirmware, '0.2.0');
 });
+
+test('Kereszthivatkozások és kiosztási lista (0.11.0)', () => {
+  const p = proj([['Start', 'Bool', '%I0.0'], ['Motor', 'Bool', '%Q0.0'], ['Szam', 'Int', '%MW10'], ['Nemhasznalt', 'Bool', '%M5.0']], [
+    [NO('"Start"'), NC('%M2.1'), CO('=', '"Motor"')],
+    [NO('"Motor"'), BX('TON', { PT: 'T#2s' }), CO('S', '%Q0.1')],
+    [BX('ADD', { IN1: '"Szam"', IN2: '1', OUT: '%MW10' })],
+    [BX('INC', { 'IN/OUT': '%MW12' })],
+  ]);
+  const c = E.compileProject(p);
+  assert.ok(c.ok, JSON.stringify(c.errors));
+  const x = E.crossRefs(p, c);
+  const of = (k) => x.filter((r) => r.key === k);
+  const motor = of('1:0:0:0');
+  assert.deepStrictEqual(motor.map((r) => r.access).sort(), ['R', 'W']);
+  assert.strictEqual(motor[0].name, '"Motor"'); assert.strictEqual(motor[0].addr, '%Q0.0');
+  // a %MW10 a "Szam" néven és abszolút címmel is ugyanaz az objektum
+  const mw = of('2:10:-:2');
+  assert.deepStrictEqual(mw.map((r) => r.access).sort(), ['R', 'W']);
+  assert.ok(mw.every((r) => r.name === '"Szam"'));
+  assert.deepStrictEqual(of('2:12:-:2').map((r) => r.access), ['RW'], 'INC: olvasás és írás');
+  assert.strictEqual(x.filter((r) => r.kind === 'inst').length, 1, 'az időzítő példánya');
+  assert.strictEqual(motor[0].net, 0); assert.strictEqual(motor[1].net, 1);
+  const a = E.assignmentList(p, c);
+  assert.ok(a.I.get(0).bits[0].r && !a.I.get(0).bits[0].w);
+  assert.ok(a.Q.get(0).bits[0].w && a.Q.get(0).bits[1].w);
+  assert.ok(a.M.get(10).byte.w && a.M.get(10).byte.sizes.has(2));
+  assert.ok(a.M.get(5).tags.indexOf('Nemhasznalt') >= 0, 'a változótábla foglalása is látszik');
+  assert.ok(!a.M.get(5).bits[0].r, 'de a program nem használja');
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

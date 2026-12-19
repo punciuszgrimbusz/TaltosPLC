@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.10.7';
+  const VERSION = '0.11.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2111,6 +2111,127 @@
       }
     });
     return used;
+  }
+  // ------------------------------------------------------------------
+  // Kereszthivatkozások és kiosztási lista (Studio 0.11.0, TIA: Cross-references / Assignment list)
+  //  crossRefs(plc, compiled) → [{ key, name, addr, area, offset, bit, size, type, block, blockId, blockType, net, elem,
+  //  access: 'R' | 'W' | 'RW', as: az operandus szövege, kind: 'mem' | 'inst' | 'block' }]
+  //  A key azonos memóriacímre (és ugyanarra a példányra / blokkra) azonos – így a lista objektumonként csoportosítható.
+  // ------------------------------------------------------------------
+  const XREF_SKIP_TYPES = { Label: 1, Ptr: 1 };
+  function xrefKey(o) {
+    if (!o || o.kind !== 'mem') return null;
+    const sz = TYPE_SIZE[o.type] || 0;
+    return `${o.area}:${o.offset}:${sz ? '-' : o.bit}:${sz}`;
+  }
+  function xrefAddrText(o) {
+    if (o.addr) return o.addr;
+    const L = AREA_LETTER[o.area];
+    if (!L) return '';
+    const sz = TYPE_SIZE[o.type] || 0;
+    return sz ? `%${L}${{ 1: 'B', 2: 'W', 4: 'D' }[sz]}${o.offset}` : `%${L}${o.offset}.${o.bit}`;
+  }
+  function crossRefs(plc, compiled) {
+    const out = [];
+    if (!plc) return out;
+    const c = compiled || {};
+    const base = c.symCtx || { map: buildSymbols(plc.tags).map, dbs: new Map(), dbByNum: new Map() };
+    const byName = new Map();
+    for (const b of plc.blocks || []) byName.set(String(b.name).toLowerCase(), b);
+    const tagByAddr = new Map();
+    for (const t of plc.tags || []) { const a = parseAddress(t.addr); if (a && t.name) tagByAddr.set(a.text.toUpperCase(), t.name); }
+    for (const b of plc.blocks || []) {
+      if (b.type === 'DB' || !b.networks) continue;
+      const ifc = c.ifaces && c.ifaces[b.id];
+      const ctx = Object.assign({}, base, { locals: ifc ? ifc.locals : new Map(), insts: (ifc && ifc.insts) || base.insts });
+      b.networks.forEach((net, ni) => {
+        const add = (text, access, elem, extra) => {
+          const s = String(text == null ? '' : text).trim();
+          if (!s) return;
+          const o = parseOperand(s, ctx);
+          if (o.error || o.kind !== 'mem') return;
+          const addr = xrefAddrText(o);
+          const name = o.sym || (o.tag ? '"' + o.tag + '"' : '') || (tagByAddr.has(addr.toUpperCase()) ? '"' + tagByAddr.get(addr.toUpperCase()) + '"' : '');
+          const key = o.dyn ? 'dyn:' + (o.sym || s) : xrefKey(o);
+          out.push(Object.assign({ key, kind: 'mem', name: name || addr, addr: o.local ? '' : addr, area: o.area, offset: o.offset, bit: o.bit, size: TYPE_SIZE[o.type] || 0,
+            type: TYPE_NAME[o.type] || '', local: !!o.local, block: b.name, blockId: b.id, blockType: b.type, blockNum: b.number, net: ni, netId: net.id, elem: elem.id, access, as: s }, extra || {}));
+          // dinamikus tömbindex: az index változóját olvassa
+          if (o.dyn && o.index && o.index.kind === 'mem') add(o.index.sym || (o.index.tag ? '"' + o.index.tag + '"' : o.index.addr), 'R', elem);
+        };
+        const addInst = (name, access, elem, what) => {
+          const s = String(name || '').trim();
+          if (!s) return;
+          out.push({ key: 'inst:' + b.id + ':' + s.toLowerCase(), kind: 'inst', name: '"' + s.replace(/^"|"$/g, '') + '"', addr: '', type: what || '', block: b.name, blockId: b.id, blockType: b.type, blockNum: b.number, net: ni, netId: net.id, elem: elem.id, access, as: s });
+        };
+        walk(net.root, (el) => {
+          if (el.t === 'C') {
+            add(el.op, 'R', el);
+            if (el.k === 'P' || el.k === 'N') add(el.mem, 'RW', el);
+          } else if (el.t === 'O') {
+            const cd = COILS[el.k] || {};
+            if (cd.timer) { addInst(el.inst, 'RW', el, el.k); add(el.pt, 'R', el); return; }
+            if (cd.timerRef) { addInst(el.inst, 'W', el, 'RT'); return; }
+            if (cd.label || cd.noOp) return;
+            add(el.op, 'W', el);
+            if (el.k === 'P' || el.k === 'N') add(el.mem, 'RW', el);
+          } else if (el.t === 'B') {
+            const pins = el.pins || {};
+            if (el.k === 'CALL') {
+              const cb = byName.get(String(el.block || '').toLowerCase());
+              if (cb) out.push({ key: 'block:' + cb.id, kind: 'block', name: `${cb.name} [${cb.type}${cb.number}]`, addr: '', type: cb.type, block: b.name, blockId: b.id, blockType: b.type, blockNum: b.number, net: ni, netId: net.id, elem: el.id, access: 'call', as: cb.name });
+              if (el.inst) {
+                const idb = byName.get(String(el.inst).replace(/^"|"$/g, '').toLowerCase());
+                if (idb) out.push({ key: 'block:' + idb.id, kind: 'block', name: `${idb.name} [DB${idb.number}]`, addr: '', type: 'DB', block: b.name, blockId: b.id, blockType: b.type, blockNum: b.number, net: ni, netId: net.id, elem: el.id, access: 'RW', as: el.inst });
+              }
+              const ifx = (cb && cb.iface) || {};
+              const dir = {};
+              for (const v of ifx.Input || []) if (v && v.name) dir[v.name] = 'R';
+              for (const v of ifx.Output || []) if (v && v.name) dir[v.name] = 'W';
+              for (const v of ifx.InOut || []) if (v && v.name) dir[v.name] = 'RW';
+              dir.Ret_Val = 'W';
+              for (const k of Object.keys(pins)) add(pins[k], dir[k] || 'R', el);
+              return;
+            }
+            const d = boxDefOf(el);
+            if (!d) return;
+            if (d.inst) addInst(el.inst, 'RW', el, el.k);
+            if (d.top) add(pins[d.top.n], el.k === 'SR' || el.k === 'RS' ? 'W' : 'R', el);
+            if (d.bottom) add(pins[d.bottom.n], 'RW', el);
+            for (const p of d.in || []) if (!XREF_SKIP_TYPES[p.t] && !(el.pinNets && el.pinNets[p.n])) add(pins[p.n], 'R', el);
+            for (const p of d.out || []) if (!XREF_SKIP_TYPES[p.t]) add(pins[p.n], p.inout ? 'RW' : 'W', el);
+            if (d.remote) for (const p of d.in || []) if (/^(RD|SD)_\d+$/.test(p.n)) { const t = String(pins[p.n] || '').trim(); if (t && !/^P#/i.test(t)) add(t, p.n.startsWith('RD') ? 'W' : 'R', el); }
+          }
+        });
+      });
+    }
+    return out;
+  }
+  // Kiosztási lista: I/Q/M bájtonként és bitenként, ki használja (program, PLC-változó, rendszer-/órajel-memória)
+  //  → { I: Map(bájt → { bits: [8 × { r, w }], byte: { r, w, sizes: Set }, tags: [név] }), Q, M }
+  function assignmentList(plc, compiled) {
+    const res = { I: new Map(), Q: new Map(), M: new Map() };
+    const letter = { [AREA.I]: 'I', [AREA.Q]: 'Q', [AREA.M]: 'M' };
+    const cell = (L, off) => {
+      const m = res[L];
+      if (!m.has(off)) m.set(off, { bits: Array.from({ length: 8 }, () => ({ r: false, w: false })), byte: { r: false, w: false, sizes: new Set() }, tags: [], sys: '' });
+      return m.get(off);
+    };
+    for (const x of crossRefs(plc, compiled)) {
+      if (x.kind !== 'mem' || x.local || !letter[x.area] || String(x.key).startsWith('dyn:')) continue;
+      const L = letter[x.area];
+      const r = x.access !== 'W', w = x.access !== 'R';
+      if (!x.size) { const c = cell(L, x.offset).bits[x.bit]; c.r = c.r || r; c.w = c.w || w; continue; }
+      for (let i = 0; i < x.size; i++) { const c = cell(L, x.offset + i).byte; c.r = c.r || r; c.w = c.w || w; c.sizes.add(x.size); }
+    }
+    for (const t of plc.tags || []) {
+      const a = parseAddress(t.addr);
+      if (!a || !letter[a.area] || !t.name) continue;
+      for (let i = 0; i < Math.max(1, a.width); i++) cell(letter[a.area], a.offset + i).tags.push(t.name);
+    }
+    const dv = plc.device || {};
+    if (dv.sysMem && dv.sysMem.enabled) cell('M', dv.sysMem.byte | 0).sys = 'Rendszermemória';
+    if (dv.clockMem && dv.clockMem.enabled) cell('M', dv.clockMem.byte | 0).sys = 'Órajel-memória';
+    return res;
   }
   const scaleCount = (dev, tdd) => fieldPointAddrs(dev, tdd).filter((x) => x.area === 'I' && fieldScaleOf(dev, x.point).on).length;
   // A skálázott értékek elől foglalt M-bájtok: PLC-változók (a saját skálázott változók kivételével), a program közvetlen
@@ -5218,7 +5339,7 @@
   return {
     CLOCK_PERIODS, SYS_BITS, CLOCK_BITS, versionLess,
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

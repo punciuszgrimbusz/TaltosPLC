@@ -324,6 +324,12 @@
         { l: 'Firmware telepítése az ESP32-re (USB)…', f: firmwareHelp },
         { l: 'Firmware-frissítés WiFin…', f: otaDialog, dis: !(S.link && S.link.kind === 'net') },
       ] },
+      { name: 'Eszközök', items: !S.project ? [{ l: 'Nincs aktív PLC', f: () => {}, dis: true }] : [
+        { l: 'Kereszthivatkozások', k: 'F11', f: () => openXref('') },
+        { l: 'Hívási struktúra', f: () => openProgInfo('calls') },
+        { l: 'Kiosztási lista', f: () => openProgInfo('assign') },
+        { l: 'Erőforrások', f: () => openProgInfo('res') },
+      ] },
       { name: 'Súgó', items: [
         { l: 'Hibajelentés…', f: bugReport },
         '-',
@@ -479,6 +485,7 @@
             treeItem(k('addw'), IC.add, 'Új megfigyelőtábla', { depth: 3, f: () => { if (!act) activatePlc(p.id); addWatchTable(); } }),
             ...p.watch.map((w, i) => treeItem(k('w' + i), IC.watch, w.name, { depth: 3, on: act && S.active === 'watch:' + i, f: go('watch:' + i) })),
           ] }),
+          treeItem(k('pinfo'), IC.tags, 'Programinformáció', { depth: 2, on: act && S.active === 'pinfo', f: go('pinfo'), title: 'Hívási struktúra, kiosztási lista, erőforrások' }),
         ] });
     });
     // HMI-eszközök (a webes HMI a PLC-n fut, de TIA-hoz hasonlóan külön eszköz a fában)
@@ -562,6 +569,8 @@
     if (id.startsWith('block:')) { const b = p.blocks.find((x) => x.id === id.slice(6)); t = b ? blockLabel(b) : '?'; }
     else if (id === 'tags') t = 'PLC-változók';
     else if (id === 'device') t = 'Eszközkonfiguráció';
+    else if (id === 'xref') t = 'Kereszthivatkozások';
+    else if (id === 'pinfo') t = 'Programinformáció';
     else if (id === 'hmidev') t = (p.hmi ? p.hmi.name : 'HMI') + ' – beállítások';
     else if (id.startsWith('watch:')) { const w = p.watch[+id.slice(6)]; t = w ? w.name : '?'; }
     else if (id.startsWith('hmi:')) { const r = hmiScreenOf(p, id.slice(4)); t = r ? (r.own.type === 'hmipanel' ? r.own.name + ': ' : 'HMI: ') + r.sc.name : '?'; }
@@ -642,6 +651,8 @@
     else if (a === 'tags') renderTagEditor(ed);
     else if (a === 'device') renderDeviceEditor(ed);
     else if (a.startsWith('watch:')) renderWatchEditor(ed, +a.slice(6));
+    else if (a === 'xref') renderXref(ed);
+    else if (a === 'pinfo') renderProgInfo(ed);
     else if (a.startsWith('hmi:')) HE.renderScreenEditor(ed, a.slice(4));
   }
 
@@ -1673,6 +1684,7 @@
           items.push({ l: 'Kényszerítés megszüntetése', dis: cur === null, f: () => forceFromEditor(el.op, 0) });
         }
       }
+      { const xo = xrefTextOf(el); if (xo) items.push({ l: 'Kereszthivatkozások: ' + xo, k: 'F11', f: () => openXref(xo) }); }
       items.push({ l: fbd ? 'VAGY kapcsolat a kijelölés köré' : 'Párhuzamos ág nyitása', k: 'Shift+F8', f: openBranch });
       items.push({ l: 'Másolás', k: 'Ctrl+C', f: copySel });
       items.push({ l: 'Beillesztés utána', k: 'Ctrl+V', dis: !S.clipboard || S.clipboard.kind !== 'elems', f: pasteSel });
@@ -3377,6 +3389,193 @@
         h('tbody', {}, rows, newRow))),
       h('div', { class: 'tblwrap hint' }, 'Módosítás: írd be az új értéket, pipáld ki a ✎ oszlopban, majd „Kijelöltek módosítása most”. Kényszerítés: bemenet/kimenet bitekre; a módosító érték (TRUE/FALSE) lesz a kényszerített érték – a PLC addig tartja, amíg meg nem szünteted.'));
     updateValueCells();
+  }
+
+  // ==================================================================
+  // Kereszthivatkozások és programinformáció (Studio 0.11.0 – TIA: Cross-references, Program info)
+  // ==================================================================
+  const XREF_ACCESS = { R: 'Olvasás', W: 'Írás', RW: 'Olvasás és írás', call: 'Hívás' };
+  // a kijelölt elem „fő” operandusa (a kereszthivatkozás szűrőjéhez)
+  function xrefTextOf(el) {
+    if (!el) return '';
+    if (el.t === 'C' || el.t === 'O') { const cd = el.t === 'O' ? T.COILS[el.k] || {} : {}; if (cd.timer || cd.timerRef) return el.inst || ''; if (cd.label || cd.noOp || el.k === 'NOT') return ''; return String(el.op || '').trim(); }
+    if (el.t === 'B') {
+      if (el.k === 'CALL') return el.block || '';
+      if (el.inst) return el.inst;
+      const d = boxDefOf(el); if (!d) return '';
+      const pins = el.pins || {};
+      for (const p of [d.top].concat(d.out || [], d.in || [])) if (p && pins[p.n] && String(pins[p.n]).trim()) return String(pins[p.n]).trim();
+    }
+    return '';
+  }
+  function compiledForInfo() {
+    if (!S.compiled) { try { recompile(); } catch (e) { /* a fordítási hibák a naplóban */ } }
+    return S.compiled;
+  }
+  function openXref(filter) { S.xrefFilter = filter || ''; S.xrefOpen = null; openTab('xref'); }
+  function openProgInfo(tab) { S.pinfoTab = tab || S.pinfoTab || 'calls'; openTab('pinfo'); }
+  // csoportok: kulcs → { name, addr, type, refs[] }; a szűrő a névben, címben és az operandus szövegében keres
+  function xrefGroups(filter) {
+    const c = compiledForInfo();
+    const refs = T.crossRefs(S.project, c);
+    const map = new Map();
+    for (const r of refs) {
+      const key = r.kind === 'mem' && r.local ? r.blockId + '|' + r.key : r.key;
+      if (!map.has(key)) map.set(key, { key, kind: r.kind, name: r.name, addr: r.addr, type: r.type, area: r.area, offset: r.offset, bit: r.bit, size: r.size, local: r.local, refs: [] });
+      const g = map.get(key);
+      if (!g.name.startsWith('"') && r.name.startsWith('"')) g.name = r.name;
+      g.refs.push(r);
+    }
+    if (S.xrefUnused) {
+      const used = new Set(refs.filter((r) => r.kind === 'mem' && !r.local).map((r) => r.key));
+      for (const t of S.project.tags) {
+        const a = T.parseAddress(t.addr); const ty = T.TYPE_BY_NAME[t.type];
+        if (!a || !ty || !t.name) continue;
+        const sz = T.TYPE_SIZE[ty] || 0, key = `${a.area}:${a.offset}:${sz ? '-' : a.bit}:${sz}`;
+        if (!used.has(key) && !map.has(key)) map.set(key, { key, kind: 'mem', name: '"' + t.name + '"', addr: a.text, type: t.type, area: a.area, offset: a.offset, bit: a.bit, size: sz, refs: [] });
+      }
+    }
+    const f = String(filter || '').trim().toLowerCase().replace(/^"|"$/g, '');
+    let list = Array.from(map.values());
+    if (f) list = list.filter((g) => [g.name, g.addr].concat(g.refs.map((r) => r.as)).some((x) => String(x || '').toLowerCase().replace(/"/g, '').indexOf(f) >= 0));
+    const ord = (g) => (g.kind === 'block' ? 900 : g.kind === 'inst' ? 800 : g.local ? 700 : g.area === undefined ? 600 : g.area);
+    list.sort((a, b) => (ord(a) - ord(b)) || ((a.offset || 0) - (b.offset || 0)) || ((a.bit || 0) - (b.bit || 0)) || String(a.name).localeCompare(String(b.name)));
+    return list;
+  }
+  function xrefWarn(g) {
+    // ugyanazt a bitet több tekercs is írja (TIA: többszörös hozzárendelés)
+    const coils = g.refs.filter((r) => r.access === 'W' && g.kind === 'mem' && !g.size);
+    return coils.length > 1 ? `${coils.length} helyen írja a program` : '';
+  }
+  function renderXref(ed) {
+    if (!S.xrefOpenSet) S.xrefOpenSet = new Set();
+    const list = xrefGroups(S.xrefFilter);
+    const locText = (r) => `${r.block} [${r.blockType}${r.blockNum}] H${r.net + 1}`;
+    const rows = [];
+    for (const g of list) {
+      const open = S.xrefOpenSet.has(g.key) || !!S.xrefFilter;
+      const w = xrefWarn(g);
+      rows.push(h('tr', { class: 'xr-obj' + (g.refs.length ? '' : ' unused'), 'data-xkey': g.key },
+        h('td', { class: 'tw-cell' }, g.refs.length ? h('button', { class: 'tw', onclick: () => { if (S.xrefOpenSet.has(g.key)) S.xrefOpenSet.delete(g.key); else S.xrefOpenSet.add(g.key); renderEditor(); } }, open ? '▾' : '▸') : ''),
+        h('td', { class: 'xr-name' }, g.name + (g.local ? ` (${g.refs[0].block})` : '')),
+        h('td', { class: 'num' }, g.refs.length || '–'),
+        h('td', {}, g.refs.length ? '' : 'Nincs használva'),
+        h('td', {}, ''), h('td', {}, ''),
+        h('td', { class: 'mono' }, g.addr || ''),
+        h('td', {}, g.type || ''),
+        h('td', { class: 'warn' }, w ? '⚠ ' + w : '')));
+      if (open) for (const r of g.refs) rows.push(h('tr', { class: 'xr-ref', 'data-xref': r.elem },
+        h('td', {}), h('td', {}),
+        h('td', {}),
+        h('td', {}, h('a', { href: '#', class: 'xr-loc', onclick: (e) => { e.preventDefault(); gotoMessage({ blockId: r.blockId, network: r.net, elem: r.elem }); } }, locText(r))),
+        h('td', {}, XREF_ACCESS[r.access] || r.access),
+        h('td', { class: 'mono' }, r.as),
+        h('td', {}), h('td', {}), h('td', {})));
+    }
+    const fin = h('input', { id: 'xref-filter', value: S.xrefFilter || '', placeholder: 'Szűrés: név vagy cím (pl. "Start", %Q0.0, MW10)', style: { width: '320px' } });
+    fin.addEventListener('input', () => { S.xrefFilter = fin.value; const pos = fin.selectionStart; renderEditor(); const n = $('#xref-filter'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+    ed.append(
+      h('div', { class: 'edbar' },
+        h('b', { style: { color: 'var(--heading)' } }, 'Kereszthivatkozások – ' + S.project.device.name),
+        h('div', { class: 'tsep' }), fin,
+        h('label', { class: 'chk-l' }, h('input', { type: 'checkbox', id: 'xref-unused', checked: !!S.xrefUnused, onchange: (e) => { S.xrefUnused = e.target.checked; renderEditor(); } }), ' Használaton kívüli PLC-változók is'),
+        h('div', { class: 'grow' }),
+        h('button', { class: 'tb', onclick: () => { list.forEach((g) => S.xrefOpenSet.add(g.key)); renderEditor(); } }, 'Mind kibontása'),
+        h('button', { class: 'tb', onclick: () => { S.xrefOpenSet.clear(); renderEditor(); } }, 'Mind összecsukása'),
+        h('button', { class: 'tb', onclick: () => { S.compiled = null; renderEditor(); } }, 'Frissítés')),
+      h('div', { class: 'tblwrap' }, h('table', { class: 'grid xref-t', id: 'xref-table' },
+        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Objektum'), h('th', {}, 'Darab'), h('th', {}, 'Hely'), h('th', {}, 'Elérés'), h('th', {}, 'Mint'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Megjegyzés'))),
+        h('tbody', {}, rows.length ? rows : [h('tr', {}, h('td', { colspan: 9, class: 'hint' }, S.xrefFilter ? 'Nincs találat.' : 'A program még nem hivatkozik változóra.'))]))),
+      h('div', { class: 'tblwrap hint' }, 'A hely nevére kattintva a szerkesztő a hivatkozó hálózatra ugrik. A kereszthivatkozást a programban egy elem jobb klikkes menüjéből vagy az F11 billentyűvel is megnyithatod.'));
+  }
+
+  // Hívási struktúra: OB-k → hívott FC/FB-k (példány-DB-vel), rekurzívan; a hívás helye (hálózat)
+  function callStructure() {
+    const p = S.project;
+    const byName = new Map(p.blocks.map((b) => [b.name.toLowerCase(), b]));
+    const callsOf = (b) => {
+      const out = [];
+      (b.networks || []).forEach((n, ni) => T.walk(n.root, (el) => { if (el.t === 'B' && el.k === 'CALL') { const cb = byName.get(String(el.block || '').toLowerCase()); out.push({ cb, name: el.block, inst: el.inst, net: ni, elem: el.id }); } }));
+      return out;
+    };
+    const called = new Set();
+    for (const b of p.blocks) if (b.type !== 'DB') for (const c of callsOf(b)) if (c.cb) called.add(c.cb.id);
+    const roots = sortedBlocks().filter((b) => b.type === 'OB').concat(sortedBlocks().filter((b) => (b.type === 'FC' || b.type === 'FB') && !called.has(b.id)));
+    return { roots, callsOf };
+  }
+  function renderProgInfo(ed) {
+    const tab = S.pinfoTab || 'calls';
+    const c = compiledForInfo();
+    const tabs = [['calls', 'Hívási struktúra'], ['assign', 'Kiosztási lista'], ['res', 'Erőforrások']];
+    const body = h('div', { class: 'tblwrap' });
+    if (tab === 'calls') {
+      const { roots, callsOf } = callStructure();
+      const rows = [];
+      const walkB = (b, depth, via, path) => {
+        const loop = path.has(b.id);
+        rows.push(h('tr', { class: 'cs-row' },
+          h('td', { style: { paddingLeft: 6 + depth * 18 + 'px' } }, (depth ? '└ ' : '') + blockLabel(b) + (via && via.inst ? `, ${via.inst}` : '') + (loop ? ' (rekurzió!)' : '')),
+          h('td', {}, via ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); gotoMessage({ blockId: via.from.id, network: via.net, elem: via.elem }); } }, `${via.from.name} H${via.net + 1}`) : ''),
+          h('td', {}, b.type === 'OB' ? (b.number === 1 ? 'Főciklus' : b.number === 100 ? 'Indítás' : 'Szervezőblokk') : b.type === 'FB' ? 'Funkcióblokk' : 'Függvény'),
+          h('td', {}, b.comment || '')));
+        if (loop || depth > 15) return;
+        const np = new Set(path); np.add(b.id);
+        for (const cl of callsOf(b)) {
+          if (!cl.cb) { rows.push(h('tr', {}, h('td', { style: { paddingLeft: 6 + (depth + 1) * 18 + 'px', color: 'var(--err)' } }, '└ ' + cl.name + ' (nem létezik)'), h('td', {}), h('td', {}), h('td', {}))); continue; }
+          walkB(cl.cb, depth + 1, { from: b, net: cl.net, elem: cl.elem, inst: cl.inst }, np);
+        }
+      };
+      roots.forEach((b) => walkB(b, 0, null, new Set()));
+      body.append(h('table', { class: 'grid', id: 'calls-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Hívási struktúra'), h('th', {}, 'Hely'), h('th', {}, 'Fajta'), h('th', {}, 'Megjegyzés'))), h('tbody', {}, rows)));
+    } else if (tab === 'assign') {
+      body.append(assignmentView(c));
+    } else {
+      const img = c && c.image ? c.image.length : 0;
+      const row = (n, used, max, unit) => h('tr', {}, h('td', {}, n), h('td', { class: 'num' }, used === null ? '–' : used + ' ' + (unit || 'bájt')), h('td', { class: 'num' }, max ? max + ' ' + (unit || 'bájt') : ''),
+        h('td', {}, max && used !== null ? h('div', { class: 'res-bar' }, h('i', { style: { width: Math.min(100, Math.round(used * 100 / max)) + '%' } })) : ''), h('td', { class: 'num' }, max && used !== null ? Math.round(used * 100 / max) + ' %' : ''));
+      body.append(h('table', { class: 'grid', id: 'res-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Erőforrás'), h('th', {}, 'Használt'), h('th', {}, 'Rendelkezésre áll'), h('th', {}), h('th', {}))),
+        h('tbody', {},
+          row('Programkép (betöltési memória)', c ? img : null, 16384),
+          row('Kód', c ? c.codeSize : null, null),
+          row('Adatblokkok (D)', c ? c.dSize : null, T.AREA_SIZE[T.AREA.D]),
+          row('Bitmemória (M) – legmagasabb használt bájt', c ? c.maxM : null, T.AREA_SIZE[T.AREA.M]),
+          row('Rejtett példánymemória (OB/FC)', c ? c.xSize : null, T.AREA_SIZE[T.AREA.X]),
+          row('Bemenetek (I)', null, T.AREA_SIZE[T.AREA.I]), row('Kimenetek (Q)', null, T.AREA_SIZE[T.AREA.Q]),
+          row('Blokkok száma', S.project.blocks.length, null, 'db'))),
+        c && !c.ok ? h('p', { class: 'hint' }, 'A program fordítása hibás – az értékek az utolsó sikeres fordításéi lehetnek.') : null);
+    }
+    ed.append(
+      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, 'Programinformáció – ' + S.project.device.name), h('div', { class: 'tsep' }),
+        ...tabs.map(([k, l]) => h('button', { class: 'tb' + (k === tab ? ' active' : ''), 'data-pitab': k, onclick: () => { S.pinfoTab = k; renderEditor(); } }, l)),
+        h('div', { class: 'grow' }), h('button', { class: 'tb', onclick: () => { S.compiled = null; renderEditor(); } }, 'Frissítés')),
+      body);
+  }
+  // Kiosztási lista (TIA: Assignment list): bájtonként a 8 bit és a B/W/D elérés
+  function assignmentView(c) {
+    const a = T.assignmentList(S.project, c);
+    const pinBits = { I: new Set(), Q: new Set() };
+    for (const pn of (S.project.device && S.project.device.pins) || []) { const pa = T.parseAddress(pn.addr || ''); if (pa && (pa.area === 0 || pa.area === 1) && !pa.width) pinBits[pa.area ? 'Q' : 'I'].add(pa.offset * 8 + pa.bit); }
+    const area = S.assignArea || 'I';
+    const m = a[area];
+    const bytes = new Set(m.keys());
+    if (area !== 'M') for (const v of pinBits[area]) bytes.add(v >> 3);
+    const list = Array.from(bytes).sort((x, y) => x - y);
+    const head = h('tr', {}, h('th', {}, 'Bájt'), ...[7, 6, 5, 4, 3, 2, 1, 0].map((i) => h('th', {}, String(i))), h('th', {}, 'B/W/D'), h('th', {}, 'PLC-változók'));
+    const rows = list.map((b) => {
+      const e = m.get(b) || { bits: Array.from({ length: 8 }, () => ({})), byte: { sizes: new Set() }, tags: [], sys: '' };
+      const cells = [7, 6, 5, 4, 3, 2, 1, 0].map((i) => {
+        const x = e.bits[i], hw = area !== 'M' && pinBits[area].has(b * 8 + i);
+        const cls = (x.r || x.w ? 'used' : '') + (hw ? ' hw' : '');
+        return h('td', { class: 'as-bit ' + cls, title: (hw ? 'Lábhoz rendelt bemenet/kimenet. ' : '') + (x.w ? 'Írja a program. ' : '') + (x.r ? 'Olvassa a program.' : '') }, x.w ? '■' : x.r ? '□' : hw ? '·' : '');
+      });
+      const sz = Array.from(e.byte.sizes || []).sort().map((z) => ({ 1: 'B', 2: 'W', 4: 'D' }[z])).join(' ');
+      return h('tr', { 'data-abyte': b }, h('td', { class: 'mono' }, `%${area}B${b}`), ...cells, h('td', { class: 'mono' + (sz ? ' used' : '') }, sz),
+        h('td', {}, (e.sys ? e.sys + (e.tags.length ? ', ' : '') : '') + Array.from(new Set(e.tags)).join(', ')));
+    });
+    return h('div', {},
+      h('div', { class: 'seg', style: { margin: '6px 0' } }, ...['I', 'Q', 'M'].map((L) => h('button', { class: 'tb' + (L === area ? ' active' : ''), 'data-aarea': L, onclick: () => { S.assignArea = L; renderEditor(); } }, { I: 'Bemenetek (I)', Q: 'Kimenetek (Q)', M: 'Bitmemória (M)' }[L]))),
+      h('table', { class: 'grid assign-t', id: 'assign-table' }, h('thead', {}, head), h('tbody', {}, rows.length ? rows : [h('tr', {}, h('td', { colspan: 11, class: 'hint' }, 'Ezen a területen nincs foglalt cím.'))])),
+      h('p', { class: 'hint' }, '■ = a program írja, □ = a program csak olvassa, · = lábhoz rendelt, de a program nem használja. A B/W/D oszlop a bájtos, szavas és duplaszavas elérést mutatja.'));
   }
   function onlineReady() {
     if (S.target === 'sim') { if (!S.sim.vm) { toast('Előbb töltsd le a programot a szimulátorba.', 'err'); return false; } return true; }
@@ -6816,7 +7015,7 @@
   function shortcutsHelp() {
     const k = [['Shift+F2', 'Záróérintkező / ÉS bemenet'], ['Shift+F3', 'Nyitóérintkező / negált bemenet'], ['Shift+F7', 'Tekercs / hozzárendelés'], ['Shift+F8', 'Párhuzamos ág (VAGY) a kijelölés köré'], ['Húzás két pont között', 'Új párhuzamos ág (LAD)'], ['Húzás az ág sarkánál', 'Ág elejének/végének áthelyezése'], ['Érintkező a doboz bemenetére', 'Logika a doboz R / R1 / S1 … bemenete elé'],
       ['Del', 'Kijelölt elem / üres hálózat törlése'], ['Ctrl+C / Ctrl+V', 'Elem vagy hálózat másolása / beillesztése'], ['Ctrl+Z / Ctrl+Y', 'Visszavonás / újra'], ['Ctrl+S', 'Mentés'], ['Ctrl+O', 'Megnyitás'],
-      ['Ctrl+B', 'Fordítás'], ['Ctrl+L', 'Letöltés'], ['Ctrl+K', 'Online kapcsolat'], ['Ctrl+M', 'Megfigyelés be/ki'], ['Ctrl+E', 'Kapcsolgatás kattintással be/ki'], ['Jobb klikk', 'Típus cseréje, adattípus, műveletek'], ['Tab', 'Operandus-szerkesztésnél: következő operandus'], ['Shift+kattintás', 'Több elem kijelölése']];
+      ['Ctrl+B', 'Fordítás'], ['F11', 'Kereszthivatkozások (a kijelölt operandusra)'], ['Ctrl+L', 'Letöltés'], ['Ctrl+K', 'Online kapcsolat'], ['Ctrl+M', 'Megfigyelés be/ki'], ['Ctrl+E', 'Kapcsolgatás kattintással be/ki'], ['Jobb klikk', 'Típus cseréje, adattípus, műveletek'], ['Tab', 'Operandus-szerkesztésnél: következő operandus'], ['Shift+kattintás', 'Több elem kijelölése']];
     modal('Gyorsbillentyűk', h('div', { class: 'kbd-list' }, k.flatMap(([a, b]) => [h('kbd', {}, a), h('span', {}, b)])), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
   }
   function gettingStarted() {
@@ -7337,6 +7536,7 @@
     if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); if (e.shiftKey) connectNet(); else connectPlc(); return; }
     if (ctrl && e.key.toLowerCase() === 'm') { e.preventDefault(); toggleMonitor(); return; }
     if (ctrl && e.key.toLowerCase() === 'e') { e.preventDefault(); setToggleMode(!S.toggleMode); return; }
+    if (e.key === 'F11' && !ctrl) { e.preventDefault(); const sel = !inField && inCodeEditor() ? selectedElement() : null; openXref(sel ? xrefTextOf(sel) || '' : ''); return; }
     if (ctrl && (e.key === '+' || e.key === '=')) { e.preventDefault(); zoom(0.1); return; }
     if (ctrl && e.key === '-') { e.preventDefault(); zoom(-0.1); return; }
     if (ctrl && e.key === '0') { e.preventDefault(); S.zoom = 1; renderEditor(); return; }

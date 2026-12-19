@@ -859,3 +859,17 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 .pgp .props .pgp-row input:not([type=number]) { min-width: 0; }
 /* optimalizált elérésű DB: nincs eltolás */
 table.db-opt .off { display: none; }
+/* Kereszthivatkozások, programinformáció (0.11.0) */
+table.xref-t tr.xr-obj td { font-weight: 600; background: var(--panel2, rgba(127,127,127,.06)); }
+table.xref-t tr.xr-obj.unused td { color: var(--muted); font-weight: 400; }
+table.xref-t td.warn { color: var(--warn); font-weight: 600; }
+table.xref-t td, table.assign-t td, #calls-table td, #res-table td { padding: 3px 6px; }
+table.xref-t td.mono, table.assign-t td.mono { font-family: var(--mono); font-size: 12px; }
+table.xref-t .tw { border: 0; background: none; cursor: pointer; color: var(--muted); }
+a.xr-loc { color: var(--sel); }
+table.assign-t td.as-bit { text-align: center; width: 26px; font-family: var(--mono); }
+table.assign-t td.as-bit.used, table.assign-t td.used { color: var(--sel); font-weight: 700; }
+table.assign-t td.as-bit.hw { background: rgba(23,163,74,.10); }
+.res-bar { width: 160px; height: 8px; border-radius: 4px; background: rgba(127,127,127,.2); overflow: hidden; }
+.res-bar i { display: block; height: 100%; background: var(--sel); }
+label.chk-l { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
