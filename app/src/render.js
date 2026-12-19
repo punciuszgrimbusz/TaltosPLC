@@ -24,10 +24,13 @@
   // ------------------------------------------------------------------
   // Operandus megjelenítése (cím + szimbolikus név, mint a TIA-ban)
   // ------------------------------------------------------------------
-  function opDisplay(text, ctx) {
+  // pin: a doboz lábának leírója – { opt } nem kötelező láb (üresen „...”, nem hiba), { remote } a GET/PUT ADDR_1-e:
+  // a PARTNER PLC címe, ezért nem a saját változók között oldjuk fel (nem kap helyi nevet, nem hiba, ha nálunk nincs ilyen DB)
+  function opDisplay(text, ctx, pin) {
     const s = String(text == null ? '' : text).trim();
-    if (!s) return { l1: '', l2: '<??.?>', cls: 'op-missing' };
-    // P#-mutató (GET/PUT ADDR_1, RD_1, SD_1): állandó területleírás, nem operandus
+    if (!s) return pin && pin.opt ? { l1: '', l2: '...', cls: 'op-opt' } : { l1: '', l2: '<??.?>', cls: 'op-missing' };
+    if (pin && pin.remote) return T.parsePtr(s).error ? { l1: '', l2: s, cls: 'op-bad', o: null } : { l1: '', l2: s, cls: 'op-remote', o: null };
+    // P#-mutató (GET/PUT RD_1, SD_1): állandó területleírás, nem operandus
     if (/^P#/i.test(s)) return T.parsePtr(s).error ? { l1: '', l2: s, cls: 'op-bad', o: null } : { l1: '', l2: s, cls: 'op-const', o: null };
     const o = T.parseOperand(s, ctx.symbols);
     if (o.error) return { l1: '', l2: s, cls: 'op-bad', o: null };
@@ -38,6 +41,14 @@
     if (t) return { l1: o.addr, l2: '"' + t + '"', cls: 'op-tag', o };
     return { l1: '', l2: o.addr, cls: 'op-abs', o };
   }
+  // GET/PUT: a konfiguráció (kapcsolati és blokkparaméterek) ablakát nyitó kis ikon a doboz jobb felső sarkában
+  function cfgIcon(g, x, y, el) {
+    const ig = S('g', { class: 'box-cfg', 'data-pgcfg': el.id }, g);
+    S('rect', { x, y, width: 12, height: 12, rx: 2 }, ig);
+    S('path', { d: `M${x + 3} ${y + 4}h6M${x + 3} ${y + 8}h6M${x + 5} ${y + 2.5}v3M${x + 7} ${y + 6.5}v3` }, ig);
+    S('title', {}, ig).textContent = 'Konfiguráció: kapcsolati paraméterek és blokkparaméterek';
+  }
+  const pinOpts = (b, w) => { const p = (w && w.pin) || w; const remote = !!(b && b.remote && p && p.n === 'ADDR_1'); return p && (p.opt || remote) ? { opt: !!p.opt, remote } : null; };
   function monValue(o, ctx) {
     if (!ctx.monitor || !o || o.kind !== 'mem') return null;
     const v = T.readOperandValue(ctx.monitor.mem, o, ctx.monitor.diBase);
@@ -57,7 +68,7 @@
   }
   function opText(g, x, y, text, ctx, key, anchor, opts) {
     opts = opts || {};
-    const d = opDisplay(text, ctx);
+    const d = opDisplay(text, ctx, opts.pin);
     const a = anchor || 'middle';
     const grp = S('g', { class: 'opnd ' + d.cls, 'data-op': key }, g);
     const w = Math.max(40, textW(d.l2) + 8, textW(d.l1, 5.8) + 8);
@@ -65,6 +76,8 @@
     S('rect', { x: rx, y: y - 25, width: w, height: 30, class: 'op-hit' }, grp);
     if (d.l1) txt(grp, x, y - 13, d.l1, 'op-addr', a);
     txt(grp, x, y, d.l2, 'op-name', a);
+    if (d.cls === 'op-remote') S('title', {}, grp).textContent = 'Távoli terület a partner PLC-n (ADDR_1) – nem a saját memória';
+    else if (d.cls === 'op-opt') S('title', {}, grp).textContent = 'Nem kötelező kimenet – kattints, ha változóba kötnéd';
     d.raw = opRaw(d, ctx);
     if (d.raw !== null && d.o.type === T.T.BOOL && opts.pill !== false) {
       const tw = textW(d.l2);
@@ -526,6 +539,7 @@
         const on = pw && pw.out;
         S('rect', { x: bx, y: by, width: BW, height: boxH, rx: 3, class: 'box-r' + (on ? ' on' : '') + (b.isCall ? ' call' : '') + (b.missing ? ' missing' : '') }, gg);
         txt(gg, bx + BW / 2, by + 15, b.title, 'box-title');
+        if (b.remote) cfgIcon(gg, bx + BW - 15, by + 4, el);
         const dl = dtLabel(el, b);
         if (dl) {
           const dtg = S('g', { class: b.dtypes ? 'dt' : '', 'data-op': b.dtypes ? el.id + '|dt' : undefined }, gg);
@@ -563,7 +577,7 @@
           } else {
             S('line', { x1: bx - 12, y1: py, x2: bx, y2: py, class: 'pin' }, gg);
             txt(gg, bx + 6, py + 4, pinLabel(p), 'pin-n', 'start');
-            opText(gg, bx - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: bx - 16, valueAnchor: 'end' });
+            opText(gg, bx - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: bx - 16, valueAnchor: 'end', pin: pinOpts(b, p) });
             if (isLogicPin(p)) pinDropSlot(gg, el, p, bx - 14, py);
           }
         });
@@ -576,7 +590,7 @@
             S('line', { x1: bx + BW, y1: py, x2: bx + BW + 12, y2: py, class: 'pin' }, gg);
             txt(gg, bx + BW - 6, py + 4, pinLabel(p), 'pin-n', 'end');
             if (isLabelPin(p)) labelPinText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], el.id + '|pin:' + p.n, 'start');
-            else opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start' });
+            else opText(gg, bx + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: bx + BW + 16, valueAnchor: 'start', pin: pinOpts(b, p) });
           }
         });
         const vm = varPinMark(el, b, left, right);
@@ -883,6 +897,7 @@
       const osig = fbdSignal(n, ctx);
       S('rect', { x: X, y: Y, width: BW, height: boxH, rx: 3, class: 'box-r' + (osig ? ' on' : '') }, gg);
       txt(gg, X + BW / 2, Y + 15, b.title, 'box-title');
+      if (b.remote) cfgIcon(gg, X + BW - 15, Y + 4, el);
       const dl = dtLabel(el, b);
       if (dl) { const dtg = S('g', { class: b.dtypes ? 'dt' : '', 'data-op': b.dtypes ? el.id + '|dt' : undefined }, gg); txt(dtg, X + BW / 2, Y + 28, dl, 'box-dt'); }
       if (b.inst) instText(gg, X + BW / 2, y + lshift + 20, el.inst, el.id + '|inst', BW + 20);
@@ -911,7 +926,7 @@
         } else {
           S('line', { x1: X - 12, y1: py, x2: X, y2: py, class: 'pin' }, gg);
           txt(gg, X + 6, py + 4, pinLabel(p), 'pin-n', 'start');
-          opText(gg, X - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: X - 16, valueAnchor: 'end' });
+          opText(gg, X - 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'end', { valueY: py - 8, valueX: X - 16, valueAnchor: 'end', pin: pinOpts(b, p) });
           if (!inlineCmp && isLogicPin(p)) pinDropSlot(gg, el, p, X - 14, py);
         }
       });
@@ -925,7 +940,7 @@
           S('line', { x1: X + BW, y1: py, x2: X + BW + 12, y2: py, class: 'pin' }, gg);
           txt(gg, X + BW - 6, py + 4, pinLabel(p), 'pin-n', 'end');
           if (isLabelPin(p)) labelPinText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], el.id + '|pin:' + p.n, 'start');
-          else opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start' });
+          else opText(gg, X + BW + 16, py + 5, (el.pins || {})[p.n], ctx, el.id + '|pin:' + p.n, 'start', { valueY: py - 8, valueX: X + BW + 16, valueAnchor: 'start', pin: pinOpts(b, p) });
         }
       });
       const vm = !inlineCmp && varPinMark(el, b, lrows, right);

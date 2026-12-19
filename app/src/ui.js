@@ -1394,6 +1394,12 @@
       }
       return;
     }
+    const cfgEl = e.target.closest('[data-pgcfg]');
+    if (cfgEl && e.target.closest('.network')) {
+      const ni = +e.target.closest('.network').dataset.net, el = T.findNode(block().networks[ni].root, cfgEl.getAttribute('data-pgcfg'));
+      if (el) { S.sel = { net: ni, ids: [el.id] }; markSelection(); pgParamsDialog(el); }
+      return;
+    }
     const addEl = e.target.closest('[data-addpin]');
     if (addEl && e.target.closest('.network')) { addPinClick(+e.target.closest('.network').dataset.net, addEl.getAttribute('data-addpin')); return; }
     const opEl = e.target.closest('[data-op]');
@@ -1632,7 +1638,7 @@
         if (d) items.push({ l: `Példány-DB megnyitása (${d.name})`, f: () => openTab(blockTab(d)) });
       }
     } else if (el && el.t === 'B') {
-      if (T.BOX[el.k] && T.BOX[el.k].remote) items.push({ head: el.k + ' – blokkparaméterek' }, { l: 'Kapcsolat és területek…', f: () => pgParamsDialog(el) });
+      if (T.BOX[el.k] && T.BOX[el.k].remote) items.push({ head: el.k + ' – konfiguráció' }, { l: 'Kapcsolati paraméterek…', f: () => pgParamsDialog(el, 'conn') }, { l: 'Blokkparaméterek…', f: () => pgParamsDialog(el, 'blk') });
       const opHit = e.target.closest('[data-op]');
       const pk = opHit ? opHit.getAttribute('data-op').split('|pin:') : null;
       items.push(...pinMenuItems(ni, el, pk && pk.length === 2 && pk[0] === el.id ? pk[1] : null));
@@ -1906,6 +1912,8 @@
   function normalizeOperand(s, key) {
     s = String(s || '').trim();
     if (!s || plainField(key)) return s;
+    // GET/PUT ADDR_1: a partner címe – nem a saját változók között keressük (mutató vagy abszolút cím, nagybetűvel)
+    if (key === 'pin:ADDR_1') { const r = T.parsePtr(s); return r.error ? s : /^P#/i.test(s) ? r.text : (T.parseAddress(s) || { text: s }).text; }
     // "DB".Változó (vagy "DB"."Változó") – érintetlenül hagyjuk
     if (/^"[^"]+"\.\S/.test(s)) return s;
     if (s.startsWith('"')) return s.endsWith('"') && s.length > 1 ? s : s + '"';
@@ -2395,7 +2403,7 @@
   function svgPoint(svg, cx, cy) { const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy; return pt.matrixTransform(svg.getScreenCTM().inverse()); }
   function onEditorMouseDown(e) {
     if (e.button !== 0 || S.toggleMode || !inCodeEditor() || e.target.closest('input,textarea,button')) return;
-    if (e.target.closest('[data-addpin]')) { e.preventDefault(); return; }
+    if (e.target.closest('[data-addpin],[data-pgcfg]')) { e.preventDefault(); return; }
     const bh = e.target.closest('[data-bh]');
     const sl = !bh && e.target.closest('[data-slot]');
     if (!bh && !sl) {
@@ -3081,7 +3089,7 @@
       const pp = c.partner ? others.find((x) => x.id === c.partner) : null;
       const ps = pp ? T.mbServerOf(pp.device) : null;
       return h('tr', { class: msgs.some((m) => m.err && m.conn === c.id) ? 'bad' : '' },
-        h('td', {}, h('input', { class: 'mb-n pg-id', type: 'number', min: 1, max: 65535, value: c.id, title: 'A GET/PUT utasítás ID bemenetére ezt írd', onchange: (e) => setC(k, 'id', Math.round(+e.target.value) || 1) })),
+        h('td', {}, h('input', { class: 'mb-n pg-id', type: 'number', min: 1, max: 65535, value: c.id, title: 'Kapcsolat-azonosító (decimálisan) – a GET/PUT utasítás ID bemenetén hexában látszik', onchange: (e) => { const nv = Math.round(+e.target.value) || 1, old = +c.id; mutate(() => { d.conns[k].id = nv; for (const u of pgUsers(old)) u.el.pins.ID = T.connIdText(nv); }); } }), ' ', h('code', { class: 'hint' }, T.connIdText(c.id))),
         h('td', {}, h('input', { class: 'pg-name', value: c.name, onchange: (e) => setC(k, 'name', e.target.value.trim() || 'Kapcsolat_' + c.id) })),
         h('td', {}, h('select', { class: 'pg-conn', onchange: (e) => setC(k, 'conn', e.target.value) }, Object.entries(T.COMM_KINDS).map(([v, t]) => h('option', { value: v, selected: c.conn === v }, t)))),
         h('td', {}, h('select', { class: 'pg-partner', onchange: (e) => setC(k, 'partner', e.target.value) },
@@ -3093,7 +3101,7 @@
     });
     const addConn = () => mutate(() => {
       d.conns = d.conns || [];
-      let id = 1; while (d.conns.some((c) => +c.id === id)) id++;
+      const id = T.nextConnId(d);
       const pp = others[0];
       d.conns.push({ id, name: pp ? pp.device.name : 'Kapcsolat_' + id, conn: pp && T.mbServerOf(pp.device).rtu && !T.mbServerOf(pp.device).tcp ? 'rtu' : 'wifi', partner: pp ? pp.id : '', host: '', ip: '', unit: 1 });
     });
@@ -3116,14 +3124,16 @@
         h('table', { class: 'grid', id: 'srv-areas', style: { marginTop: '8px' } },
           h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Irány'), h('th', {}, 'Szavak'), h('th', {}, 'PLC-cím'), h('th', {}, 'Regiszter'), h('th', {}, 'Megjegyzés'), h('th', {}))),
           h('tbody', {}, areaRows)),
-        h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'srv-add', onclick: addArea }, '+ Átadási terület')),
-        h('label', { class: 'chk', style: { display: 'block', marginTop: '8px' } }, h('input', { type: 'checkbox', id: 'srv-pg', checked: !!srv.putget, onchange: (e) => setS('putget', e.target.checked) }), h('b', {}, 'PUT/GET-hozzáférés engedélyezése'), ' – távoli partnerek GET/PUT utasítással olvashatják az I/Q/M/DB-területet és írhatják az M/DB-területet'),
-        srv.putget ? h('p', { class: 'cat-warn' }, 'Figyelem: a Modbusnak nincs jelszava – a hálózaton bárki, aki eléri a PLC-t, olvashatja és (M/DB) írhatja a memóriáját. Csak zárt, saját hálózaton kapcsold be; programletöltés, RUN/STOP és a beállítások hálózatról továbbra sem érhetők el.') : null)
+        h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'srv-add', onclick: addArea }, '+ Átadási terület')))
         : null,
+      // TIA: Protection & Security → Connection mechanisms – a partner oldali engedély, a szerver-módtól függetlenül
+      h('h5', { id: 'prot-conn' }, 'Védelem és biztonság – Kapcsolati mechanizmusok'),
+      h('label', { class: 'chk', style: { display: 'block', margin: '4px 0' } }, h('input', { type: 'checkbox', id: 'srv-pg', checked: !!srv.putget, onchange: (e) => setS('putget', e.target.checked) }), h('b', {}, 'PUT/GET-hozzáférés engedélyezése a távoli partnereknek'), ' – más PLC-k GET utasítással olvashatják ennek a PLC-nek az I/Q/M/DB-területét, PUT-tal írhatják az M/DB-területét (a TáltosNeten az 502-es porton; csak szabványos elérésű DB-k)'),
+      srv.putget ? h('p', { class: 'cat-warn' }, 'Figyelem: a Modbusnak nincs jelszava – a hálózaton bárki, aki eléri a PLC-t, olvashatja és (M/DB) írhatja a memóriáját. Csak zárt, saját hálózaton kapcsold be; programletöltés, RUN/STOP és a beállítások hálózatról továbbra sem érhetők el.') : null,
       h('h5', {}, 'PUT/GET-kapcsolatok (a GET/PUT utasítás ID-je)'),
       conns.length ? h('table', { class: 'grid', id: 'pg-conns' },
         h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, 'Név'), h('th', {}, 'Út'), h('th', {}, 'Partner'), h('th', {}, 'Cím'), h('th', {}))),
-        h('tbody', {}, connRows)) : h('p', { class: 'hint' }, 'Nincs kapcsolat. A GET (adat olvasása másik PLC-ből) és a PUT (adat írása másik PLC-be) utasítás ID bemenete egy itteni kapcsolatra mutat; a partneren engedélyezni kell a PUT/GET-hozzáférést.'),
+        h('tbody', {}, connRows)) : h('p', { class: 'hint' }, 'Nincs kapcsolat. A kapcsolatot legegyszerűbben a GET / PUT doboz konfigurációjában hozod létre (a doboz sarkában lévő ikon → Kapcsolati paraméterek → partner); ide is felveheted. A partneren engedélyezni kell a PUT/GET-hozzáférést.'),
       h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'pg-add', onclick: addConn }, '+ PUT/GET-kapcsolat'),
         h('button', { class: 'btn', id: 'pg-doc', title: 'Lépésről lépésre: két PLC adatcseréje GET/PUT utasítással', onclick: () => openDoc('putget') }, 'Kézikönyv…')),
       msgs.length ? h('div', { id: 'comm-msgs' }, msgs.map((m) => h('p', { class: m.err ? 'cat-warn bad' : 'cat-warn' }, m.msg))) : null);
@@ -3579,7 +3589,9 @@
       if (b.dt2types) rows.push(h('label', {}, 'Cél típusa'), h('select', { onchange: (e) => mutate(() => { el.dt2 = e.target.value; }) }, b.dt2types.map((t) => h('option', { selected: t === (el.dt2 || b.dt2) }, t))));
       if (b.inst) field('Példány (instance)', 'inst');
       for (const p of T.boxOperandPins(b)) field((p.label ? p.n + ' ' + p.label : p.n) + (p.t === 'Label' ? ' (ugrási címke)' : '') + (p.opt ? ' (opcionális)' : ''), 'pin:' + p.n);
-      if (b.remote) rows.push(h('label', {}, 'Blokkparaméterek'), h('button', { class: 'btn', id: 'pgp-open', title: 'A kapcsolat és a távoli / helyi terület megadása mezőkben – a P#-mutatót a Studio rakja össze', onclick: () => pgParamsDialog(el) }, 'Kapcsolat és területek…'));
+      if (b.remote) rows.push(h('label', {}, 'Konfiguráció'), h('span', { class: 'pgp-row' },
+        h('button', { class: 'btn', id: 'pgp-open', title: 'Partner, hálózat, kapcsolat-azonosító (ID) – a kapcsolat a PLC kapcsolattáblájába kerül', onclick: () => pgParamsDialog(el, 'conn') }, 'Kapcsolati paraméterek…'),
+        h('button', { class: 'btn', id: 'pgp-open-blk', title: 'A távoli és a saját terület megadása mezőkben – a P#-mutatót a Studio rakja össze', onclick: () => pgParamsDialog(el, 'blk') }, 'Blokkparaméterek…')));
     }
     const key = el.t === 'B' ? el.k : null;
     const help = key ? BOX_HELP[key] : el.t === 'O' && T.COILS[el.k] && (T.COILS[el.k].timer || T.COILS[el.k].timerRef) ? COIL_HELP[el.k] : null;
@@ -5380,6 +5392,7 @@
     if (s.kind === 'bus') { deleteBus(s.id); return; }
     if (s.kind === 'subnet') { deleteSubnet(s.id); return; }
     if (s.kind === 'link') { const p = plcById(s.id); if (p) disconnectLink(p); return; }
+    if (s.kind === 'pgc') { deletePgConn(pgConnOfSel(s)); return; }
     if (s.kind === 'plc') { const p = plcById(s.id); if (p) deleteDevice(p, 'plc'); return; }
     if (s.kind === 'pnl' || s.kind === 'pwire') { const d = panelById(s.id); if (d) { if (s.kind === 'pwire') disconnectPanel(d); else deletePanel(d); } return; }
     const dev = s.kind === 'dev' || s.kind === 'wire' ? fieldById(s.id) : null;
@@ -5585,6 +5598,7 @@
     if (S.netSel && S.netSel.kind === 'bus' && !busMembers(S.netSel.id).length) S.netSel = null;
     if (S.netSel && S.netSel.kind === 'plc' && !plcById(S.netSel.id)) S.netSel = null;
     if (S.netSel && S.netSel.kind === 'subnet' && !T.subnetById(sol, S.netSel.id)) S.netSel = null;
+    if (S.netSel && S.netSel.kind === 'pgc' && !pgConnOfSel(S.netSel)) S.netSel = null;
     if (S.netSel && S.netSel.kind === 'link' && !(plcById(S.netSel.id) && T.mbLinkOf(plcById(S.netSel.id).device).master)) S.netSel = null;
     const sel = S.netSel;
     // alapelhelyezés: PLC-k felül, terepi eszközök alul
@@ -5767,6 +5781,13 @@
       const sel = { kind: 'link', id: x.id };
       const e = [edge(`[data-plc="${m.id}"]`, 'bottom'), edge(`[data-plc="${x.id}"]`, 'bottom')].filter(Boolean).map((q) => Object.assign(q, { sel }));
       if (e.length === 2) out.push({ sel, color: 'o', cls: 'nv-conn', ends: e, label: `${L.conn === 'rtu' ? 'TáltosBus' : 'TáltosNet'} · ${m.device.name} → ${x.device.name}`, lcls: 'nv-net-l o' });
+    }
+    // PUT/GET-kapcsolatok (TIA: S7-kapcsolat a Connections nézetben): a kliens → a partner
+    for (const p of plcs()) for (const c of p.device.conns || []) {
+      const pp = c.partner ? plcById(c.partner) : null; if (!pp || pp === p) continue;
+      const sel = { kind: 'pgc', id: p.id + '~' + c.id };
+      const e = [edge(`[data-plc="${p.id}"]`, 'bottom'), edge(`[data-plc="${pp.id}"]`, 'bottom')].filter(Boolean).map((q) => Object.assign(q, { sel }));
+      if (e.length === 2) out.push({ sel, color: 'o', cls: 'nv-conn', ends: e, label: `PUT/GET · ${c.name} (ID ${T.connIdText(c.id)}) · ${p.device.name} → ${pp.device.name}`, lcls: 'nv-net-l o' });
     }
     for (const d of panelDevs()) {
       const m = d.master ? plcById(d.master) : null; if (!m) continue;
@@ -6068,6 +6089,7 @@
       return box;
     }
     if (s.kind === 'link') { linkProps(box, plcById(s.id)); return box; }
+    if (s.kind === 'pgc') { pgConnProps(box, pgConnOfSel(s)); return box; }
     if (s.kind === 'pnl' || s.kind === 'pwire') { panelProps(box, panelById(s.id), s.kind === 'pwire'); return box; }
     const d = fieldById(s.id);
     const tdd = T.findTdd(S.sol, d.tdd);
@@ -6889,8 +6911,12 @@
     }
     return root;
   }
-  // GET / PUT blokkparaméterei (a mérnöki szoftverek „Block parameters” párbeszéde mintájára): a kapcsolat (ID) és a távoli /
-  // helyi terület mezőkben; a P#-mutatót a Studio rakja össze, a kézi beírás a lábakon továbbra is megy.
+  // GET / PUT konfigurációja (Studio 0.10.5 – a mérnöki szoftverek „Properties → Configuration” lapja mintájára, két részben):
+  //  • Kapcsolati paraméterek: helyi és partner végpont, interfész, alhálózat, cím, kapcsolat-azonosító (ID, 256-tól = W#16#100),
+  //    kapcsolat neve – a kapcsolat a PLC kapcsolattáblájába (device.conns) kerül, az ID a dobozra;
+  //  • Blokkparaméterek: olvasási / írási terület a partneren (ADDR_1: kezdőcím + hossz + típus → P#-mutató), tárolási /
+  //    küldési terület a saját PLC-n (RD_1 / SD_1: változó szimbolikusan vagy kezdőcím + hossz), BUSY / ERROR / STATUS.
+  // A kézi beírás a lábakon továbbra is megy.
   const PG_UNITS = ['BYTE', 'WORD', 'INT', 'DWORD', 'DINT', 'REAL', 'CHAR', 'TIME'];
   function ptrText(a) {
     return a.area === 'DB' ? `P#DB${a.db}.DBX${a.off}.0 ${a.unit} ${a.n}` : `P#${a.area}${a.off}.0 ${a.unit} ${a.n}`;
@@ -6906,103 +6932,285 @@
     }
     return Object.assign({ area: 'DB', db: 1, off: 0, unit: 'BYTE', n: 1 }, def || {});
   }
-  function pgParamsDialog(el) {
+  // a terület kezdőcíme szövegként (mint a blokkparaméterek „Kezdőcím” mezője): DB1.DBX0.0, M100.0, I2.0
+  const startText = (a) => (a.area === 'DB' ? `DB${a.db}.DBX${a.off}.0` : `${a.area}${a.off}.0`);
+  // a „Kezdőcím” mező értelmezése: DB1.DBX0.0, %DB1.DBB4, M100.0, %MB100, %MW100 (szó → hossz 1 WORD), I2.0 …
+  function parseStart(text, areas) {
+    const s = String(text || '').trim().toUpperCase().replace(/\s+/g, '').replace(/^P#/, '');
+    if (!s) return { error: 'add meg a kezdőcímet (pl. DB1.DBX0.0 vagy M100.0)' };
+    let m = /^%?DB(\d+)\.DB([XBWD])(\d+)(?:\.([0-7]))?$/.exec(s), r = null;
+    if (m) r = { area: 'DB', db: +m[1], off: +m[3], bit: m[4] === undefined ? 0 : +m[4], w: m[2], bitForm: m[2] === 'X' };
+    else if ((m = /^%?([IQM])([BWD]?)(\d+)(?:\.([0-7]))?$/.exec(s))) r = { area: m[1], db: 0, off: +m[3], bit: m[4] === undefined ? 0 : +m[4], w: m[2] || 'X', bitForm: !m[2] };
+    if (!r) return { error: `érvénytelen kezdőcím: ${text} (pl. DB1.DBX0.0, M100.0)` };
+    if (r.bitForm && m[4] === undefined) return { error: `a bitcímhez pont is kell (pl. ${r.area === 'DB' ? 'DB' + r.db + '.DBX' : r.area}${r.off}.0)` };
+    if (r.bit) return { error: 'a terület csak bájthatáron kezdődhet (….0)' };
+    if (r.area === 'DB' && !(r.db >= 1 && r.db <= 65535)) return { error: 'a DB száma 1…65535' };
+    if (areas && !areas.includes(r.area)) return { error: `itt csak ${areas.join(', ')} terület adható meg` };
+    if (r.off > 65535) return { error: 'túl nagy kezdőcím' };
+    return r;
+  }
+  function pgParamsDialog(el, tab) {
     const isGet = el.k === 'GET';
     const ni = S.sel.net;
+    const me = S.project, dev = me.device;
     const pins = el.pins || {};
     const lpin = isGet ? 'RD_1' : 'SD_1';
-    const conns = S.project.device.conns || [];
-    const rem = ptrFields(pins.ADDR_1);
-    if (!isGet && rem.area !== 'DB' && rem.area !== 'M') rem.area = 'DB';
-    const ltext = String(pins[lpin] || '').trim();
-    const loc = ptrFields(/^P#/i.test(ltext) ? ltext : '', { area: 'M', off: 100, unit: rem.unit, n: rem.n });
-    let lmode = !ltext || /^P#/i.test(ltext) ? 'ptr' : 'var';
-    let idv = String(pins.ID || '').trim() || (conns[0] ? String(conns[0].id) : '');
+    const others = plcs().filter((x) => x !== me);
+    const conns = dev.conns || [];
+    const hasBus = T.hasRs485(dev);
+    const pinRaw = String(pins.ID || '').trim(), pinId = T.connIdOf(pinRaw);
+    const uniqName = () => { let k = conns.length + 1; while (conns.some((c) => c.name === 'Kapcsolat_' + k)) k++; return 'Kapcsolat_' + k; };
+    const freshConn = (pp, id) => ({ id: id || T.nextConnId(dev), name: uniqName(), conn: pp && T.mbServerOf(pp.device).rtu && !T.mbServerOf(pp.device).putget && hasBus ? 'rtu' : 'wifi', partner: pp ? pp.id : '', host: '', ip: '', unit: 1 });
+    let curConn = conns.find((c) => +c.id === pinId) || (!pinRaw ? conns[0] : null) || null;
+    let draft = curConn ? Object.assign({}, curConn) : freshConn(others[0], pinId && pinId > 0 ? pinId : 0);
 
-    const connText = (c) => {
-      const pp = c.partner ? plcById(c.partner) : null;
-      const kind = c.conn === 'rtu' ? 'TáltosBus' : 'TáltosNet';
-      const addr = c.conn === 'rtu' ? 'egység ' + (c.unit || 1) : (pp && T.plcIpOf(pp.device)) || c.ip || (c.host ? c.host + '.local' : 'nincs cím');
-      return `${c.id} – ${pp ? pp.device.name : c.name || 'kapcsolat'} (${kind}, ${addr})`;
+    // ---------------- Kapcsolati paraméterek ----------------
+    const connSel = h('select', { id: 'pgp-conn' });
+    const fillConnSel = () => {
+      connSel.innerHTML = '';
+      for (const c of conns) connSel.append(h('option', { value: 'c' + c.id, selected: curConn === c }, `${c.name} (ID ${T.connIdText(c.id)})`));
+      connSel.append(h('option', { value: 'new', selected: !curConn }, '‹új kapcsolat›'));
     };
-    const idSel = h('select', { id: 'pgp-id' },
-      conns.map((c) => h('option', { value: String(c.id), selected: String(c.id) === idv }, connText(c))),
-      idv && !conns.some((c) => String(c.id) === idv) ? h('option', { value: idv, selected: true }, `${idv} (nincs ilyen kapcsolat a táblában)`) : null);
-    const partnerInfo = h('div', { class: 'hint', id: 'pgp-partner' });
-    const showPartner = () => {
-      const c = conns.find((x) => String(x.id) === idSel.value);
-      const pp = c && c.partner ? plcById(c.partner) : null;
-      partnerInfo.textContent = !conns.length ? 'Ennek a PLC-nek még nincs PUT/GET-kapcsolata. Vegyél fel egyet: Eszközkonfiguráció → Eszközök közti kommunikáció → „+ PUT/GET-kapcsolat”.'
-        : !c ? 'A kiválasztott ID nem szerepel a kapcsolattáblában.'
-        : pp && !T.mbServerOf(pp.device).putget ? `Figyelem: a partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés – a kérés STATUS 4-gyel hiúsul meg.`
-        : pp ? `A partner: ${pp.device.name}. A DB számát és a változók eltolását a partner adatblokkjában (Eltolás oszlop – csak szabványos, nem optimalizált elérésű DB érhető el) vagy a PLC-változói között (Cím oszlop) találod.`
-        : 'A partner nem ebben a projektben van: a DB számát és az eltolást a partner dokumentációjából vagy projektjéből veszed.';
-    };
-    idSel.onchange = showPartner; showPartner();
-
-    // egy terület mezői (távoli vagy helyi)
-    const areaBox = (pre, a, areas) => {
-      const inp = (k, attrs) => h('input', Object.assign({ id: `pgp-${pre}-${k}`, type: 'number', min: 0, value: a[k], oninput: (e) => { a[k] = Math.max(0, parseInt(e.target.value, 10) || 0); upd(); } }, attrs || {}));
-      const dbIn = inp('db', { min: 1, max: 65535 });
-      const dbWrap = h('span', { class: 'pgp-db' }, 'DB ', dbIn);
-      const areaSel = h('select', { id: `pgp-${pre}-area`, onchange: (e) => { a.area = e.target.value; upd(); } },
-        areas.map(([v, l]) => h('option', { value: v, selected: v === a.area }, l)));
-      const unitSel = h('select', { id: `pgp-${pre}-unit`, onchange: (e) => { a.unit = e.target.value; upd(); } }, PG_UNITS.map((u) => h('option', { selected: u === a.unit }, u)));
-      const ptr = h('code', { id: `pgp-${pre}-ptr` }), len = h('span', { class: 'hint', id: `pgp-${pre}-len` });
-      const upd = () => {
-        dbWrap.style.display = a.area === 'DB' ? '' : 'none';
-        ptr.textContent = ptrText(a);
-        const bytes = a.n * T.PTR_UNITS[a.unit];
-        len.textContent = `= ${bytes} bájt` + (bytes > T.PG_MAX_LEN ? ` – egy kérés legfeljebb ${T.PG_MAX_LEN} bájt!` : '');
-        len.classList.toggle('err', bytes > T.PG_MAX_LEN || a.n < 1);
-        check();
-      };
-      const box = h('div', { class: 'props pgp-area' },
-        h('label', {}, 'Terület'), h('span', { class: 'pgp-row' }, areaSel, dbWrap),
-        h('label', {}, 'Kezdőcím (bájt)'), h('span', { class: 'pgp-row' }, inp('off', { max: 65535 }), h('span', { class: 'hint' }, '.0 – a terület bájthatáron kezdődik')),
-        h('label', {}, 'Típus és darab'), h('span', { class: 'pgp-row' }, unitSel, ' × ', inp('n', { min: 1, max: 200 }), len),
-        h('label', {}, 'Mutató'), ptr);
-      box.upd = upd;
-      return box;
-    };
-    const remAreas = isGet ? [['DB', 'DB – adatblokk'], ['M', 'M – memória'], ['I', 'I – bemenetek'], ['Q', 'Q – kimenetek']] : [['DB', 'DB – adatblokk'], ['M', 'M – memória']];
-    const remBox = areaBox('r', rem, remAreas);
-    const locBox = areaBox('l', loc, [['DB', 'DB – adatblokk'], ['M', 'M – memória']]);
-    const varIn = h('input', { id: 'pgp-l-var', value: lmode === 'var' ? ltext : '', placeholder: isGet ? 'pl. "S3_adatok".Paratartalom' : 'pl. "Kuldes"', oninput: () => check() });
-    const varBox = h('div', { class: 'props pgp-area' }, h('label', {}, 'Változó'), withSuggest(varIn, null),
-      h('label', {}, ''), h('span', { class: 'hint' }, 'Bájt, szó, duplaszó vagy valós változó, vagy egy egész tömb. A hosszát a fordító veti össze a távoli területtel.'));
-    const modeSel = h('select', { id: 'pgp-l-mode', onchange: (e) => { lmode = e.target.value; showMode(); check(); } },
-      h('option', { value: 'var', selected: lmode === 'var' }, 'Változó (szimbolikusan)'), h('option', { value: 'ptr', selected: lmode === 'ptr' }, 'Terület (P#-mutató)'));
-    const showMode = () => { varBox.style.display = lmode === 'var' ? '' : 'none'; locBox.style.display = lmode === 'ptr' ? '' : 'none'; };
-    const status = h('div', { id: 'pgp-check', class: 'hint' });
-    function check() {
-      const rb = rem.n * T.PTR_UNITS[rem.unit], lb = loc.n * T.PTR_UNITS[loc.unit];
+    fillConnSel();
+    const nameIn = h('input', { id: 'pgp-name', oninput: (e) => { draft.name = e.target.value.trim(); } });
+    const partnerSel = h('select', { id: 'pgp-partner' });
+    const mediumSel = h('select', { id: 'pgp-medium' });
+    const idIn = h('input', { id: 'pgp-idnum', type: 'number', min: 1, max: 65535, oninput: (e) => { draft.id = Math.round(+e.target.value) || 0; updConn(); } });
+    const idHex = h('code', { id: 'pgp-idhex' });
+    const addrIn = h('input', { id: 'pgp-paddr', oninput: (e) => { const v = e.target.value.trim().toLowerCase(); if (draft.conn === 'rtu') draft.unit = Math.round(+v) || 0; else if (/^\d+\.\d+\.\d+\.\d+$/.test(v)) { draft.ip = v; draft.host = ''; } else { draft.host = v; draft.ip = ''; } updConn(true); } });
+    const cell = (id) => h('td', { id });
+    const cLocalEp = cell('pgp-l-ep'), cLocalIf = cell('pgp-l-if'), cLocalSn = cell('pgp-l-sn'), cLocalAd = cell('pgp-l-ad');
+    const cPartIf = cell('pgp-p-if'), cPartSn = cell('pgp-p-sn'), cPartAd = cell('pgp-p-ad');
+    const connMsgs = h('div', { id: 'pgp-conn-msgs' });
+    const ipOf = (p) => (p ? T.plcIpOf(p.device) : '');
+    const snName = (p) => { const n = p && T.netIfOf(p.device); const sn = n && n.subnet ? T.subnetById(S.sol, n.subnet) : null; return sn ? sn.name : 'nincs alhálózatban'; };
+    const ifText = (p, kind) => (kind === 'rtu' ? 'RS485 [X2] – TáltosBus' : (p && plcMedium(p) === 'eth' ? 'Ethernet [X1]' : 'WiFi [X1]') + ' – TáltosNet');
+    function updConn(keepAddr) {
+      const pp = draft.partner ? plcById(draft.partner) : null;
+      nameIn.value = draft.name;
+      partnerSel.innerHTML = '';
+      for (const x of others) partnerSel.append(h('option', { value: x.id, selected: pp === x }, `${x.device.name} [${(T.catalogOf(x.device) || {}).name || 'PLC'}]`));
+      partnerSel.append(h('option', { value: '', selected: !pp }, 'Nem megadott (projekten kívüli eszköz)'));
+      mediumSel.innerHTML = '';
+      for (const [v, t] of Object.entries(T.COMM_KINDS)) mediumSel.append(h('option', { value: v, selected: draft.conn === v, disabled: v === 'rtu' && !hasBus && draft.conn !== 'rtu' }, t));
+      idIn.value = draft.id || '';
+      idHex.textContent = draft.id >= 1 && draft.id <= 65535 ? T.connIdText(draft.id) : '?';
+      cLocalEp.textContent = `${dev.name} [${(T.catalogOf(dev) || {}).name || 'PLC'}]`;
+      cLocalIf.textContent = ifText(me, draft.conn);
+      cPartIf.textContent = pp ? ifText(pp, draft.conn) : draft.conn === 'rtu' ? 'RS485 – TáltosBus' : 'TáltosNet';
+      cLocalSn.textContent = draft.conn === 'rtu' ? 'RS485-busz' : snName(me);
+      cPartSn.textContent = draft.conn === 'rtu' ? 'RS485-busz' : pp ? snName(pp) : '–';
+      cLocalAd.textContent = draft.conn === 'rtu' ? 'master' : ipOf(me) || 'az eszközön beállítva';
+      cPartAd.innerHTML = '';
+      if (pp) cPartAd.append(draft.conn === 'rtu' ? `slave-cím ${T.mbServerOf(pp.device).unit}` : ipOf(pp) || `nincs a projektben (${pp.device.host || T.hostNameFor(pp.device.name)}.local)`);
+      else {
+        if (!keepAddr) addrIn.value = draft.conn === 'rtu' ? String(draft.unit || 1) : draft.ip || draft.host || '';
+        addrIn.placeholder = draft.conn === 'rtu' ? 'slave-cím 1…247' : 'IP-cím, pl. 192.168.0.20';
+        cPartAd.append(addrIn);
+      }
       const msgs = [];
-      if (!isGet && rem.area !== 'DB' && rem.area !== 'M') msgs.push('A PUT távolról csak M- vagy DB-területet írhat.');
-      if (lmode === 'ptr' && rb !== lb) msgs.push(`A távoli (${rb} bájt) és a helyi (${lb} bájt) terület hossza eltér.`);
-      if (lmode === 'var' && !varIn.value.trim()) msgs.push(`Add meg a helyi változót (${lpin}).`);
-      status.textContent = msgs.length ? msgs.join(' ') : 'Rendben.';
-      status.className = msgs.length ? 'err' : 'hint';
+      const W = (t, bad) => msgs.push(h('p', { class: bad ? 'cat-warn bad' : 'cat-warn' }, t));
+      if (!(draft.id >= 1 && draft.id <= 65535)) W('A kapcsolat-azonosító 1…65535 lehet.', true);
+      else if (conns.some((c) => c !== curConn && +c.id === +draft.id)) W(`A(z) ${T.connIdText(draft.id)} azonosítót már egy másik kapcsolat használja.`, true);
+      if (pp) {
+        const ps = T.mbServerOf(pp.device);
+        if (!ps.putget) W(`A partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés. Állítsd be ott: Eszközkonfiguráció → Védelem és biztonság → Kapcsolati mechanizmusok → „PUT/GET-hozzáférés engedélyezése a távoli partnereknek”. Enélkül a kérés STATUS 4-gyel tér vissza.`);
+        if (draft.conn === 'rtu' && !ps.rtu) W(`A partneren (${pp.device.name}) nincs bekapcsolva a TáltosBus-eszköz mód (RS485 slave) – Eszközkonfiguráció → Eszközök közti kommunikáció.`);
+        if (draft.conn !== 'rtu' && !ipOf(pp)) W(`A partner IP-címe nincs a projektben – állítsd be a partner TáltosNet-interfészén (IP-cím beállítása a projektben).`);
+        if (draft.conn !== 'rtu' && ipOf(me) && ipOf(pp)) { const r = T.ipReach(dev, ipOf(pp)); if (r) W(r, true); }
+        if (draft.conn !== 'rtu') { const a = T.netIfOf(dev).subnet, b = T.netIfOf(pp.device).subnet; if (!a || a !== b) msgs.push(h('p', { class: 'hint', id: 'pgp-nosubnet' }, 'A két PLC még nincs ugyanabban az alhálózatban. A kapcsolat így is működik, ha a címük egy hálózatba esik, de a projektben érdemes összekötni őket: Eszközök és hálózatok → a WiFi-portot húzd az alhálózat zöld vonalára (vagy TáltosNet-interfész → Alhálózat).')); }
+      } else if (draft.conn !== 'rtu' && !draft.ip) W('Projekten kívüli partnernél add meg a partner IP-címét.');
+      if (draft.conn === 'rtu' && !hasBus) W('Ennek a CPU-nak nincs RS485-portja (a „C” változat kell).', true);
+      if (curConn) {
+        const users = pgUsers(curConn.id).filter((u) => u.el !== el).length;
+        if (users) msgs.push(h('p', { class: 'hint' }, `Ezt a kapcsolatot még ${users} GET/PUT utasítás használja – a módosítás azokra is vonatkozik.`));
+      }
+      connMsgs.replaceChildren(...msgs);
     }
+    connSel.onchange = () => {
+      const v = connSel.value;
+      curConn = v === 'new' ? null : conns.find((c) => 'c' + c.id === v) || null;
+      draft = curConn ? Object.assign({}, curConn) : freshConn(others[0]);
+      updConn();
+    };
+    partnerSel.onchange = () => {
+      draft.partner = partnerSel.value;
+      const pp = draft.partner ? plcById(draft.partner) : null;
+      if (pp && curConn === null && /^Kapcsolat_\d+$/.test(draft.name)) { /* a név marad */ }
+      if (pp && draft.conn === 'rtu' && !T.mbServerOf(pp.device).rtu) draft.conn = 'wifi';
+      updConn();
+    };
+    mediumSel.onchange = () => { draft.conn = mediumSel.value; updConn(); };
+    updConn();
+    const connPane = h('div', { class: 'pgp-pane', id: 'pgp-pane-conn' },
+      h('div', { class: 'props' }, h('label', {}, 'Kapcsolat neve'), h('span', { class: 'pgp-row' }, connSel, nameIn)),
+      h('table', { class: 'grid pgp-ct', id: 'pgp-ctab' },
+        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Helyi'), h('th', {}, 'Partner'))),
+        h('tbody', {},
+          h('tr', {}, h('th', {}, 'Végpont'), cLocalEp, h('td', {}, partnerSel)),
+          h('tr', {}, h('th', {}, 'Interfész'), cLocalIf, cPartIf),
+          h('tr', {}, h('th', {}, 'Hálózat'), h('td', { colspan: 2 }, mediumSel)),
+          h('tr', {}, h('th', {}, 'Alhálózat'), cLocalSn, cPartSn),
+          h('tr', {}, h('th', {}, 'Cím'), cLocalAd, cPartAd),
+          h('tr', {}, h('th', {}, 'Kapcsolat-azonosító (ID)'), h('td', { colspan: 2 }, h('span', { class: 'pgp-row' }, idIn, '=', idHex, h('span', { class: 'hint' }, 'ez kerül a doboz ID bemenetére')))))),
+      h('p', { class: 'hint' }, 'A kapcsolatot a saját PLC (kliens) kezdeményezi, a partner csak kiszolgál: a partner programjában nem kell utasítás, csak engedélyezni kell a PUT/GET-hozzáférést. Egy kapcsolatot több GET/PUT is használhat.'),
+      connMsgs);
+
+    // ---------------- Blokkparaméterek ----------------
+    const rem = ptrFields(pins.ADDR_1);
+    const remAreas = isGet ? ['DB', 'M', 'I', 'Q'] : ['DB', 'M'];
+    if (!remAreas.includes(rem.area)) rem.area = 'DB';
+    const ltext = String(pins[lpin] || '').trim();
+    const locPtr = /^P#/i.test(ltext);
+    const loc = ptrFields(locPtr ? ltext : '', { area: 'M', off: 100, unit: rem.unit, n: rem.n });
+    const unitSel = (id, a, f) => h('select', { id, onchange: (e) => { a.unit = e.target.value; f(); } }, PG_UNITS.map((u) => h('option', { selected: u === a.unit }, u)));
+    const numIn = (id, a, f) => h('input', { id, type: 'number', min: 1, max: 200, value: a.n, oninput: (e) => { a.n = Math.max(0, parseInt(e.target.value, 10) || 0); f(); } });
+    // távoli terület
+    const rStart = h('input', { id: 'pgp-r-start', value: pins.ADDR_1 ? startText(rem) : '', placeholder: isGet ? 'pl. DB1.DBX0.0' : 'pl. DB1.DBX0.0 vagy M200.0', oninput: () => updBlk() });
+    const rN = numIn('pgp-r-n', rem, () => updBlk()), rUnit = unitSel('pgp-r-unit', rem, () => updBlk());
+    const rPtr = h('code', { id: 'pgp-r-ptr' }), rMsg = h('div', { id: 'pgp-r-msg', class: 'hint' });
+    // helyi terület: változó (szimbolikusan) vagy kezdőcím + hossz
+    const lStart = h('input', { id: 'pgp-l-start', value: locPtr ? startText(loc) : ltext, placeholder: isGet ? 'pl. "Adatok".Fogadott' : 'pl. "Kuldes"', oninput: () => updBlk() });
+    lStart.addEventListener('change', () => updBlk());
+    const lN = numIn('pgp-l-n', loc, () => updBlk()), lUnit = unitSel('pgp-l-unit', loc, () => updBlk());
+    const lPtr = h('code', { id: 'pgp-l-ptr' }), lMsg = h('div', { id: 'pgp-l-msg', class: 'hint' });
+    const outIn = (pn, ph) => withSuggest(h('input', { id: 'pgp-o-' + pn.toLowerCase(), value: pins[pn] || '', placeholder: ph }), null);
+    const oBusy = outIn('BUSY', 'nem kötelező'), oErr = outIn('ERROR', 'nem kötelező'), oSt = outIn('STATUS', 'nem kötelező – a hibakereséshez ajánlott (Word)');
+    const blkMsg = h('div', { id: 'pgp-check', class: 'hint' });
+    let rRes = null, lRes = null;
+    const localInfo = () => {
+      const s = lStart.value.trim();
+      if (!s) return { error: `add meg a saját területet (${lpin}): egy változót, vagy egy kezdőcímet (pl. M100.0) a hosszal` };
+      const st = parseStart(s, null);
+      if (!st.error && st.bitForm) {
+        if (!['DB', 'M'].includes(st.area)) return { error: 'a saját oldalon kezdőcímmel csak DB- vagy M-terület adható meg (vagy egy változó)' };
+        loc.area = st.area; loc.db = st.db || 1; loc.off = st.off;
+        return { abs: true, bytes: loc.n * T.PTR_UNITS[loc.unit], text: ptrText(loc) };
+      }
+      const v = normalizeOperand(s, 'pin:' + lpin);
+      const ctx = symCtxFor(block());
+      let o = T.parseOperand(v, ctx);
+      if (o.error) { const w = T.parseOperandRaw(v, ctx); if (!w.error && w.arr && w.kind === 'mem') o = Object.assign({}, w, { bytes: (T.TYPE_SIZE[w.type] || 0) * w.arr.n, isArr: true }); }
+      if (o.unknownTag || o.unknownLocal) return { sym: true, text: v, bytes: 0, note: `„${o.unknownTag || o.unknownLocal}” még nincs definiálva – OK után felveheted.` };
+      if (o.error) return { error: o.error };
+      if (o.kind !== 'mem') return { error: 'memóriaterület kell, nem állandó' };
+      if (o.type === T.T.BOOL) return { error: 'Bool (bit) nem lehet – bájt, szó, duplaszó, valós vagy egy egész tömb kell' };
+      if (o.area === T.AREA.L) return { error: 'ideiglenes (Temp) változó nem lehet – a kérés több cikluson át tart' };
+      if (o.dyn) return { error: 'változó indexű tömbelem nem lehet' };
+      return { sym: true, text: v, bytes: o.isArr ? o.bytes : T.TYPE_SIZE[o.type] || 0, type: o.isArr ? 'tömb' : T.TYPE_NAME[o.type] };
+    };
+    function updBlk() {
+      const st = parseStart(rStart.value, remAreas);
+      if (!st.error) { rem.area = st.area; rem.db = st.db || 1; rem.off = st.off; if (!st.bitForm && /^%/.test(rStart.value.trim()) && st.w !== 'X') { /* %MW200 → 1 WORD */ } }
+      const rb = rem.n * T.PTR_UNITS[rem.unit];
+      rRes = st.error ? { error: st.error } : { text: ptrText(rem), bytes: rb };
+      rPtr.textContent = rRes.error ? '–' : rRes.text;
+      rMsg.textContent = rRes.error ? rRes.error : `= ${rb} bájt` + (rb > T.PG_MAX_LEN ? ` – egy kérés legfeljebb ${T.PG_MAX_LEN} bájt!` : rem.n < 1 ? ' – a hossz legalább 1' : '');
+      rMsg.className = rRes.error || rb > T.PG_MAX_LEN || rem.n < 1 ? 'err' : 'hint';
+      lRes = localInfo();
+      const absL = !!(lRes && lRes.abs);
+      lN.disabled = lUnit.disabled = !absL;
+      lPtr.textContent = lRes.error ? '–' : lRes.text;
+      lMsg.textContent = lRes.error ? lRes.error : lRes.abs ? `= ${lRes.bytes} bájt` : lRes.bytes ? `változó: ${lRes.type}, ${lRes.bytes} bájt (a hossz a változóból adódik)` : lRes.note || '';
+      lMsg.className = lRes.error ? 'err' : 'hint';
+      const msgs = [];
+      if (!rRes.error && !lRes.error && lRes.bytes && rb !== lRes.bytes) msgs.push(`A partner területe (${rb} bájt) és a saját terület (${lRes.bytes} bájt) hossza eltér – a kettőnek egyeznie kell.`);
+      blkMsg.textContent = msgs.length ? msgs.join(' ') : rRes.error || lRes.error ? '' : 'Rendben.';
+      blkMsg.className = msgs.length ? 'err' : 'hint';
+    }
+    const fld = (lbl, ...c) => [h('label', {}, lbl), h('span', { class: 'pgp-row' }, ...c)];
+    const blkPane = h('div', { class: 'pgp-pane', id: 'pgp-pane-blk' },
+      h('h5', {}, 'Bemenetek'),
+      h('div', { class: 'props' }, ...fld('Kérés indítása (REQ)', h('span', { class: 'hint' }, 'a doboz előtti logika (RLO) felfutó éle indít egy kérést – pl. egy órajelbit („Clock_1Hz”) vagy egy nyomógomb érintkezője'))),
+      h('h5', {}, isGet ? 'Olvasási terület a partneren (ADDR_1)' : 'Írási terület a partneren (ADDR_1)'),
+      h('div', { class: 'props pgp-area' },
+        ...fld('Kezdőcím', rStart, h('span', { class: 'hint' }, isGet ? 'DB, M, I vagy Q – a partner abszolút címe' : 'DB vagy M – a partner abszolút címe')),
+        ...fld('Hossz', rN, rUnit),
+        ...fld('Mutató', rPtr), h('label', {}, ''), rMsg),
+      h('p', { class: 'hint' }, 'A partner adatait csak abszolút címmel lehet elérni: DB-nél a partner DB-jének száma és a változó eltolása (a partner DB-szerkesztőjének Eltolás oszlopa – csak szabványos, nem optimalizált elérésű DB-nél látszik és érhető el).'),
+      h('h5', {}, isGet ? 'Tárolási terület a saját PLC-n (RD_1)' : 'Küldési terület a saját PLC-n (SD_1)'),
+      h('div', { class: 'props pgp-area' },
+        ...fld('Kezdőcím / változó', withSuggest(lStart, null)),
+        ...fld('Hossz', lN, lUnit, h('span', { class: 'hint' }, 'csak kezdőcímnél (pl. M100.0)')),
+        ...fld('Átadott érték', lPtr), h('label', {}, ''), lMsg),
+      h('h5', {}, 'Kimenetek'),
+      h('div', { class: 'props' },
+        ...fld(isGet ? 'Új adat (NDR)' : 'Kész (DONE)', h('span', { class: 'hint' }, 'a doboz kimenete (áramút) – egy ciklusig 1, amikor ' + (isGet ? 'az adat megérkezett' : 'a partner nyugtázta az írást'))),
+        ...fld('Foglalt (BUSY)', oBusy), ...fld('Hiba (ERROR)', oErr), ...fld('Állapot (STATUS)', oSt)),
+      blkMsg);
+    updBlk();
+
+    // ---------------- Fülek ----------------
+    let cur = tab || (curConn && pinRaw ? 'blk' : 'conn');
+    const tabBtns = h('div', { class: 'tabs2 pgp-tabs' });
+    const showTab = () => {
+      tabBtns.replaceChildren(
+        h('button', { class: cur === 'conn' ? 'on' : '', id: 'pgp-tab-conn', onclick: () => { cur = 'conn'; showTab(); } }, 'Kapcsolati paraméterek'),
+        h('button', { class: cur === 'blk' ? 'on' : '', id: 'pgp-tab-blk', onclick: () => { cur = 'blk'; showTab(); } }, 'Blokkparaméterek'));
+      connPane.style.display = cur === 'conn' ? '' : 'none';
+      blkPane.style.display = cur === 'blk' ? '' : 'none';
+    };
+    showTab();
     const body = h('div', { class: 'pgp' },
       h('p', { class: 'hint' }, isGet ? 'GET: adat olvasása a partner PLC memóriájából a saját memóriába, a REQ felfutó élére.' : 'PUT: adat írása a saját memóriából a partner PLC memóriájába, a REQ felfutó élére.'),
-      h('h5', {}, 'Kapcsolat'),
-      h('div', { class: 'props' }, h('label', {}, 'Kapcsolat (ID)'), idSel), partnerInfo,
-      h('h5', {}, isGet ? 'Olvasási terület a partneren (ADDR_1)' : 'Írási terület a partneren (ADDR_1)'), remBox,
-      h('h5', {}, isGet ? 'Fogadó terület a saját PLC-n (RD_1)' : 'Küldő terület a saját PLC-n (SD_1)'),
-      h('div', { class: 'props' }, h('label', {}, 'Megadás módja'), modeSel), varBox, locBox, status);
-    remBox.upd(); locBox.upd(); showMode(); check();
-    modal(`${el.k} – blokkparaméterek`, body, [{ label: 'Mégse', value: null }, { label: 'OK', value: 'ok', cls: 'pri' }], { width: 'min(640px, 94vw)' }).then((v) => {
+      tabBtns, connPane, blkPane);
+    modal(`${el.k} [${el.inst || el.k + '_DB'}] – konfiguráció`, body, [{ label: 'Mégse', value: null }, { label: 'OK', value: 'ok', cls: 'pri' }], { width: 'min(720px, 94vw)' }).then((v) => {
       if (v !== 'ok') return;
-      const lv = lmode === 'ptr' ? ptrText(loc) : normalizeOperand(varIn.value.trim(), 'pin:' + lpin);
+      const lv = lRes && lRes.abs ? lRes.text : lRes && lRes.text ? lRes.text : lStart.value.trim();
+      const id = Math.round(+draft.id) || 0;
       mutate(() => {
+        dev.conns = dev.conns || [];
+        const c = Object.assign({}, draft, { id, name: draft.name || uniqName() });
+        if (curConn) {
+          const old = +curConn.id;
+          Object.assign(curConn, c);
+          // az azonosító változásakor a többi GET/PUT is a kapcsolatot követi (mint az iparban: az ID a kapcsolathoz tartozik)
+          if (old !== id) for (const u of pgUsers(old)) u.el.pins.ID = T.connIdText(id);
+        } else dev.conns.push(c);
         el.pins = el.pins || {};
-        if (idSel.value) el.pins.ID = idSel.value;
-        el.pins.ADDR_1 = ptrText(rem);
-        el.pins[lpin] = lv;
+        el.pins.ID = T.connIdText(id);
+        if (rRes && !rRes.error) el.pins.ADDR_1 = rRes.text;
+        else if (rStart.value.trim()) el.pins.ADDR_1 = rStart.value.trim();
+        if (lv) el.pins[lpin] = lv;
+        for (const [pn, inp] of [['BUSY', oBusy], ['ERROR', oErr], ['STATUS', oSt]]) { const t = normalizeOperand(inp.value.trim(), 'pin:' + pn); if (t) el.pins[pn] = t; else delete el.pins[pn]; }
       });
-      if (lmode === 'var' && lv) maybeDefineTag(ni, el.id, 'pin:' + lpin, lv);
+      if (lRes && lRes.sym && lv) maybeDefineTag(ni, el.id, 'pin:' + lpin, lv);
     });
+  }
+  // a PLC programjában a megadott azonosítójú kapcsolatot használó GET/PUT dobozok
+  function pgUsers(id, plc) {
+    const out = [];
+    for (const b of (plc || S.project).blocks || []) for (const n of b.networks || []) T.walk(n.root, (x) => { if (x.t === 'B' && T.BOX[x.k] && T.BOX[x.k].remote && T.connIdOf((x.pins || {}).ID) === +id) out.push({ el: x, block: b }); });
+    return out;
+  }
+  // Kapcsolatok nézet: egy PUT/GET-kapcsolat kijelölése ({ kind: 'pgc', id: '<plcId>~<ID>' })
+  function pgConnOfSel(s) {
+    const k = String(s.id).lastIndexOf('~'); const p = plcById(String(s.id).slice(0, k)); if (!p) return null;
+    const c = (p.device.conns || []).find((x) => String(x.id) === String(s.id).slice(k + 1));
+    return c ? { plc: p, c } : null;
+  }
+  function pgConnProps(box, x) {
+    const { plc: p, c } = x, pp = c.partner ? plcById(c.partner) : null;
+    const users = pgUsers(c.id, p);
+    box.append(h('h4', {}, `PUT/GET-kapcsolat: ${c.name} · ${p.device.name} → ${pp ? pp.device.name : 'nem megadott partner'}`),
+      h('table', { class: 'grid', id: 'nv-pgc-tab' },
+        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Helyi (kliens)'), h('th', {}, 'Partner (szerver)'))),
+        h('tbody', {},
+          h('tr', {}, h('th', {}, 'Végpont'), h('td', {}, p.device.name), h('td', {}, pp ? pp.device.name : 'nem megadott')),
+          h('tr', {}, h('th', {}, 'Hálózat'), h('td', { colspan: 2 }, T.COMM_KINDS[c.conn] || c.conn)),
+          h('tr', {}, h('th', {}, 'Cím'), h('td', {}, c.conn === 'rtu' ? 'master' : T.plcIpOf(p.device) || 'az eszközön'), h('td', {}, c.conn === 'rtu' ? `slave-cím ${pp ? T.mbServerOf(pp.device).unit : c.unit}` : (pp ? T.plcIpOf(pp.device) : c.ip) || '–')),
+          h('tr', {}, h('th', {}, 'Kapcsolat-azonosító (ID)'), h('td', { colspan: 2 }, `${c.id} = ${T.connIdText(c.id)}`)),
+          h('tr', {}, h('th', {}, 'PUT/GET a partneren'), h('td', { colspan: 2 }, pp ? (T.mbServerOf(pp.device).putget ? 'engedélyezve' : 'NINCS engedélyezve (STATUS 4)') : 'a partneren kell engedélyezni')))),
+      h('p', { class: 'hint' }, users.length ? `Használja: ${users.map((u) => `${u.el.k} „${u.el.inst || ''}” (${u.block.name})`).join(', ')}.` : 'Egyik GET/PUT utasítás sem használja még.'),
+      h('div', { class: 'nv-btns' },
+        h('button', { class: 'btn', onclick: () => { activatePlc(p.id, true); openTab('device'); } }, 'Kapcsolattábla (Eszközkonfiguráció)'),
+        h('button', { class: 'btn warn', id: 'nv-pgc-del', onclick: () => deletePgConn(x) }, 'Kapcsolat törlése…')));
+  }
+  async function deletePgConn(x) {
+    if (!x) return;
+    const users = pgUsers(x.c.id, x.plc);
+    if (!(await confirmBox('PUT/GET-kapcsolat törlése', `Törlöd a(z) „${x.c.name}” (ID ${T.connIdText(x.c.id)}) kapcsolatot a(z) ${x.plc.device.name} kapcsolattáblájából?` + (users.length ? ` ${users.length} GET/PUT utasítás hivatkozik rá – azok fordítási hibát adnak, amíg másik kapcsolatot nem választasz.` : ''), 'Törlés'))) return;
+    mutate(() => { x.plc.device.conns = x.plc.device.conns.filter((c) => c !== x.c); S.netSel = null; });
   }
   async function openDoc(key) {
     const d = DOCS[key];

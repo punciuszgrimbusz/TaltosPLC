@@ -161,7 +161,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .net-svg .opnd:hover .op-hit { fill: rgba(47,123,234,.08); stroke: rgba(47,123,234,.35); }
 .net-svg .op-missing .op-name { fill: var(--err); font-weight: 600; }
 .net-svg .op-bad .op-name { fill: var(--err); text-decoration: underline wavy; }
-.net-svg .op-const .op-name { fill: var(--const); }
+.net-svg .op-const .op-name, .net-svg .op-remote .op-name { fill: var(--const); }
+.net-svg .op-opt .op-name { fill: var(--muted); }
+.net-svg .box-cfg { cursor: pointer; }
+.net-svg .box-cfg rect { fill: var(--panel2); stroke: var(--muted); stroke-width: .8; }
+.net-svg .box-cfg path { stroke: var(--muted); stroke-width: 1.2; fill: none; }
+.net-svg .box-cfg:hover rect { fill: rgba(47,123,234,.15); stroke: var(--sel); }
 .net-svg .op-inst .op-name { fill: var(--muted); font-size: 10.5px; }
 .net-svg .elem { cursor: pointer; }
 .net-svg .elem-bg { fill: transparent; stroke: transparent; }
@@ -845,5 +850,12 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 .pgp input[type=number] { width: 80px; }
 .pgp code { font-size: 13px; }
 .pgp .err { color: #c62828; }
+.pgp .pgp-tabs { margin: 6px 0 10px; border-bottom: 1px solid var(--line); }
+.pgp .pgp-ct { width: 100%; margin: 10px 0 6px; }
+.pgp .pgp-ct th { text-align: left; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.pgp .pgp-ct td input, .pgp .pgp-ct td select { max-width: 100%; }
+.pgp #pgp-name { flex: 1; min-width: 140px; }
+.pgp #pgp-r-start, .pgp #pgp-l-start { width: 220px; }
+.pgp .props .pgp-row input:not([type=number]) { min-width: 0; }
 /* optimalizált elérésű DB: nincs eltolás */
 table.db-opt .off { display: none; }

@@ -945,7 +945,7 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
   // hibák: hossz-eltérés, I-területre PUT, ismeretlen kapcsolat
   const bad = E.cloneTree(a); bad.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'PUT', inst: 'P2', pins: { ID: '7', ADDR_1: '%IW0', SD_1: '%MD20' } }]));
   const rbad = E.compileProject(bad, E.plcContext(sol, bad));
-  assert.ok(!rbad.ok && rbad.errors.some((e) => /7 azonosítójú kapcsolat/.test(e.msg)) && rbad.errors.length >= 2, JSON.stringify(rbad.errors.map((e) => e.msg)));
+  assert.ok(!rbad.ok && rbad.errors.some((e) => /W#16#7 \(7\) azonosítójú kapcsolat/.test(e.msg)) && rbad.errors.length >= 2, JSON.stringify(rbad.errors.map((e) => e.msg)));
   const ra = E.compileProject(a, E.plcContext(sol, a)), rb = E.compileProject(b, E.plcContext(sol, b));
   assert.ok(ra.ok, JSON.stringify(ra.errors)); assert.ok(rb.ok, JSON.stringify(rb.errors));
   assert.strictEqual(ra.minFirmware, '0.8.0'); assert.strictEqual(rb.minFirmware, '0.8.0'); { const q = E.cloneTree(a); q.device.netIf = { ipMode: 'device', nameMode: 'device' }; assert.strictEqual(E.compileProject(q, E.plcContext(sol, q)).minFirmware, '0.5.0', 'IP a projektben nélkül: 0.5.0'); };
@@ -985,6 +985,17 @@ test('TáltosNet / TáltosBus: PLC–PLC kapcsolat, Modbus-szerver, GET/PUT (0.6
     const rg = E.compileProject(og, E.plcContext(sol, og)); assert.ok(!rg.ok && rg.errors.some((e) => /P#-mutatóval nem címezhető/.test(e.msg)), JSON.stringify(rg.errors.map((e) => e.msg)));
     og.blocks[0].networks[og.blocks[0].networks.length - 1].root.items[1].pins.RD_1 = '"Fogad".x';
     const rg2 = E.compileProject(og, E.plcContext(sol, og)); assert.ok(rg2.ok, 'szimbolikusan rendben: ' + JSON.stringify(rg2.errors.map((e) => e.msg))); }
+  // Studio 0.10.5: kapcsolat-azonosító W#16#100-tól, az ID láb hexában is; a PUT/GET-engedély magában is elindítja a szervert
+  assert.deepStrictEqual(['1', '256', '16#100', 'W#16#100', 'w#16#1F', 'WORD#16#100', 'X', '', '%MW2'].map(E.connIdOf), [1, 256, 256, 256, 31, 256, null, null, null]);
+  assert.strictEqual(E.connIdText(256), 'W#16#100'); assert.strictEqual(E.nextConnId({ conns: [{ id: 256 }, { id: 1 }] }), 257); assert.strictEqual(E.nextConnId({}), 256);
+  { const q = E.cloneTree(b); q.device.mbServer = { tcp: false, rtu: false, unit: 1, putget: true, areas: [] }; q.device.mbLink = null;
+    const rq = E.compileProject(q, E.plcContext(sol, q)); assert.ok(rq.ok, JSON.stringify(rq.errors.map((e) => e.msg)));
+    const hq = E.readImageHeader(rq.image); assert.ok(hq.mbServer && hq.mbServer.flags === 5, 'csak PUT/GET-engedély → TCP-szerver + PUT/GET: ' + JSON.stringify(hq.mbServer));
+    assert.ok(rq.warnings.some((w) => /PUT\/GET-hozzáférés: .*jelszó nélküliek/.test(w.msg)), 'biztonsági figyelmeztetés');
+    const sq = JSON.parse(JSON.stringify(sol)); const aq = sq.devices.find((x) => x.id === a.id); sq.devices = sq.devices.map((x) => (x.id === b.id ? q : x));
+    aq.blocks[0].networks[0].root.items[1].pins.ID = 'W#16#1';
+    const ctxq = E.plcContext(sq, aq); assert.ok(!ctxq.fieldErrors.some((e) => /szerver/.test(e.msg)), 'a kliens nem kér külön TáltosNet-szervert: ' + JSON.stringify(ctxq.fieldErrors));
+    assert.ok(E.compileProject(aq, ctxq).ok, 'ID W#16#1 = 1. kapcsolat'); }
   assert.strictEqual(E.parsePtr('P#DB3.DBX4.0 INT 5').len, 10); assert.ok(E.parsePtr('P#M1.3 BYTE 2').error); assert.ok(E.parsePtr('%M0.0').error);
   // RS485: egy port nem lehet egyszerre master és slave
   const c = E.createPlc('taltos-c6c', 'PLC_3'); c.device.mbServer = { rtu: true, unit: 3, areas: [{ name: 'A', dir: 'out', words: 1, addr: '%MW0' }] };

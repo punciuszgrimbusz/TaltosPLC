@@ -534,6 +534,22 @@ mezőkben (`#pgp-r-area/db/off/unit/n`; GET: DB/M/I/Q, PUT: DB/M) → `ptrText` 
 operandus-ajánlóval) vagy mezőkkel (`#pgp-l-*`); hosszeltérésnél jelez. A `ptrFields` a meglévő P#-t / egyszerű címet (`%MW200`)
 bontja mezőkre. OK után a lábak szövege változik, a kézi beírás megmarad. A partner belsejét (DB-szám, eltolás) szándékosan
 nem kínálja fel (iparban sem). `T.PTR_UNITS` exportálva. Teszt: `tests/ui_pgparams.py`.
+**TIA-szerű GET/PUT-konfiguráció** (Studio 0.10.5, a felhasználó kérésére, 2026-12-19: „tényleg olyan legyen, mint a TIA-ban …
+ne húzzon alá dolgokat, ha nem kell”): a `pgParamsDialog(el, 'conn'|'blk')` két fül – **Kapcsolati paraméterek** (Helyi | Partner
+táblázat: végpont – projekt PLC-je vagy „Nem megadott” + IP/unit –, interfész, hálózat TáltosNet/TáltosBus, alhálózat, cím,
+kapcsolat-azonosító, név; meglévő kapcsolat választható, OK-ra a `device.conns`-ba kerül, ID-váltáskor minden GET/PUT követi –
+`pgUsers`) és **Blokkparaméterek** (ADDR_1: „Kezdőcím” szöveg `DB1.DBX0.0`/`M200.0`/`%MW200` – `parseStart` – + hossz + típus →
+P#; RD_1/SD_1: változó szimbolikusan – hossz a típusból – vagy kezdőcím + hossz; BUSY/ERROR/STATUS). Megnyitás: a GET/PUT doboz
+jobb felső sarkának ikonja (`data-pgcfg`, LAD és FBD), jobb klikk, Tulajdonságok. **Kapcsolat-azonosító 256-tól** (`nextConnId`,
+`PG_ID_BASE`), a lábon `W#16#100` (`connIdText`; `connIdOf` olvassa: 1, 256, 16#100, W#16#100); a régi kis ID-k maradnak.
+**Rajz** (`render.js` `opDisplay(text, ctx, pin)`, `pinOpts`): az ADDR_1 (`remote`) a partner címe – nem a helyi szimbólumok közt
+oldódik fel (`op-remote`, csak `parsePtr`-rel ellenőrzött); minden nem kötelező (`opt`) üres láb „...” (`op-opt`, szürke), nem
+piros `<??.?>`. A UI `normalizeOperand('pin:ADDR_1')` nem keres helyi nevet. **PUT/GET-engedély** (TIA: Protection & Security →
+Connection mechanisms): Eszközkonfiguráció „Védelem és biztonság – Kapcsolati mechanizmusok” (`#prot-conn`, `#srv-pg`), a
+szerver-módtól függetlenül; a `putget` magában is bekapcsolja a TCP-szervert (`srvTcp` → MBS1 bit0, firmware-csere nélkül), a
+kliens nem kér külön „TáltosNet-szervert” a partneren (RTU-n a slave mód kell). **Kapcsolatok nézet**: a PUT/GET-kapcsolat narancs
+vonal (`netSel.kind = 'pgc'`, id `<plcId>~<ID>`, `pgConnProps`, Delete = `deletePgConn`). Kézikönyv-képek: `tools/docshots_putget.py`.
+Teszt: `tests/ui_pgparams.py`, `core.test.js`.
 **Optimalizált elérés** (Studio 0.10.3, a felhasználó döntése): globális DB-n `db.optimized` (új DB-n alapból `true`, régi
 projektben hiányzik = szabványos). A belső elrendezés változatlan (szabványos), csak a láthatóság és az elérés más: a
 DB-szerkesztőben `#db-opt` jelölő, az Eltolás oszlop rejtve (`table.db-opt .off`); abszolút cím (`%DB…`) és helyi `P#DB…`
