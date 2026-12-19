@@ -66,9 +66,13 @@ enum Box : uint8_t {
   B_GET2 = 144, B_PUT2 = 145,
   // fw 0.11.0 (Studio 0.13.0): szövegutasítások
   B_S_MOVE = 146, B_LEN = 147, B_CONCAT = 148, B_LEFT = 149, B_RIGHT = 150, B_MID = 151, B_FIND = 152, B_DELETE = 153, B_INSERT = 154, B_REPLACE = 155, B_S_CONV = 156,
+  // fw 0.12.0 (Studio 0.14.0): dátum és idő
+  B_T_CONV = 157, B_T_ADD = 158, B_T_SUB = 159, B_T_DIFF = 160, B_T_COMBINE = 161, B_RD_SYS_T = 162, B_RD_LOC_T = 163, B_WR_SYS_T = 164, B_WR_LOC_T = 165, B_TIME_TCK = 166,
 };
 // String (fw 0.11.0): a típuskód a dobozban; a Char csak az S_CONV-ben jelenik meg saját kóddal
 static const uint8_t T_STRING = 14, T_CHAR = 16;
+// dátum és idő (fw 0.12.0): a dobozok nyers típuskódja (core.js: T.DATE, T.TOD, DTL_T)
+static const uint8_t T_DATE = 17, T_TOD = 18, T_DTL = 20;
 // PUT/GET-kérések (fw 0.5.0) – a core.js VM.jobs párja: 0 szabad, 1 vár, 2 úton, 3 kész, 4 hiba
 static const uint8_t PG_MAX_JOBS = 8, PG_MAX_LEN = 222;   // 222 = a GET legnagyobb hasznos adathossza egy területtel (fw 0.9.1; előtte 200)
 struct Job { uint8_t state, put, ia, area, len; uint16_t io, conn, db, off, status; uint8_t data[PG_MAX_LEN]; };
@@ -113,6 +117,8 @@ struct ImageInfo {
   const uint8_t *dbdTab; uint16_t dbdCount;
   // TáltosNet-interfész a projektből (0.8.0) – 'IPC1' függelék: jelzők (bit0 IP, bit1 eszköznév, bit2 router) ip[4] maszk[4] router[4] név[32]
   const uint8_t *ipc;
+  // pontos idő (0.12.0) – 'TMZ1' függelék (38 bájt): eltolás i16, nyári eltolás i16, jelzők (bit0 nyári idő, bit1 NTP), kezdet[5], vég[5], NTP-db, időköz u16, 4×ip[4]
+  const uint8_t *tmz;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -166,7 +172,7 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
   h.ptCount = 0; h.ptTab = nullptr;
   h.mbsTab = nullptr; h.mbsCount = 0; h.mbtTab = nullptr; h.mbtParts = h.mbtItems = 0; h.mbtTimeout = 0; h.mbtItemTab = nullptr;
-  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr;
+  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr;
   if (len < need) return 3;
   // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n), 'HPT1' (panelek változótáblái)
   uint32_t pos = need;
@@ -251,6 +257,7 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     pos += 6u + h.dbdCount * 6u;
   }
   if (len - pos >= 49 && tag("IPC1")) { h.ipc = img + pos + 4; pos += 49; }
+  if (len - pos >= 38 && tag("TMZ1")) { h.tmz = img + pos + 4; pos += 38; }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
   if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE || h.dSize > SIZE_D || h.lSize > SIZE_L) return 5;
@@ -333,6 +340,81 @@ static inline float bitsToFloat(uint32_t u) { float f; memcpy(&f, &u, 4); return
 static inline uint32_t floatToBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static inline double fr(double v) { return (double)(float)v; }
 
+// ---------------------------------------------------------------
+// Dátum és idő (fw 0.12.0) – a core.js daysFromCivil / dtlDecode / tzIsDst … bitre azonos párja (csak egész műveletek)
+// ---------------------------------------------------------------
+namespace tm {
+static const int64_t DAY_MS = 86400000LL;
+static const int32_t DATE_DAYS0 = 7305;                       // 1990-01-01 napja 1970-től
+static const int64_t CLOCK_DEFAULT_UTC = 1325376000000LL;     // beállítatlan óra: 2012-01-01 00:00:00 UTC
+static inline int64_t idiv(int64_t a, int64_t b) { int64_t q = a / b; if ((a % b != 0) && ((a < 0) != (b < 0))) q--; return q; }
+static inline int64_t imod(int64_t a, int64_t b) { return a - idiv(a, b) * b; }
+static inline int64_t daysFromCivil(int64_t y, int64_t m, int64_t d) {
+  y -= m <= 2 ? 1 : 0;
+  int64_t era = idiv(y, 400), yoe = y - era * 400;
+  int64_t doy = idiv(153 * (m + (m > 2 ? -3 : 9)) + 2, 5) + d - 1;
+  int64_t doe = yoe * 365 + idiv(yoe, 4) - idiv(yoe, 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+static inline void civilFromDays(int64_t z, int64_t &y, int64_t &m, int64_t &d) {
+  z += 719468;
+  int64_t era = idiv(z, 146097), doe = z - era * 146097;
+  int64_t yoe = idiv(doe - idiv(doe, 1460) + idiv(doe, 36524) - idiv(doe, 146096), 365);
+  int64_t doy = doe - (365 * yoe + idiv(yoe, 4) - idiv(yoe, 100));
+  int64_t mp = idiv(5 * doy + 2, 153);
+  d = doy - idiv(153 * mp + 2, 5) + 1; m = mp < 10 ? mp + 3 : mp - 9;
+  y = yoe + era * 400 + (m <= 2 ? 1 : 0);
+}
+static inline int monthDays(int64_t y, int m) {
+  static const uint8_t md[12] = { 31, 0, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  if (m == 2) return ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) ? 29 : 28;
+  return md[m - 1];
+}
+struct Dtl { int64_t days, ms; uint32_t ns; };
+// 0 = rendben, különben 1 év … 7 nanoszekundum
+static inline int dtlDecode(const uint8_t *b, Dtl &r) {
+  int y = (b[0] << 8) | b[1], mo = b[2], d = b[3], h = b[5], mi = b[6], se = b[7];
+  uint32_t ns = ((uint32_t)b[8] << 24) | ((uint32_t)b[9] << 16) | ((uint32_t)b[10] << 8) | b[11];
+  if (y < 1970 || y > 2262) return 1;
+  if (mo < 1 || mo > 12) return 2;
+  if (d < 1 || d > monthDays(y, mo)) return 3;
+  if (h > 23) return 4;
+  if (mi > 59) return 5;
+  if (se > 59) return 6;
+  if (ns > 999999999u) return 7;
+  r.days = daysFromCivil(y, mo, d); r.ms = ((int64_t)(h * 60 + mi) * 60 + se) * 1000 + ns / 1000000; r.ns = ns % 1000000;
+  return 0;
+}
+static inline bool dtlEncode(int64_t days, int64_t ms, uint32_t ns, uint8_t *b) {
+  days += idiv(ms, DAY_MS); ms = imod(ms, DAY_MS);
+  int64_t y, mo, d; civilFromDays(days, y, mo, d);
+  if (y < 1970 || y > 2262) return false;
+  uint32_t n = (uint32_t)(ms % 1000) * 1000000u + ns;
+  int64_t s = ms / 1000;
+  b[0] = (uint8_t)(y >> 8); b[1] = (uint8_t)y; b[2] = (uint8_t)mo; b[3] = (uint8_t)d; b[4] = (uint8_t)(imod(days + 4, 7) + 1);
+  b[5] = (uint8_t)(s / 3600); b[6] = (uint8_t)((s / 60) % 60); b[7] = (uint8_t)(s % 60);
+  b[8] = (uint8_t)(n >> 24); b[9] = (uint8_t)(n >> 16); b[10] = (uint8_t)(n >> 8); b[11] = (uint8_t)n;
+  return true;
+}
+struct Tz { int16_t off, dstOff; bool dst; uint8_t start[5], end[5]; };
+static inline Tz tzDefault() { Tz t = { 60, 60, true, { 3, 5, 1, 2, 0 }, { 10, 5, 1, 3, 0 } }; return t; }
+static inline int64_t tzRuleDay(int64_t y, const uint8_t *r) {
+  int m = r[0]; int64_t t = r[2] - 1;
+  if (r[1] >= 5) { int64_t dl = daysFromCivil(y, m, monthDays(y, m)); return dl - imod(imod(dl + 4, 7) - t, 7); }
+  int64_t d1 = daysFromCivil(y, m, 1);
+  return d1 + imod(t - imod(d1 + 4, 7), 7) + (int64_t)(r[1] - 1) * 7;
+}
+static inline bool tzIsDst(const Tz &tz, int64_t utc) {
+  if (!tz.dst) return false;
+  int64_t off = (int64_t)tz.off * 60000;
+  int64_t y, m, d; civilFromDays(idiv(utc + off, DAY_MS), y, m, d);
+  int64_t s0 = tzRuleDay(y, tz.start) * DAY_MS + ((int64_t)tz.start[3] * 60 + tz.start[4]) * 60000 - off;
+  int64_t e0 = tzRuleDay(y, tz.end) * DAY_MS + ((int64_t)tz.end[3] * 60 + tz.end[4]) * 60000 - off - (int64_t)tz.dstOff * 60000;
+  return s0 < e0 ? (utc >= s0 && utc < e0) : (utc >= s0 || utc < e0);
+}
+static inline int64_t tzLocal(const Tz &tz, int64_t utc) { return utc + (int64_t)tz.off * 60000 + (tzIsDst(tz, utc) ? (int64_t)tz.dstOff * 60000 : 0); }
+}  // namespace tm
+
 class VM {
  public:
   uint8_t I[SIZE_I], Q[SIZE_Q], M[SIZE_M], X[SIZE_X], D[SIZE_D], L[SIZE_L];
@@ -350,6 +432,12 @@ class VM {
   uint32_t idxErrs = 0;              // tartományon kívüli tömbindexek száma (fw 0.4.1; a CPU RUN-ban marad, ENO = 0)
   int32_t idxLastIx = 0; int16_t idxLastLo = 0, idxLastHi = 0;
   Job *jobs = nullptr;               // PUT/GET-kérések (fw 0.5.0): az első GET/PUT kérésnél foglalódik, a kupacon
+  // PLC-óra (fw 0.12.0): UTC ms = clkUtc + (now − clkAt); a firmware a setClock-kal állítja (Studio, NTP, indulás)
+  int64_t clkUtc = tm::CLOCK_DEFAULT_UTC; uint32_t clkAt = 0;
+  bool clkWritten = false;           // a program (WR_SYS_T / WR_LOC_T) állította: a firmware átveszi a rendszerórába
+  tm::Tz tz = tm::tzDefault();
+  void setClock(int64_t utc, uint32_t now) { clkUtc = utc; clkAt = now; }
+  int64_t clockUtc(uint32_t now) const { return clkUtc + (int64_t)(uint32_t)(now - clkAt); }
 
   VM() { clearAll(); }
   void clearJobs() { if (jobs) memset(jobs, 0, sizeof(Job) * PG_MAX_JOBS); }
@@ -380,7 +468,15 @@ class VM {
     initDB();
   }
   // A programkép betöltése (a kép memóriájának a VM élettartama alatt érvényesnek kell maradnia)
-  void setImage(const ImageInfo &h) { img = h; hasImg = true; code = h.code; codeLen = h.codeLen; fault[0] = 0; clearJobs(); initDB(); }
+  void setImage(const ImageInfo &h) {
+    img = h; hasImg = true; code = h.code; codeLen = h.codeLen; fault[0] = 0; clearJobs(); initDB();
+    tz = tm::tzDefault();
+    if (h.tmz) {
+      const uint8_t *t = h.tmz;
+      tz.off = (int16_t)(t[0] | (t[1] << 8)); tz.dstOff = (int16_t)(t[2] | (t[3] << 8)); tz.dst = t[4] & 1;
+      memcpy(tz.start, t + 5, 5); memcpy(tz.end, t + 10, 5);
+    }
+  }
 
   uint8_t *areaPtr(uint8_t a, uint16_t &size) {
     switch (a) {
@@ -824,6 +920,103 @@ class VM {
     return true;
   }
 
+  bool dtlRead(const Operand &o, uint8_t *b) {
+    if (!isMem(o.area)) return false;
+    uint32_t eo = 0; uint8_t *m = res(o.area, o.off, eo);
+    if (!m || eo + 12 > resLimit(o.area)) return false;
+    memcpy(b, m + eo, 12); return true;
+  }
+  void dtlWrite(const Operand &o, const uint8_t *b) {
+    if (!isMem(o.area)) return;
+    uint32_t eo = 0; uint8_t *m = res(o.area, o.off, eo);
+    if (!m || eo + 12 > resLimit(o.area)) return;
+    memcpy(m + eo, b, 12);
+  }
+  __attribute__((noinline)) bool dtlCmp(uint8_t id, Operand *ops) {
+    uint8_t x[12], y[12]; tm::Dtl a, c;
+    if (!dtlRead(ops[0], x) || !dtlRead(ops[1], y) || tm::dtlDecode(x, a) || tm::dtlDecode(y, c)) return false;
+    static const uint8_t ix[11] = { 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11 };
+    int r = 0;
+    for (int i = 0; i < 11 && !r; i++) r = (int)x[ix[i]] - (int)y[ix[i]];
+    switch (id) {
+      case B_CMP_EQ: return r == 0; case B_CMP_NE: return r != 0;
+      case B_CMP_GE: return r >= 0; case B_CMP_LE: return r <= 0;
+      case B_CMP_GT: return r > 0; default: return r < 0;
+    }
+  }
+  // Dátum- és időutasítások (fw 0.12.0) – a core.js VM.tmBox párja; visszatérés: ENO
+  __attribute__((noinline)) uint8_t tmBox(uint8_t id, uint8_t dt, uint8_t dt2, Operand *ops, uint8_t n, uint32_t now) {
+    const Operand &out = ops[n - 1];
+    auto vt = [](uint8_t t) -> uint8_t { return t == T_DATE ? (uint8_t)T_UINT : t == T_TOD ? (uint8_t)T_UDINT : t; };
+    auto fits32 = [](int64_t v) { return v >= -2147483648LL && v <= 2147483647LL; };
+    auto ret = [&](const Operand &o, uint16_t code) { wrVal(o, code ? (double)((int32_t)code - 0x10000) : 0.0, T_INT); };
+    uint8_t b[12]; tm::Dtl a, c;
+    switch (id) {
+      case B_T_CONV: {
+        if (dt == T_DTL) {
+          if (!dtlRead(ops[0], b) || tm::dtlDecode(b, a)) return 0;
+          if (dt2 == T_DATE) { int64_t d = a.days - tm::DATE_DAYS0; if (d < 0 || d > 65378) return 0; wrVal(out, (double)d, T_UINT); return 1; }
+          wrVal(out, (double)a.ms, T_UDINT); return 1;
+        }
+        double v = rdVal(ops[0], vt(dt));
+        if (dt2 == T_DTL) { if (!tm::dtlEncode((int64_t)v + tm::DATE_DAYS0, 0, 0, b)) return 0; dtlWrite(out, b); return 1; }
+        double lo = 0, hi = 0; bool has = true;
+        if (dt2 == T_DATE) { lo = 0; hi = 65378; } else if (dt2 == T_TOD) { lo = 0; hi = 86399999; } else has = rangeOf(dt2, lo, hi);
+        if (has && (v < lo || v > hi)) return 0;
+        wrVal(out, v, vt(dt2)); return 1;
+      }
+      case B_T_ADD: case B_T_SUB: {
+        if (n < 3) return 0;
+        int64_t t = (int64_t)rdVal(ops[1], T_TIME) * (id == B_T_SUB ? -1 : 1);
+        if (dt == T_DTL) {
+          if (!dtlRead(ops[0], b) || tm::dtlDecode(b, a)) return 0;
+          if (!tm::dtlEncode(a.days, a.ms + t, a.ns, b)) return 0;
+          dtlWrite(out, b); return 1;
+        }
+        if (dt == T_TOD) { wrVal(out, (double)tm::imod((int64_t)rdVal(ops[0], T_UDINT) + t, tm::DAY_MS), T_UDINT); return 1; }
+        int64_t r = (int64_t)rdVal(ops[0], T_TIME) + t;
+        if (!fits32(r)) return 0;
+        wrVal(out, (double)r, T_TIME); return 1;
+      }
+      case B_T_DIFF: {
+        if (n < 3) return 0;
+        int64_t r;
+        if (dt == T_DTL) {
+          uint8_t b2[12];
+          if (!dtlRead(ops[0], b) || !dtlRead(ops[1], b2) || tm::dtlDecode(b, a) || tm::dtlDecode(b2, c)) return 0;
+          r = (a.days - c.days) * tm::DAY_MS + (a.ms - c.ms);
+        } else if (dt == T_DATE) r = ((int64_t)rdVal(ops[0], T_UINT) - (int64_t)rdVal(ops[1], T_UINT)) * tm::DAY_MS;
+        else r = (int64_t)rdVal(ops[0], T_UDINT) - (int64_t)rdVal(ops[1], T_UDINT);
+        if (!fits32(r)) return 0;
+        wrVal(out, (double)r, T_TIME); return 1;
+      }
+      case B_T_COMBINE: {
+        if (n < 3) return 0;
+        int64_t d = (int64_t)rdVal(ops[0], T_UINT), t = (int64_t)rdVal(ops[1], T_UDINT);
+        if (t >= tm::DAY_MS) return 0;
+        if (!tm::dtlEncode(d + tm::DATE_DAYS0, t, 0, b)) return 0;
+        dtlWrite(out, b); return 1;
+      }
+      case B_RD_SYS_T: case B_RD_LOC_T: {
+        if (n < 2) return 0;
+        int64_t u = clockUtc(now);
+        if (id == B_RD_LOC_T) u = tm::tzLocal(tz, u);
+        if (!tm::dtlEncode(tm::idiv(u, tm::DAY_MS), tm::imod(u, tm::DAY_MS), 0, b)) { ret(ops[0], 0x8080); return 0; }
+        dtlWrite(ops[1], b); ret(ops[0], 0); return 1;
+      }
+      case B_WR_SYS_T: case B_WR_LOC_T: {
+        int e = dtlRead(ops[0], b) ? tm::dtlDecode(b, a) : 1;
+        if (e) { ret(out, (uint16_t)(0x8080 + e)); return 0; }
+        int64_t u = a.days * tm::DAY_MS + a.ms;
+        if (id == B_WR_LOC_T) u -= ((int64_t)tz.off + (tz.dst && n >= 3 && rdVal(ops[1], T_BOOL) != 0 ? tz.dstOff : 0)) * 60000;
+        if (u < 0) { ret(out, 0x8081); return 0; }
+        setClock(u, now); clkWritten = true;
+        ret(out, 0); return 1;
+      }
+      case B_TIME_TCK: wrVal(out, (double)(now & 0x7FFFFFFFu), T_TIME); return 1;
+    }
+    return 0;
+  }
   __attribute__((noinline)) bool strCmp(uint8_t id, Operand *ops) {
     uint8_t x[256], y[256];
     int nx = sRead(ops[0], x), ny = sRead(ops[1], y);
@@ -933,6 +1126,10 @@ class VM {
       return true;
     }
     // Összehasonlítók: áramút ÉS feltétel
+    if (id >= B_CMP_EQ && id <= B_CMP_LT && dt == T_DTL) {
+      if (n < 2) return die("Hibas operandusszam");
+      return st[sp - 1] = st[sp - 1] && dtlCmp(id, ops), true;
+    }
     if (id >= B_CMP_EQ && id <= B_CMP_LT && dt == T_STRING) {
       if (n < 2) return die("Hibas operandusszam");
       return st[sp - 1] = st[sp - 1] && strCmp(id, ops), true;
@@ -1167,6 +1364,7 @@ class VM {
     // EN/ENO dobozok
     if (!en) return push(0);
     if (id >= B_S_MOVE && id <= B_S_CONV) { if (n < 2) return die("Hibas operandusszam"); return push(strBox(id, dt, dt2, ops, n)); }
+    if (id >= B_T_CONV && id <= B_TIME_TCK) { if (n < 1) return die("Hibas operandusszam"); return push(tmBox(id, dt, dt2, ops, n, now)); }
     uint8_t eno = 1;
     bool isReal = isRealT(dt), isL = dt == T_LREAL;
     auto rnd = [&](double v) -> double { return isL ? v : fr(v); };   // Real → 32 bit, LReal → 64 bit

@@ -308,6 +308,7 @@
         { l: 'LED villogtatása (a PLC azonosítása)', f: identifyPlc, dis: !S.link },
         { l: 'IP-cím és eszköznév kiosztása (online)…', f: assignNetDialog, dis: !S.link },
         { l: 'Összehasonlítás: online / offline…', f: compareDialog, dis: sim ? !S.sim.vm : !S.link },
+        { l: 'Idő beállítása (online)…', f: timeDialog, dis: sim ? !S.sim.vm : !S.link },
         '-',
         { l: 'Megfigyelés be/ki', k: 'Ctrl+M', f: toggleMonitor },
         { l: (S.toggleMode ? '✓ ' : '') + 'Kapcsolgatás kattintással', k: 'Ctrl+E', f: () => setToggleMode(!S.toggleMode) },
@@ -3183,6 +3184,7 @@
           h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
           hasAix ? h('p', { class: 'hint' }, 'ADS1115 (0–10 V): a jel 47k–10k osztón át megy a modul A0…A3 bemenetére (a modul 3,3 V-ról jár, ADDR → GND = 0x48). 0 V = 0, 10 V = 27648, túlvezérlés 32511-ig; ha a modul nem válaszol vagy túlcsordul: 32767. Kb. 6 ms csatornánként, a ciklustól függetlenül.') : null,
           sysClockSection(d),
+          clockSection(d),
           retainSection(d),
           modbusSection(d, prof),
           commSection(d)),
@@ -3557,6 +3559,122 @@
       h('p', { class: 'hint', style: { marginTop: 0 } }, 'Engedélyezéskor a bitek névvel bekerülnek a PLC-változók közé. A címet a Studio osztja ki (az első szabad bájt, ütközéskor magától áthelyeződik, a változók követik) – átírni a „Haladó” részben lehet.'),
       row('sys', sm, 'Rendszermemória-bájt', T.SYS_BITS.map((x) => x[0])),
       row('clk', cm, 'Órajel-memória-bájt', T.CLOCK_BITS));
+  }
+  // ---------- Pontos idő és időszinkronizálás (Studio 0.14.0, fw 0.12.0) ----------
+  const TZ_LIST = [[-720, ''], [-660, ''], [-600, 'Hawaii'], [-540, 'Alaszka'], [-480, 'Csendes-óceáni idő (Los Angeles, Vancouver)'], [-420, 'Hegyvidéki idő (Denver)'],
+    [-360, 'Középidő (Chicago, Mexikóváros)'], [-300, 'Keleti idő (New York, Toronto)'], [-240, 'Atlanti idő (Halifax)'], [-210, 'Új-Fundland'], [-180, 'Buenos Aires, Brazília'],
+    [-120, ''], [-60, 'Azori-szigetek'], [0, 'Nyugat-európai idő (London, Lisszabon)'], [60, 'Közép-európai idő (Budapest, Bécs, Berlin, Pozsony)'],
+    [120, 'Kelet-európai idő (Bukarest, Kijev, Athén, Helsinki)'], [180, 'Moszkva, Isztambul, Rijád'], [210, 'Teherán'], [240, 'Dubaj, Baku'], [270, 'Kabul'], [300, 'Taskent, Karacsi'],
+    [330, 'India (Új-Delhi, Mumbai)'], [345, 'Katmandu'], [360, 'Almati, Dakka'], [390, 'Rangun'], [420, 'Bangkok, Jakarta'], [480, 'Peking, Szingapúr, Perth'], [540, 'Tokió, Szöul'],
+    [570, 'Adelaide'], [600, 'Sydney, Melbourne'], [660, 'Salamon-szigetek'], [720, 'Auckland, Fidzsi'], [780, 'Tonga'], [840, 'Line-szigetek']];
+  const TZ_EU = { dst: true, dstOff: 60, start: [3, 5, 1, 2, 0], end: [10, 5, 1, 3, 0] };
+  const tzRules = (off) => ([0, 60, 120].indexOf(off) >= 0 ? TZ_EU : off === -60 ? { dst: true, dstOff: 60, start: [3, 5, 1, 0, 0], end: [10, 5, 1, 1, 0] }
+    : [-480, -420, -360, -300, -240, -210, -540].indexOf(off) >= 0 ? { dst: true, dstOff: 60, start: [3, 2, 1, 2, 0], end: [11, 1, 1, 2, 0] }
+    : off === 600 || off === 570 ? { dst: true, dstOff: 60, start: [10, 1, 1, 2, 0], end: [4, 1, 1, 3, 0] }
+    : off === 720 ? { dst: true, dstOff: 60, start: [9, 5, 1, 2, 0], end: [4, 1, 1, 3, 0] } : { dst: false, dstOff: 60, start: TZ_EU.start, end: TZ_EU.end });
+  const tzText = (off) => { const a = Math.abs(off); return `UTC ${off < 0 ? '−' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`; };
+  const MONTHS = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
+  const WEEKS = ['első', 'második', 'harmadik', 'negyedik', 'utolsó'];
+  const WDAYS = ['vasárnap', 'hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat'];
+  function clockSection(d) {
+    const c = T.clockCfgOf(d);
+    const set = (o) => mutate(() => { d.clock = Object.assign(T.clockCfgOf(d), o); });
+    const errs = T.checkClockCfg(c);
+    const sel = (key, list, cur, on, first) => h('select', { 'data-clk': key, onchange: (e) => on(+e.target.value) }, list.map((t, i) => h('option', { value: i + (first || 0), selected: i + (first || 0) === cur }, t)));
+    const rule = (nm, r) => h('span', { class: 'clk-rule', 'data-clkrule': nm },
+      sel(nm + '-w', WEEKS, r[1], (v) => { const x = r.slice(); x[1] = v; set({ [nm]: x }); }, 1),
+      sel(nm + '-d', WDAYS, r[2], (v) => { const x = r.slice(); x[2] = v; set({ [nm]: x }); }, 1),
+      sel(nm + '-m', MONTHS, r[0], (v) => { const x = r.slice(); x[0] = v; set({ [nm]: x }); }, 1),
+      h('span', {}, ' '), sel(nm + '-h', Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00'), r[3], (v) => { const x = r.slice(); x[3] = v; set({ [nm]: x }); }));
+    const ntpIn = (i) => h('input', { 'data-clk': 'ntp' + i, value: c.ntpServers[i], placeholder: i ? '' : 'pl. 192.168.0.1', maxlength: 15, disabled: !c.ntp, style: { width: '130px' },
+      onchange: (e) => { const v = e.target.value.trim(); const x = c.ntpServers.slice(); x[i] = v; set({ ntpServers: x }); } });
+    return h('div', { class: 'syscard', id: 'clock-card' },
+      h('h4', {}, 'Pontos idő'),
+      h('p', { class: 'hint', style: { marginTop: 0 } }, 'A CPU órája UTC-ben (rendszeridő) jár; a helyi időt (RD_LOC_T) az itt megadott időzóna és nyári időszámítás adja. A lapnak nincs elemes órája: tápkimaradás után az óra 2012-01-01-ről indul, amíg a Studio (PLC → Idő beállítása), az NTP vagy a program (WR_SYS_T) be nem állítja.'),
+      h('div', { class: 'devform' },
+        h('label', {}, 'Helyi idő – időzóna'),
+        h('select', { 'data-clk': 'tz', onchange: (e) => { const off = +e.target.value; set(Object.assign({ off }, tzRules(off))); } },
+          TZ_LIST.some((z) => z[0] === c.off) ? null : h('option', { value: c.off, selected: true }, tzText(c.off)),
+          TZ_LIST.map(([off, nm]) => h('option', { value: off, selected: off === c.off }, `(${tzText(off)})` + (nm ? ' ' + nm : '')))),
+        h('label', {}, 'Nyári időszámítás'),
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-clk': 'dst', checked: c.dst, onchange: (e) => set({ dst: e.target.checked }) }), ' Nyári időszámítás engedélyezése'),
+        c.dst ? h('label', {}, 'Eltolás') : null,
+        c.dst ? h('span', {}, h('input', { type: 'number', 'data-clk': 'dstOff', min: 0, max: 120, step: 15, value: c.dstOff, style: { width: '70px' }, onchange: (e) => set({ dstOff: Math.round(+e.target.value) || 0 }) }), ' perc') : null,
+        c.dst ? h('label', { title: 'Helyi téli időben' }, 'Nyári idő kezdete') : null, c.dst ? rule('start', c.start) : null,
+        c.dst ? h('label', { title: 'Helyi nyári időben' }, 'Nyári idő vége') : null, c.dst ? rule('end', c.end) : null),
+      h('h5', {}, 'Időszinkronizálás (NTP)'),
+      h('div', { class: 'devform' },
+        h('label', {}, 'NTP'),
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-clk': 'ntp', checked: c.ntp, onchange: (e) => set({ ntp: e.target.checked }) }), ' Idő szinkronizálása NTP-kiszolgálóval'),
+        h('label', {}, 'Kiszolgálók (IP-cím)'), h('span', { class: 'clk-ntp' }, [0, 1, 2].map(ntpIn)),
+        h('label', {}, 'Frissítési idő'),
+        h('span', {}, h('input', { type: 'number', 'data-clk': 'ntpInt', min: 10, max: 86400, value: c.ntpIntervalS, disabled: !c.ntp, style: { width: '90px' }, onchange: (e) => set({ ntpIntervalS: Math.round(+e.target.value) || 10 }) }), ' s')),
+      c.ntp ? h('p', { class: 'hint' }, 'Az NTP csak akkor működik, ha a PLC meglévő WiFi-hálózathoz kapcsolódik (állomásként), és a kiszolgáló onnan elérhető. A firmware legfeljebb 15 s-onként kérdez.') : null,
+      errs.length ? h('div', {}, errs.map((m) => h('p', { class: 'cat-warn' }, 'Pontos idő: ' + m))) : null);
+  }
+  // PLC → Idő beállítása (TIA: Online és diagnosztika → Funkciók → Idő beállítása): a PLC órája, beállítás a számítógép idejéről vagy kézzel
+  async function timeDialog() {
+    const sim = S.target === 'sim';
+    if (sim ? !(S.sim && S.sim.vm) : !S.link) { toast(sim ? 'Előbb tölts le programot a szimulátorba.' : 'Nincs online kapcsolat.', 'err'); return; }
+    if (!sim && S.plc && T.versionLess(S.plc.firmware, '0.12.0')) { toast('Az óra kezeléséhez 0.12.0-s vagy újabb firmware kell (most: ' + S.plc.firmware + ').', 'err', 6000); return; }
+    const p2 = (v) => String(v).padStart(2, '0');
+    const fmt = (ms) => { const d = new Date(ms); return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`; };
+    const SRC = ['nincs beállítva', 'Studio', 'NTP', 'program (WR_SYS_T / WR_LOC_T)', 'a rendszerórából (újraindulás előtt beállítva)'];
+    const plcUtc = h('b', { id: 'tm-plc-utc' }), plcLoc = h('b', { id: 'tm-plc-loc' }), pcLoc = h('b', { id: 'tm-pc' }), src = h('span', { id: 'tm-src', class: 'hint' });
+    const usePc = h('input', { type: 'checkbox', id: 'tm-usepc', checked: true });
+    const dIn = h('input', { type: 'date', id: 'tm-date', disabled: true }), tIn = h('input', { type: 'time', id: 'tm-time', step: 1, disabled: true });
+    usePc.onchange = () => { dIn.disabled = tIn.disabled = usePc.checked; };
+    const msg = h('p', { class: 'hint', id: 'tm-msg' });
+    let tz = null, last = null;
+    const read = async () => {
+      if (sim) { const vm = S.sim.vm, u = vm.clockUtc(Math.floor(performance.now())); tz = vm.tz; return { utc: u, local: T.tzLocal(vm.tz, u), src: 1, ntp: 0 }; }
+      return S.link.timeGet();
+    };
+    const refresh = async () => {
+      try {
+        const t = await read(); last = t;
+        plcUtc.textContent = fmt(t.utc) + ' UTC'; plcLoc.textContent = fmt(t.local) + (t.dst ? ' (nyári idő)' : '');
+        src.textContent = sim ? 'Szimulátor: induláskor a számítógép ideje.' : 'Forrás: ' + (SRC[t.src] || '?') + (t.ntp === 1 ? ' · NTP: várakozás a kiszolgálóra' : t.ntp === 2 ? ` · NTP: szinkronban (${t.ntpAgeS} s-a)` : '');
+        if (!tz && t.off !== undefined) tz = { off: t.off };
+      } catch (e) { msg.textContent = 'Az óra nem olvasható: ' + e.message; }
+      const n = new Date(); pcLoc.textContent = `${n.getFullYear()}-${p2(n.getMonth() + 1)}-${p2(n.getDate())} ${p2(n.getHours())}:${p2(n.getMinutes())}:${p2(n.getSeconds())}`;
+      if (!dIn.value && last) { const l = new Date(last.local); dIn.value = `${l.getUTCFullYear()}-${p2(l.getUTCMonth() + 1)}-${p2(l.getUTCDate())}`; tIn.value = `${p2(l.getUTCHours())}:${p2(l.getUTCMinutes())}:${p2(l.getUTCSeconds())}`; }
+    };
+    const apply = h('button', { class: 'btn pri', id: 'tm-apply', onclick: async () => {
+      let utc;
+      if (usePc.checked) utc = Date.now();
+      else {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dIn.value), q = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(tIn.value);
+        if (!m || !q) { msg.textContent = 'Adj meg dátumot és időt.'; return; }
+        const local = Date.UTC(+m[1], +m[2] - 1, +m[3], +q[1], +q[2], +(q[3] || 0));
+        // helyi (a PLC időzónája szerinti) idő → UTC: az eltolás a megadott pillanatban (nyári idő is)
+        const z = sim ? S.sim.vm.tz : T.clockCfgOf(S.project.device);
+        utc = local - z.off * 60000;
+        if (T.tzIsDst(z, utc - (z.dst ? z.dstOff * 60000 : 0))) utc -= z.dstOff * 60000;
+      }
+      try {
+        if (sim) S.sim.vm.setClock(utc, Math.floor(performance.now()));
+        else await S.link.timeSet(utc);
+        log('ok', `${S.project.device.name}: a CPU órája beállítva (${fmt(utc)} UTC).`);
+        msg.textContent = 'Beállítva.';
+        await refresh();
+      } catch (e) { msg.textContent = 'Nem sikerült: ' + e.message; }
+    } }, 'Alkalmazás');
+    const body = h('div', { class: 'tm-dlg' },
+      h('div', { class: 'devform' },
+        h('label', {}, 'A CPU ideje (helyi)'), plcLoc,
+        h('label', {}, 'Rendszeridő'), plcUtc,
+        h('label', {}, 'A számítógép ideje'), pcLoc),
+      src,
+      h('h5', {}, 'Beállítás'),
+      h('label', { class: 'chk' }, usePc, ' A számítógép idejének átvétele'),
+      h('div', { class: 'devform' }, h('label', {}, 'Dátum (helyi)'), dIn, h('label', {}, 'Idő (helyi)'), tIn),
+      h('div', { style: { marginTop: '8px' } }, apply), msg);
+    let timer = null;
+    await modal('Idő beállítása – ' + S.project.device.name + (sim ? ' (szimulátor)' : ''), body, [{ label: 'Bezárás', value: null }], {
+      onOpen: () => { refresh(); timer = setInterval(refresh, 1000); },
+    });
+    clearInterval(timer);
   }
   function freeGpio(prof) { const used = new Set(S.project.device.pins.map((p) => +p.gpio)); return prof.gpios.find((g) => !used.has(g) && !prof.reserved[g] && prof.strapping.indexOf(g) < 0 && !(prof.bootNoise && prof.bootNoise[g])) || prof.gpios[0]; }
   function nextPinAddr(kind) {
@@ -5084,6 +5202,8 @@
       const vm = new T.VM();
       vm.load(c.image);
       if (prevI) vm.mem[0].set(prevI);
+      // a szimulált PLC órája: az első betöltéskor a számítógép ideje (UTC), utána megmarad (a program / „Idő beállítása” állíthatja)
+      if (S.sim.vm) { vm.clkUtc = S.sim.vm.clkUtc; vm.clkAt = S.sim.vm.clkAt; } else vm.setClock(Date.now(), Math.floor(performance.now()));
       // a remanens adatok a letöltés után is megmaradnak, ha az elrendezésük nem változott (mint a PLC-n)
       const kept = S.sim.vm && S.sim.vm.header && vm.retainRestore(S.sim.vm.retainSnapshot());
       if (kept) log('info', 'Szimulátor: a remanens adatok megmaradtak.');
@@ -7892,7 +8012,7 @@
     setInterval(() => { renderStatus(); }, 1000);
     // Korábban engedélyezett port automatikus felajánlása
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', (e) => { if (S.port && e.target === S.port) onLinkLost(); });
-    window.TaltosStudio = { S, T, renderAll, mutate, loadProject, activatePlc, addDeviceDialog, newProject, closeProject, connectField, newFieldDevice, openTddEditor, installTdd, tddLibrary, get HE() { return HE; } };
+    window.TaltosStudio = { S, T, renderAll, mutate, loadProject, activatePlc, addDeviceDialog, newProject, closeProject, connectField, newFieldDevice, openTddEditor, installTdd, tddLibrary, timeDialog, get HE() { return HE; } };
   }
   document.addEventListener('DOMContentLoaded', init);
 })();

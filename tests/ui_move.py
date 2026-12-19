@@ -120,7 +120,7 @@ with sync_playwright() as p:
     if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     names = [t['name'] for t in pg.evaluate('window.TaltosStudio.S.project.tags')]
     ok('FirstScan' in names and 'Clock_1Hz' in names, 'FirstScan, Clock_1Hz … felvéve a PLC-változók közé')
-    pg.locator('.syscard:not(#retain-card):not(#modbus-card):not(#comm-card):not(#netif-card)').screenshot(path=f'{out}/move_03_sysmem.png')
+    pg.locator('.syscard:not(#retain-card):not(#modbus-card):not(#comm-card):not(#netif-card):not(#clock-card)').screenshot(path=f'{out}/move_03_sysmem.png')
     # 0.5.5: automatikus címzés – saját változó az órajel-bájtra → az órajel-memória magától szabad bájtra kerül, a változói követik
     cb = pg.evaluate('window.TaltosStudio.S.project.device.clockMem.byte')
     pg.evaluate('(b) => { const st = window.TaltosStudio; st.mutate(() => { st.S.project.tags.push({ name: "Sajat_bajt", type: "Byte", addr: "%MB" + b, comment: "" }); }); st.renderAll(); }', cb); pg.wait_for_timeout(300)

@@ -764,6 +764,28 @@ Csonkolás a cél max. hosszára, hibás pozíció/hossz → ENO 0. VM: `sRef/sR
 `minFirmware` 0.11.0 (`st.fw0110`). Keresztellenőrzés: a „Nt” DB struktúrái és szövegei (`ntBox`). Teszt: `core.test.js`, `cross_check.js`,
 `tests/ui_struct.py`.
 
+### Dátum és idő, PLC-óra (Studio 0.14.0, fw 0.12.0 – a felhasználó kérésére, 2026-12-19, a V20 eltéréslista 5. pontja)
+Dobozok 157–166 (`b.tm`, „Dátum és idő” csoport): **T_CONV** (Time ↔ DInt/Int/UDInt, Date/TOD ↔ egész, DTL → Date/TOD, Date → DTL – `tConvOk`),
+**T_ADD / T_SUB** (Time ± Time, TOD ± Time körbefordulva, DTL ± Time), **T_DIFF** (DTL/Date/TOD → Time, túlcsordulás → ENO 0), **T_COMBINE**
+(Date + TOD → DTL), **RD_SYS_T / RD_LOC_T** (RET_VAL, OUT DTL), **WR_SYS_T / WR_LOC_T** (DST láb; hibás DTL → RET_VAL 16#8081..8087, ENO 0),
+**TIME_TCK**; CMP_* DTL-re is (a hét napja nem számít). DTL-láb: `pin.t 'DTL'` / dt 'DTL' → `dtlOperand` (DTL típusú struktúra címe BYTE-
+operandusként, vagy `DTL#2026-12-19-12:30:00[.ns]` állandó az állandókészletben); a dt-bájt DTL-nél 20 (`DTL_T`), a tm-dobozok nyers dt-t
+kapnak (Date 17, TOD 18 – `keepT`). Számolás csak egész műveletekkel: napok 1970 óta + ms (`daysFromCivil`/`civilFromDays`, `dtlDecode`/
+`dtlEncode`, DTL év 1970..2262), JS és C++ (`tm::`) bitre azonos. **VM-óra**: UTC = `clkUtc + (now − clkAt)` (u32-különbség), alap
+2012-01-01 (`CLOCK_DEFAULT_UTC`), `setClock(utc, now)`, WR_* után `clkWritten`. **Időzóna** `device.clock = { off, dst, dstOff, start, end
+[hónap, hét 1..5 (5 = utolsó), nap 1 = vasárnap, óra, perc], ntp, ntpServers[], ntpIntervalS }` (`clockCfgOf`, `checkClockCfg`, alap UTC+1 +
+EU-szabály, `TZ_DEFAULT`); a kezdet helyi téli, a vég helyi nyári időben (`tzIsDst`, `tzLocal`). **'TMZ1'** függelék az IPC1 után (38 bájt:
+off i16, dstOff i16, jelzők bit0 nyári idő bit1 NTP, kezdet[5], vég[5], NTP-db, időköz u16, 4×ip) – csak ha óra-utasítás van vagy a beállítás
+nem alap; `minFirmware` 0.12.0 (`st.fw0120`). **Firmware**: `clockInit` (a rendszeróra szoftveres újraindulás után megmarad, ≥ 2020 → érvényes),
+`clockPoll` a loop elején (WR_* → `settimeofday`, NTP-szinkron → VM), forrás `clkSrc` (0 nincs, 1 Studio, 2 NTP, 3 program, 4 megmaradt);
+NTP: `ntpPoll` a hálózati taszkban, csak WiFi-állomáson (`configTime`, ≥ 15 s), PC-s szimulációban nincs és a gép óráját nem állítjuk (`simUtc`).
+**`C_TIME`** (0x56): üresen olvas (állapot, UTC u64, helyi u64, forrás, NTP, eltolás i16, nyári idő, NTP kora), 8 bájttal (UTC ms LE) beállít;
+mérnöki fehérlistán (1). `link.timeGet/timeSet`. UI: Eszközkonfiguráció „Pontos idő” kártya (`clockSection`, `#clock-card`, `data-clk`;
+időzóna-választáskor a nyári idő szabálya is beáll – `tzRules`), PLC → „Idő beállítása (online)…” (`timeDialog`: a CPU helyi/UTC ideje, a
+számítógép idejének átvétele vagy kézi helyi idő; szimulátorban is). A szimulátor VM-je az első letöltéskor a PC idejét kapja, utána megtartja.
+Nincs még: RTM (üzemóra-számláló), SET_TIMEZONE utasítás, LTime/LDT. Teszt: `core.test.js`, `cross_check.js` (véletlen időzóna, DTL-ek),
+`firmware_protocol.test.js` (C_TIME), `tests/ui_clock.py`.
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
@@ -781,7 +803,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

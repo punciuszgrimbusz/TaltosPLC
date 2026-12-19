@@ -172,6 +172,18 @@
     }
     // LED villogtatása 5 s-ig (fw 0.6.1) – az eszköz azonosítása, USB-n és (mérnöki kapcsolaton) WiFin is
     identify() { return this.simple(CMD.IDENT, [], 1500); }
+    // a PLC órája (fw 0.12.0): { utc, local (ms), src 0 nincs beállítva / 1 Studio / 2 NTP / 3 program / 4 megmaradt, ntp 0 ki / 1 vár / 2 szinkron, off (perc), dst, ntpAgeS }
+    async timeGet() {
+      const r = await this.simple(CMD.TIME, [], 1500);
+      const u64 = (o) => { let v = 0; for (let i = 7; i >= 0; i--) v = v * 256 + r[o + i]; return v; };
+      const age = r[22] | (r[23] << 8);
+      return { utc: u64(1), local: u64(9), src: r[17], ntp: r[18], off: ((r[19] | (r[20] << 8)) << 16) >> 16, dst: !!r[21], ntpAgeS: age === 0xFFFF ? null : age };
+    }
+    timeSet(utcMs) {
+      const p = []; let v = Math.floor(utcMs);
+      for (let i = 0; i < 8; i++) { p.push(v % 256); v = Math.floor(v / 256); }
+      return this.simple(CMD.TIME, p, 1500);
+    }
     deleteFile(id) { return this.simple(CMD.FILE_DEL, [id], 3000); }
     // fájl visszaolvasása (fw 0.8.0, csak a /proj.sig): a teljes tartalom, vagy null, ha nincs ilyen fájl
     async readFile(id) {
