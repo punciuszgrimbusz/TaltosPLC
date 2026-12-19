@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.10.4';
+  const VERSION = '0.10.5';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2033,7 +2033,7 @@
     // PUT/GET kapcsolatok (a PLC kapcsolattáblája)
     const pgConns = [], ids = new Set();
     for (const c of (plc.device && plc.device.conns) || []) {
-      const E = (m, warn) => fieldErrors.push({ conn: c.id, warn: !!warn, msg: `PUT/GET-kapcsolat ${c.id} („${c.name}”): ${m}` });
+      const E = (m, warn) => fieldErrors.push({ conn: c.id, warn: !!warn, msg: `PUT/GET-kapcsolat ${connIdText(c.id)} („${c.name}”): ${m}` });
       const id = +c.id;
       if (!(id >= 1 && id <= 0xFFFF) || id !== Math.round(id)) { E('az azonosító (ID) 1…65535 lehet.'); continue; }
       if (ids.has(id)) { E('ez az azonosító (ID) kétszer szerepel.'); continue; }
@@ -2049,7 +2049,7 @@
         host = pp.device.host || hostNameFor(pp.device.name); unit = +ps.unit || 1;
         if (c.conn === 'wifi') { pip = plcIpOf(pp.device); if (!pip) E(`a partner (${pp.device.name}) IP-címe nincs a projektben – a gépneve (${host}.local) alapján keresi. Állítsd be az IP-címét: Eszközkonfiguráció → TáltosNet-interfész.`, true); }
         if (!ps.putget) E(`a partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés – a kérések hibával (STATUS 4) térnek vissza.`, true);
-        if (c.conn === 'rtu' ? !ps.rtu : !ps.tcp) E(`a partneren (${pp.device.name}) nincs bekapcsolva a ${c.conn === 'rtu' ? 'TáltosBus-eszköz mód (RS485 slave)' : 'TáltosNet-szerver (Modbus TCP)'}.`, true);
+        if (c.conn === 'rtu' && !ps.rtu) E(`a partneren (${pp.device.name}) nincs bekapcsolva a ${c.conn === 'rtu' ? 'TáltosBus-eszköz mód (RS485 slave)' : 'TáltosNet-szerver (Modbus TCP)'}.`, true);
       }
       if (c.conn === 'wifi') {
         if (pip && !IPV4_RE.test(pip)) { E(`érvénytelen IP-cím (${pip}).`); continue; }
@@ -2461,6 +2461,22 @@
       return a.db !== undefined ? { area: AREA.D, db: a.db, off: a.offset, len: a.width, text: a.text } : { area: a.area, db: 0, off: a.offset, len: a.width, text: a.text };
     }
     return { error: `érvénytelen távoli cím: ${text} (pl. P#DB1.DBX0.0 BYTE 10 vagy %MW100)` };
+  }
+
+  // PUT/GET kapcsolat-azonosító (ID): az ipari szoftverek mintájára 256-tól (W#16#100) osztjuk ki, a lábon hexában
+  const PG_ID_BASE = 0x100;
+  function connIdText(id) { return 'W#16#' + (+id & 0xFFFF).toString(16).toUpperCase(); }
+  // az ID láb szövegéből a szám (1, 256, 16#100, W#16#100); nem állandó / üres → null
+  function connIdOf(text) {
+    const s = String(text == null ? '' : text).trim().toUpperCase().replace(/_/g, '');
+    let m = /^(?:W#|WORD#)?16#([0-9A-F]{1,4})$/.exec(s); if (m) return parseInt(m[1], 16);
+    m = /^(?:W#|WORD#|UINT#)?(\d{1,5})$/.exec(s); if (m && +m[1] <= 0xFFFF) return +m[1];
+    return null;
+  }
+  function nextConnId(dev) {
+    const used = new Set(((dev && dev.conns) || []).map((c) => +c.id));
+    let id = PG_ID_BASE; while (used.has(id)) id++;
+    return id;
   }
 
   // ---- Modbus-szerver (a firmware tplc_modbus.h tmb::Server párja; a szimulátorban a projekt PLC-i között) ----
@@ -3740,7 +3756,10 @@
     const putName = (arr, o, txt) => arr.set(new TextEncoder().encode(String(txt || '')).slice(0, 25), o);
     let mbsTrailer = new Uint8Array(0), dbdTrailer = new Uint8Array(0), mbtTrailer = new Uint8Array(0), pgcTrailer = new Uint8Array(0);
     let server = null;
-    if (srvCfg.tcp || srvCfg.rtu) {
+    // a PUT/GET-hozzáférés engedélye (a partner védelmi beállítása) magával hozza a TáltosNet-szervert (502-es port):
+    // az ipari PLC-ken sem kell külön szervert bekapcsolni, csak a hozzáférést engedélyezni
+    const srvTcp = !!(srvCfg.tcp || srvCfg.putget);
+    if (srvTcp || srvCfg.rtu) {
       const W = { where: 'comm', index: -1, block: 'Eszközkonfiguráció' };
       const E = (m) => errors.push(Object.assign({ msg: 'Modbus-szerver: ' + m }, W));
       const unit = +srvCfg.unit;
@@ -3770,8 +3789,8 @@
         else { st = sa.offset; iTaken.set(st, 'Modbus-szerver állapota'); }
       }
       const wd = Math.max(0, Math.min(60000, Math.round(+srvCfg.wdMs) || 0));
-      if (srvCfg.tcp) warnings.push(Object.assign({ warn: true, msg: 'Modbus-szerver: a TáltosNet (Modbus TCP, 502-es port) jelszó nélküli – csak megbízható helyi hálózaton használd, a routeren soha ne nyiss rá portot.' }, W));
-      const flags = (srvCfg.tcp ? 1 : 0) | (srvCfg.rtu ? 2 : 0) | (srvCfg.putget ? 4 : 0);
+      if (srvTcp) warnings.push(Object.assign({ warn: true, msg: srvCfg.tcp ? 'Modbus-szerver: a TáltosNet (Modbus TCP, 502-es port) jelszó nélküli – csak megbízható helyi hálózaton használd, a routeren soha ne nyiss rá portot.' : 'PUT/GET-hozzáférés: a távoli GET/PUT kérések (Modbus TCP, 502-es port) jelszó nélküliek – csak megbízható helyi hálózaton engedélyezd, a routeren soha ne nyiss rá portot.' }, W));
+      const flags = (srvTcp ? 1 : 0) | (srvCfg.rtu ? 2 : 0) | (srvCfg.putget ? 4 : 0);
       const port = rtuSlavePort || { tx: 0xFF, rx: 0xFF, de: 0xFF, baudIdx: 0, fmt: 0 };
       mbsTrailer = new Uint8Array(16 + wins.length * 8);
       mbsTrailer.set([0x4D, 0x42, 0x53, 0x31, flags, unit & 0xFF], 0);
@@ -3830,7 +3849,7 @@
     // PUT/GET-kapcsolatok: 'PGC1' db  db×38(id(u16) fajta(0 TCP, 1 RTU) unit ip[4] port(u16) időtúllépés(u16) név[26])
     const pgConns = ((ctx && ctx.pgConns) || []).slice(0, PG_MAX_CONNS);
     if (ctx && ctx.pgConns && ctx.pgConns.length > PG_MAX_CONNS) errors.push({ where: 'comm', index: -1, block: 'Eszközkonfiguráció', msg: `Legfeljebb ${PG_MAX_CONNS} PUT/GET-kapcsolat lehet.` });
-    for (const id of st.pgIds) if (!pgConns.some((c) => c.id === id)) errors.push({ where: 'comm', index: -1, block: 'Eszközkonfiguráció', msg: `A programban GET/PUT hivatkozik a(z) ${id} azonosítójú kapcsolatra, de nincs ilyen a PLC kapcsolattáblájában (Eszközkonfiguráció → Ipari kommunikáció → PUT/GET-kapcsolatok).` });
+    for (const id of st.pgIds) if (!pgConns.some((c) => c.id === id)) errors.push({ where: 'comm', index: -1, block: 'Eszközkonfiguráció', msg: `A programban GET/PUT hivatkozik a(z) ${connIdText(id)} (${id}) azonosítójú kapcsolatra, de nincs ilyen a PLC kapcsolattáblájában – válaszd ki vagy hozd létre a GET/PUT doboz konfigurációjában (Kapcsolati paraméterek).` });
     if (pgConns.length && (st.pgIds.size || st.pgDyn)) {
       pgcTrailer = new Uint8Array(5 + pgConns.length * 38);
       pgcTrailer.set([0x50, 0x47, 0x43, 0x31, pgConns.length], 0);
@@ -5077,7 +5096,7 @@
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
-    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, PTR_UNITS, mbServe, mbServerStatus, simComm,
+    MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };

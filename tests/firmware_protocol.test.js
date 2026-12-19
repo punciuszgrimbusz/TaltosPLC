@@ -607,7 +607,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(700);
     const [ib2] = await f.link.read([{ area: 0, off: 44, len: 1 }]); assert.strictEqual(ib2[0], 1, 'felügyeleti idő lejárt → 1');
     const inf = await f.link.info();
-    assert.ok(inf.comm.server.flags === 6 && inf.comm.server.requests === 6 && inf.comm.server.exc === 2 && inf.comm.server.putget === 2, JSON.stringify(inf.comm));
+    assert.ok(inf.comm.server.flags === 7 && inf.comm.server.requests === 6 && inf.comm.server.exc === 2 && inf.comm.server.putget === 2, JSON.stringify(inf.comm));
     console.log('  ok  TáltosBus-eszköz: 03/16 az átadási területeken, GET/PUT, kivételek (02, 06 írásvédett), más cím néma, felügyeleti idő');
     await f.link.close(); await sleep(50);
   })();

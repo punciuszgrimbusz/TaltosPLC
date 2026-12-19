@@ -65,9 +65,9 @@ with sync_playwright() as p:
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
     pg.click('#pg-add'); pg.wait_for_timeout(300)
     c = S('return S.project.device.conns[0]')
-    ok(c and c['id'] == 1 and c['partner'] == ids[1] and c['conn'] == 'wifi', 'PUT/GET-kapcsolat: ID 1 → PLC_2 (TáltosNet) ' + json.dumps(c))
+    ok(c and c['id'] == 256 and c['partner'] == ids[1] and c['conn'] == 'wifi', 'PUT/GET-kapcsolat: ID 256 (W#16#100) → PLC_2 (TáltosNet) ' + json.dumps(c))
     pg.evaluate("""() => { const st = window.TaltosStudio, T = window.TPLC; st.mutate(() => {
-      st.S.project.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'GET', inst: 'G1', pins: { ID: '1', ADDR_1: 'P#M120.0 BYTE 2', RD_1: 'P#M50.0 BYTE 2', STATUS: '%MW60' } }, { t: 'O', k: '=', op: '%M0.1' }]),
+      st.S.project.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }, { t: 'B', k: 'GET', inst: 'G1', pins: { ID: 'W#16#100', ADDR_1: 'P#M120.0 BYTE 2', RD_1: 'P#M50.0 BYTE 2', STATUS: '%MW60' } }, { t: 'O', k: '=', op: '%M0.1' }]),
         T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'DWord', pins: { IN: '16#BEEF0000', OUT1: '"PLC_2_Fogad"' } }])]; }); st.renderAll(); }""")
     pg.wait_for_timeout(300)
     ok(S('return S.compiled && S.compiled.ok && S.compiled.minFirmware === "0.8.0"'), 'a master fordítása rendben, firmware 0.8.0 (IP a projektben): ' + json.dumps(S('return S.compiled && S.compiled.errors.map((e) => e.msg)')))
