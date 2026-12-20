@@ -68,6 +68,8 @@ enum Box : uint8_t {
   B_S_MOVE = 146, B_LEN = 147, B_CONCAT = 148, B_LEFT = 149, B_RIGHT = 150, B_MID = 151, B_FIND = 152, B_DELETE = 153, B_INSERT = 154, B_REPLACE = 155, B_S_CONV = 156,
   // fw 0.12.0 (Studio 0.14.0): dátum és idő
   B_T_CONV = 157, B_T_ADD = 158, B_T_SUB = 159, B_T_DIFF = 160, B_T_COMBINE = 161, B_RD_SYS_T = 162, B_RD_LOC_T = 163, B_WR_SYS_T = 164, B_WR_LOC_T = 165, B_TIME_TCK = 166,
+  // fw 0.13.0 (Studio 0.15.0): megszakítások
+  B_SRT_DINT = 167, B_CAN_DINT = 168, B_QRY_DINT = 169, B_SET_CINT = 170, B_QRY_CINT = 171, B_ATTACH = 172, B_DETACH = 173, B_DIS_AIRT = 174, B_EN_AIRT = 175,
 };
 // String (fw 0.11.0): a típuskód a dobozban; a Char csak az S_CONV-ben jelenik meg saját kóddal
 static const uint8_t T_STRING = 14, T_CHAR = 16;
@@ -119,6 +121,8 @@ struct ImageInfo {
   const uint8_t *ipc;
   // pontos idő (0.12.0) – 'TMZ1' függelék (38 bájt): eltolás i16, nyári eltolás i16, jelzők (bit0 nyári idő, bit1 NTP), kezdet[5], vég[5], NTP-db, időköz u16, 4×ip[4]
   const uint8_t *tmz;
+  // megszakítás-OB-k (0.13.0) – 'IRQ1' függelék: db, db×12 (blokk u16, fajta, OB u16, prioritás, ciklus u32 ms, fázis u16 ms), esemény-db, db×8 (esemény, I-bájt, bit, él, GPIO, jelzők, OB u16)
+  const uint8_t *irqTab, *hwTab; uint8_t irqCount, hwCount;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -172,7 +176,7 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
   h.ptCount = 0; h.ptTab = nullptr;
   h.mbsTab = nullptr; h.mbsCount = 0; h.mbtTab = nullptr; h.mbtParts = h.mbtItems = 0; h.mbtTimeout = 0; h.mbtItemTab = nullptr;
-  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr;
+  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr; h.irqTab = nullptr; h.hwTab = nullptr; h.irqCount = 0; h.hwCount = 0;
   if (len < need) return 3;
   // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n), 'HPT1' (panelek változótáblái)
   uint32_t pos = need;
@@ -258,6 +262,14 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   }
   if (len - pos >= 49 && tag("IPC1")) { h.ipc = img + pos + 4; pos += 49; }
   if (len - pos >= 38 && tag("TMZ1")) { h.tmz = img + pos + 4; pos += 38; }
+  if (len - pos >= 6 && tag("IRQ1")) {
+    h.irqCount = img[pos + 4]; h.irqTab = img + pos + 5;
+    if (h.irqCount > 16 || len - pos < 6u + h.irqCount * 12u) return 3;
+    uint32_t o = pos + 5u + h.irqCount * 12u;
+    h.hwCount = img[o]; h.hwTab = img + o + 1;
+    if (h.hwCount > 32 || len - o < 1u + h.hwCount * 8u) return 3;
+    pos = o + 1u + h.hwCount * 8u;
+  }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
   if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE || h.dSize > SIZE_D || h.lSize > SIZE_L) return 5;
@@ -436,6 +448,15 @@ class VM {
   int64_t clkUtc = tm::CLOCK_DEFAULT_UTC; uint32_t clkAt = 0;
   bool clkWritten = false;           // a program (WR_SYS_T / WR_LOC_T) állította: a firmware átveszi a rendszerórába
   tm::Tz tz = tm::tzDefault();
+  // megszakítás-OB-k (fw 0.13.0) – a core.js VM.irq* párja
+  struct Irq { uint16_t blk, ob; uint8_t kind, prio; uint32_t cycle, phase, cycleUs, phaseUs, next, due; bool active; uint8_t pend, init, chan, etype, fault; int32_t lost; uint16_t sign, csgOb, csgPrio; };
+  struct HwEv { uint8_t ev, byte, bit, edge, gpio, flags, last; uint16_t ob, ob0; };
+  Irq irq[16]; uint8_t irqN = 0;
+  HwEv hwEv[32]; uint8_t hwN = 0;
+  uint32_t (*irqHook)() = nullptr;   // a gazda órája (ms) a ciklus közbeni megszakításhoz – a firmware itt adja át a lábak eseményeit is
+  bool hwImageEdges = true;          // a hardveres események a folyamattükörből (szimuláció) – a firmware a lábról adja (hamis)
+  bool inIrq = false; uint8_t airt = 0;
+  uint32_t irqLost = 0, irqRuns = 0;
   void setClock(int64_t utc, uint32_t now) { clkUtc = utc; clkAt = now; }
   int64_t clockUtc(uint32_t now) const { return clkUtc + (int64_t)(uint32_t)(now - clkAt); }
 
@@ -476,6 +497,165 @@ class VM {
       tz.off = (int16_t)(t[0] | (t[1] << 8)); tz.dstOff = (int16_t)(t[2] | (t[3] << 8)); tz.dst = t[4] & 1;
       memcpy(tz.start, t + 5, 5); memcpy(tz.end, t + 10, 5);
     }
+    irqInit();
+  }
+  void irqInit() {
+    irqN = 0; hwN = 0; inIrq = false; airt = 0;
+    for (uint8_t i = 0; i < img.irqCount && i < 16; i++) {
+      const uint8_t *t = img.irqTab + i * 12;
+      Irq e; memset(&e, 0, sizeof e);
+      e.blk = t[0] | (t[1] << 8); e.kind = t[2]; e.ob = t[3] | (t[4] << 8); e.prio = t[5];
+      e.cycle = (uint32_t)t[6] | ((uint32_t)t[7] << 8) | ((uint32_t)t[8] << 16) | ((uint32_t)t[9] << 24); e.phase = t[10] | (t[11] << 8);
+      e.cycleUs = e.cycle * 1000u; e.phaseUs = e.phase * 1000u;
+      // kiszolgálási sorrend: nagyobb prioritás előbb, azonosnál a kisebb OB-szám (beszúrásos rendezés, stabil)
+      uint8_t k = irqN;
+      while (k > 0 && (irq[k - 1].prio < e.prio || (irq[k - 1].prio == e.prio && irq[k - 1].ob > e.ob))) { irq[k] = irq[k - 1]; k--; }
+      irq[k] = e; irqN++;
+    }
+    for (uint8_t i = 0; i < img.hwCount && i < 32; i++) {
+      const uint8_t *t = img.hwTab + i * 8;
+      HwEv &v = hwEv[hwN++];
+      v.ev = t[0]; v.byte = t[1]; v.bit = t[2]; v.edge = t[3]; v.gpio = t[4]; v.flags = t[5]; v.last = 0;
+      v.ob = (t[6] == 0xFF && t[7] == 0xFF) ? 0 : (uint16_t)(t[6] | (t[7] << 8)); v.ob0 = v.ob;
+    }
+  }
+  void irqStart(uint32_t now) {
+    for (uint8_t i = 0; i < irqN; i++) {
+      Irq &e = irq[i];
+      e.pend = 0; e.lost = 0; e.init = 1; e.active = false;
+      if (e.kind == 1) { e.cycle = e.cycleUs / 1000u; e.active = e.cycle > 0; e.next = now + e.phase + e.cycle; }
+    }
+    for (uint8_t i = 0; i < hwN; i++) { hwEv[i].ob = hwEv[i].ob0; hwEv[i].last = getBit(A_I, hwEv[i].byte, hwEv[i].bit); }
+  }
+  Irq *irqFind(uint8_t kind, int32_t ob) { for (uint8_t i = 0; i < irqN; i++) if (irq[i].kind == kind && irq[i].ob == ob) return &irq[i]; return nullptr; }
+  void irqPoll(uint32_t now) {
+    for (uint8_t i = 0; i < irqN; i++) {
+      Irq &e = irq[i];
+      if (e.kind == 1 && e.active && (int32_t)(now - e.next) >= 0) {
+        int32_t k = 0;
+        while ((int32_t)(now - e.next) >= 0 && k < 1000) { e.next += e.cycle; k++; }
+        if (k >= 1000) e.next = now + e.cycle;
+        if (e.pend) e.lost += k; else { e.pend = 1; e.lost += k - 1; }
+        if (e.lost > 32767) e.lost = 32767;
+      } else if (e.kind == 2 && e.active && (int32_t)(now - e.due) >= 0) {
+        e.active = false;
+        if (e.pend) irqLost++; else e.pend = 1;
+      }
+    }
+    if (hwImageEdges) for (uint8_t i = 0; i < hwN; i++) {
+      HwEv &v = hwEv[i];
+      uint8_t lvl = getBit(A_I, v.byte, v.bit);
+      if (lvl != v.last) { v.last = lvl; if (lvl ? v.edge == 0 : v.edge == 1) hwEvent(v.ev); }
+    }
+  }
+  void hwEvent(uint8_t id) {
+    for (uint8_t i = 0; i < hwN; i++) {
+      HwEv &v = hwEv[i];
+      if (v.ev != id) continue;
+      if (!v.ob) return;
+      Irq *e = irqFind(3, v.ob);
+      if (!e) return;
+      if (e->pend) { irqLost++; return; }
+      e->pend = 1; e->chan = (uint8_t)(v.byte * 8 + v.bit); e->etype = v.edge;
+      return;
+    }
+  }
+  bool timeError(uint16_t ob, uint16_t prio) {
+    for (uint8_t i = 0; i < irqN; i++) if (irq[i].kind == 4) { Irq &e = irq[i]; e.pend = 1; e.fault = 1; e.csgOb = ob ? ob : 1; e.csgPrio = prio ? prio : 1; return true; }
+    return false;
+  }
+  bool hasTimeErrOb() const { for (uint8_t i = 0; i < irqN; i++) if (irq[i].kind == 4) return true; return false; }
+  bool irqService(uint32_t now) {
+    if (inIrq || airt > 0) return true;
+    for (int g = 0; g < 32; g++) {
+      Irq *e = nullptr;
+      for (uint8_t i = 0; i < irqN; i++) if (irq[i].pend) { e = &irq[i]; break; }
+      if (!e) return true;
+      if (!runIrq(*e, now)) return false;
+    }
+    return true;
+  }
+  __attribute__((noinline)) bool runIrq(Irq &e, uint32_t now) {
+    if (e.blk >= img.blockCount) return die("Hianyzo megszakitas-OB");
+    BlockEntry b = block(e.blk);
+    uint8_t sSp = sp, sSb = sbase, sDepth = depth, sAirt = airt; uint16_t sLb = lBase, sLt = lTop, sDi = diBase; uint32_t sSteps = steps;
+    bool sBad = idxBad, sPrev = idxPrev; IdxSlot sSlots[IDX_SLOTS]; memcpy(sSlots, slots, sizeof slots);
+    uint32_t base = lTop;
+    if (base + b.frame > SIZE_L) return die("Elfogyott a lokalis memoria (megszakitas)");
+    sbase = sp; lBase = (uint16_t)base; lTop = (uint16_t)(base + b.frame); diBase = 0; depth = 0; steps = 0;
+    clearSlots(); idxBad = false; idxPrev = false; airt = 0;
+    memset(L + base, 0, b.frame);
+    auto w16 = [&](uint16_t o, uint16_t v) { if (o + 1 < b.frame) { L[base + o] = (uint8_t)(v >> 8); L[base + o + 1] = (uint8_t)v; } };
+    auto w8 = [&](uint16_t o, uint8_t v) { if (o < b.frame) L[base + o] = v; };
+    if (e.kind == 1) { w8(0, e.init ? 1 : 0); w16(2, (uint16_t)e.lost); }
+    else if (e.kind == 2) w16(0, e.sign);
+    else if (e.kind == 3) { w16(0, 1); w16(2, 0xFFFF); w8(4, e.chan); w8(5, e.etype); }
+    else if (e.kind == 4) { w8(0, e.fault); w16(2, e.csgOb); w16(4, e.csgPrio); }
+    e.pend = 0;
+    if (e.kind == 1) { e.init = 0; e.lost = 0; }
+    inIrq = true; irqRuns++;
+    bool ok = execBlock(b.entry, now);
+    inIrq = false;
+    sp = sSp; sbase = sSb; depth = sDepth; airt = sAirt; lBase = sLb; lTop = sLt; diBase = sDi; steps = sSteps;
+    idxBad = sBad; idxPrev = sPrev; memcpy(slots, sSlots, sizeof slots);
+    return ok;
+  }
+  // a ciklusok között (rögzített ciklusidőnél a várakozás alatt); hamis: hiba
+  bool irqIdle(uint32_t now) {
+    if (!code || !hasImg || !irqN) return true;
+    sp = 0; sbase = 0; lBase = 0; lTop = 0; diBase = 0; depth = 0; steps = 0; clearSlots(); airt = 0;
+    irqPoll(now);
+    return irqService(now);
+  }
+  __attribute__((noinline)) uint8_t irqBox(uint8_t id, Operand *ops, uint8_t n, uint32_t now) {
+    auto out = [&](uint8_t i, int32_t v) { if (i < n) wrVal(ops[i], (double)v, T_INT); };
+    auto ret = [&](uint8_t i, uint16_t code) -> uint8_t { out(i, (code & 0x8000) ? (int32_t)code - 0x10000 : (int32_t)code); return (code & 0x8000) ? 0 : 1; };
+    auto used = [&](uint8_t i) { return i < n && ops[i].area != A_NONE; };
+    int32_t ob = (int32_t)rdVal(ops[0], T_INT);
+    switch (id) {
+      case B_SRT_DINT: {
+        Irq *e = irqFind(2, ob); if (!e) return ret(3, 0x8090);
+        double t = rdVal(ops[1], T_TIME); if (t < 1 || t > 60000) return ret(3, 0x8091);
+        e->active = true; e->due = now + (uint32_t)t; e->sign = used(2) ? (uint16_t)rdVal(ops[2], T_WORD) : 0;
+        return ret(3, 0);
+      }
+      case B_CAN_DINT: { Irq *e = irqFind(2, ob); if (!e) return ret(1, 0x8090); if (!e->active) return ret(1, 0x80A0); e->active = false; return ret(1, 0); }
+      case B_QRY_DINT: { Irq *e = irqFind(2, ob); if (used(2)) wrVal(ops[2], e ? (double)(0x10 | (e->active ? 4 : 0)) : 0.0, T_WORD); return ret(1, e ? 0 : 0x8090); }
+      case B_SET_CINT: {
+        Irq *e = irqFind(1, ob); if (!e) return ret(3, 0x8090);
+        double cy = rdVal(ops[1], T_UDINT), ph = used(2) ? rdVal(ops[2], T_UDINT) : 0;
+        if (cy != 0 && (cy < 1000 || cy > 60000000)) return ret(3, 0x8091);
+        if (cy != 0 && ph >= cy) return ret(3, 0x8092);
+        e->cycleUs = (uint32_t)cy; e->phaseUs = cy != 0 ? (uint32_t)ph : 0; e->cycle = e->cycleUs / 1000u; e->phase = e->phaseUs / 1000u;
+        e->active = e->cycle > 0; e->next = now + e->phase + e->cycle; e->init = 1; e->lost = 0; e->pend = 0;
+        return ret(3, 0);
+      }
+      case B_QRY_CINT: {
+        Irq *e = irqFind(1, ob);
+        if (used(2)) wrVal(ops[2], e ? (double)e->cycleUs : 0.0, T_UDINT);
+        if (used(3)) wrVal(ops[3], e ? (double)e->phaseUs : 0.0, T_UDINT);
+        if (used(4)) wrVal(ops[4], e ? (double)(0x10 | (e->active ? 4 : 0)) : 0.0, T_WORD);
+        return ret(1, e ? 0 : 0x8090);
+      }
+      case B_ATTACH: case B_DETACH: {
+        uint8_t ri = id == B_ATTACH ? 3 : 2;
+        Irq *e = irqFind(3, ob); if (!e) return ret(ri, 0x8090);
+        bool hasEv = used(1); double ev = hasEv ? rdVal(ops[1], T_DWORD) : 0;
+        HwEv *v = nullptr; for (uint8_t i = 0; i < hwN; i++) if ((double)hwEv[i].ev == ev) { v = &hwEv[i]; break; }
+        if (id == B_ATTACH) {
+          if (!v) return ret(ri, 0x8091);
+          if (!(used(2) && rdVal(ops[2], T_BOOL) != 0)) for (uint8_t i = 0; i < hwN; i++) if (hwEv[i].ob == ob) hwEv[i].ob = 0;
+          v->ob = (uint16_t)ob; return ret(ri, 0);
+        }
+        if (!hasEv) { int c = 0; for (uint8_t i = 0; i < hwN; i++) if (hwEv[i].ob == ob) { hwEv[i].ob = 0; c++; } return ret(ri, c ? 0 : 1); }
+        if (!v) return ret(ri, 0x8091);
+        if (v->ob != ob) return ret(ri, 1);
+        v->ob = 0; return ret(ri, 0);
+      }
+      case B_DIS_AIRT: if (airt < 255) airt++; out(0, airt); return 1;
+      case B_EN_AIRT: if (airt > 0) airt--; out(0, airt); return 1;
+    }
+    return 0;
   }
 
   uint8_t *areaPtr(uint8_t a, uint16_t &size) {
@@ -499,7 +679,10 @@ class VM {
     stopReq = false; retrig = false;
     clearSlots(); idxBad = false; idxPrev = false;
     firstScan = first;
+    airt = 0;
+    if (first) irqStart(now);
     if (first && img.startupIdx != 0xFFFF) { if (!runOB(img.startupIdx, now)) return false; }
+    if (irqN) { sp = 0; sbase = 0; lBase = 0; lTop = 0; diBase = 0; depth = 0; irqPoll(now); if (!irqService(now)) return false; steps = 0; }
     if (!runOB(img.mainIdx, now)) return false;
     applyForce(1);
     return true;
@@ -524,6 +707,7 @@ class VM {
   bool execBlock(uint32_t pc, uint32_t now) {
     for (;;) {
       if (++steps > MAX_STEPS) return die("Ciklusido-tullepes (vegtelen ciklus?)");
+      if (irqHook && !inIrq && (steps & 63) == 0 && irqN) { uint32_t t = irqHook(); irqPoll(t); if (!irqService(t)) return false; }
       if (pc >= codeLen) return die("Programszamlalo a kodon kivul");
       uint8_t op = code[pc++];
       if (op != OP_IDX) { idxPrev = idxBad; idxBad = false; }   // hibás tömbindex → a következő doboz ENO-ja 0
@@ -1365,6 +1549,7 @@ class VM {
     if (!en) return push(0);
     if (id >= B_S_MOVE && id <= B_S_CONV) { if (n < 2) return die("Hibas operandusszam"); return push(strBox(id, dt, dt2, ops, n)); }
     if (id >= B_T_CONV && id <= B_TIME_TCK) { if (n < 1) return die("Hibas operandusszam"); return push(tmBox(id, dt, dt2, ops, n, now)); }
+    if (id >= B_SRT_DINT && id <= B_EN_AIRT) { if (n < 1) return die("Hibas operandusszam"); return push(irqBox(id, ops, n, now)); }
     uint8_t eno = 1;
     bool isReal = isRealT(dt), isL = dt == T_LREAL;
     auto rnd = [&](double v) -> double { return isL ? v : fr(v); };   // Real → 32 bit, LReal → 64 bit

@@ -786,6 +786,29 @@ számítógép idejének átvétele vagy kézi helyi idő; szimulátorban is). A
 Nincs még: RTM (üzemóra-számláló), SET_TIMEZONE utasítás, LTime/LDT. Teszt: `core.test.js`, `cross_check.js` (véletlen időzóna, DTL-ek),
 `firmware_protocol.test.js` (C_TIME), `tests/ui_clock.py`.
 
+### Megszakítás-OB-k (Studio 0.15.0, fw 0.13.0 – a felhasználó kérésére, 2026-12-19, a V20 eltéréslista 3. pontja)
+`OB_KINDS` (core.js): főciklus 1, indítás 100, **késleltetett** 20–23 (prio 3, kód 2), **ciklikus** 30–38 (prio 8, kód 1), **hardveres** 40–47
+(prio 18, kód 3), **időhiba** 80 (prio 22, kód 4) – a fajtát a szám adja (`obKindOf`). OB-tulajdonság: `b.cyclic = { cycleMs 1..60000, phaseMs <
+cycleMs }` (`obCycleOf`), `b.prio` 2..24 (`obPrioOf`, OB80: 22 rögzített). Interfész: `IFACE_SECTIONS.OB = ['Input','Temp']`, az Input az
+**indítási adatok** rögzített elrendezéssel (`OB_START_INFO`/`obStartInfo`: ciklikus Initial_Call, Event_Count; késleltetett Sign; hardveres
+LADDR, USI, IChannel, EventType; időhiba fault_id, csg_OBnr, csg_prio) – a VM a keret elejére írja (big-endian); az L-verem = főág + megszakítás.
+**Hardveres esemény**: DI lábon `pin.hwRise` / `pin.hwFall` = OB-szám (`hwEventsOf`, esemény-azonosító 1..N a sorrendben; nem létező OB → hiba).
+**'IRQ1'** függelék a TMZ1 után (`n, n × 12: blokk u16, fajta, ob u16, prio, ciklus u32 ms, fázis u16; m, m × 8: esemény, bájt, bit, él, gpio,
+inv|szűrő<<4, ob u16 / 0xFFFF`); `minFirmware` 0.13.0 (`st.fw0130`). Dobozok 167–175 („Megszakítások”): **SRT_DINT, CAN_DINT, QRY_DINT,
+SET_CINT, QRY_CINT, ATTACH, DETACH, DIS_AIRT, EN_AIRT** (OB_NR-en az OB neve is állhat → Int állandó; RET_VAL 8090/8091/8092/80A0/1).
+**VM** (JS és C++ bitre azonos): `irqInit` (prioritás szerint csökkenő, azonosnál kisebb OB-szám elöl), `irqStart` (első ciklus), `irqPoll`
+(ciklikus: elmaradt indítások → Event_Count; késleltetett: lejárat; hardveres: a folyamattükör éle, ha `hwImageEdges`), `hwEvent(id)`,
+`timeError(ob, prio)`, `irqService` → `runIrq` (a teljes VM-állapot mentése, L-keret a `lTop`-tól), `irqIdle(now)` (ciklusok között),
+`irqHook` – a gazda órája: az `execBlock` 64 lépésenként hívja, így a megszakítás ciklus közben is lefut. A DIS_AIRT/EN_AIRT a futó OB végéig
+késleltet. **Firmware**: `vm.irqHook = irqHookFw` (a `hwPoll` a lábakat a bemeneti szűrővel közösen mintavételezi – `sampleDi` –, `hwImageEdges =
+false`, a már fennálló szint nem esemény – `hwMap` a `loadImage`-ben), rögzített ciklusidőnél a várakozásban `hwPoll` + `vm.irqIdle`; ciklusidő-
+túllépésnél OB80-nal RUN marad (a kétszeres max. ciklusidőig; napló `DE_LONGCYC` a = 2), nélküle STOP. **Szimulátor** (ui.js `simRun`): hook =
+`performance.now()`, várakozásban `irqIdle`, időhiba ugyanígy. **UI**: „Új blokk” → Szervezőblokk → Fajta (`#ob-kind`, első szabad szám,
+ciklikusnál `#ob-cycle-new`), átszámozás csak a fajta tartományán belül; a blokk fejléce alatt `#ob-props` (ciklusidő, fáziseltolás, prioritás,
+hozzárendelt események); interfész Input = indítási adatok csak olvashatóan (`tr[data-obinfo]`); Eszközkonfiguráció DI-sor „Megszakítás” oszlop
+(`select[data-hw=hwRise|hwFall]`, „+ új hardveres OB…”). Teszt: `core.test.js`, `cross_check.js` (OB30/20/40 + dobozok, `H` sor = a gazda órája
+a vm_host-ban), `firmware_protocol.test.js` (OB30, OB40 GPIO-impulzusra, OB80), `tests/ui_irq.py`.
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
@@ -803,7 +826,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

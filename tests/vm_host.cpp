@@ -5,6 +5,8 @@
 #include <vector>
 #include "tplc_vm.h"
 
+static uint32_t hostClk = 0;
+static uint32_t hostHook() { return ++hostClk; }
 static void hex(const uint8_t *p, int n) { for (int i = 0; i < n; i++) printf("%02x", p[i]); }
 
 int main(int argc, char **argv) {
@@ -20,6 +22,7 @@ int main(int argc, char **argv) {
   char cmd[8];
   while (fscanf(s, "%7s", cmd) == 1) {
     if (cmd[0] == 'W') { unsigned a, off, v; if (fscanf(s, "%u %u %u", &a, &off, &v) != 3) return 5; uint16_t sz; uint8_t *p = vm.areaPtr(a, sz); if (p && off < sz) p[off] = (uint8_t)v; }
+    else if (cmd[0] == 'H') vm.irqHook = hostHook;
     else if (cmd[0] == 'J') {
       // PUT/GET „visszahurok” (a cross_check.js-sel azonosan): az 1-es kapcsolat a saját memória, a többi ismeretlen
       int i;
@@ -41,6 +44,7 @@ int main(int argc, char **argv) {
     }
     else if (cmd[0] == 'S' || cmd[0] == 'R') {
       unsigned long now; if (fscanf(s, "%lu", &now) != 1) return 6;
+      hostClk = (uint32_t)now;
       bool ok = vm.scan((uint32_t)now, cmd[0] == 'R');
       printf("Q:"); hex(vm.Q, 8); printf(" M:"); hex(vm.M, 128); printf(" X:"); hex(vm.X, 256); printf(" D:"); hex(vm.D, 2048); printf(" T:"); hex(vm.trace, 32);
       printf(" F:%d S:%d%d\n", ok ? 0 : 1, vm.stopReq ? 1 : 0, vm.retrig ? 1 : 0);

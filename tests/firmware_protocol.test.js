@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.12.0');
+  assert.strictEqual(info.firmware, '0.13.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -343,6 +343,39 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual(nF, 0, '6,4 ms-os szűrővel a 2 ms-os impulzusok elnyelődnek');
   assert.ok(nLong >= 8, 'a 20 ms-os valódi jel átjut a szűrőn (' + nLong + ')');
   console.log(`  ok  bemeneti szűrés: 2 ms-os zavar szűrő nélkül ${nNo}×, 6,4 ms-os szűrővel 0×; 20 ms-os jel: ${nLong}×`);
+
+  // 0.13.0: megszakítás-OB-k – ciklikus (OB30, 10 ms), hardveres (OB40, a láb felfutó élére, a ciklusok közti várakozásban is),
+  // időhiba (OB80: a ciklusidő első túllépésénél a CPU RUN-ban marad)
+  await (async () => {
+    const pi = T.createProject(); pi.tags = [];
+    pi.device.minCycleMs = 50;
+    pi.device.pins = [{ addr: '%I0.0', kind: 'DI', gpio: 5, invert: false, pullup: false, filter: 0, hwRise: 40, comment: '' }];
+    const ob = (name, number, nets, x) => Object.assign({ id: T.newId(), name, type: 'OB', number, lang: 'LAD', iface: {}, networks: nets.map((n) => T.newNetwork(n)) }, x || {});
+    const inc = (a) => [{ t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': a } }];
+    pi.blocks.push(ob('Cyc', 30, [inc('%MW60')], { cyclic: { cycleMs: 10, phaseMs: 0 } }), ob('Hw', 40, [inc('%MW62')]), ob('Terr', 80, [inc('%MW64')]));
+    pi.blocks[0].networks = [T.newNetwork(inc('%MW66'))];
+    const ri = T.compileProject(pi); assert.ok(ri.ok, JSON.stringify(ri.errors)); assert.strictEqual(ri.minFirmware, '0.13.0');
+    const f = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_GPIO_PULSE: '5,40000,20000' });
+    await sleep(100);
+    await f.link.download(ri.image); await f.link.run();
+    await sleep(1000);
+    const [m] = await f.link.read([{ area: 2, off: 60, len: 8 }]);
+    const cyc = w16(m, 0), hw = w16(m, 2), main = w16(m, 6);
+    assert.ok(cyc >= 50 && cyc > main * 2, `OB30 10 ms-onként (a 50 ms-os főciklusnál sűrűbben): ${cyc} / OB1 ${main}`);
+    assert.ok(hw >= 8 && hw <= 30, 'OB40 a 40 ms-os impulzusok felfutó élére: ' + hw);
+    assert.strictEqual(w16(m, 4), 0, 'nincs időhiba');
+    await f.link.close(); await sleep(50);
+    const f2 = startFw({ TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-fs-')), TPLC_SCAN_EXTRA_US: '200000' });
+    await sleep(100);
+    await f2.link.download(ri.image); await f2.link.run();
+    await sleep(700);
+    const i2 = await f2.link.info();
+    const [m2] = await f2.link.read([{ area: 2, off: 64, len: 2 }]);
+    assert.strictEqual(i2.state, 'RUN', 'OB80 mellett a 200 ms-os ciklus nem állítja le a CPU-t: ' + i2.fault);
+    assert.ok(w16(m2, 0) >= 1, 'OB80 lefutott: ' + w16(m2, 0));
+    await f2.link.close(); await sleep(50);
+    console.log(`  ok  megszakítás-OB-k: OB30 ${cyc}×, OB40 ${hw}× (1 s), OB80 időhibánál RUN marad`);
+  })();
 
   // 0.2.7: ADS1115 külső analóg bemenet (I2C), 0–10 V → 0..27648; nem válaszoló modul → 32767
   await (async () => {
@@ -802,7 +835,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.12.0');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.13.0');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -851,7 +884,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
     await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
     assert.strictEqual((await L2.netInfo()).users, 3);
-    assert.strictEqual((await NL.info()).firmware, '0.12.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    assert.strictEqual((await NL.info()).firmware, '0.13.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
     await NL.trustDel('01020304');
     assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');

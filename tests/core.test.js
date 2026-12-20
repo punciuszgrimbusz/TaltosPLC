@@ -1324,4 +1324,51 @@ test('Dátum- és időutasítások, PLC-óra (0.14.0, fw 0.12.0)', () => {
   const zr = E.compileProject(z); assert.ok(zr.ok, JSON.stringify(zr.errors));
   const vm = new E.VM(); vm.load(zr.image); assert.strictEqual(vm.tz.off, -300); assert.strictEqual(vm.header.ntp.servers[0], '192.168.0.1');
 });
+test('Megszakítás-OB-k: ciklikus, késleltetett, hardveres, időhiba (0.15.0, fw 0.13.0)', () => {
+  const p = proj([['Go', 'Bool', '%M0.0'], ['R', 'Int', '%MW10'], ['St', 'Word', '%MW12'], ['Cy', 'UDInt', '%MD14']], []);
+  const S = (k, pins, x) => BX(k, pins, x);
+  const ob = (name, number, nets, x) => Object.assign({ id: E.newId(), name, type: 'OB', number, lang: 'LAD', iface: {}, networks: nets.map((n) => E.newNetwork(n)) }, x || {});
+  p.blocks.push(
+    ob('Cyc', 30, [[S('INC', { 'IN/OUT': '%MW20' }, { dt: 'Int' })], [S('MOVE', { IN: '#Event_Count', OUT1: '%MW22' }, { dt: 'Int' })]], { cyclic: { cycleMs: 10, phaseMs: 0 } }),
+    ob('Del', 20, [[S('INC', { 'IN/OUT': '%MW24' }, { dt: 'Int' })], [S('MOVE', { IN: '#Sign', OUT1: '%MW26' }, { dt: 'Word' })]]),
+    ob('Hw', 40, [[S('INC', { 'IN/OUT': '%MW28' }, { dt: 'Int' })], [S('MOVE', { IN: '#IChannel', OUT1: '%MB30' }, { dt: 'USInt' })]]),
+    ob('Terr', 80, [[S('INC', { 'IN/OUT': '%MW32' }, { dt: 'Int' })]]));
+  p.device.pins = [{ addr: '%I0.3', kind: 'DI', gpio: 18, invert: false, pullup: false, hwRise: 40 }];
+  p.blocks[0].networks = [
+    E.newNetwork([{ t: 'C', k: 'P', op: '"Go"', mem: '%M1.0' }, S('SRT_DINT', { OB_NR: 'Del', DTIME: 'T#50ms', SIGN: 'W#16#ABCD', RET_VAL: '"R"' })]),
+    E.newNetwork([S('QRY_DINT', { OB_NR: '20', STATUS: '"St"' })]),
+    E.newNetwork([S('QRY_CINT', { OB_NR: '30', CYCLE: '"Cy"' })]),
+  ];
+  const io = mk(p);
+  assert.strictEqual(io.r.minFirmware, '0.13.0');
+  const W = (a) => io.get(a);
+  io.vm.scan(1000, true);
+  assert.strictEqual(W('%MW20'), 0, 'az első ciklikus hívás a ciklusidő után');
+  io.scan(1010); assert.strictEqual(W('%MW20'), 1);
+  io.scan(1045); assert.strictEqual(W('%MW20'), 2); assert.strictEqual(W('%MW22'), 2, 'Event_Count: 2 elmaradt indítás');
+  assert.strictEqual(W('"Cy"'), 10000, 'QRY_CINT: 10 ms = 10000 µs');
+  // késleltetett megszakítás
+  io.set('"Go"', 1); io.scan(1050); assert.strictEqual(W('"R"'), 0); assert.strictEqual(W('"St"') & 4, 4, 'QRY_DINT: fut');
+  io.scan(1090); assert.strictEqual(W('%MW24'), 0);
+  io.scan(1101); assert.strictEqual(W('%MW24'), 1); assert.strictEqual(W('%MW26'), 0xABCD, 'Sign átadva');
+  io.scan(1102); assert.strictEqual(W('"St"') & 4, 0, 'lejárt');
+  // hardveres megszakítás: %I0.3 felfutó éle
+  io.vm.mem[0][0] |= 8; io.scan(1103); assert.strictEqual(W('%MW28'), 1); assert.strictEqual(W('%MB30'), 3, 'IChannel = 3');
+  io.scan(1104); assert.strictEqual(W('%MW28'), 1, 'csak élre');
+  io.vm.mem[0][0] &= ~8; io.scan(1105); assert.strictEqual(W('%MW28'), 1, 'lefutó él nincs beállítva');
+  // időhiba
+  assert.ok(io.vm.timeError(1, 1)); io.scan(1106); assert.strictEqual(W('%MW32'), 1);
+  // megszakítás ciklus közben (gazda órája): egy hosszú ciklusban többször is lefut
+  const q = proj([], []);
+  q.blocks.push(ob('Cyc', 31, [[S('INC', { 'IN/OUT': '%MW40' }, { dt: 'Int' })]], { cyclic: { cycleMs: 1, phaseMs: 0 } }));
+  q.blocks[0].networks = Array.from({ length: 40 }, () => E.newNetwork([S('ADD', { IN1: '%MW50', IN2: '1', OUT: '%MW50' }, { dt: 'Int' })]));
+  const io2 = mk(q); let clk = 0;
+  io2.vm.irqHook = () => (clk += 1);
+  io2.vm.scan(0, true); io2.scan(0);
+  assert.ok(io2.get('%MW40') >= 2, 'ciklus közben is: ' + io2.get('%MW40'));
+  // hibák: rossz OB-szám, ciklusidő
+  const bad = proj([], []); bad.blocks.push(ob('X', 50, [[]]), ob('C', 32, [[]], { cyclic: { cycleMs: 5, phaseMs: 9 } }));
+  const msgs = E.compileProject(bad).errors.map((e) => e.msg).join('|');
+  assert.ok(/ilyen szervezőblokk nincs/.test(msgs) && /fáziseltolás/.test(msgs), msgs);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.14.0';
+  const VERSION = '0.15.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -204,6 +204,16 @@
     WR_SYS_T: { id: 164, title: 'WR_SYS_T', en: true, tm: true, clock: true, in: [P('IN', 'DTL')], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'A CPU órájának beállítása (rendszeridő, UTC)' },
     WR_LOC_T: { id: 165, title: 'WR_LOC_T', en: true, tm: true, clock: true, in: [P('LOCTIME', 'DTL'), P('DST', 'Bool')], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'A CPU órájának beállítása helyi időben' },
     TIME_TCK: { id: 166, title: 'TIME_TCK', en: true, tm: true, in: [], out: [P('RET_VAL', 'Time')], desc: 'Rendszeridő-számláló (ms, 0..2147483647, körbefordul)' },
+    // Megszakítások (Studio 0.15.0 / fw 0.13.0) – OB_NR: az OB száma (vagy a neve)
+    SRT_DINT: { id: 167, title: 'SRT_DINT', en: true, irq: true, in: [P('OB_NR', 'Int'), P('DTIME', 'Time'), P('SIGN', 'Word', { opt: true })], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Késleltetett megszakítás indítása (DTIME múlva fut az OB)' },
+    CAN_DINT: { id: 168, title: 'CAN_DINT', en: true, irq: true, in: [P('OB_NR', 'Int')], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Késleltetett megszakítás törlése' },
+    QRY_DINT: { id: 169, title: 'QRY_DINT', en: true, irq: true, in: [P('OB_NR', 'Int')], out: [P('RET_VAL', 'Int', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Késleltetett megszakítás állapota' },
+    SET_CINT: { id: 170, title: 'SET_CINT', en: true, irq: true, in: [P('OB_NR', 'Int'), P('CYCLE', 'UDInt'), P('PHASE', 'UDInt', { opt: true })], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Ciklikus megszakítás paraméterezése (µs; 0 = kikapcsolva)' },
+    QRY_CINT: { id: 171, title: 'QRY_CINT', en: true, irq: true, in: [P('OB_NR', 'Int')], out: [P('RET_VAL', 'Int', { opt: true }), P('CYCLE', 'UDInt', { opt: true }), P('PHASE', 'UDInt', { opt: true }), P('STATUS', 'Word', { opt: true })], desc: 'Ciklikus megszakítás paramétereinek lekérdezése' },
+    ATTACH: { id: 172, title: 'ATTACH', en: true, irq: true, in: [P('OB_NR', 'Int'), P('EVENT', 'DWord'), P('ADD', 'Bool', { opt: true })], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Hardveres esemény hozzárendelése egy OB-hez' },
+    DETACH: { id: 173, title: 'DETACH', en: true, irq: true, in: [P('OB_NR', 'Int'), P('EVENT', 'DWord', { opt: true })], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Hardveres esemény leválasztása az OB-ről' },
+    DIS_AIRT: { id: 174, title: 'DIS_AIRT', en: true, irq: true, in: [], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Megszakítások késleltetése (a végrehajtásuk az EN_AIRT-ig vár)' },
+    EN_AIRT: { id: 175, title: 'EN_AIRT', en: true, irq: true, in: [], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'A megszakítások késleltetésének feloldása' },
     GET2: { id: 144, title: 'GET', internal: true, flowIn: 'REQ', flowOut: 'NDR', in: [], out: [], desc: 'GET (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     PUT2: { id: 145, title: 'PUT', internal: true, flowIn: 'REQ', flowOut: 'DONE', in: [], out: [], desc: 'PUT (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     RT: { id: 132, title: 'RT', internal: true, flowIn: 'EN', flowOut: '', in: [], out: [], desc: 'Időzítő nullázása (a -(RT)- tekercs belső doboza)' },
@@ -404,6 +414,7 @@
       BI('RE_TRIGR'), BI('STP'),
     ] },
     { cat: 'Szó-logikai műveletek', items: [['AND_W', 'AND'], ['OR_W', 'OR'], ['XOR_W', 'XOR'], ['INV', 'INV'], ['DECO'], ['ENCO'], ['SEL'], ['MUX'], ['DEMUX']].map(([k, n]) => BI(k, n)) },
+    { cat: 'Megszakítások', items: ['SRT_DINT', 'CAN_DINT', 'QRY_DINT', 'SET_CINT', 'QRY_CINT', 'ATTACH', 'DETACH', 'DIS_AIRT', 'EN_AIRT'].map((k) => BI(k)) },
     { cat: 'Kommunikáció', items: ['GET', 'PUT'].map((k) => BI(k)) },
     { cat: 'Léptetés és forgatás', items: ['SHR', 'SHL', 'ROR', 'ROL'].map((k) => Object.assign({ name: k, desc: BOX[k].desc }, B(k))) },
   ];
@@ -1280,8 +1291,49 @@
     if (byte & 1) byte++;
     return { entries: out, size: byte };
   }
+  // Szervezőblokk-fajták (Studio 0.15.0, fw 0.13.0 – TIA V20: Program cycle, Startup, Time delay / Cyclic / Hardware / Time error interrupt).
+  // A fajtát az OB száma adja (mint az iparban); code = a programkép IRQ1 függelékének fajtakódja, prio = alapprioritás.
+  const OB_KINDS = {
+    cycle: { name: 'Főciklus', lo: 1, hi: 1 },
+    startup: { name: 'Indítás', lo: 100, hi: 100 },
+    delay: { name: 'Késleltetett megszakítás', lo: 20, hi: 23, prio: 3, code: 2 },
+    cyclic: { name: 'Ciklikus megszakítás', lo: 30, hi: 38, prio: 8, code: 1 },
+    hw: { name: 'Hardveres megszakítás', lo: 40, hi: 47, prio: 18, code: 3 },
+    timeerr: { name: 'Időhiba-megszakítás', lo: 80, hi: 80, prio: 22, code: 4 },
+  };
+  function obKindOf(b) {
+    if (!b || b.type !== 'OB') return null;
+    const n = b.number | 0;
+    for (const k of Object.keys(OB_KINDS)) if (n >= OB_KINDS[k].lo && n <= OB_KINDS[k].hi) return k;
+    return null;
+  }
+  // a megszakítás-OB-k indítási adatai (Input): a VM a keret elejére írja őket, az elrendezés rögzített
+  const OB_START_INFO = {
+    cyclic: [['Initial_Call', 'Bool', 'Első hívás RUN-ba lépés (vagy SET_CINT) után'], ['Event_Count', 'Int', 'Az előző hívás óta elmaradt indítások száma']],
+    delay: [['Sign', 'Word', 'Az SRT_DINT SIGN bemenetének értéke']],
+    hw: [['LADDR', 'Word', 'A kiváltó modul hardver-azonosítója'], ['USI', 'Word', 'Felhasználói azonosító (16#FFFF)'], ['IChannel', 'USInt', 'A kiváltó bemeneti csatorna száma'], ['EventType', 'Byte', 'Esemény: 16#00 felfutó, 16#01 lefutó él']],
+    timeerr: [['fault_id', 'Byte', 'Hibakód: 16#01 ciklusidő-túllépés, 16#05 elmaradt megszakítás'], ['csg_OBnr', 'UInt', 'Az érintett OB száma'], ['csg_prio', 'UInt', 'Az érintett OB prioritása']],
+  };
+  const obStartInfo = (b) => (OB_START_INFO[obKindOf(b)] || []).map(([name, type, comment]) => ({ name, type, comment, start: '', fixed: true }));
+  function obPrioOf(b) { const k = obKindOf(b), d = OB_KINDS[k]; if (!d || !d.prio) return 1; if (k === 'timeerr') return 22; const p = b.prio | 0; return p >= 2 && p <= 24 ? p : d.prio; }
+  function obCycleOf(b) { const c = b.cyclic || {}; return { cycleMs: Number.isFinite(+c.cycleMs) && +c.cycleMs > 0 ? Math.round(+c.cycleMs) : 100, phaseMs: Math.max(0, Math.round(+c.phaseMs || 0)) }; }
+  // hardveres megszakítások eseményei (TIA: DI csatorna → felfutó / lefutó él észlelése): pin.hwRise / pin.hwFall = OB-szám
+  function hwEventsOf(dev) {
+    const out = [];
+    let k = 0;
+    for (const pin of (dev && dev.pins) || []) {
+      if (pin.kind !== 'DI') continue;
+      for (const [edge, key, nm] of [[0, 'hwRise', 'Felfutó él'], [1, 'hwFall', 'Lefutó él']]) {
+        if (pin[key] === undefined || pin[key] === null || pin[key] === '') continue;
+        const a = parseAddress(pin.addr);
+        out.push({ ev: out.length + 1, name: `${nm} ${k}`, addr: pin.addr, byte: a ? a.offset : 0, bit: a ? a.bit : 0, edge, gpio: +pin.gpio, inv: pin.invert ? 1 : 0, ob: pin[key] === 0 ? 0 : +pin[key] || 0, filter: pin.filter });
+      }
+      k++;
+    }
+    return out;
+  }
   const IFACE_SECTIONS = {
-    OB: ['Temp'],
+    OB: ['Input', 'Temp'],
     FC: ['Input', 'Output', 'InOut', 'Temp'],
     FB: ['Input', 'Output', 'InOut', 'Static', 'Temp'],
   };
@@ -1334,8 +1386,8 @@
       add(tl, tlay, AREA.L, 'Temp');
       frame = tlay.size;
     } else {
-      const secs = b.type === 'FC' ? ['Input', 'Output', 'InOut', 'Temp'] : ['Temp'];
-      const lists = secs.map(sec);
+      const secs = b.type === 'FC' ? ['Input', 'Output', 'InOut', 'Temp'] : ['Input', 'Temp'];
+      const lists = secs.map((n) => (b.type === 'OB' && n === 'Input' ? obStartInfo(b) : sec(n)));
       lists.forEach((l, i) => l.forEach((v) => check(v, secs[i])));
       const rt = b.type === 'FC' && iface.Return && iface.Return !== 'Void' ? [{ name: 'Ret_Val', type: iface.Return }] : [];
       if (rt.length && !TYPE_BY_NAME[rt[0].type]) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: érvénytelen visszatérési típus (${iface.Return}).` });
@@ -3667,7 +3719,13 @@
       const nk = b.type + b.number;
       if (numUsed.has(nk)) errors.push({ block: b.name, blockId: b.id, msg: `${b.type}${b.number} szám kétszer szerepel (${numUsed.get(nk)}, ${b.name}).` });
       numUsed.set(nk, b.name);
-      if (b.type === 'OB' && b.number !== 1 && b.number !== 100) errors.push({ block: b.name, blockId: b.id, msg: `${b.name}: csak OB1 (főciklus) és OB100 (indítás) támogatott.` });
+      if (b.type === 'OB' && !obKindOf(b)) errors.push({ block: b.name, blockId: b.id, msg: `${b.name}: OB${b.number} – ilyen szervezőblokk nincs (OB1 főciklus, OB100 indítás, OB20–23 késleltetett, OB30–38 ciklikus, OB40–47 hardveres megszakítás, OB80 időhiba).` });
+      if (obKindOf(b) === 'cyclic') {
+        const c = obCycleOf(b);
+        if (c.cycleMs < 1 || c.cycleMs > 60000) errors.push({ block: b.name, blockId: b.id, msg: `${b.name}: a ciklusidő 1 … 60000 ms lehet.` });
+        if (c.phaseMs >= c.cycleMs) errors.push({ block: b.name, blockId: b.id, msg: `${b.name}: a fáziseltolás kisebb legyen a ciklusidőnél.` });
+      }
+      if (b.type === 'OB' && b.prio !== undefined && obKindOf(b) && OB_KINDS[obKindOf(b)].prio && obKindOf(b) !== 'timeerr' && !((b.prio | 0) >= 2 && (b.prio | 0) <= 24)) errors.push({ block: b.name, blockId: b.id, msg: `${b.name}: a prioritás 2 … 24 lehet.` });
     }
     const main = codeBlocks.find((b) => b.type === 'OB' && b.number === 1);
     if (!main) errors.push({ msg: 'Hiányzik a Main [OB1] blokk.' });
@@ -4203,6 +4261,7 @@
           if (b.str || dt === T.STRING) st.fw0110 = true;
           if (b.tm || dt === DTL_T) st.fw0120 = true;
           if (b.clock) st.usesClock = true;
+          if (b.irq) { st.usesIrq = true; st.fw0130 = true; }
           if (el.k === 'T_CONV' && !tConvOk(dt, dt2)) err(ni, el, `T_CONV: ${dtName} → ${dt2Name} átalakítás nincs (Time ↔ egész, Date/TOD ↔ egész, DTL → Date / TOD, Date → DTL).`);
           if (el.k === 'S_CONV' && dt !== T.STRING && dt2 !== T.STRING) err(ni, el, 'S_CONV: az egyik oldal String legyen (számot / karaktert szöveggé vagy szöveget számmá alakít).');
           if (b.jump) { compileJump(ni, el, b, dt); return; }
@@ -4222,6 +4281,12 @@
               err(ni, el, `${b.title}: a(z) ${pin.n} láb nincs bekötve.`, pin.n);
               ops.push(null);
               continue;
+            }
+            if (b.irq && pin.n === 'OB_NR') {
+              // TIA: az OB neve (rendszerállandó) is megadható – a fordító az OB számára cseréli
+              const nm = String(txt).trim().replace(/^"(.*)"$/, '$1').toLowerCase();
+              const ob = project.blocks.find((x) => x.type === 'OB' && x.name.toLowerCase() === nm);
+              if (ob) { ops.push({ kind: 'const', type: T.INT, value: ob.number }); continue; }
             }
             const isDtl = pin.t === 'DTL' || (pin.t === 'dt' && dt === DTL_T) || (pin.t === 'dt2' && dt2 === DTL_T);
             if (isDtl) { ops.push(dtlOperand(ni, el, txt, pin.n, isOut || pin.inout)); continue; }
@@ -4462,7 +4527,12 @@
       return r;
     };
     let lMax = 0;
-    if (!errors.some((x) => /Rekurzív/.test(x.msg))) for (const b of codeBlocks) if (b.type === 'OB') lMax = Math.max(lMax, need(b.id, 0));
+    if (!errors.some((x) => /Rekurzív/.test(x.msg))) {
+      // a megszakítás-OB a főciklus (vagy az indítás) bármely pontján fut, a keretei azok fölé kerülnek (egymást nem szakítják meg)
+      let lMain = 0, lIrq = 0;
+      for (const b of codeBlocks) if (b.type === 'OB') { const k = obKindOf(b), n = need(b.id, 0); if (OB_KINDS[k] && OB_KINDS[k].code) lIrq = Math.max(lIrq, n); else lMain = Math.max(lMain, n); }
+      lMax = lMain + lIrq;
+    }
     if (lMax > AREA_SIZE[AREA.L]) errors.push({ msg: `Túl sok lokális (Temp) változó a hívási láncban (${lMax} bájt, max. ${AREA_SIZE[AREA.L]}).` });
     if (st.xTop > AREA_SIZE[AREA.X]) errors.push({ msg: 'Elfogyott a példánymemória (túl sok időzítő/számláló).' });
     if (codeBlocks.length > 250) errors.push({ msg: 'Túl sok programblokk (max. 250).' });
@@ -4685,7 +4755,34 @@
     for (const m of checkClockCfg(clockCfgOf(dev))) errors.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', clock: true, msg: `Pontos idő: ${m}` });
     const tmzBytes = tmzTrailer(dev, st.usesClock);
     if (tmzBytes.length) st.fw0120 = true;
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length;
+    // ---- megszakítás-OB-k és hardveres események (fw 0.13.0): 'IRQ1' ----
+    const irqObs = table.map((t, i) => ({ i, b: t.block, k: obKindOf(t.block) })).filter((x) => x.k && OB_KINDS[x.k].code);
+    const hwEv = hwEventsOf(dev);
+    for (const ev of hwEv) {
+      if (!ev.ob) continue;
+      const ob = irqObs.find((x) => x.b.number === ev.ob && x.k === 'hw');
+      if (!ob) errors.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', msg: `Hardveres megszakítás (${ev.name}, ${ev.addr}): az OB${ev.ob} nem létező hardveres megszakítás-OB.` });
+    }
+    if (hwEv.length && !irqObs.some((x) => x.k === 'hw')) warnings.push({ where: 'device', msg: 'Hardveres megszakítás van beállítva, de nincs hardveres megszakítás-OB (OB40…).' });
+    let irqBytes = new Uint8Array(0);
+    if (irqObs.length || hwEv.length || st.usesIrq) {
+      irqBytes = new Uint8Array(5 + irqObs.length * 12 + 1 + hwEv.length * 8);
+      irqBytes.set([0x49, 0x52, 0x51, 0x31], 0);
+      irqBytes[4] = irqObs.length;
+      irqObs.forEach((x, n) => {
+        const o = 5 + n * 12, c = obCycleOf(x.b);
+        irqBytes[o] = x.i & 255; irqBytes[o + 1] = x.i >> 8; irqBytes[o + 2] = OB_KINDS[x.k].code;
+        irqBytes[o + 3] = x.b.number & 255; irqBytes[o + 4] = x.b.number >> 8; irqBytes[o + 5] = obPrioOf(x.b);
+        const cy = x.k === 'cyclic' ? c.cycleMs : 0, ph = x.k === 'cyclic' ? c.phaseMs : 0;
+        irqBytes[o + 6] = cy & 255; irqBytes[o + 7] = (cy >> 8) & 255; irqBytes[o + 8] = (cy >> 16) & 255; irqBytes[o + 9] = cy >>> 24;
+        irqBytes[o + 10] = ph & 255; irqBytes[o + 11] = (ph >> 8) & 255;
+      });
+      let o = 5 + irqObs.length * 12;
+      irqBytes[o++] = hwEv.length;
+      for (const ev of hwEv) { irqBytes.set([ev.ev, ev.byte, ev.bit, ev.edge, ev.gpio & 255, (ev.inv ? 1 : 0) | ((filterIndex(ev.filter) & 15) << 4), ev.ob & 255, ev.ob ? ev.ob >> 8 : 0xFF], o); if (!ev.ob) irqBytes[o + 6] = 0xFF; o += 8; }
+      st.fw0130 = true;
+    }
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length;
     if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
@@ -4716,7 +4813,7 @@
     img.set(mbTrailer, p); p += mbTrailer.length;
     img.set(hpTrailer, p); p += hpTrailer.length;
     img.set(ptTrailer, p); p += ptTrailer.length;
-    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes]) { img.set(tr, p); p += tr.length; }
+    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes]) { img.set(tr, p); p += tr.length; }
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -4724,7 +4821,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -4834,6 +4931,16 @@
       h.ntp = { on: !!(img[t + 8] & 2), servers: [], intervalS: r16(t + 20) };
       for (let i = 0; i < img[t + 19] && i < 4; i++) h.ntp.servers.push(Array.from(img.slice(t + 22 + i * 4, t + 26 + i * 4)).join('.'));
       t += 38;
+    }
+    if (img.length >= t + 6 && tag('IRQ1')) {
+      const n = img[t + 4];
+      h.irq = [];
+      for (let i = 0; i < n; i++) { const o = t + 5 + i * 12; h.irq.push({ blk: r16(o), kind: img[o + 2], ob: r16(o + 3), prio: img[o + 5], cycle: (img[o + 6] | (img[o + 7] << 8) | (img[o + 8] << 16) | (img[o + 9] << 24)) >>> 0, phase: r16(o + 10) }); }
+      let o = t + 5 + n * 12;
+      const m = img[o++];
+      h.hwEv = [];
+      for (let i = 0; i < m; i++, o += 8) h.hwEv.push({ ev: img[o], byte: img[o + 1], bit: img[o + 2], edge: img[o + 3], gpio: img[o + 4], inv: img[o + 5] & 1, ob: img[o + 7] === 0xFF && img[o + 6] === 0xFF ? 0 : r16(o + 6) });
+      t = o;
     }
     return h;
   }
@@ -5020,6 +5127,7 @@
       this.clearJobs();
       this.clkUtc = CLOCK_DEFAULT_UTC; this.clkAt = 0; this.clkWritten = false;
       this.tz = TZ_DEFAULT;
+      this.irq = []; this.hwEv = []; this.irqHook = null; this.hwImageEdges = true; this.inIrq = false; this.airt = 0; this.irqLost = 0; this.irqRuns = 0;
     }
     // PUT/GET-kérések (0.6.0, a firmware tplc_vm.h VM::Job párja): a GET/PUT doboz REQ élére egy szabad helyet foglal
     // (1 = vár), az átvitel (szimulátor / firmware) kiveszi (2 = úton), és a ciklusok között lezárja (3 = kész, 4 = hiba).
@@ -5038,6 +5146,7 @@
       if (crc32(img, 36) !== h.crc) throw new Error('Programkép CRC hiba');
       this.header = h;
       this.tz = h.tz || TZ_DEFAULT;
+      this.irqInit(h);
       this.code = img.subarray(h.codeAt, h.codeAt + h.codeLen);
       this.blocks = h.blocks;
       this.dInit = img.slice(h.dInitAt, h.dInitAt + h.dSize);
@@ -5209,7 +5318,10 @@
       this.firstScan = !!first;
       try {
         const h = this.header;
+        this.airt = 0;
+        if (first) this.irqStart(now);
         if (first && h.startupIdx !== 0xFFFF) this.runOB(h.startupIdx, now);
+        if (this.irq.length) { this.sp = 0; this.sbase = 0; this.lBase = 0; this.lTop = 0; this.diBase = 0; this.depth = 0; this.irqPoll(now); this.irqService(now); this.steps = 0; }
         this.runOB(h.mainIdx, now);
         this.applyForce(1);
         return true;
@@ -5232,6 +5344,8 @@
       const c = this.code;
       for (;;) {
         if (++this.steps > 200000) throw new Error('Ciklusidő-túllépés (végtelen ciklus?)');
+        // megszakítás a ciklus közben (fw 0.13.0): 64 utasításonként a gazda órája szerint (a szimulátorban / firmware-ben)
+        if (this.irqHook && !this.inIrq && (this.steps & 63) === 0 && this.irq.length) { const t = this.irqHook() >>> 0; this.irqPoll(t); this.irqService(t); }
         if (pc >= c.length) throw new Error('Programszámláló a kódon kívül');
         const op = c[pc++];
         // hibás tömbindex az utasítás előtti OP_IDX-ekben → a doboz ENO-ja 0 (csak a közvetlenül következő utasításra hat)
@@ -5374,6 +5488,147 @@
       }
     }
 
+    // --- Megszakítás-OB-k (fw 0.13.0) – a C++ VM irq* párja, bitre azonosan ---
+    irqInit(h) {
+      this.irq = (h.irq || []).map((x) => ({ blk: x.blk, kind: x.kind, ob: x.ob, prio: x.prio, cycle: x.cycle, phase: x.phase, cycleUs: x.cycle * 1000, phaseUs: x.phase * 1000,
+        next: 0, active: false, due: 0, pend: 0, lost: 0, init: 0, sign: 0, chan: 0, etype: 0, fault: 0, csgOb: 0, csgPrio: 0 }));
+      // kiszolgálási sorrend: nagyobb prioritás előbb, azonosnál a kisebb OB-szám
+      this.irq.sort((a, b) => b.prio - a.prio || a.ob - b.ob);
+      this.hwEv = (h.hwEv || []).map((x) => Object.assign({}, x, { ob0: x.ob, last: 0 }));
+      this.inIrq = false; this.airt = 0;
+    }
+    irqStart(now) {
+      for (const e of this.irq) {
+        e.pend = 0; e.lost = 0; e.init = 1; e.active = false;
+        if (e.kind === 1) { e.cycle = e.cycleUs / 1000 | 0; e.active = e.cycle > 0; e.next = (now + e.phase + e.cycle) >>> 0; }
+      }
+      for (const v of this.hwEv) { v.ob = v.ob0; v.last = this.getBit(0, v.byte, v.bit); }
+    }
+    irqFind(kind, ob) { for (const e of this.irq) if (e.kind === kind && e.ob === ob) return e; return null; }
+    irqPoll(now) {
+      for (const e of this.irq) {
+        if (e.kind === 1 && e.active && ((now - e.next) | 0) >= 0) {
+          let k = 0;
+          while (((now - e.next) | 0) >= 0 && k < 1000) { e.next = (e.next + e.cycle) >>> 0; k++; }
+          if (k >= 1000) e.next = (now + e.cycle) >>> 0;
+          if (e.pend) e.lost += k; else { e.pend = 1; e.lost += k - 1; }
+          if (e.lost > 32767) e.lost = 32767;
+        } else if (e.kind === 2 && e.active && ((now - e.due) | 0) >= 0) {
+          e.active = false;
+          if (e.pend) this.irqLost++; else e.pend = 1;
+        }
+      }
+      if (this.hwImageEdges) for (const v of this.hwEv) {
+        const lvl = this.getBit(0, v.byte, v.bit);
+        if (lvl !== v.last) { v.last = lvl; if (lvl ? v.edge === 0 : v.edge === 1) this.hwEvent(v.ev); }
+      }
+    }
+    // hardveres esemény (a firmware a lábról, a szimulátor a folyamattükörből)
+    hwEvent(id) {
+      const v = this.hwEv.find((x) => x.ev === id);
+      if (!v || !v.ob) return;
+      const e = this.irqFind(3, v.ob);
+      if (!e) return;
+      if (e.pend) { this.irqLost++; return; }
+      e.pend = 1; e.chan = v.byte * 8 + v.bit; e.etype = v.edge;
+    }
+    // ciklusidő-túllépés: van-e időhiba-OB (OB80) – ha igen, a következő alkalommal lefut
+    timeError(ob, prio) {
+      const e = this.irq.find((x) => x.kind === 4);
+      if (!e) return false;
+      e.pend = 1; e.fault = 1; e.csgOb = ob || 1; e.csgPrio = prio || 1;
+      return true;
+    }
+    irqService(now) {
+      if (this.inIrq || this.airt > 0) return;
+      for (let g = 0; g < 32; g++) {
+        let e = null;
+        for (const x of this.irq) if (x.pend) { e = x; break; }
+        if (!e) return;
+        this.runIrq(e, now);
+      }
+    }
+    runIrq(e, now) {
+      const b = this.blocks[e.blk];
+      if (!b) throw new Error('Hiányzó megszakítás-OB');
+      const sv = { sp: this.sp, sbase: this.sbase, lBase: this.lBase, lTop: this.lTop, diBase: this.diBase, depth: this.depth, steps: this.steps, idxBad: this.idxBad, idxPrev: this.idxPrev, airt: this.airt, slots: this.slots.map((x) => Object.assign({}, x)) };
+      const base = this.lTop, L = this.mem[7];
+      if (base + b.frame > L.length) throw new Error('Elfogyott a lokális memória (megszakítás)');
+      this.sbase = this.sp; this.lBase = base; this.lTop = base + b.frame; this.diBase = 0; this.depth = 0; this.steps = 0;
+      this.clearSlots(); this.idxBad = false; this.idxPrev = false; this.airt = 0;
+      L.fill(0, base, base + b.frame);
+      const w16 = (o, v) => { if (o + 1 < b.frame) { L[base + o] = (v >> 8) & 255; L[base + o + 1] = v & 255; } };
+      const w8 = (o, v) => { if (o < b.frame) L[base + o] = v & 255; };
+      if (e.kind === 1) { w8(0, e.init ? 1 : 0); w16(2, e.lost); }
+      else if (e.kind === 2) w16(0, e.sign);
+      else if (e.kind === 3) { w16(0, 1); w16(2, 0xFFFF); w8(4, e.chan); w8(5, e.etype); }
+      else if (e.kind === 4) { w8(0, e.fault); w16(2, e.csgOb); w16(4, e.csgPrio); }
+      e.pend = 0;
+      if (e.kind === 1) { e.init = 0; e.lost = 0; }
+      this.inIrq = true; this.irqRuns++;
+      try { this.execBlock(b.entry, now); }
+      finally {
+        this.inIrq = false;
+        Object.assign(this, { sp: sv.sp, sbase: sv.sbase, lBase: sv.lBase, lTop: sv.lTop, diBase: sv.diBase, depth: sv.depth, steps: sv.steps, idxBad: sv.idxBad, idxPrev: sv.idxPrev, airt: sv.airt });
+        this.slots = sv.slots;
+      }
+    }
+    // a ciklusok között (rögzített ciklusidőnél a várakozás alatt): esedékes megszakítások; hamis: hiba
+    irqIdle(now) {
+      if (!this.code || !this.irq.length) return true;
+      this.sp = 0; this.sbase = 0; this.lBase = 0; this.lTop = 0; this.diBase = 0; this.depth = 0; this.steps = 0; this.clearSlots(); this.airt = 0;
+      try { this.irqPoll(now >>> 0); this.irqService(now >>> 0); return true; } catch (ex) { this.fault = ex.message; return false; }
+    }
+    irqBox(k, ops, now) {
+      const out = (i, v) => { if (ops[i]) this.wrVal(ops[i], v, T.INT); };
+      const ret = (i, code) => { out(i, code & 0x8000 ? code - 0x10000 : code); return code & 0x8000 ? 0 : 1; };
+      const obn = () => this.rdVal(ops[0], T.INT);
+      const used = (i) => !!ops[i] && ops[i].area !== AREA.NONE;
+      switch (k) {
+        case 'SRT_DINT': {
+          const e = this.irqFind(2, obn()); if (!e) return ret(3, 0x8090);
+          const t = this.rdVal(ops[1], T.TIME); if (t < 1 || t > 60000) return ret(3, 0x8091);
+          e.active = true; e.due = (now + t) >>> 0; e.sign = used(2) ? this.rdVal(ops[2], T.WORD) : 0;
+          return ret(3, 0);
+        }
+        case 'CAN_DINT': { const e = this.irqFind(2, obn()); if (!e) return ret(1, 0x8090); if (!e.active) return ret(1, 0x80A0); e.active = false; return ret(1, 0); }
+        case 'QRY_DINT': { const e = this.irqFind(2, obn()); if (ops[2]) this.wrVal(ops[2], e ? 0x10 | (e.active ? 4 : 0) : 0, T.WORD); return ret(1, e ? 0 : 0x8090); }
+        case 'SET_CINT': {
+          const e = this.irqFind(1, obn()); if (!e) return ret(3, 0x8090);
+          const cy = this.rdVal(ops[1], T.UDINT), ph = used(2) ? this.rdVal(ops[2], T.UDINT) : 0;
+          if (cy !== 0 && (cy < 1000 || cy > 60000000)) return ret(3, 0x8091);
+          if (cy !== 0 && ph >= cy) return ret(3, 0x8092);
+          e.cycleUs = cy; e.phaseUs = cy ? ph : 0; e.cycle = Math.floor(cy / 1000); e.phase = Math.floor(e.phaseUs / 1000);
+          e.active = e.cycle > 0; e.next = (now + e.phase + e.cycle) >>> 0; e.init = 1; e.lost = 0; e.pend = 0;
+          return ret(3, 0);
+        }
+        case 'QRY_CINT': {
+          const e = this.irqFind(1, obn());
+          if (ops[2]) this.wrVal(ops[2], e ? e.cycleUs : 0, T.UDINT);
+          if (ops[3]) this.wrVal(ops[3], e ? e.phaseUs : 0, T.UDINT);
+          if (ops[4]) this.wrVal(ops[4], e ? 0x10 | (e.active ? 4 : 0) : 0, T.WORD);
+          return ret(1, e ? 0 : 0x8090);
+        }
+        case 'ATTACH': case 'DETACH': {
+          const ob = obn(), e = this.irqFind(3, ob), ri = k === 'ATTACH' ? 3 : 2;
+          if (!e) return ret(ri, 0x8090);
+          const evOp = used(1), ev = evOp ? this.rdVal(ops[1], T.DWORD) : 0;
+          const v = this.hwEv.find((x) => x.ev === ev);
+          if (k === 'ATTACH') {
+            if (!v) return ret(ri, 0x8091);
+            if (!(used(2) && this.rdVal(ops[2], T.BOOL))) for (const x of this.hwEv) if (x.ob === ob) x.ob = 0;
+            v.ob = ob; return ret(ri, 0);
+          }
+          if (!evOp) { let n = 0; for (const x of this.hwEv) if (x.ob === ob) { x.ob = 0; n++; } return ret(ri, n ? 0 : 1); }
+          if (!v) return ret(ri, 0x8091);
+          if (v.ob !== ob) return ret(ri, 1);
+          v.ob = 0; return ret(ri, 0);
+        }
+        case 'DIS_AIRT': this.airt = Math.min(255, this.airt + 1); out(0, this.airt); return 1;
+        case 'EN_AIRT': if (this.airt > 0) this.airt--; out(0, this.airt); return 1;
+      }
+      return 0;
+    }
     // --- PLC-óra (fw 0.12.0): UTC ms = clkUtc + (now − clkAt); a firmware / szimulátor a setClock-kal állítja ---
     setClock(utc, now) { this.clkUtc = Math.floor(utc); this.clkAt = now >>> 0; }
     clockUtc(now) { return this.clkUtc + (((now >>> 0) - this.clkAt) >>> 0); }
@@ -5800,6 +6055,7 @@
       const fitInt = (v) => { if (!isReal && rng && (v < rng[0] || v > rng[1])) eno = 0; return wrapType(dt, v); };
       if (b.str) { this.push(this.strBox(k, dt, dt2, ops)); return; }
       if (b.tm) { this.push(this.tmBox(k, dt, dt2, ops, now)); return; }
+      if (b.irq) { this.push(this.irqBox(k, ops, now)); return; }
       switch (k) {
         case 'ADD': case 'SUB': case 'MUL': case 'DIV': case 'MOD': case 'MIN': case 'MAX': {
           // bővíthető (ADD, MUL, MIN, MAX): IN1..INn, OUT – balról jobbra, lépésenként ugyanúgy, mint két bemenetnél
@@ -6233,6 +6489,7 @@
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
+    OB_KINDS, obKindOf, obStartInfo, obCycleOf, obPrioOf, hwEventsOf,
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,

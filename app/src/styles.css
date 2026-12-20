@@ -886,3 +886,9 @@ tr.st-add td { padding: 1px 0; }
 .clk-rule, .clk-ntp { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tm-dlg .devform b { font-family: var(--mono); }
 .tm-dlg h5 { margin: 12px 0 6px; }
+/* megszakítás-OB-k (0.15.0) */
+.ob-props { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 6px 12px; margin: 0 0 6px; border: 1px solid var(--line2); border-radius: 6px; background: rgba(127,140,155,.06); font-size: 12px; }
+.ob-props label { display: inline-flex; align-items: center; gap: 6px; }
+.ob-info .ro { padding: 0 6px; color: var(--muted); }
+.hw-cell { display: inline-flex; gap: 4px; }
+.hw-cell select { max-width: 150px; }
