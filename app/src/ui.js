@@ -63,6 +63,31 @@
     wifi: svgI('<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/>'),
     chip: svgI('<path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4"/><circle cx="12" cy="12" r="3"/>'),
   };
+  // Projektfa színes ikonjai (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20: „a projektfában minden ikon egyszínű”).
+  // Saját rajzolású, kétszínű (kitöltés + kontúr) ikonok rögzített színekkel, hogy világos és sötét módban is jól látsszanak.
+  const tiSvg = (d) => `<svg viewBox="0 0 24 24" class="tic" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const TI = {
+    project: tiSvg('<rect x="3" y="3" width="18" height="18" rx="3" fill="#2d6cb5"/><path d="M7 8h10M7 12h10M7 16h6" stroke="#fff" stroke-width="1.8" fill="none"/><circle cx="17" cy="16" r="1.8" fill="#f2c14e"/>'),
+    folder: tiSvg('<path d="M2.5 6.5a1.5 1.5 0 0 1 1.5-1.5h5l2 2h9a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#e5a93a"/><path d="M2.5 9.5h19v8.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#f6c560"/>'),
+    folderOpen: tiSvg('<path d="M2.5 6.5a1.5 1.5 0 0 1 1.5-1.5h5l2 2h8a1.5 1.5 0 0 1 1.5 1.5V10H2.5z" fill="#e5a93a"/><path d="M2.5 18.5V8.5L5 10h17l-2.6 8.6a1.5 1.5 0 0 1-1.4 1H4a1.5 1.5 0 0 1-1.5-1.1z" fill="#f6c560"/>'),
+    add: tiSvg('<circle cx="12" cy="12" r="9" fill="#22a35a"/><path d="M12 7.5v9M7.5 12h9" stroke="#fff" stroke-width="2.2" fill="none"/>'),
+    net: tiSvg('<path d="M6.5 9v3h11V9M12 12v3" stroke="#22a35a" stroke-width="2" fill="none"/><rect x="2.5" y="3" width="8" height="6" rx="1.3" fill="#2d6cb5"/><rect x="13.5" y="3" width="8" height="6" rx="1.3" fill="#2d6cb5"/><rect x="8" y="15" width="8" height="6" rx="1.3" fill="#3f8ae0"/>'),
+    plc: tiSvg('<rect x="3" y="3" width="18" height="18" rx="2" fill="#4b5d73"/><rect x="5" y="5" width="14" height="3" rx=".6" fill="#c9d3de"/><rect x="5" y="16" width="14" height="3" rx=".6" fill="#c9d3de"/><circle cx="7.5" cy="12" r="1.6" fill="#3ddc78"/><circle cx="11.5" cy="12" r="1.6" fill="#f2c14e"/><path d="M15 12h3" stroke="#9fb0c2" stroke-width="1.6"/>'),
+    device: tiSvg('<path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3" stroke="#c99a2e" stroke-width="1.8" fill="none"/><rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="#3a4a5e"/><rect x="9" y="9" width="6" height="6" rx="1" fill="#6f87a3"/>'),
+    diag: tiSvg('<rect x="2.5" y="4" width="19" height="16" rx="2.5" fill="#fde3e6"/><path d="M4.5 12h3.5l2.2-5 3.6 10 2.2-5h3.5" stroke="#d8374d" stroke-width="2" fill="none"/>'),
+    online: tiSvg('<rect x="2.5" y="8" width="5" height="8" rx="1.2" fill="#2d6cb5"/><rect x="16.5" y="8" width="5" height="8" rx="1.2" fill="#2d6cb5"/><path d="M7.5 12h9" stroke="#22a35a" stroke-width="2.2"/><circle cx="12" cy="12" r="2.6" fill="#f2c14e"/>'),
+    tags: tiSvg('<rect x="3" y="3.5" width="18" height="17" rx="2" fill="#e8f0fb"/><path d="M3 5.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2V8H3z" fill="#2d7be0"/><path d="M3 13h18M9 8v12.5" stroke="#8fb3e3" stroke-width="1.4" fill="none"/><rect x="3" y="3.5" width="18" height="17" rx="2" fill="none" stroke="#2d7be0" stroke-width="1.4"/>'),
+    udt: tiSvg('<rect x="3" y="3.5" width="18" height="17" rx="2" fill="#efe7fb"/><path d="M10 7c-2 0-2 1-2 2.5S7.5 12 6.5 12c1 0 1.5 1 1.5 2.5S8 17 10 17M14 7c2 0 2 1 2 2.5s.5 2.5 1.5 2.5c-1 0-1.5 1-1.5 2.5S16 17 14 17" stroke="#7b5cd6" stroke-width="1.8" fill="none"/><rect x="3" y="3.5" width="18" height="17" rx="2" fill="none" stroke="#7b5cd6" stroke-width="1.4"/>'),
+    watch: tiSvg('<path d="M1.8 12S5.5 5 12 5s10.2 7 10.2 7-3.7 7-10.2 7S1.8 12 1.8 12z" fill="#d7f1ee"/><path d="M1.8 12S5.5 5 12 5s10.2 7 10.2 7-3.7 7-10.2 7S1.8 12 1.8 12z" fill="none" stroke="#139a8c" stroke-width="1.6"/><circle cx="12" cy="12" r="3.6" fill="#139a8c"/><circle cx="13.2" cy="10.8" r="1.1" fill="#fff"/>'),
+    info: tiSvg('<circle cx="12" cy="12" r="9.5" fill="#3f8ae0"/><path d="M12 11v6" stroke="#fff" stroke-width="2.2"/><circle cx="12" cy="7.6" r="1.4" fill="#fff"/>'),
+    hmi: tiSvg('<path d="M8.5 21h7M12 17v4" stroke="#6b7c90" stroke-width="2" fill="none"/><rect x="2" y="3.5" width="20" height="14" rx="2" fill="#3a4a5e"/><rect x="4" y="5.5" width="16" height="10" rx="1" fill="#5fb3f5"/><circle cx="8" cy="10.5" r="2" fill="#3ddc78"/><path d="M12.5 9h5M12.5 12h3.5" stroke="#fff" stroke-width="1.6"/>'),
+    screen: tiSvg('<rect x="3" y="4.5" width="18" height="15" rx="2" fill="#dff0fd"/><path d="M3 6.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2V8H3z" fill="#3f8ae0"/><rect x="6" y="10.5" width="5" height="5.5" rx="1" fill="#f2c14e"/><path d="M13.5 12h4.5M13.5 15h3" stroke="#3f8ae0" stroke-width="1.6"/><rect x="3" y="4.5" width="18" height="15" rx="2" fill="none" stroke="#3f8ae0" stroke-width="1.3"/>'),
+    run: tiSvg('<circle cx="12" cy="12" r="9.5" fill="#22a35a"/><path d="M10 7.5v9l7-4.5z" fill="#fff"/>'),
+    sensor: tiSvg('<rect x="5" y="2.5" width="14" height="19" rx="2.5" fill="#e8823a"/><rect x="7.5" y="5" width="9" height="5" rx="1" fill="#fff3e6"/><circle cx="12" cy="15.5" r="2.6" fill="#fff3e6"/><circle cx="12" cy="15.5" r="1.2" fill="#e8823a"/>'),
+    tdd: tiSvg('<path d="M5 2.5h9l5 5v14H5z" fill="#fff3e6" stroke="#e8823a" stroke-width="1.5"/><path d="M14 2.5v5h5" fill="#f6c9a3" stroke="#e8823a" stroke-width="1.5"/><path d="M8 12h8M8 15h8M8 18h5" stroke="#e8823a" stroke-width="1.5"/>'),
+    // blokkok: típusonként saját szín (OB lila, FB kék, FC zöld, DB borostyán)
+    blkColor: { OB: '#7b5cd6', FB: '#2d7be0', FC: '#1d9a55', DB: '#cf8a1d' },
+  };
   const LADI = {
     NO: '<svg viewBox="0 0 40 24"><path d="M2 12h13M25 12h13M15 5v14M25 5v14" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
     NC: '<svg viewBox="0 0 40 24"><path d="M2 12h13M25 12h13M15 5v14M25 5v14M16 18l8-12" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
@@ -408,7 +433,7 @@
       ondragstart: opts.drag ? (e) => startDrag(e, opts.drag) : undefined, ondragend: opts.drag ? endDrag : undefined,
       oncontextmenu: opts.ctx ? (e) => { e.preventDefault(); opts.ctx(e); } : undefined,
       onclick: () => { if (hasKids) { if (open) S.treeOpen.delete(key); else S.treeOpen.add(key); renderTree(); } if (opts.f && !opts.dis) opts.f(); } },
-    h('span', { class: 'tw' }, hasKids ? (open ? '▾' : '▸') : ''), h('span', { html: icon }), h('span', { class: 'tl' }, label), opts.badge !== undefined ? h('span', { class: 'badge' }, opts.badge) : null);
+    h('span', { class: 'tw' }, hasKids ? (open ? '▾' : '▸') : ''), h('span', { class: 'tico', html: icon === TI.folder && open ? TI.folderOpen : icon }), h('span', { class: 'tl' }, label), opts.badge !== undefined ? h('span', { class: 'badge' }, opts.badge) : null);
     return [row, hasKids && open ? opts.kids() : null];
   }
   // Görgetés megtartása újrarajzoláskor (Studio 0.10.4 – a felhasználó hibajelentése, 2026-12-19: a projektfában és máshol
@@ -471,34 +496,34 @@
           ctx: act ? (e) => blockContextMenu(e, b) : undefined,
         });
       };
-      return treeItem(k('plc'), IC.plc, `${p.device.name} [${cat ? cat.name : prof.name || '?'}]`, { depth: 1, on: false, cls: act && multi() ? 'act-plc' : '', badge: errN ? '⚠ ' + errN : undefined,
+      return treeItem(k('plc'), TI.plc, `${p.device.name} [${cat ? cat.name : prof.name || '?'}]`, { depth: 1, on: false, cls: act && multi() ? 'act-plc' : '', badge: errN ? '⚠ ' + errN : undefined,
         title: act ? 'Aktív PLC' : 'Kattints a PLC elemeire az aktiváláshoz',
         ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Eszközkonfiguráció', f: go('device') }, { l: 'Átnevezés…', f: () => renameDevice(p, 'plc') }, '-', { l: 'Törlés…', f: () => deleteDevice(p, 'plc') }]),
         kids: () => [
-          treeItem(k('dev'), IC.device, 'Eszközkonfiguráció', { depth: 2, on: act && S.active === 'device', f: go('device') }),
-          treeItem(k('online'), IC.diag, 'Online és diagnosztika', { depth: 2, f: () => { if (!act) activatePlc(p.id); S.card = 'online'; renderCards(); } }),
-          treeItem(k('wifi'), IC.online, 'Hálózat és biztonság (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, vagy WiFin megbízható gépről' }),
-          treeItem(k('blocks'), IC.folder, 'Programblokkok', { depth: 2, kids: () => [
-            treeItem(k('addblk'), IC.add, 'Új blokk hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addBlockDialog(); } }),
+          treeItem(k('dev'), TI.device, 'Eszközkonfiguráció', { depth: 2, on: act && S.active === 'device', f: go('device') }),
+          treeItem(k('online'), TI.diag, 'Online és diagnosztika', { depth: 2, f: () => { if (!act) activatePlc(p.id); S.card = 'online'; renderCards(); } }),
+          treeItem(k('wifi'), TI.online, 'Hálózat és biztonság (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, vagy WiFin megbízható gépről' }),
+          treeItem(k('blocks'), TI.folder, 'Programblokkok', { depth: 2, kids: () => [
+            treeItem(k('addblk'), TI.add, 'Új blokk hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addBlockDialog(); } }),
             ...blocks.filter((b) => !isSysDb(b)).map((b) => blockNode(b, 3)),
             // TIA: Programblokkok → Rendszerblokkok → Programerőforrások (az időzítők, számlálók, élek példány-DB-i)
-            ...(blocks.some(isSysDb) ? [treeItem(k('sysF'), IC.folder, 'Rendszerblokkok', { depth: 3, kids: () => [
-              treeItem(k('resF'), IC.folder, 'Programerőforrások', { depth: 4, kids: () => blocks.filter(isSysDb).map((b) => blockNode(b, 5)) }),
+            ...(blocks.some(isSysDb) ? [treeItem(k('sysF'), TI.folder, 'Rendszerblokkok', { depth: 3, kids: () => [
+              treeItem(k('resF'), TI.folder, 'Programerőforrások', { depth: 4, kids: () => blocks.filter(isSysDb).map((b) => blockNode(b, 5)) }),
             ] })] : []),
           ] }),
-          treeItem(k('udtF'), IC.folder, 'PLC-adattípusok', { depth: 2, kids: () => [
-            treeItem(k('addudt'), IC.add, 'Új adattípus hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addUdt(); } }),
-            ...(p.types || []).map((u) => treeItem(k('u-' + u.id), IC.tags, `${u.name}`, { depth: 3, on: act && S.active === 'udt:' + u.id, f: go('udt:' + u.id), title: u.comment || 'PLC-adattípus (struktúra)',
+          treeItem(k('udtF'), TI.folder, 'PLC-adattípusok', { depth: 2, kids: () => [
+            treeItem(k('addudt'), TI.add, 'Új adattípus hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addUdt(); } }),
+            ...(p.types || []).map((u) => treeItem(k('u-' + u.id), TI.udt, `${u.name}`, { depth: 3, on: act && S.active === 'udt:' + u.id, f: go('udt:' + u.id), title: u.comment || 'PLC-adattípus (struktúra)',
               ctx: act ? (e) => ctxMenu(e.clientX, e.clientY, [{ head: u.name }, { l: 'Megnyitás', f: () => openTab('udt:' + u.id) }, { l: 'Átnevezés…', f: () => renameUdt(u) }, '-', { l: 'Törlés', f: () => deleteUdt(u) }]) : undefined })),
           ] }),
-          treeItem(k('tagsF'), IC.folder, 'PLC-változók', { depth: 2, kids: () => [
-            treeItem(k('tags'), IC.tags, 'Alapértelmezett változótábla', { depth: 3, on: act && S.active === 'tags', f: go('tags'), badge: p.tags.length }),
+          treeItem(k('tagsF'), TI.folder, 'PLC-változók', { depth: 2, kids: () => [
+            treeItem(k('tags'), TI.tags, 'Alapértelmezett változótábla', { depth: 3, on: act && S.active === 'tags', f: go('tags'), badge: p.tags.length }),
           ] }),
-          treeItem(k('watchF'), IC.folder, 'Megfigyelőtáblák', { depth: 2, kids: () => [
-            treeItem(k('addw'), IC.add, 'Új megfigyelőtábla', { depth: 3, f: () => { if (!act) activatePlc(p.id); addWatchTable(); } }),
-            ...p.watch.map((w, i) => treeItem(k('w' + i), IC.watch, w.name, { depth: 3, on: act && S.active === 'watch:' + i, f: go('watch:' + i) })),
+          treeItem(k('watchF'), TI.folder, 'Megfigyelőtáblák', { depth: 2, kids: () => [
+            treeItem(k('addw'), TI.add, 'Új megfigyelőtábla', { depth: 3, f: () => { if (!act) activatePlc(p.id); addWatchTable(); } }),
+            ...p.watch.map((w, i) => treeItem(k('w' + i), TI.watch, w.name, { depth: 3, on: act && S.active === 'watch:' + i, f: go('watch:' + i) })),
           ] }),
-          treeItem(k('pinfo'), IC.tags, 'Programinformáció', { depth: 2, on: act && S.active === 'pinfo', f: go('pinfo'), title: 'Hívási struktúra, kiosztási lista, erőforrások' }),
+          treeItem(k('pinfo'), TI.info, 'Programinformáció', { depth: 2, on: act && S.active === 'pinfo', f: go('pinfo'), title: 'Hívási struktúra, kiosztási lista, erőforrások' }),
         ] });
     });
     // HMI-eszközök (a webes HMI a PLC-n fut, de TIA-hoz hasonlóan külön eszköz a fában)
@@ -506,19 +531,19 @@
       const act = p === S.project;
       const k = (x) => p.id + ':' + x;
       const go = (tab) => () => { if (!act) activatePlc(p.id); openTab(tab); };
-      return treeItem(k('hmi'), IC.hmi, `${p.hmi.name} [Webes HMI – ${p.device.name}]`, { depth: 1,
+      return treeItem(k('hmi'), TI.hmi, `${p.hmi.name} [Webes HMI – ${p.device.name}]`, { depth: 1,
         ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'HMI-beállítások', f: go('hmidev') }, { l: 'Átnevezés…', f: () => renameDevice(p, 'hmi') }, '-', { l: 'Törlés…', f: () => deleteDevice(p, 'hmi') }]),
         kids: () => [
-          treeItem(k('hmidev'), IC.device, 'HMI-beállítások', { depth: 2, on: act && S.active === 'hmidev', f: go('hmidev') }),
-          treeItem(k('scrF'), IC.folder, 'Képernyők', { depth: 2, kids: () => [
-            treeItem(k('addscr'), IC.add, 'Új képernyő', { depth: 3, f: () => { if (!act) activatePlc(p.id); HE.addScreen(p); } }),
-            ...p.hmi.screens.map((sc) => treeItem(k('scr-' + sc.id), IC.screen, sc.name + (p.hmi.start === sc.id ? ' ★' : ''), {
+          treeItem(k('hmidev'), TI.device, 'HMI-beállítások', { depth: 2, on: act && S.active === 'hmidev', f: go('hmidev') }),
+          treeItem(k('scrF'), TI.folder, 'Képernyők', { depth: 2, kids: () => [
+            treeItem(k('addscr'), TI.add, 'Új képernyő', { depth: 3, f: () => { if (!act) activatePlc(p.id); HE.addScreen(p); } }),
+            ...p.hmi.screens.map((sc) => treeItem(k('scr-' + sc.id), TI.screen, sc.name + (p.hmi.start === sc.id ? ' ★' : ''), {
               depth: 3, on: act && S.active === 'hmi:' + sc.id, f: go('hmi:' + sc.id), badge: sc.objects.length || undefined,
               ctx: (e) => { if (!act) activatePlc(p.id); ctxMenu(e.clientX, e.clientY, [{ l: 'Megnyitás', f: () => openTab('hmi:' + sc.id) }, { l: 'Átnevezés…', f: () => HE.renameScreen(sc.id) }, { l: 'Futtatás (előnézet)', f: () => HE.openPreview(sc.id) }, '-', { l: 'Törlés', f: () => HE.deleteScreen(sc.id) }]); },
             })),
           ] }),
-          treeItem(k('hmirun'), IC.run, 'HMI futtatása (előnézet)', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.openPreview(null, p); } }),
-          treeItem(k('hminet'), IC.online, 'HMI-felhasználók (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog('users'); }, title: 'A HMI felhasználói – USB-n, online kapcsolatban' }),
+          treeItem(k('hmirun'), TI.run, 'HMI futtatása (előnézet)', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.openPreview(null, p); } }),
+          treeItem(k('hminet'), TI.online, 'HMI-felhasználók (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog('users'); }, title: 'A HMI felhasználói – USB-n, online kapcsolatban' }),
         ] });
     });
     // HMI-panel (Studio 0.5.13): saját HMI-eszköz saját képernyőkkel – mint a webes HMI, de a panel rajzolja őket.
@@ -529,33 +554,33 @@
       const k = (x) => 'pn:' + d.id + ':' + x;
       const props = () => { S.netSel = { kind: 'pnl', id: d.id }; openTab('net'); };
       const need = (fn) => () => { if (!m) { toast(`A(z) ${d.name} panel még nincs PLC-hez kötve – kösd be az Eszközök és hálózatok nézetben (a képernyők a PLC változóit használják).`, 'err', 7000); props(); return; } if (!act) activatePlc(m.id); fn(); };
-      return treeItem('pn:' + d.id, IC.hmi, `${d.name} [${T.PANEL_MODELS[d.model].name}${m ? ' – ' + m.device.name : ''}]`, { depth: 1,
+      return treeItem('pn:' + d.id, TI.hmi, `${d.name} [${T.PANEL_MODELS[d.model].name}${m ? ' – ' + m.device.name : ''}]`, { depth: 1,
         title: m ? `HMI-panel – ${T.PANEL_CONNS[d.conn]} – ${m.device.name}` : 'Nincs bekötve – Eszközök és hálózatok',
         ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Tulajdonságok', f: props }, { l: 'Új képernyő', f: need(() => HE.addScreen(d)) }, '-', { l: 'Törlés…', f: () => deletePanel(d) }]),
         kids: () => [
-          treeItem(k('props'), IC.device, 'Panel-beállítások', { depth: 2, on: S.active === 'net' && S.netSel && S.netSel.id === d.id, f: props }),
-          treeItem(k('scrF'), IC.folder, 'Képernyők', { depth: 2, kids: () => [
-            treeItem(k('addscr'), IC.add, 'Új képernyő', { depth: 3, f: need(() => HE.addScreen(d)) }),
-            ...d.hmi.screens.map((sc) => treeItem(k('scr-' + sc.id), IC.screen, sc.name + (d.hmi.start === sc.id ? ' ★' : ''), {
+          treeItem(k('props'), TI.device, 'Panel-beállítások', { depth: 2, on: S.active === 'net' && S.netSel && S.netSel.id === d.id, f: props }),
+          treeItem(k('scrF'), TI.folder, 'Képernyők', { depth: 2, kids: () => [
+            treeItem(k('addscr'), TI.add, 'Új képernyő', { depth: 3, f: need(() => HE.addScreen(d)) }),
+            ...d.hmi.screens.map((sc) => treeItem(k('scr-' + sc.id), TI.screen, sc.name + (d.hmi.start === sc.id ? ' ★' : ''), {
               depth: 3, on: act && S.active === 'hmi:' + sc.id, f: need(() => openTab('hmi:' + sc.id)), badge: sc.objects.length || undefined,
               ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Megnyitás', f: need(() => openTab('hmi:' + sc.id)) }, { l: 'Átnevezés…', f: need(() => HE.renameScreen(sc.id)) }, { l: 'Futtatás (előnézet)', f: need(() => HE.openPreview(sc.id)) }, '-', { l: 'Törlés', f: need(() => HE.deleteScreen(sc.id)) }]),
             })),
           ] }),
-          treeItem(k('run'), IC.run, 'Panel futtatása (előnézet)', { depth: 2, f: need(() => HE.openPreview(null, d)) }),
+          treeItem(k('run'), TI.run, 'Panel futtatása (előnézet)', { depth: 2, f: need(() => HE.openPreview(null, d)) }),
         ] });
     }
     const body = h('div', { class: 'body' },
-      treeItem('proj', IC.folder, sol.name || 'Projekt', { ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Projekt átnevezése…', f: renameProject }]), kids: () => [
-        treeItem('adddev', IC.add, 'Új eszköz hozzáadása', { depth: 1, f: () => addDeviceDialog() }),
-        treeItem('net', IC.net, 'Eszközök és hálózatok', { depth: 1, on: S.active === 'net', f: () => openTab('net') }),
+      treeItem('proj', TI.project, sol.name || 'Projekt', { ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Projekt átnevezése…', f: renameProject }]), kids: () => [
+        treeItem('adddev', TI.add, 'Új eszköz hozzáadása', { depth: 1, f: () => addDeviceDialog() }),
+        treeItem('net', TI.net, 'Eszközök és hálózatok', { depth: 1, on: S.active === 'net', f: () => openTab('net') }),
         ...plcNodes, ...hmiNodes,
         ...fieldDevs().map((d) => { const t = T.findTdd(sol, d.tdd); const m = d.master ? plcById(d.master) : null;
-          return treeItem('fd:' + d.id, IC.sensor, `${d.name} [${t ? t.model : '?'}${m ? ' – ' + m.device.name : ''}]`, { depth: 1, on: S.active === 'net' && S.netSel && S.netSel.id === d.id,
+          return treeItem('fd:' + d.id, TI.sensor, `${d.name} [${t ? t.model : '?'}${m ? ' – ' + m.device.name : ''}]`, { depth: 1, on: S.active === 'net' && S.netSel && S.netSel.id === d.id,
             title: m ? `Modbus RTU, slave ${d.slave} – ${m.device.name} RS485` : 'Nincs bekötve – Eszközök és hálózatok',
             f: () => { S.netSel = { kind: 'dev', id: d.id }; openTab('net'); },
             ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Tulajdonságok', f: () => { S.netSel = { kind: 'dev', id: d.id }; openTab('net'); } }, '-', { l: 'Törlés…', f: () => deleteField(d) }]) }); }),
         ...panelDevs().map((d) => panelNode(d)),
-        treeItem('tdd', IC.sensor, 'Eszközleíró-szerkesztő', { depth: 1, on: S.active === 'tdd', f: () => openTddEditor() }),
+        treeItem('tdd', TI.tdd, 'Eszközleíró-szerkesztő', { depth: 1, on: S.active === 'tdd', f: () => openTddEditor() }),
       ] }),
     );
     tr.append(h('div', { class: 'panel-h' }, 'Projektnavigátor'), body);
@@ -1508,7 +1533,10 @@
   }
   function blockIcon(b) {
     const t = b.type === 'OB' ? 'OB' : b.type;
-    return `<svg viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="15.3" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" font-family="Segoe UI, Arial">${t}</text></svg>`;
+    const c = TI.blkColor[t] || '#4b5d73';
+    // példány-DB: szaggatott keret, világos kitöltés – a globális DB-től elkülönül
+    if (t === 'DB' && b.instanceOf) return `<svg viewBox="0 0 24 24" class="tic"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5" fill="#fbecd3" stroke="${c}" stroke-width="1.6" stroke-dasharray="3 1.6"/><text x="12" y="15.4" text-anchor="middle" font-size="8.5" font-weight="700" fill="${c}" font-family="Segoe UI, Arial">${t}</text></svg>`;
+    return `<svg viewBox="0 0 24 24" class="tic"><rect x="2" y="4" width="20" height="16" rx="2.5" fill="${c}"/><text x="12" y="15.4" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff" font-family="Segoe UI, Arial">${t}</text></svg>`;
   }
   function blockContextMenu(e, b) {
     const items = [{ head: blockLabel(b) }, { l: 'Megnyitás', f: () => openTab(blockTab(b)) }];
