@@ -830,6 +830,13 @@ FB Static típusválasztójában a rendszer-példánytípusok és a többi FB; �
 látható DB-je, régi rejtett példányok átalakítása. Teszt: `core.test.js`, `cross_check.js` (látható DB-k, Static időzítő, FB az FB-ben, -(PT)-),
 `tests/ui_inst.py`.
 
+### Színes projektfa-ikonok (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20)
+A projektfa saját, kétszínű ikonkészletet kap (`TI` a ui.js-ben, `tiSvg`, osztály `tic`; rögzített színek, világos és sötét módban is
+olvashatók): projekt, mappa (nyitva `folderOpen` – a `treeItem` cseréli), „Új …” zöld plusz, PLC, eszközkonfiguráció, diagnosztika, online,
+változótábla, PLC-adattípus (`udt`), megfigyelőtábla, programinformáció (`info`), HMI, képernyő, futtatás, terepi eszköz, eszközleíró (`tdd`).
+Blokkok (`blockIcon`, az „Új blokk” ablakban is): OB lila, FB kék, FC zöld, DB borostyán (`TI.blkColor`), a példány-DB szaggatott keretes.
+Az eszköztár és a menük ikonjai (`IC`) változatlanul egyszínűek. Saját rajz – idegen ikon nem kerülhet ide.
+
 ### Firmware-méret (fw 0.13.0, 2026-12-20)
 A C6 alkalmazás-partíciója (alap séma, OTA miatt app0/app1) 1 310 720 bájt; a 0.13.0 ezt 400 bájttal túllépte. Ezért a
 `firmware/TaltosPLC_Runtime/build_opt.h` (az Arduino-ESP32 ezt minden fordítási parancs végére teszi, a `cpp_flags` `-fexceptions`-e
