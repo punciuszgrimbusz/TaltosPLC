@@ -809,6 +809,15 @@ hozzárendelt események); interfész Input = indítási adatok csak olvashatóa
 (`select[data-hw=hwRise|hwFall]`, „+ új hardveres OB…”). Teszt: `core.test.js`, `cross_check.js` (OB30/20/40 + dobozok, `H` sor = a gazda órája
 a vm_host-ban), `firmware_protocol.test.js` (OB30, OB40 GPIO-impulzusra, OB80), `tests/ui_irq.py`.
 
+### Firmware-méret (fw 0.13.0, 2026-12-20)
+A C6 alkalmazás-partíciója (alap séma, OTA miatt app0/app1) 1 310 720 bájt; a 0.13.0 ezt 400 bájttal túllépte. Ezért a
+`firmware/TaltosPLC_Runtime/build_opt.h` (az Arduino-ESP32 ezt minden fordítási parancs végére teszi, a `cpp_flags` `-fexceptions`-e
+UTÁN) `-fno-exceptions -fno-asynchronous-unwind-tables -fno-unwind-tables` – a kód nem használ kivételt, az `.eh_frame` kb. 37 kB-tal
+kisebb (C6: 97 %). A sikertelen `new` ugyanúgy leállást okoz, mint előtte. Helyi méretmérés: arduino-cli + a `package_esp32_index.json`
+a raw.githubusercontent.com-ról (gh-pages ág), a sketch `fw.cpp`-ként (a ctags nélkül), `riscv32-esp-elf-nm --size-sort`. Ha újra
+szűkül a hely: a partíciós séma váltása (pl. min_spiffs) a felhasználó döntése – a LittleFS (program, WiFi, felhasználók) törlődik, USB-s
+feltöltés kell.
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon

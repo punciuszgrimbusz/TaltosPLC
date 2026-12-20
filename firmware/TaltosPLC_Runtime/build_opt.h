@@ -1,0 +1,1 @@
+-fno-exceptions -fno-asynchronous-unwind-tables -fno-unwind-tables
