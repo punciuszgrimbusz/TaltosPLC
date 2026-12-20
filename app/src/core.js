@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.15.0';
+  const VERSION = '0.16.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -362,6 +362,7 @@
     TOF: { sym: 'TOF', desc: 'Kikapcsolás-késleltetés (időzítő-tekercs)', timer: true },
     TONR: { sym: 'TONR', desc: 'Tároló bekapcsolás-késleltetés (időzítő-tekercs)', timer: true },
     RT: { sym: 'RT', desc: 'Időzítő nullázása', timerRef: true },
+    PT: { sym: 'PT', desc: 'Időtartam betöltése az időzítő példányába', timerRef: true, pt: true },
   };
   const TIMER_KINDS = ['TP', 'TON', 'TOF', 'TONR'];
 
@@ -372,7 +373,7 @@
   const C = (k) => ({ mk: () => ({ t: 'C', k, op: '' }) });
   const O = (k) => ({ mk: () => ({ t: 'O', k, op: '' }) });
   const B = (k) => ({ mk: () => Object.assign({ t: 'B', k, dt: BOX[k].dt || '', dt2: BOX[k].dt2 || '', inst: '', pins: {} }, BOX[k].varPins ? { n: BOX[k].varPins.def } : {}, k === 'CALCULATE' ? { expr: 'IN1 + IN2' } : {}) });
-  const OT = (k) => ({ mk: () => (COILS[k].timer ? { t: 'O', k, op: '', inst: '', pt: 'T#1s' } : { t: 'O', k, op: '', inst: '' }) });
+  const OT = (k) => ({ mk: () => (COILS[k].timer || COILS[k].pt ? { t: 'O', k, op: '', inst: '', pt: 'T#1s' } : { t: 'O', k, op: '', inst: '' }) });
   const BI = (k, name) => Object.assign({ name: name || k, desc: BOX[k].desc }, B(k));
   const CATALOG = [
     { cat: 'Bitlogikai műveletek', items: [
@@ -397,7 +398,7 @@
       Object.assign({ name: 'F_TRIG', desc: BOX.F_TRIG.desc }, B('F_TRIG')),
     ] },
     { cat: 'Időzítők', items: ['TP', 'TON', 'TOF', 'TONR'].map((k) => BI(k))
-      .concat(['TP', 'TON', 'TOF', 'TONR', 'RT'].map((k) => Object.assign({ name: '-(' + k + ')-', desc: COILS[k].desc }, OT(k)))) },
+      .concat(['TP', 'TON', 'TOF', 'TONR', 'RT', 'PT'].map((k) => Object.assign({ name: '-(' + k + ')-', desc: COILS[k].desc }, OT(k)))) },
     { cat: 'Számlálók', items: ['CTU', 'CTD', 'CTUD'].map((k) => BI(k)) },
     { cat: 'Összehasonlítók', items: ['CMP_EQ', 'CMP_NE', 'CMP_GE', 'CMP_LE', 'CMP_GT', 'CMP_LT', 'IN_RANGE', 'OUT_RANGE', 'OK', 'NOT_OK'].map((k) => BI(k, k.startsWith('CMP') ? 'CMP ' + BOX[k].title : k)) },
     { cat: 'Matematikai függvények', items: ['CALCULATE', 'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'INC', 'DEC', 'ABS', 'MIN', 'MAX', 'LIMIT', 'SQR', 'SQRT', 'LN', 'EXP', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'FRAC', 'EXPT'].map((k) => BI(k)) },
@@ -1126,27 +1127,82 @@
   // A PLC-adattípusok jegyzéke a modulban (useTypes): a fordító és a felület az aktív PLC-é szerint állítja.
   const DTL_MEMBERS = [['YEAR', 'UInt', '1970'], ['MONTH', 'USInt', '1'], ['DAY', 'USInt', '1'], ['WEEKDAY', 'USInt', '5'], ['HOUR', 'USInt', '0'],
     ['MINUTE', 'USInt', '0'], ['SECOND', 'USInt', '0'], ['NANOSECOND', 'UDInt', '0']].map(([name, type, start]) => ({ name, type, start }));
-  let curTypes = new Map();
+  let curTypes = new Map(), curFbs = new Map();
+  // FB-példány mérete (a rejtett időzítőkkel, élbitekkel) – a compileProject előzetes menete tölti, az FB-típusú Static ehhez igazodik
+  const fbInstSizes = new Map();
   function useTypes(plc) {
-    curTypes = new Map();
+    curTypes = new Map(); curFbs = new Map();
     for (const u of (plc && plc.types) || []) if (u && String(u.name || '').trim()) curTypes.set(String(u.name).trim().toLowerCase(), u);
+    for (const b of (plc && plc.blocks) || []) if (b && b.type === 'FB' && String(b.name || '').trim()) curFbs.set(String(b.name).trim().toLowerCase(), b);
     stCache.clear();
     return curTypes;
   }
   const stCache = new Map();
   const UDT_RE = /^\s*"([^"]+)"\s*$/;
-  const isStructTypeText = (t) => /^\s*(struct|dtl)\s*$/i.test(String(t || '')) || UDT_RE.test(String(t || ''));
+  // Rendszer-példánytípusok (Studio 0.16.0, TIA: IEC_TIMER, TON_TIME…, IEC_COUNTER…, R_TRIG, F_TRIG): a VM példány-elrendezése,
+  // a tagok az ipari nevekkel. Időzítő [0] ET, [4]/[8] belső, [12] bit0 IN, bit1 Q, [16] PT (fw 0.14.0-tól; a rejtett, régi
+  // példányban nincs). Számláló [0..3] CV (a típus szerint jobbra igazítva), [4] bit0 CU, bit1 CD, bit2 QU, bit3 QD. Él [0] bit0 CLK, bit1 Q.
+  const SYS_TIMER_TYPES = { IEC_TIMER: '', TP_TIME: 'TP', TON_TIME: 'TON', TOF_TIME: 'TOF', TONR_TIME: 'TONR' };
+  const SYS_COUNTER_TYPES = { IEC_SCOUNTER: 'SInt', IEC_USCOUNTER: 'USInt', IEC_COUNTER: 'Int', IEC_UCOUNTER: 'UInt', IEC_DCOUNTER: 'DInt', IEC_UDCOUNTER: 'UDInt' };
+  const SYS_INST_RE = /^\s*(IEC_TIMER|TP_TIME|TON_TIME|TOF_TIME|TONR_TIME|IEC_SCOUNTER|IEC_USCOUNTER|IEC_COUNTER|IEC_UCOUNTER|IEC_DCOUNTER|IEC_UDCOUNTER|R_TRIG|F_TRIG)\s*$/i;
+  const SYS_INST_NAMES = Object.keys(SYS_TIMER_TYPES).concat(Object.keys(SYS_COUNTER_TYPES), ['R_TRIG', 'F_TRIG']);
+  function sysInstSt(name) {
+    const N = String(name).trim().toUpperCase();
+    const m = (nm, type, off, bit, ro) => ({ name: nm, type, off, bit: bit || 0, def: '', comment: '', typeText: TYPE_NAME[type], readOnly: !!ro });
+    let members, size, inst;
+    if (N in SYS_TIMER_TYPES) { members = [m('PT', T.TIME, 16), m('ET', T.TIME, 0, 0, true), m('IN', T.BOOL, 12, 0, true), m('Q', T.BOOL, 12, 1, true)]; size = 20; inst = { kind: 'timer', only: SYS_TIMER_TYPES[N] }; }
+    else if (N in SYS_COUNTER_TYPES) {
+      const ct = TYPE_BY_NAME[SYS_COUNTER_TYPES[N]];
+      members = [m('CU', T.BOOL, 4, 0, true), m('CD', T.BOOL, 4, 1, true), m('QU', T.BOOL, 4, 2, true), m('QD', T.BOOL, 4, 3, true), m('CV', ct, 4 - TYPE_SIZE[ct], 0, true)];
+      size = 8; inst = { kind: 'counter', dt: SYS_COUNTER_TYPES[N] };
+    } else if (N === 'R_TRIG' || N === 'F_TRIG') { members = [m('CLK', T.BOOL, 0, 0, true), m('Q', T.BOOL, 0, 1, true)]; size = 4; inst = { kind: 'trig', only: N }; }
+    else return null;
+    return { key: N, name: N, size, members, inst };
+  }
+  // az utasításhoz (TON, CTU Int, R_TRIG…) illő rendszer-példánytípus neve; a timer-coil (-(TON)-) is
+  function sysInstTypeFor(k, dt) {
+    if (TIMER_KINDS.indexOf(k) >= 0) return 'IEC_TIMER';
+    if (k === 'CTU' || k === 'CTD' || k === 'CTUD') { const e = Object.entries(SYS_COUNTER_TYPES).find(([, t]) => t === (dt || 'Int')); return e ? e[0] : 'IEC_COUNTER'; }
+    if (k === 'R_TRIG' || k === 'F_TRIG') return k;
+    return null;
+  }
+  const sysInstKind = (k) => (TIMER_KINDS.indexOf(k) >= 0 ? 'timer' : k === 'CTU' || k === 'CTD' || k === 'CTUD' ? 'counter' : k === 'R_TRIG' || k === 'F_TRIG' ? 'trig' : null);
+  // illik-e a példány (st.inst) az utasításhoz
+  function sysInstFits(stInst, k, dt) {
+    if (!stInst) return false;
+    const kind = sysInstKind(k);
+    if (stInst.kind !== kind) return false;
+    if (kind === 'timer') return !stInst.only || stInst.only === k;
+    if (kind === 'counter') return stInst.dt === (dt || 'Int');
+    if (kind === 'trig') return stInst.only === k;
+    return false;
+  }
+  const isStructTypeText = (t) => /^\s*(struct|dtl)\s*$/i.test(String(t || '')) || UDT_RE.test(String(t || '')) || SYS_INST_RE.test(String(t || ''));
+  // FB-típus (multipéldány): a tagok az FB Input/Output/InOut/Static változói a példány-DB elrendezésében
+  function fbInstSt(fb, depth) {
+    const key = '"' + fb.name + '"';
+    if (stCache.has(key)) return stCache.get(key);
+    stCache.set(key, null);   // körkörös multipéldány ellen
+    const lay = layoutIface(fb, []);
+    const members = [];
+    for (const v of lay.locals.values()) if (v.area === AREA.DI && !v.member) members.push({ name: v.name, type: v.type, off: v.offset, bit: v.bit, arr: v.arr, st: v.st, sd: v.sd, def: v.def, comment: '', typeText: '', section: v.section });
+    const size = Math.max(lay.instSize, fbInstSizes.get(fb.name.toLowerCase()) || 0);
+    const st = { key, name: key, size: (size + 1) & ~1, members, inst: { kind: 'fb', fb: fb.name } };
+    stCache.set(key, st);
+    return st;
+  }
   function structOf(typeText, members, depth) {
     const t = String(typeText || '').trim();
     if ((depth || 0) > 8) return null;
     let mem, key, name;
+    if (SYS_INST_RE.test(t)) return sysInstSt(t);
     if (/^dtl$/i.test(t)) { mem = DTL_MEMBERS; key = 'DTL'; name = 'DTL'; }
     else if (/^struct$/i.test(t)) { if (!Array.isArray(members)) return null; mem = members; key = null; name = 'Struct'; }
     else {
       const m = UDT_RE.exec(t);
       if (!m) return null;
       const u = curTypes.get(m[1].trim().toLowerCase());
-      if (!u) return null;
+      if (!u) { const fb = curFbs.get(m[1].trim().toLowerCase()); return fb ? fbInstSt(fb, depth) : null; }
       mem = u.members || []; key = '"' + u.name + '"'; name = '"' + u.name + '"';
       if (stCache.has(key)) return stCache.get(key);
       stCache.set(key, null);   // körkörös hivatkozás ellen
@@ -1352,6 +1408,8 @@
       seen.add(nm.toLowerCase());
       const pt = parseVarType(v.type);
       if (!pt) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – ismeretlen adattípus (${v.type}).` });
+      else if (pt.st && pt.st.inst && (section !== 'Static' || b.type !== 'FB')) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – ${pt.st.inst.kind === 'fb' ? 'FB-típusú' : pt.st.name + ' típusú'} változó (multipéldány) csak FB Static részében lehet.` });
+      else if (pt.st && pt.st.inst && pt.arr) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – példányokból álló tömb még nem használható.` });
       else if (pt.sd && section !== 'Static') errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – String egyelőre csak Static változó (vagy DB-változó) lehet.` });
       else if (pt.st && section !== 'Static' && section !== 'Temp') errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – struktúra / PLC-adattípus egyelőre csak Static vagy Temp változó lehet (paraméterként még nem adható át).` });
       else if (pt.arr && section !== 'Static' && section !== 'Temp') errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – tömb csak Static vagy Temp változó lehet (paraméterként még nem adható át).` });
@@ -3708,6 +3766,7 @@
     const allBlocks = project.blocks;
     const codeBlocks = allBlocks.filter((b) => b.type === 'OB' || b.type === 'FC' || b.type === 'FB');
     const dbBlocks = allBlocks.filter((b) => b.type === 'DB');
+    const sysDbNames = new Set(dbBlocks.filter((b) => b.instanceOf && SYS_INST_RE.test(String(b.instanceOf))).map((b) => String(b.name).toLowerCase()));
     const byName = new Map();
     const numUsed = new Map();
     for (const b of allBlocks) {
@@ -3731,7 +3790,9 @@
     if (!main) errors.push({ msg: 'Hiányzik a Main [OB1] blokk.' });
     const startup = codeBlocks.find((b) => b.type === 'OB' && b.number === 100);
     const ifl = new Map();
-    for (const b of codeBlocks) ifl.set(b.id, layoutIface(b, errors));
+    // az FB-típusú Static (multipéldány) mérete a belső FB fordításától függ: előbb ideiglenes elrendezés, a végleges az 1. menet után
+    fbInstSizes.clear(); stCache.clear();
+    for (const b of codeBlocks) ifl.set(b.id, layoutIface(b, []));
 
     // --- közös fordítási állapot ---
     let maxM = 0;
@@ -3756,6 +3817,7 @@
         else if (el.t === 'O' && COILS[el.k] && COILS[el.k].timer) { kind = el.k; size = BOX[el.k].inst; }
         const name = String(el.inst || '').trim();
         if (!kind || !name) return;
+        if (sysInstKind(kind) && (name[0] === '#' || /[".]/.test(name) || sysDbNames.has(name.toLowerCase()))) return;   // látható példány
         const key = name.toLowerCase();
         if ((fb ? fb.instances : st.instances).has(key)) return;
         allocInstance(st, fb, blk, key, name, kind, size, dt, el.id);
@@ -3804,9 +3866,35 @@
       });
 
       // Időzítő/számláló/él-példány: a meglévőt adja vissza (előre lefoglalt vagy közös), különben újat foglal
+      // TIA-szerű, látható példány (Studio 0.16.0, fw 0.14.0): az időzítő/számláló/él példány-DB-je (D, abszolút: 0x4000 | cím),
+      // FB-ben Static változó (#IEC_Timer_0_Instance – a példány-DB-ben: 0x8000 | eltolás), vagy globális DB tagja ("Adat".T1)
+      function visibleInstance(ni, el, nameRaw, dtName, title) {
+        const name = String(nameRaw || '').trim();
+        if (!name) return null;
+        let s0 = null, area = -1, off = 0;
+        const dbm = /^"?([^".#[\]]+)"?$/.exec(name);
+        if (dbm && symCtx.dbs) {
+          const info = symCtx.dbs.get(dbm[1].trim().toLowerCase());
+          if (info && info.sysInst) { s0 = info.sysInst; area = AREA.D; off = info.base; }
+          else if (info) { err(ni, el, `${title}: a(z) "${info.name}" nem időzítő / számláló / él példány-DB-je.`, 'inst'); return { code: 0xFFFF }; }
+        }
+        if (!s0 && (name[0] === '#' || name.indexOf('.') > 0)) {
+          const o = parseOperand(name, ctx);
+          if (o && !o.error && o.kind === 'mem' && o.st && o.st.inst && o.st.inst.kind !== 'fb' && !o.dyn) { s0 = o.st; area = o.area; off = o.offset; }
+          else { err(ni, el, `${title}: a(z) "${name}" nem ${sysInstTypeFor(el.k, dtName) || 'példány'} típusú változó.`, 'inst'); return { code: 0xFFFF }; }
+        }
+        if (!s0) return null;
+        if (!sysInstFits(s0.inst, el.k, dtName)) err(ni, el, `${title}: a(z) "${name}" típusa ${s0.name}, ehhez az utasításhoz ${sysInstTypeFor(el.k, dtName)} kell.`, 'inst');
+        if (area !== AREA.DI && area !== AREA.D) { err(ni, el, `${title}: a példány csak adatblokkban vagy az FB Static részében lehet.`, 'inst'); return { code: 0xFFFF }; }
+        st.fw0140 = true;
+        return { code: area === AREA.DI ? 0x8000 | off : 0x4000 | off, pt: s0.inst.kind === 'timer', kind: el.k, name, visible: true };
+      }
+      let lastInstPt = false;
       function instanceFor(ni, el, kind, size, nameRaw, dtName) {
         let name = String(nameRaw || '').trim();
         const title = el.t === 'O' ? `-(${el.k})-` : (BOX[el.k] || {}).title || el.k;
+        lastInstPt = false;
+        if (sysInstKind(el.k)) { const vis = visibleInstance(ni, el, name, dtName, title); if (vis) { lastInstPt = !!vis.pt; return vis.code; } }
         if (!name) { err(ni, el, `${title}: hiányzik a példány (instance) neve.`, 'inst'); name = '__auto_' + el.id; }
         const key = name.toLowerCase();
         const pool = isFB ? fb.instances : st.instances;
@@ -4126,9 +4214,17 @@
         const cl = ifl.get(callee.id);
         let instBase = 0xFFFF;
         if (callee.type === 'FB') {
-          const nm = String(el.inst || '').trim();
-          const info = symCtx.dbs && symCtx.dbs.get(nm.toLowerCase());
-          if (!nm) err(ni, el, `${callee.name}: hiányzik a példány-DB.`);
+          const nm = String(el.inst || '').trim().replace(/^"(.*)"$/, '$1');
+          const info = nm[0] !== '#' && symCtx.dbs && symCtx.dbs.get(nm.toLowerCase());
+          if (nm[0] === '#') {
+            // multipéldány (TIA: Multi instance): az FB Static változója, FB típussal – a hívó példány-DB-jén belül
+            const o = isFB ? parseOperand(nm, ctx) : null;
+            if (!isFB) err(ni, el, `${callee.name}: multipéldány (#${nm.slice(1)}) csak FB-ben hívható – itt példány-DB kell.`);
+            else if (!o || o.error || o.kind !== 'mem' || o.area !== AREA.DI || !o.st || !o.st.inst || o.st.inst.kind !== 'fb' || o.dyn) err(ni, el, `${callee.name}: a(z) "${nm}" nem FB típusú Static változó.`);
+            else if (o.st.inst.fb.toLowerCase() !== callee.name.toLowerCase()) err(ni, el, `"${nm}" típusa "${o.st.inst.fb}", nem a(z) ${callee.name}.`);
+            else { instBase = 0x8000 | o.offset; st.fw0140 = true; }
+          }
+          else if (!nm) err(ni, el, `${callee.name}: hiányzik a példány-DB.`);
           else if (!info) err(ni, el, `${callee.name}: nem létező példány-DB: "${nm}".`);
           else if (String(info.block.instanceOf || '').toLowerCase() !== callee.name.toLowerCase()) err(ni, el, `"${nm}" nem a(z) ${callee.name} példány-DB-je.`);
           else { instBase = info.base; st.instList.push({ db: info.name, ni, el, block: bname }); }
@@ -4201,21 +4297,37 @@
           if (def.timer) {
             // időzítő-tekercs: az RLO az időzítő IN-je, a doboz Q-ja eldobódik, az RLO továbbmegy
             const inst = instanceFor(ni, el, el.k, BOX[el.k].inst, el.inst);
+            const ptOn = lastInstPt;
             const pt = String(el.pt || '').trim() ? operandFor(ni, el, el.pt, T.TIME, 'PT') : (err(ni, el, `-(${el.k})-: hiányzik az idő (PT).`, 'pt'), null);
             e.u8(OP.DUP);
-            emitBox(BOX[el.k].id, 0, 0, inst, el.k === 'TONR' ? [null, pt, null] : [pt, null], null, ni, el);
+            emitBox(BOX[el.k].id, 0, ptOn ? 1 : 0, inst, el.k === 'TONR' ? [null, pt, null] : [pt, null], null, ni, el);
             e.u8(OP.DROP);
             trace(el);
             return;
           }
           if (def.timerRef) {
             const name = String(el.inst || '').trim();
-            const ex = name && findInstance(name);
-            if (!name) err(ni, el, '-(RT)-: add meg a nullázandó időzítő példányát.', 'inst');
-            else if (!ex) err(ni, el, `-(RT)-: nincs ilyen időzítő-példány: "${name}".`, 'inst');
-            else if (TIMER_KINDS.indexOf(ex.kind) < 0) err(ni, el, `-(RT)-: a(z) "${name}" nem időzítő (${ex.kind}).`, 'inst');
+            const tt = `-(${el.k})-`;
+            // látható példány (példány-DB, #Static, "DB".tag): IEC_TIMER kell; -(PT)- csak ilyenre (a régi, rejtett példányban nincs PT)
+            const vis = name ? visibleInstance(ni, Object.assign({}, el, { k: 'TON' }), name, '', tt) : null;
+            const ex = !vis && name && findInstance(name);
+            if (!name) err(ni, el, `${tt}: add meg az időzítő példányát.`, 'inst');
+            else if (!vis && !ex) err(ni, el, `${tt}: nincs ilyen időzítő-példány: "${name}".`, 'inst');
+            else if (ex && TIMER_KINDS.indexOf(ex.kind) < 0) err(ni, el, `${tt}: a(z) "${name}" nem időzítő (${ex.kind}).`, 'inst');
+            const code = vis ? vis.code : ex ? ex.code : 0xFFFF;
+            if (el.k === 'PT') {
+              // -(PT)- (időtartam betöltése): RLO = 1 → a PT a példány PT tagjába (MOVE a példány [16] helyére)
+              if (ex) err(ni, el, `-(PT)-: a(z) "${name}" régi, rejtett példány – nincs PT tagja. Hozd létre példány-DB-ként (vagy multipéldányként) a hívási beállításokban.`, 'inst');
+              const pt = String(el.pt || '').trim() ? operandFor(ni, el, el.pt, T.TIME, 'PT') : (err(ni, el, '-(PT)-: hiányzik az időtartam (PT).', 'pt'), null);
+              const dst = vis && vis.code !== 0xFFFF ? { kind: 'mem', type: T.TIME, area: code & 0x8000 ? AREA.DI : AREA.D, offset: (code & 0x8000 ? code & 0x7FFF : code & 0x3FFF) + 16, bit: 0 } : null;
+              e.u8(OP.DUP);
+              emitBox(BOX.MOVE.id, T.TIME, 0, 0xFFFF, [pt, dst], null, ni, el);
+              e.u8(OP.DROP);
+              trace(el);
+              return;
+            }
             e.u8(OP.DUP);
-            emitBox(BOX.RT.id, 0, 0, ex ? ex.code : 0xFFFF, []);
+            emitBox(BOX.RT.id, 0, 0, code, []);
             e.u8(OP.DROP);
             trace(el);
             return;
@@ -4335,7 +4447,8 @@
           }
           // fw 0.5.1: ADD/MUL/MIN/MAX/AND/OR/XOR kettőnél több bemenettel, MOVE több kimenettel
           if (FW051_EXPAND.has(b.key) && b.n > BOX[b.key].varPins.def) st.fw051 = true;
-          emitBox(b.id, dt, dt2, inst, ops, tail, ni, el);
+          // időzítő látható példánnyal (fw 0.14.0): dt2 bit0 = a VM a PT-t a példány [16] helyére is írja (TIA: IEC_TIMER.PT)
+          emitBox(b.id, dt, TIMER_KINDS.indexOf(el.k) >= 0 && b.inst && lastInstPt ? 1 : dt2, inst, ops, tail, ni, el);
           trace(el);
           return;
         }
@@ -4378,13 +4491,40 @@
       return { entry, frame: lay.frame, instSize: isFB ? ((fb.top + 1) & ~1) : 0, fbInstances: isFB ? Array.from(fb.instances.values()) : [], insts: isFB ? fb.instances : null };
     }
 
-    // 1. menet: az FB-k rejtett példánymemóriájának mérete (időzítők, élbitek)
+    // 1. menet: az FB-k rejtett példánymemóriájának mérete (időzítők, élbitek) – a multipéldányok miatt függőségi sorrendben
+    // (a belső FB előbb), az FB-típusú Static mérete így a belső FB teljes példánymérete
     const fbSize = new Map();
-    for (const b of codeBlocks) {
-      if (b.type !== 'FB') continue;
-      const r = compileBlock(b, newShared(), { map: sym.map, dbs: new Map(), dbByNum: new Map() }, [], []);
+    const fbDeps = (b) => {
+      const out = [];
+      for (const v of (b.iface && b.iface.Static) || []) {
+        const m = v && UDT_RE.exec(String(v.type || ''));
+        const arrM = v && ARRAY_RE.exec(String(v.type || ''));
+        const inner = m ? m[1] : arrM && UDT_RE.test(arrM[3]) ? UDT_RE.exec(arrM[3])[1] : null;
+        if (inner && curFbs.has(inner.trim().toLowerCase()) && !curTypes.has(inner.trim().toLowerCase())) out.push(curFbs.get(inner.trim().toLowerCase()));
+      }
+      return out;
+    };
+    const fbOrder = [], fbState = new Map();
+    const visitFb = (b, path) => {
+      const k = fbState.get(b.id);
+      if (k === 2) return;
+      if (k === 1) { errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: körkörös multipéldány (${path.concat(b.name).join(' → ')}) – egy FB nem tartalmazhatja önmagát.` }); return; }
+      fbState.set(b.id, 1);
+      for (const d of fbDeps(b)) visitFb(d, path.concat(b.name));
+      fbState.set(b.id, 2); fbOrder.push(b);
+    };
+    for (const b of codeBlocks) if (b.type === 'FB') visitFb(b, []);
+    const preDbs = new Map();
+    for (const d of dbBlocks) if (sysDbNames.has(String(d.name).toLowerCase())) preDbs.set(String(d.name).toLowerCase(), { name: d.name, base: 0, sysInst: sysInstSt(d.instanceOf), vars: new Map(), block: d });
+    for (const b of fbOrder) {
+      stCache.clear();
+      ifl.set(b.id, layoutIface(b, []));
+      const r = compileBlock(b, newShared(), { map: sym.map, dbs: preDbs, dbByNum: new Map() }, [], []);
       fbSize.set(b.name.toLowerCase(), r.instSize);
+      fbInstSizes.set(b.name.toLowerCase(), r.instSize);
     }
+    stCache.clear();
+    for (const b of codeBlocks) ifl.set(b.id, layoutIface(b, errors));
 
     // --- Adatblokkok elhelyezése a D területen ---
     const dbs = new Map(), dbByNum = new Map();
@@ -4392,7 +4532,12 @@
     const dInitList = [];
     for (const db of dbBlocks) {
       let vars = [], size = 0;
-      if (db.instanceOf) {
+      const sysSt = db.instanceOf && SYS_INST_RE.test(String(db.instanceOf)) ? sysInstSt(db.instanceOf) : null;
+      if (sysSt) {
+        // időzítő / számláló / él példány-DB-je (TIA: IEC_Timer_0_DB, „Programerőforrások”) – a tagok a rendszertípuséi
+        for (const m of sysSt.members) vars.push({ name: m.name, type: m.type, rel: m.off, bit: m.bit, def: '' });
+        size = sysSt.size;
+      } else if (db.instanceOf) {
         const fbb = byName.get(String(db.instanceOf).toLowerCase());
         if (!fbb || fbb.type !== 'FB') { errors.push({ block: db.name, blockId: db.id, msg: `${db.name}: a(z) "${db.instanceOf}" FB nem létezik.` }); continue; }
         const lay = ifl.get(fbb.id);
@@ -4406,7 +4551,9 @@
           if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm)) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}: érvénytelen változónév: "${nm}".` });
           if (seen.has(nm.toLowerCase())) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}: a(z) "${nm}" többször szerepel.` });
           seen.add(nm.toLowerCase());
-          if (!parseVarType(v.type, v.members)) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}.${nm}: ismeretlen adattípus (${v.type}).` });
+          const vpt = parseVarType(v.type, v.members);
+          if (!vpt) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}.${nm}: ismeretlen adattípus (${v.type}).` });
+          else if (vpt.st && vpt.st.inst && (vpt.st.inst.kind === 'fb' || vpt.arr)) errors.push({ block: db.name, blockId: db.id, where: 'db', msg: `${db.name}.${nm}: ${vpt.arr ? 'példányokból álló tömb még nem használható' : 'FB-példány (multipéldány) csak FB Static részében lehet'}.` });
         });
         const lay = layoutVars(list, 0);
         list.forEach((v, i) => {
@@ -4421,7 +4568,7 @@
       dTop = (dTop + 3) & ~3;
       const base = dTop;
       dTop += Math.max(size, 2);
-      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, optimized: !db.instanceOf && !!db.optimized, layoutSig: vars.map((v) => v.name + ':' + v.type + (v.arr ? `[${v.arr.lo}..${v.arr.hi}]` : '') + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
+      const info = { name: db.name, num: db.number, base, size: Math.max(size, 2), block: db, vars: new Map(), retain: !!db.retain, sysInst: sysSt, optimized: !db.instanceOf && !!db.optimized, layoutSig: vars.map((v) => v.name + ':' + v.type + (v.arr ? `[${v.arr.lo}..${v.arr.hi}]` : '') + '@' + v.rel + '.' + (v.bit || 0)).join(',') };
       for (const v of vars) { v.abs = base + v.rel; info.vars.set(v.name.toLowerCase(), v); }
       dbs.set(db.name.toLowerCase(), info);
       dbByNum.set(db.number, info);
@@ -4821,7 +4968,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -5291,7 +5438,8 @@
       else this.writeRaw(o.area, o.off, TYPE_SIZE[dst], x);
     }
     // példánymemória: X (OB/FC) vagy az FB példány-DB-je (0x8000 jelző)
-    instRef(o) { return o & 0x8000 ? [6, this.diBase + (o & 0x7FFF)] : [3, o]; }
+    // példánymemória: 0x8000 = az aktuális FB példány-DB-jében, 0x4000 = abszolút D-cím (látható példány-DB / DB-tag, fw 0.14.0), különben X
+    instRef(o) { return o & 0x8000 ? [6, this.diBase + (o & 0x7FFF)] : o & 0x4000 ? [6, o & 0x3FFF] : [3, o]; }
     xr32(o) { const [a, e] = this.instRef(o); return this.readRaw(a, e, 4) | 0; }
     xw32(o, v) { const [a, e] = this.instRef(o); this.writeRaw(a, e, 4, v >>> 0); }
     xrb(o) { const [a, e] = this.instRef(o); return this.readRaw(a, e, 1); }
@@ -5463,7 +5611,8 @@
             const newL = this.lTop;
             if (newL + cb.frame > L.length) throw new Error('Elfogyott a lokális memória');
             L.fill(0, newL, newL + cb.frame);
-            const newDi = inst === 0xFFFF ? 0 : inst;
+            // multipéldány (fw 0.14.0): 0x8000 = a hívó példány-DB-jén belül (FB Static, FB típusú)
+            const newDi = inst === 0xFFFF ? 0 : inst & 0x8000 ? this.diBase + (inst & 0x7FFF) : inst;
             const sv = { lBase: this.lBase, diBase: this.diBase, lTop: this.lTop, sbase: this.sbase };
             // bemenetek: a hívó környezetében olvasunk, a hívott környezetébe írunk
             for (const b of binds) {
@@ -5919,6 +6068,7 @@
           }
           fl = (en ? 1 : 0) | (q ? 2 : 0) | (run ? 4 : 0);
           this.xw32(inst, et); this.xw32(inst + 4, start); this.xw32(inst + 8, base); this.xwb(inst + 12, fl);
+          if (dt2 & 1) this.xw32(inst + 16, pt);   // látható példány (fw 0.14.0): IEC_TIMER.PT
           if (etOp) this.wrVal(etOp, et, T.TIME);
           this.push(q); return;
         }
@@ -6490,6 +6640,7 @@
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     OB_KINDS, obKindOf, obStartInfo, obCycleOf, obPrioOf, hwEventsOf,
+    SYS_INST_NAMES, sysInstSt, sysInstTypeFor, sysInstKind, sysInstFits,
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,

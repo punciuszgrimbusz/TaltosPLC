@@ -827,7 +827,8 @@ class VM {
           uint16_t newL = lTop;
           if ((uint32_t)newL + cb.frame > SIZE_L) return die("Elfogyott a lokalis memoria");
           memset(L + newL, 0, cb.frame);
-          uint16_t newDi = inst == 0xFFFF ? 0 : inst;
+          // multipéldány (fw 0.14.0): 0x8000 = a hívó példány-DB-jén belül (FB típusú Static)
+          uint16_t newDi = inst == 0xFFFF ? 0 : (inst & 0x8000) ? (uint16_t)(diBase + (inst & 0x7FFF)) : inst;
           uint16_t svL = lBase, svDi = diBase, svTop = lTop; uint8_t svSb = sbase;
           // bemenetek: a hívó környezetében olvasunk, a hívottéba írunk
           for (uint8_t i = 0; i < nb; i++) {
@@ -1015,7 +1016,8 @@ class VM {
     else writeRaw(o.area, o.off, typeSize(dst), toU32(x));
   }
   // példánymemória: X (OB/FC) vagy az aktuális FB példány-DB-je (0x8000 jelző)
-  uint8_t instArea(uint16_t o, uint32_t &eo) { if (o & 0x8000) { eo = (uint32_t)diBase + (o & 0x7FFF); return A_D; } eo = o; return A_X; }
+  // 0x8000: az aktuális FB példány-DB-jében; 0x4000: abszolút D-cím (látható példány-DB / DB-tag, fw 0.14.0); különben X
+  uint8_t instArea(uint16_t o, uint32_t &eo) { if (o & 0x8000) { eo = (uint32_t)diBase + (o & 0x7FFF); return A_D; } if (o & 0x4000) { eo = o & 0x3FFF; return A_D; } eo = o; return A_X; }
   int32_t xr32(uint16_t o) { uint32_t e; uint8_t a = instArea(o, e); return (int32_t)readRaw(a, e, 4); }
   void xw32(uint16_t o, int32_t v) { uint32_t e; uint8_t a = instArea(o, e); writeRaw(a, e, 4, (uint32_t)v); }
   uint8_t xrb(uint16_t o) { uint32_t e; uint8_t a = instArea(o, e); return (uint8_t)readRaw(a, e, 1); }
@@ -1403,6 +1405,7 @@ class VM {
         }
         fl = (en ? 1 : 0) | (q ? 2 : 0) | (run ? 4 : 0);
         xw32(inst, (int32_t)et); xw32(inst + 4, (int32_t)start); xw32(inst + 8, (int32_t)base); xwb(inst + 12, fl);
+        if (dt2 & 1) xw32(inst + 16, (int32_t)pt);   // látható példány (fw 0.14.0): IEC_TIMER.PT
         wrVal(etOp, (double)et, T_TIME);
         return push(q);
       }

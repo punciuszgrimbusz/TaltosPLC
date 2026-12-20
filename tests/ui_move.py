@@ -139,7 +139,7 @@ with sync_playwright() as p:
     ok(pg.locator('select.aix-sel').count() == 1 and pg.locator('#i2c-sda').count() == 1, 'ADS1115-csatorna felvéve, I2C lábak láthatók')
     ok(pg.locator('#i2c-sda').input_value() == '22' and pg.locator('#i2c-scl').input_value() == '23', 'I2C alap: SDA GPIO22, SCL GPIO23')
     res = pg.evaluate('(() => { const c = window.TPLC.compileProject(JSON.parse(JSON.stringify(window.TaltosStudio.S.project))); return [c.errors.filter((e) => e.where === "device").length, c.minFirmware]; })()')
-    ok(res[0] == 0 and res[1] == '0.2.7', 'eszközkonfiguráció hibátlan, minFirmware 0.2.7 ' + str(res))
+    ok(res[0] == 0 and res[1] in ('0.2.7', '0.14.0'), 'eszközkonfiguráció hibátlan, minFirmware 0.2.7 (látható időzítő-példánnyal 0.14.0) ' + str(res))
     pg.locator('.devwrap').screenshot(path=f'{out}/move_08_device.png')
     b.close()
 

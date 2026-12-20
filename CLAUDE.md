@@ -809,6 +809,27 @@ hozzárendelt események); interfész Input = indítási adatok csak olvashatóa
 (`select[data-hw=hwRise|hwFall]`, „+ új hardveres OB…”). Teszt: `core.test.js`, `cross_check.js` (OB30/20/40 + dobozok, `H` sor = a gazda órája
 a vm_host-ban), `firmware_protocol.test.js` (OB30, OB40 GPIO-impulzusra, OB80), `tests/ui_irq.py`.
 
+### TIA-szerű példányok: Hívási beállítások, multipéldány, -(PT)- (Studio 0.16.0, fw 0.14.0 – a felhasználó kérésére, 2026-12-20, a V20 eltéréslista 2. pontja)
+**Rendszer-példánytípusok** (`SYS_INST_NAMES`, `sysInstSt`): IEC_TIMER, TP_TIME/TON_TIME/TOF_TIME/TONR_TIME (20 bájt: ET@0, IN@12.0, Q@12.1,
+**PT@16** – új), IEC_SCOUNTER…IEC_UDCOUNTER (8 bájt: CU/CD/QU/QD@4.x, CV jobbra igazítva), R_TRIG/F_TRIG (4 bájt: CLK, Q); `sysInstTypeFor(k, dt)`,
+`sysInstFits`. Példány-DB: `{ type: 'DB', instanceOf: 'IEC_TIMER' }` (a változói a típus tagjai); FB Static változó típusa lehet rendszer-példánytípus
+vagy `"FB"` (**multipéldány**, `fbInstSt`: az FB DI-elrendezése; a `compileProject` előzetes menete az FB-ket függőségi sorrendben fordítja, hogy a méret
+– a rejtett időzítőkkel – ismert legyen; körkörös multipéldány hiba). Globális DB-ben FB-típusú változó és példánytömb (még) nem lehet.
+**Bájtkód**: dobozpéldány `inst` = `0x4000 | cím` → abszolút D-cím (látható példány-DB vagy DB-tag), `0x8000 | eltolás` DI-relatív (FB Static),
+egyébként a régi rejtett X-terület; időzítőnél `dt2` bit0 = a VM a PT-t a példány +16-ra írja. CALL `inst` `0x8000 | eltolás` = a hívó példány-DB-jéhez
+relatív (multipéldány). **-(PT)- tekercs** (`COILS.PT`): `DUP, MOVE Time → példány+16, DROP` – csak látható példánnyal (rejtettnél hiba). A fordító
+(`visibleInstance`) a DB nevét, a `#Static`-ot és a `"DB".tag`-et fogadja el; a régi, DB nélküli név rejtett példány marad (a régi projektek
+változatlanok, firmware-csere nélkül futnak). `minFirmware` 0.14.0, ha látható példány vagy multipéldány van (`st.fw0140`). JS és C++ VM bitre azonos.
+**UI**: időzítő/számláló/él beszúrásakor **„Hívási beállítások”** ablak (`callOptions`: `#co-single` / `#co-multi` – FB-ben az alap, OB/FC-ben tiltva –,
+`#co-name` IEC_Timer_0_DB / R_TRIG_DB, `#co-num` + `#co-auto`, `#co-mname` IEC_Timer_0_Instance; Mégse = nem kerül be; `S.callOpts = false` kikapcsolja);
+beillesztés, másolás és utasításcsere ablak nélkül hoz létre példányt (`prepareNew` → `applySysInst`); a számláló típusváltásakor a példány típusa
+követi (`syncSysInstType`). FB hívása FB-ben: `chooseInstance` `#ci-sel` `__multi` (Static `"FB"` típussal, `#FB_Instance`). Projektfa: Programblokkok →
+**Rendszerblokkok → Programerőforrások** (`isSysDb`); a rendszer-példány-DB nézete (`renderSysDbEditor`, `tr[data-sysm]`, `#sysdb-users`) csak olvasható;
+FB Static típusválasztójában a rendszer-példánytípusok és a többi FB; „Új blokk” → DB → „Példány-DB: IEC_TIMER…”. Az új PLC (`createPlc`) üres; a
+`createProject` sablon régi rejtett TON-ja szándékosan maradt (a tesztek erre épülnek). Még nincs: példány InOut-paraméterként, példánytömb, GET/PUT
+látható DB-je, régi rejtett példányok átalakítása. Teszt: `core.test.js`, `cross_check.js` (látható DB-k, Static időzítő, FB az FB-ben, -(PT)-),
+`tests/ui_inst.py`.
+
 ### Firmware-méret (fw 0.13.0, 2026-12-20)
 A C6 alkalmazás-partíciója (alap séma, OTA miatt app0/app1) 1 310 720 bájt; a 0.13.0 ezt 400 bájttal túllépte. Ezért a
 `firmware/TaltosPLC_Runtime/build_opt.h` (az Arduino-ESP32 ezt minden fordítási parancs végére teszi, a `cpp_flags` `-fexceptions`-e
@@ -835,7 +856,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots && python3 tests/ui_inst.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása

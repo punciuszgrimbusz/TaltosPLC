@@ -82,6 +82,7 @@ with sync_playwright() as p:
     pg.click('.drop-new'); pg.wait_for_timeout(200)
     nn = pg.locator('.network').count() - 1
     pg.locator('#cards .ci:has-text("-(TOF)-")').first.drag_to(pg.locator(f'{N(nn)} .empty-slot').first); pg.wait_for_timeout(300)
+    pg.keyboard.press('Enter'); pg.wait_for_timeout(300)   # Hívási beállítások: OK
     pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
     coil = S('const it = S.project.blocks[0].networks[%d].root.items[0]; return it && { k: it.k, inst: it.inst, pt: it.pt }' % nn)
     ok(coil and coil['k'] == 'TOF' and coil['inst'], '-(TOF)- a katalógusból, példánynév: %s' % (coil and coil['inst']))

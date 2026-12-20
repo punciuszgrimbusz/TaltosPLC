@@ -372,9 +372,9 @@
 
   function layoutCoil(el, ctx) {
     const def = T.COILS[el.k] || {};
-    const extra = def.mem || def.count || def.timer ? 30 : 0;
+    const extra = def.mem || def.count || def.timer || def.pt ? 30 : 0;
     const h = LH + extra;
-    const wide = ['SET_BF', 'RESET_BF', 'JMP', 'JMPN', 'RET', 'TP', 'TON', 'TOF', 'TONR', 'RT'].indexOf(el.k) >= 0;
+    const wide = ['SET_BF', 'RESET_BF', 'JMP', 'JMPN', 'RET', 'TP', 'TON', 'TOF', 'TONR', 'RT', 'PT'].indexOf(el.k) >= 0;
     const w = wide ? CW + 20 : CW;
     return {
       w, h, ry: RY,
@@ -392,12 +392,12 @@
         }
         S('path', { d: `M ${a + 6} ${cy - 14} Q ${a - 3} ${cy} ${a + 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
         S('path', { d: `M ${b - 6} ${cy - 14} Q ${b + 3} ${cy} ${b - 6} ${cy + 14}`, class: 'sym' + (on ? ' on' : '') }, gg);
-        const letter = { '=': '', '/': '/', S: 'S', R: 'R', P: 'P', N: 'N', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET', TP: 'TP', TON: 'TON', TOF: 'TOF', TONR: 'TONR', RT: 'RT' }[el.k];
+        const letter = { '=': '', '/': '/', S: 'S', R: 'R', P: 'P', N: 'N', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET', TP: 'TP', TON: 'TON', TOF: 'TOF', TONR: 'TONR', RT: 'RT', PT: 'PT' }[el.k];
         if (letter) txt(gg, (a + b) / 2, cy + 4, letter, wide ? 'sym-t small' : 'sym-t');
         if (el.k === 'RET') return;
         if (def.timer || def.timerRef) {
           instText(gg, x + w / 2, y + RY - 20, el.inst, el.id + '|inst', w - 8);
-          if (def.timer) opText(gg, x + w / 2, y + RY + 38, el.pt, ctx, el.id + '|pt', 'middle', { showValue: false });
+          if (def.timer || def.pt) opText(gg, x + w / 2, y + RY + 38, el.pt, ctx, el.id + '|pt', 'middle', { showValue: false });
           return;
         }
         if (def.label) {
@@ -812,13 +812,13 @@
     const el = n.el;
     const def = T.COILS[el.k] || {};
     const L = layoutFbd(n.flow, ctx);
-    const label = { '=': '=', '/': '=', S: 'S', R: 'R', P: 'P=', N: 'N=', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET', TP: 'TP', TON: 'TON', TOF: 'TOF', TONR: 'TONR', RT: 'RT' }[el.k] || '=';
+    const label = { '=': '=', '/': '=', S: 'S', R: 'R', P: 'P=', N: 'N=', SET_BF: 'SET_BF', RESET_BF: 'RESET_BF', JMP: 'JMP', JMPN: 'JMPN', RET: 'RET', TP: 'TP', TON: 'TON', TOF: 'TOF', TONR: 'TONR', RT: 'RT', PT: 'PT' }[el.k] || '=';
     const bw = Math.max(46, textW(label, 8) + 16);
     const oyBox = 44;
     const shift = Math.max(0, oyBox - L.oy);
     const lshift = Math.max(0, L.oy - oyBox);
     const bx = L.w + 18;
-    const extra = def.mem || def.count || def.timer ? 34 : 0;
+    const extra = def.mem || def.count || def.timer || def.pt ? 34 : 0;
     const h = Math.max(L.h + shift, lshift + oyBox + 22 + extra) + 4;
     const w = bx + bw + 30;
     return { w, h, oy: lshift + oyBox, draw(g, x, y) {
@@ -837,7 +837,7 @@
       if (el.k === 'RET') return;
       if (def.timer || def.timerRef) {
         instText(gg, x + bx + bw / 2, py - 24, el.inst, el.id + '|inst', bw + 40);
-        if (def.timer) opText(gg, x + bx + bw / 2, py + 40, el.pt, ctx, el.id + '|pt', 'middle', { showValue: false });
+        if (def.timer || def.pt) opText(gg, x + bx + bw / 2, py + 40, el.pt, ctx, el.id + '|pt', 'middle', { showValue: false });
         return;
       }
       if (def.label) {

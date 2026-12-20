@@ -314,12 +314,24 @@ function genBlocks() {
   blocks.push({ name: 'Adat', type: 'DB', number: 1, vars: [V('b0', 'Bool', { start: pick(['TRUE', 'FALSE']) }), V('b1', 'Bool'), V('b2', 'Bool'), V('i0', 'Int', { start: String(ri(-100, 100)) }), V('i1', 'Int'), V('i2', 'Int'), V('i3', 'Int'),
     V('Ti', 'Int', { start: String(ri(1, 4)) }), V('Ai', 'Int', { start: String(AI = pick([ri(-2, 5), ri(-2, 5), ri(-2, 5), 9])) }), V('A', 'Array[-2..5] of Int', { start: '7;-3;12' }), V('Ab', 'Array[0..255] of Bool', { start: 'TRUE;TRUE;FALSE;TRUE' }), V('W', 'Array[0..255] of Int')] });
   blocks.push({ name: 'Blk_DB1', type: 'DB', number: 2, instanceOf: 'Blk' }, { name: 'Blk_DB2', type: 'DB', number: 3, instanceOf: 'Blk' });
+  // TIA-szerű példányok (fw 0.14.0): időzítő Static-ban (#VT), multipéldány (Outer.#In1 : "Blk")
+  if (rnd() < 0.6) {
+    const blk = blocks.find((x) => x.name === 'Blk');
+    blk.iface.Static.push(V('VT', pick(['TON_TIME', 'IEC_TIMER'])));
+    blk.networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: pick(['#En', '#S1', '#Tb']) }, { t: 'B', k: 'TON', dt: '', dt2: '', inst: '#VT', pins: { PT: 'T#' + ri(0, 400) + 'ms', ET: '' } }, { t: 'O', k: '=', op: '#Q' }]));
+    blocks.push({ name: 'Outer', type: 'FB', number: 2, lang: 'LAD', iface: { Input: [V('A', 'Bool')], Output: [V('B', 'Bool'), V('N', 'Int')], InOut: [], Static: [V('In1', '"Blk"'), V('Z', 'Int', { default: '5' })], Temp: [] },
+      networks: [T.newNetwork([{ t: 'B', k: 'CALL', block: 'Blk', inst: '#In1', pins: { En: '#A', N: '#Z', Q: '#B', O: '#N' } }]), T.newNetwork([{ t: 'C', k: 'NO', op: '#In1.Q' }, { t: 'B', k: 'INC', dt: 'Int', dt2: '', inst: '', pins: { 'IN/OUT': '#Z' } }])] },
+      { name: 'Outer_DB', type: 'DB', number: 4, instanceOf: 'Outer' });
+    OUTER = true;
+  }
   if (rnd() < 0.5) blocks.push({ name: 'Startup', type: 'OB', number: 100, lang: 'LAD', networks: [T.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', inst: '', pins: { IN: String(ri(-9, 9)), OUT1: '"Adat".i1' } }])] });
   return blocks;
 }
 function callFC() {
   return { t: 'B', k: 'CALL', block: 'Fv', inst: '', pins: { A: intOp(), X: bitIn(), Y: pick(['', intOut()]), Z: pick(['', bitOut()]), IO: intOut(), Ret_Val: pick(['', intOut()]) } };
 }
+let OUTER = false;
+function callOuter() { return { t: 'B', k: 'CALL', block: 'Outer', inst: 'Outer_DB', pins: { A: bitIn(), B: bitOut(), N: intOut() } }; }
 function callFB() {
   const pins = {};
   if (rnd() < 0.8) pins.En = bitIn();
@@ -333,7 +345,7 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0, withIrqN = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0, withIrqN = 0, withInst = 0;
 const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
@@ -350,6 +362,7 @@ for (let k = 0; k < N; k++) {
       { name: 't1', type: 'String[8]', start: "'abc'" }, { name: 't2', type: 'String[12]', start: "'Hello W'" }, { name: 'ta', type: 'Array[0..2] of String[5]', start: "'xy';'z'" }, { name: 'c0', type: 'Char', start: "'Q'" },
       { name: 'x0', type: 'DTL' }, { name: 'x1', type: 'DTL' }, { name: 'x2', type: 'DTL' }, { name: 'dat', type: 'Date', start: 'D#2026-12-19' }, { name: 'tod', type: 'Time_Of_Day', start: 'TOD#23:59:00' }, { name: 'tim', type: 'Time', start: 'T#1h' }]) });
   if (rnd() < 0.5) p.device.clock = { off: pick([60, -300, 330, 0, 840]), dst: rnd() < 0.7, dstOff: pick([60, 30]), start: [ri(1, 12), ri(1, 5), ri(1, 7), ri(0, 23), 0], end: [ri(1, 12), ri(1, 5), ri(1, 7), ri(0, 23), 30] };
+  OUTER = false;
   if (withBlocks) p.blocks.push(...genBlocks());
   // megszakítás-OB-k (fw 0.13.0): ciklikus, késleltetett, hardveres – a VM-ek a folyamattükörből és a gazda órájából
   const withIrq = rnd() < 0.5;
@@ -373,7 +386,7 @@ for (let k = 0; k < N; k++) {
   const nNet = ri(2, 8);
   const labelAt = new Map();
   for (let q = 1; q < nNet; q++) if (rnd() < 0.3) { const L = 'L' + q; labelAt.set(q, L); LABELS.push(L); }
-  const irqNets = withIrq ? p.blocks[0].networks : [];
+  const irqNets = (withIrq ? p.blocks[0].networks : []).concat(OUTER ? [E.newNetwork([callOuter()])] : []);
   p.blocks[0].networks = Array.from({ length: nNet }, (_, q) => { const nw = E.newNetwork(randNetwork(withBlocks)); if (labelAt.has(q)) nw.label = labelAt.get(q); return nw; }).concat(irqNets);
   // tag-hivatkozás az utolsó hálózatban is (a példány a doboz előtt / után)
   if (TIMERS.length || COUNTERS.length || TRIGS.length) p.blocks[0].networks.unshift(E.newNetwork([{ t: 'C', k: 'NO', op: memberBit() }, { t: 'O', k: '=', op: bitOut() }]));
@@ -381,6 +394,23 @@ for (let k = 0; k < N; k++) {
   if (TIMERS.length && rnd() < 0.5) { const t = pick(TIMERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: 'Time', dt2: '', inst: '', pins: { IN: '"' + (typeof t === 'string' ? t : t[0]) + '".ET', OUT1: '%MD' + (100 + 4 * ri(0, 3)) } }])); }
   // tömbhatár: blokkmásolás pont a tömb végéig / egy elemmel túl (ENO 0)
   if (withBlocks) { const bk = pick(['MOVE_BLK', 'FILL_BLK']); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: bk, dt: 'Int', dt2: '', inst: '', pins: { IN: pick(['"Adat".A["Adat".Ai]', '"Adat".A[%MB21]', bk === 'FILL_BLK' ? '7' : '"Adat".A[-2]']), COUNT: pick([String(ri(0, 9)), '"Adat".i0', String(5 - AI + ri(0, 1)), String(5 - AI + ri(0, 1))]), OUT: pick(['"Adat".W[%MB23]', '"Adat".A["Adat".Ai]', '"Adat".W[%MB21]']) } }, { t: 'O', k: '=', op: '%M4.' + ri(0, 7) }])); }
+  // látható példány-DB-k (TIA: IEC_Timer_0_DB): az OB1 időzítői/élei egy része saját DB-t kap ugyanazzal a névvel
+  let withVis = false;
+  if (rnd() < 0.5) {
+    let dbn = 40;
+    const made = new Set();
+    for (const net of p.blocks[0].networks) E.walk(net.root, (el) => {
+      if (!el.inst || made.has(el.inst.toLowerCase()) || rnd() < 0.3) return;
+      const k = el.t === 'O' && E.COILS[el.k] && E.COILS[el.k].timer ? el.k : el.t === 'B' ? el.k : null;
+      if (!k || !(E.TIMER_KINDS.indexOf(k) >= 0 || k === 'R_TRIG' || k === 'F_TRIG')) return;
+      made.add(el.inst.toLowerCase());
+      p.blocks.push({ name: el.inst, type: 'DB', number: dbn++, instanceOf: E.TIMER_KINDS.indexOf(k) >= 0 ? pick(['IEC_TIMER', k + '_TIME']) : k });
+      withVis = true;
+    });
+    // -(PT)- egy látható időzítőre
+    const tdb = p.blocks.find((b) => b.instanceOf && /TIME|TIMER/.test(b.instanceOf));
+    if (tdb && tdb.instanceOf !== 'TONR_TIME') p.blocks[0].networks.push(E.newNetwork([{ t: 'C', k: 'NO', op: '%I0.' + ri(0, 7) }, { t: 'O', k: 'PT', inst: tdb.name, pt: 'T#' + ri(0, 500) + 'ms' }]));
+  }
   // bemenet-logika forrása néha a fő sor egy korábbi pontja (megcsapolás)
   for (const net of p.blocks[0].networks) net.root.items.forEach((it, k) => { for (const [, ps] of E.pinSeriesList(it)) if (rnd() < 0.5) ps.tap = { s: net.root.id, i: ri(0, k) }; });
   const r = E.compileProject(p, { pgConns: [{ id: 1, kind: 0, unit: 1, ip: '', host: 'loop', tmo: 1000 }, { id: 3, kind: 1, unit: 5, ip: '', host: '', tmo: 1000 }] });
@@ -391,6 +421,7 @@ for (let k = 0; k < N; k++) {
   if (fwv(r.minFirmware) >= fwv('0.10.0')) newTypes++;
   if (fwv(r.minFirmware) >= fwv('0.12.0')) withTime++;
   if (fwv(r.minFirmware) >= fwv('0.13.0')) withIrqN++;
+  if (fwv(r.minFirmware) >= fwv('0.14.0')) withInst++;
   if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
   for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
@@ -427,5 +458,5 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással, ${withIrqN} megszakítás-OB-val (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással, ${withIrqN} megszakítás-OB-val, ${withInst} látható példánnyal / multipéldánnyal (${skipped} kihagyva fordítási hiba miatt).`);
 if (process.env.SHOWALL) console.log(seen);

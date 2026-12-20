@@ -337,6 +337,7 @@
         '-',
         { l: 'Gyorsbillentyűk', f: shortcutsHelp },
         { l: 'Első lépések', f: gettingStarted },
+        { l: 'Programozási kézikönyv (típusok, példányok, megszakítások, idő)', f: () => openDoc('prog') },
         { l: 'PUT/GET kézikönyv (adatcsere két PLC között)', f: () => openDoc('putget') },
         { l: 'Névjegy', f: about },
       ] },
@@ -461,6 +462,15 @@
       const go = (tab) => () => { if (!act) activatePlc(p.id); openTab(tab); };
       const errN = S.errCount[p.id] || 0;
       const blocks = (act ? sortedBlocks() : p.blocks.slice().sort((a, b) => (TYPE_ORDER[a.type] - TYPE_ORDER[b.type]) || (a.number - b.number)));
+      const blockNode = (b, depth) => {
+        const n = act && S.compiled ? S.compiled.errors.filter((e) => e.blockId === b.id).length : 0;
+        return treeItem(k('b-' + b.id), blockIcon(b), blockLabel(b), {
+          depth, on: act && S.active === blockTab(b), f: go(blockTab(b)), badge: n ? '⚠ ' + n : undefined,
+          title: b.type === 'DB' && b.instanceOf ? `Példány-DB: ${b.instanceOf}` : (b.comment || ''),
+          drag: act && (b.type === 'FC' || b.type === 'FB') ? 'blk:' + b.id : undefined,
+          ctx: act ? (e) => blockContextMenu(e, b) : undefined,
+        });
+      };
       return treeItem(k('plc'), IC.plc, `${p.device.name} [${cat ? cat.name : prof.name || '?'}]`, { depth: 1, on: false, cls: act && multi() ? 'act-plc' : '', badge: errN ? '⚠ ' + errN : undefined,
         title: act ? 'Aktív PLC' : 'Kattints a PLC elemeire az aktiváláshoz',
         ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Eszközkonfiguráció', f: go('device') }, { l: 'Átnevezés…', f: () => renameDevice(p, 'plc') }, '-', { l: 'Törlés…', f: () => deleteDevice(p, 'plc') }]),
@@ -470,15 +480,11 @@
           treeItem(k('wifi'), IC.online, 'Hálózat és biztonság (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, vagy WiFin megbízható gépről' }),
           treeItem(k('blocks'), IC.folder, 'Programblokkok', { depth: 2, kids: () => [
             treeItem(k('addblk'), IC.add, 'Új blokk hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addBlockDialog(); } }),
-            ...blocks.map((b) => {
-              const n = act && S.compiled ? S.compiled.errors.filter((e) => e.blockId === b.id).length : 0;
-              return treeItem(k('b-' + b.id), blockIcon(b), blockLabel(b), {
-                depth: 3, on: act && S.active === blockTab(b), f: go(blockTab(b)), badge: n ? '⚠ ' + n : undefined,
-                title: b.type === 'DB' && b.instanceOf ? `Példány-DB: ${b.instanceOf}` : (b.comment || ''),
-                drag: act && (b.type === 'FC' || b.type === 'FB') ? 'blk:' + b.id : undefined,
-                ctx: act ? (e) => blockContextMenu(e, b) : undefined,
-              });
-            }),
+            ...blocks.filter((b) => !isSysDb(b)).map((b) => blockNode(b, 3)),
+            // TIA: Programblokkok → Rendszerblokkok → Programerőforrások (az időzítők, számlálók, élek példány-DB-i)
+            ...(blocks.some(isSysDb) ? [treeItem(k('sysF'), IC.folder, 'Rendszerblokkok', { depth: 3, kids: () => [
+              treeItem(k('resF'), IC.folder, 'Programerőforrások', { depth: 4, kids: () => blocks.filter(isSysDb).map((b) => blockNode(b, 5)) }),
+            ] })] : []),
           ] }),
           treeItem(k('udtF'), IC.folder, 'PLC-adattípusok', { depth: 2, kids: () => [
             treeItem(k('addudt'), IC.add, 'Új adattípus hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addUdt(); } }),
@@ -783,7 +789,7 @@
   // és a határokat (arrayPopover); kész tömbnél a típus gombja ugyanezt nyitja újra.
   // a választható struktúratípusok: DTL, Struct (helyben megadott tagokkal), és a PLC-adattípusok ("Név")
   const udtNames = () => ((S.project && S.project.types) || []).filter((u) => u && String(u.name || '').trim()).map((u) => '"' + String(u.name).trim() + '"');
-  function typeSelect(cur, onSet, allowArr, noStr) {
+  function typeSelect(cur, onSet, allowArr, noStr, instOf) {
     // String[n]: a választó „String”, mellette a legnagyobb hossz (1..254)
     const sdesc = noStr ? null : T.stringDesc(cur);
     if (sdesc && !/^\s*array/i.test(String(cur))) {
@@ -801,7 +807,14 @@
       const us = udtNames();
       if (us.length) opts.push(h('optgroup', { label: 'PLC-adattípusok' }, us.map((u) => h('option', { value: u, selected: u.toLowerCase() === String(cur || '').trim().toLowerCase() }, u))));
     }
-    if (!isArr && cur && !opts.some((o) => o.tagName === 'OPTION' && o.value === cur) && !udtNames().some((u) => u.toLowerCase() === String(cur).trim().toLowerCase()))
+    // FB Static: rendszer-példányok (IEC_TIMER…) és más FB-k (multipéldány) – instOf = a szerkesztett FB
+    const instNames = [];
+    if (instOf) {
+      opts.push(h('optgroup', { label: 'Időzítő, számláló, él (példány)' }, T.SYS_INST_NAMES.map((t) => { instNames.push(t); return h('option', { value: t, selected: t.toLowerCase() === String(cur || '').trim().toLowerCase() }, t); })));
+      const fbs = S.project.blocks.filter((x) => x.type === 'FB' && x !== instOf).map((x) => '"' + x.name + '"');
+      if (fbs.length) opts.push(h('optgroup', { label: 'Funkcióblokkok (multipéldány)' }, fbs.map((t) => { instNames.push(t); return h('option', { value: t, selected: t.toLowerCase() === String(cur || '').trim().toLowerCase() }, t); })));
+    }
+    if (!isArr && cur && !opts.some((o) => o.tagName === 'OPTION' && o.value === cur) && !udtNames().concat(instNames).some((u) => u.toLowerCase() === String(cur).trim().toLowerCase()))
       opts.push(h('option', { value: cur, selected: true }, cur + (T.parseVarType(cur) ? '' : ' (ismeretlen)')));
     if (allowArr || isArr) opts.push(h('option', { value: '__arr', selected: isArr }, 'Array (tömb)'));
     const sel = h('select', { onchange: (e) => {
@@ -1032,7 +1045,7 @@
         rows.push(h('tr', { 'data-if': sn + ':' + i, 'data-gk': 'if:' + b.id + ':' + sn, 'data-gi': i },
           h('td', { class: 'num' }, sn === 'Temp' ? 'L' : isFB ? 'DI' : 'L'),
           arrNameCell(b, v, h('input', { value: v.name, 'data-c': 'name', onchange: (e) => setV(sn, i, 'name', e.target.value.trim()) })),
-          h('td', {}, cellC(typeSelect(v.type, (t) => setV(sn, i, 'type', t), sn === 'Static' || sn === 'Temp'), 'type')),
+          h('td', {}, cellC(typeSelect(v.type, (t) => setV(sn, i, 'type', t), sn === 'Static' || sn === 'Temp', false, isFB && sn === 'Static' ? b : null), 'type')),
           isFB ? h('td', {}, sn === 'Temp' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : vpt.st ? h('span', { class: 'hint st-hint' }, isSt ? 'tagonként ▸' : vpt.st.name + ' elemek') : isArr ? arrSummary(b, v, v.default) : h('input', { value: v.default || '', placeholder: 'alapérték', 'data-c': 'default', onchange: (e) => setV(sn, i, 'default', e.target.value.trim()) })) : null,
           h('td', { class: 'val', 'data-ifv': sn !== 'Temp' && isFB ? String(v.name || '') : '' }),
           h('td', {}, h('input', { value: v.comment || '', placeholder: 'megjegyzés', 'data-c': 'comment', onchange: (e) => setV(sn, i, 'comment', e.target.value) })),
@@ -1116,6 +1129,7 @@
 
   // ---------- adatblokk (DB) szerkesztő ----------
   function renderDbEditor(ed, db) {
+    if (isSysDb(db)) return renderSysDbEditor(ed, db);
     const info = S.compiled && S.compiled.dbs ? S.compiled.dbs.get(db.name.toLowerCase()) : null;
     const head = h('div', { class: 'edbar' },
       h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, blockLabel(db)),
@@ -1208,6 +1222,33 @@
         ? 'Optimalizált elérés: a változókat csak a nevükkel éred el, ezért nincs eltolás. Abszolút címhez (%DB…, P#DB…) és GET/PUT-hoz kapcsold ki az „Optimalizált elérés” jelölőt.'
         : 'Az eltolás a DB-n belüli bájt.bit cím (szabványos elérés) – erre hivatkozik az abszolút cím (%DB…) és a GET/PUT P#-mutatója.')));
     if (!db.instanceOf) G.attach(table, dbGridSpec(db.id));
+    updateValueCells();
+  }
+  // Rendszer-példány-DB (IEC_TIMER, IEC_COUNTER…, R_TRIG): a tagok rögzítettek, csak olvashatók (a PT írható a programból)
+  function renderSysDbEditor(ed, db) {
+    const st = T.sysInstSt(db.instanceOf);
+    const info = S.compiled && S.compiled.dbs ? S.compiled.dbs.get(db.name.toLowerCase()) : null;
+    const users = [];
+    for (const bl of S.project.blocks) (bl.networks || []).forEach((net, ni) => T.walk(net.root, (x) => { if ((x.t === 'B' || x.t === 'O') && lcName(String(x.inst || '').replace(/"/g, '')) === lcName(db.name)) users.push(`${bl.name} – ${ni + 1}. hálózat (${x.t === 'O' ? '-(' + x.k + ')-' : x.k})`); }));
+    const kindTxt = { timer: 'időzítő', counter: 'számláló', trig: 'él-érzékelő' }[st.inst.kind];
+    const head = h('div', { class: 'edbar' },
+      h('b', { style: { color: 'var(--heading)', marginRight: '10px' } }, blockLabel(db)),
+      h('span', { class: 'hint' }, `Példány-DB – egy ${kindTxt} adatai (${st.name} rendszer-adattípus). A tagok olvashatók: "${db.name}".${st.members[st.members.length > 3 ? 3 : 1].name}`),
+      h('div', { class: 'grow' }),
+      h('label', { class: 'chk retain-chk', title: 'Remanens (Retain): a példány adatai tápkimaradás és újraindítás után is megmaradnak.' },
+        h('input', { type: 'checkbox', id: 'db-retain', checked: !!db.retain, onchange: (e) => mutate(() => { if (e.target.checked) db.retain = true; else delete db.retain; }) }), 'Remanens (Retain)'),
+      h('button', { class: 'tb' + (S.monitor ? ' active' : ''), html: IC.monitor + '<span>Megfigyelés</span>', onclick: toggleMonitor }));
+    const rows = [h('tr', { class: 'sec' }, h('td', { colspan: 6 }, h('b', {}, 'Static')))];
+    for (const m of st.members) {
+      const v = info && info.vars.get(m.name.toLowerCase());
+      rows.push(h('tr', { 'data-sysm': m.name }, h('td', { class: 'num' }, ''), h('td', { style: { padding: '0 6px' } }, m.name), h('td', { style: { padding: '0 6px' } }, T.TYPE_NAME[m.type]),
+        h('td', { class: 'num' }, v ? (v.type === T.T.BOOL ? `${v.rel}.${v.bit}` : `${v.rel}.0`) : (m.type === T.T.BOOL ? `${m.off}.${m.bit}` : `${m.off}.0`)),
+        h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, m.readOnly ? 'csak olvasható' : 'írható (-(PT)-, MOVE)'), h('td', { class: 'val', 'data-dbv': m.name })));
+    }
+    const table = h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Elérés'), h('th', {}, 'Megfigyelt érték'))), h('tbody', {}, rows));
+    ed.append(head, h('div', { class: 'tblwrap' }, table),
+      h('div', { class: 'tblwrap hint', id: 'sysdb-users' }, (users.length ? 'Használja: ' + users.join('; ') + '. ' : 'Egyetlen utasítás sem használja. ')
+        + `Méret: ${st.size} bájt. A rendszer-adattípus tagjai rögzítettek; a DB a projektfában a Programblokkok → Rendszerblokkok → Programerőforrások alatt van.`));
     updateValueCells();
   }
   // a cellát jelölő data-c a választómezőre kerül (a tömbnél a típus gombja mellett is a választó az)
@@ -1411,7 +1452,8 @@
     const nameI = h('input', {});
     const numI = h('input', { type: 'number', min: 1 });
     const langS = h('select', {}, h('option', { value: 'LAD' }, 'LAD (létra)'), h('option', { value: 'FBD' }, 'FBD (funkcióblokk)'));
-    const dbKind = h('select', {}, h('option', { value: '' }, 'Globális DB'), ...S.project.blocks.filter((b) => b.type === 'FB').map((fb) => h('option', { value: fb.name }, `Példány-DB: ${fb.name} [FB${fb.number}]`)));
+    const dbKind = h('select', {}, h('option', { value: '' }, 'Globális DB'), ...S.project.blocks.filter((b) => b.type === 'FB').map((fb) => h('option', { value: fb.name }, `Példány-DB: ${fb.name} [FB${fb.number}]`)),
+      h('optgroup', { label: 'Példány-DB: időzítő, számláló, él' }, T.SYS_INST_NAMES.map((t) => h('option', { value: t }, `Példány-DB: ${t}`))));
     const rowLang = h('div', { class: 'row' }, h('label', {}, 'Nyelv'), langS);
     const rowDb = h('div', { class: 'row' }, h('label', {}, 'DB típusa'), dbKind);
     const desc = h('p', { class: 'hint' });
@@ -1537,16 +1579,43 @@
   // Hívási beállítások FB-hez (mint a TIA "Call options"): új vagy meglévő példány-DB
   async function chooseInstance(fb) {
     const list = fbInstances(fb);
-    const sel = h('select', {}, h('option', { value: '' }, '– Új példány-DB létrehozása –'), list.map((d) => h('option', { value: d.name }, `${d.name} [DB${d.number}]`)));
-    const nameI = h('input', { value: uniqueBlockName(fb.name + '_DB') });
+    const caller = block();
+    const inFb = !!(caller && caller.type === 'FB' && caller !== fb);
+    // FB-ben (TIA): többszörös példány = a hívó FB Static változója "FB" típussal – a hívó példány-DB-jében
+    const sel = h('select', { id: 'ci-sel' }, inFb ? h('option', { value: '__multi' }, '– Többszörös példány (a hívó FB Static részében) –') : null,
+      h('option', { value: '' }, '– Új példány-DB létrehozása (egyszeres példány) –'), list.map((d) => h('option', { value: d.name }, `${d.name} [DB${d.number}]`)));
+    const nameI = h('input', { id: 'ci-name', value: uniqueBlockName(fb.name + '_DB') });
+    const used = usedInstNames();
+    let mn = fb.name + '_Instance';
+    for (let n = 1; used.has(lcName(mn)); n++) mn = fb.name + '_Instance_' + n;
+    const mNameI = h('input', { id: 'ci-mname', value: mn });
     const row = h('div', { class: 'row' }, h('label', {}, 'Új DB neve'), nameI);
-    sel.addEventListener('change', () => { row.style.display = sel.value ? 'none' : ''; });
-    const ok = await modal('Hívási beállítások', h('div', {}, h('p', { style: { marginTop: 0 } }, `A(z) ${fb.name} [FB${fb.number}] hívásához példány-DB kell.`),
-      h('div', { class: 'row' }, h('label', {}, 'Példány-DB'), sel), row), [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true });
+    const mRow = h('div', { class: 'row' }, h('label', {}, 'Interfész-paraméter'), mNameI);
+    const desc = h('p', { class: 'hint' });
+    const upd = () => {
+      row.style.display = sel.value === '' ? '' : 'none';
+      mRow.style.display = sel.value === '__multi' ? '' : 'none';
+      desc.textContent = sel.value === '__multi' ? `A(z) ${fb.name} adatai a(z) ${caller.name} példány-DB-jében tárolódnak (Static: ${mNameI.value} : "${fb.name}"). Így nem kell külön adatblokk.`
+        : `A(z) ${fb.name} adatai egy saját példány-DB-ben tárolódnak.` + (inFb ? '' : ' Többszörös példány csak funkcióblokkban (FB) hozható létre.');
+    };
+    sel.addEventListener('change', upd); mNameI.addEventListener('input', upd);
+    upd();
+    const ok = await modal('Hívási beállítások', h('div', {}, h('p', { style: { marginTop: 0 } }, `A(z) ${fb.name} [FB${fb.number}] hívásához példány kell.`),
+      h('div', { class: 'row' }, h('label', {}, 'Példány'), sel), row, mRow, desc), [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true, width: '560px' });
     if (!ok) return null;
+    const NAME_RE = /^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/;
+    if (sel.value === '__multi') {
+      const nm = mNameI.value.trim();
+      if (!NAME_RE.test(nm)) { toast('Érvénytelen név.', 'err'); return null; }
+      const all = Object.keys(caller.iface || {}).flatMap((sn) => caller.iface[sn] || []);
+      const ex = all.find((v) => v && lcName(v.name) === lcName(nm));
+      if (ex && String(ex.type).trim().toLowerCase() !== ('"' + fb.name + '"').toLowerCase()) { toast(`Az FB-ben már van "${nm}" nevű, más típusú változó.`, 'err'); return null; }
+      if (!ex) mutate(() => { caller.iface = caller.iface || {}; (caller.iface.Static = caller.iface.Static || []).push({ name: nm, type: '"' + fb.name + '"', default: '', comment: '' }); }, { render: false });
+      return '#' + nm;
+    }
     if (sel.value) return sel.value;
     const nm = nameI.value.trim();
-    if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm) || findBlockByName(nm)) { toast('Érvénytelen vagy már létező név.', 'err'); return null; }
+    if (!NAME_RE.test(nm) || findBlockByName(nm)) { toast('Érvénytelen vagy már létező név.', 'err'); return null; }
     mutate(() => S.project.blocks.push({ id: T.newId(), name: nm, type: 'DB', number: nextNumber('DB'), instanceOf: fb.name }), { render: false });
     return nm;
   }
@@ -1773,7 +1842,7 @@
     if (!nb.dtypes) el.dt = '';
     if (nb.dt2types) { if (nb.dt2types.indexOf(el.dt2) < 0) el.dt2 = nb.dt2; } else el.dt2 = '';
     if (!nb.inst) el.inst = '';
-    else if (!el.inst || !oldB.inst || oldB.instPrefix !== nb.instPrefix) el.inst = nextInstanceName(nb);
+    else if (!el.inst || !oldB.inst || oldB.instPrefix !== nb.instPrefix) { el.inst = ''; prepareNew(el); }
   }
   // ---------- TIA „Bemenet beszúrása / Kimenet beszúrása” (Insert input / output) ----------
   // Bővíthető dobozok (ADD, MUL, MIN, MAX, AND, OR, XOR, MOVE, MUX, DEMUX, CALCULATE, JMP_LIST, SWITCH): a láb a
@@ -1939,7 +2008,7 @@
       }
       if (b.dtypes && b.dtypes.length > 1) {
         items.push({ head: b.dt2types ? 'Forrás típusa' : 'Adattípus' });
-        for (const t of b.dtypes) items.push({ l: t, on: (el.dt || b.dt) === t, f: change(() => { el.dt = t; }) });
+        for (const t of b.dtypes) items.push({ l: t, on: (el.dt || b.dt) === t, f: change(() => { el.dt = t; syncSysInstType(el); }) });
       }
       if (b.dt2types) {
         items.push({ head: 'Cél típusa' });
@@ -2200,7 +2269,7 @@
     const list = pin.t === 'dt' ? b.dtypes : b.dt2types;
     const cur = pin.t === 'dt' ? (el.dt || b.dt) : (el.dt2 || b.dt2);
     if (!list || list.indexOf(tn) < 0 || tn === cur) return null;
-    if (pin.t === 'dt') el.dt = tn; else el.dt2 = tn;
+    if (pin.t === 'dt') { el.dt = tn; syncSysInstType(el); } else el.dt2 = tn;
     return `A(z) ${b.title} adattípusa ${cur} → ${tn} lett (a bekötött ${v} szerint). Visszaállítás: kattints a doboz alatti típusfeliratra.`;
   }
   function normalizeOperand(s, key) {
@@ -2426,23 +2495,132 @@
     const r = anchor.getBoundingClientRect(), er = ed.getBoundingClientRect();
     const pop = h('div', { class: 'popup', style: { left: (r.left - er.left + ed.scrollLeft) + 'px', top: (r.bottom - er.top + ed.scrollTop + 4) + 'px' } });
     const sect = (title, list, cur, set) => [h('div', { class: 'ph' }, title), ...list.map((t) => h('button', { class: t === cur ? 'on' : '', onclick: () => { closeOpEditor(); mutate(() => set(t), { keepEditor: true }); } }, t))];
-    pop.append(...sect(b.dt2types ? 'Forrás típusa' : 'Adattípus', b.dtypes, el.dt || b.dt, (t) => { el.dt = t; }));
+    pop.append(...sect(b.dt2types ? 'Forrás típusa' : 'Adattípus', b.dtypes, el.dt || b.dt, (t) => { el.dt = t; syncSysInstType(el); }));
     if (b.dt2types) pop.append(...sect('Cél típusa', b.dt2types, el.dt2 || b.dt2, (t) => { el.dt2 = t; }));
     ed.append(pop);
   }
 
   // ---------- beszúrás ----------
-  function nextInstanceName(b) {
+  function usedInstNames() {
     const used = new Set();
-    for (const bl of S.project.blocks) for (const net of (bl.networks || [])) T.walk(net.root, (x) => { if ((x.t === 'B' || x.t === 'O') && x.inst) used.add(String(x.inst).toLowerCase()); });
+    for (const bl of S.project.blocks) {
+      used.add(lcName(bl.name));
+      for (const net of (bl.networks || [])) T.walk(net.root, (x) => { if ((x.t === 'B' || x.t === 'O') && x.inst) used.add(lcName(String(x.inst).replace(/^#/, '').replace(/"/g, ''))); });
+      if (bl.iface) for (const sn of Object.keys(bl.iface)) for (const v of (bl.iface[sn] || [])) if (v && v.name) used.add(lcName(v.name));
+    }
+    return used;
+  }
+  // multi = többszörös példány (FB Static): IEC_Timer_0_Instance, R_TRIG_Instance_1 …; különben IEC_Timer_0_DB, R_TRIG_DB_1
+  function nextInstanceName(b, multi) {
+    const used = usedInstNames();
     for (let n = 0; n < 1000; n++) {
-      const nm = b.instPrefix.endsWith('_') ? b.instPrefix + n + '_DB' : b.instPrefix + (n ? '_' + n : '');
+      let nm = b.instPrefix.endsWith('_') ? b.instPrefix + n + '_DB' : b.instPrefix + (n ? '_' + n : '');
+      if (multi) nm = nm.replace(/_DB(?=$|_)/, '_Instance');
       if (!used.has(nm.toLowerCase())) return nm;
     }
     return b.instPrefix + Date.now();
   }
-  function prepareNew(el) {
+  // ---------- TIA-szerű példányok (Studio 0.16.0): Hívási beállítások ----------
+  // Az időzítő, számláló és él doboza, valamint az időzítő-tekercs látható példányt kap: egyszeres példány = saját
+  // rendszer-példány-DB (IEC_TIMER, IEC_COUNTER…, R_TRIG – a Programerőforrások közt), többszörös = a hívó FB Static változója.
+  const sysInstEl = (el) => (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && T.sysInstKind(el.k)) || (el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].timer ? 'timer' : null);
+  const isSysDb = (b) => !!(b && b.type === 'DB' && b.instanceOf && T.sysInstSt(b.instanceOf));
+  function applySysInst(el, mode, name, num) {
+    const type = T.sysInstTypeFor(el.k, el.dt || (T.BOX[el.k] || {}).dt);
+    if (mode === 'multi') {
+      const fb = block();
+      fb.iface = fb.iface || {};
+      const st = fb.iface.Static = fb.iface.Static || [];
+      if (!st.some((v) => lcName(v.name) === lcName(name))) st.push({ name, type, default: '', comment: '' });
+      el.inst = '#' + name;
+    } else {
+      if (!findBlockByName(name)) S.project.blocks.push({ id: T.newId(), name, type: 'DB', number: num || nextNumber('DB'), instanceOf: type });
+      el.inst = name;
+    }
+  }
+  // a számláló típusának váltásakor a példány típusa követi (IEC_COUNTER → IEC_DCOUNTER…)
+  function syncSysInstType(el) {
+    if (T.sysInstKind(el.k) !== 'counter' || !el.inst) return;
+    const want = T.sysInstTypeFor(el.k, el.dt);
+    const nm = String(el.inst).trim();
+    const isCnt = (t) => { const x = T.sysInstSt(t); return x && x.inst.kind === 'counter'; };
+    if (nm[0] === '#') {
+      const v = ((block().iface && block().iface.Static) || []).find((x) => lcName(x.name) === lcName(nm.slice(1)));
+      if (v && isCnt(v.type)) v.type = want;
+    } else {
+      const d = findBlockByName(nm.replace(/"/g, ''));
+      if (isSysDb(d) && isCnt(d.instanceOf)) d.instanceOf = want;
+    }
+  }
+  // TIA „Call options”: egyszeres vagy többszörös példány; null = mégse
+  function callOptions(el) {
+    const type = T.sysInstTypeFor(el.k, el.dt || (T.BOX[el.k] || {}).dt);
+    const inFb = block().type === 'FB';
+    const title = el.t === 'O' ? `-(${el.k})-` : (T.BOX[el.k] || {}).title || el.k;
+    const b = T.BOX[el.k];
+    const sName = h('input', { id: 'co-name', value: nextInstanceName(b, false) });
+    const mName = h('input', { id: 'co-mname', value: nextInstanceName(b, true) });
+    const numI = h('input', { type: 'number', id: 'co-num', min: 1, value: nextNumber('DB'), disabled: true, style: { width: '90px' } });
+    const autoN = h('input', { type: 'checkbox', id: 'co-auto', checked: true, onchange: () => { numI.disabled = autoN.checked; } });
+    const rS = h('input', { type: 'radio', name: 'co-kind', id: 'co-single', checked: !inFb });
+    const rM = h('input', { type: 'radio', name: 'co-kind', id: 'co-multi', checked: inFb, disabled: !inFb });
+    const sBox = h('div', {}, h('div', { class: 'row' }, h('label', {}, 'Név'), sName),
+      h('div', { class: 'row' }, h('label', {}, 'Szám'), numI, h('label', { class: 'chk', style: { marginLeft: '8px', width: 'auto' } }, autoN, 'Automatikus')));
+    const mBox = h('div', {}, h('div', { class: 'row' }, h('label', {}, 'Interfész-paraméter'), mName));
+    const desc = h('p', { class: 'hint', id: 'co-desc', style: { minHeight: '54px' } });
+    const upd = () => {
+      const multi = rM.checked;
+      sBox.style.display = multi ? 'none' : '';
+      mBox.style.display = multi ? '' : 'none';
+      desc.textContent = multi
+        ? `A(z) ${title} adatai a hívó FB példány-DB-jében tárolódnak, a Static részben (${mName.value || '…'} : ${type}). Így az FB minden példányának saját ${title} állapota lesz, és nem kell külön adatblokk.`
+        : `A(z) ${title} saját adatblokkban tárolja az adatait (${type} típusú példány-DB). A DB a projektfában a Programblokkok → Rendszerblokkok → Programerőforrások alatt látszik; a tagjai (pl. "${sName.value || '…'}".Q) a programból is olvashatók.`
+          + (inFb ? '' : ' Többszörös példány csak funkcióblokkban (FB) hozható létre.');
+    };
+    rS.addEventListener('change', upd); rM.addEventListener('change', upd); mName.addEventListener('input', upd); sName.addEventListener('input', upd);
+    upd();
+    const body = h('div', { class: 'call-opts' },
+      h('p', { style: { marginTop: 0 } }, `A(z) ${title} adatait (pl. eltelt idő, kimenet) egy példány tárolja. Hol legyen?`),
+      h('div', { class: 'row co-kinds' }, h('label', { class: 'chk', style: { width: 'auto', marginRight: '16px', whiteSpace: 'nowrap' } }, rS, 'Egyszeres példány'),
+        h('label', { class: 'chk', style: { width: 'auto', whiteSpace: 'nowrap' }, title: inFb ? '' : 'Csak funkcióblokkban (FB)' }, rM, 'Többszörös példány')),
+      sBox, mBox, desc);
+    return modal('Hívási beállítások', body, [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true, width: '520px' }).then((ok) => {
+      if (!ok) return null;
+      const NAME_RE = /^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/;
+      if (rM.checked) {
+        const nm = mName.value.trim();
+        if (!NAME_RE.test(nm)) { toast('Érvénytelen név: betűvel kezdődjön, és csak betűt, számot, aláhúzást tartalmazzon.', 'err'); return null; }
+        const fb = block();
+        for (const sn of Object.keys(fb.iface || {})) {
+          const v = (fb.iface[sn] || []).find((x) => x && lcName(x.name) === lcName(nm));
+          if (!v) continue;
+          const st = sn === 'Static' && T.sysInstSt(v.type);
+          if (!st || !T.sysInstFits(st.inst, el.k, el.dt || b.dt)) { toast(`Az FB-ben már van "${nm}" nevű, más típusú változó.`, 'err'); return null; }
+          toast(`A(z) #${nm} példányt már más utasítás is használja – közös állapot.`);
+        }
+        return { mode: 'multi', name: nm };
+      }
+      const nm = sName.value.trim();
+      if (!NAME_RE.test(nm)) { toast('Érvénytelen név: betűvel kezdődjön, és csak betűt, számot, aláhúzást tartalmazzon.', 'err'); return null; }
+      const ex = findBlockByName(nm);
+      if (ex) {
+        if (!isSysDb(ex) || !T.sysInstFits(T.sysInstSt(ex.instanceOf).inst, el.k, el.dt || b.dt)) { toast(`Már létezik "${nm}" nevű, más típusú blokk.`, 'err'); return null; }
+        toast(`A(z) "${nm}" példány-DB-t már más utasítás is használja – közös állapot.`);
+        return { mode: 'single', name: nm };
+      }
+      const num = autoN.checked ? nextNumber('DB') : parseInt(numI.value, 10);
+      if (!(num >= 1) || S.project.blocks.some((x) => x.type === 'DB' && x.number === num)) { toast(`DB${num} már létezik (vagy érvénytelen szám).`, 'err'); return null; }
+      return { mode: 'single', name: nm, num };
+    });
+  }
+  function prepareNew(el, opts) {
     T.ensureIds(el);
+    if (sysInstEl(el) && !el.inst) {
+      // beillesztés, másolás, utasításcsere: a hívási beállítások ablaka nélkül (OB/FC-ben egyszeres, FB-ben többszörös példány)
+      if (opts && opts.noRes) return el;
+      const multi = !!(block() && block().type === 'FB');
+      applySysInst(el, multi ? 'multi' : 'single', nextInstanceName(T.BOX[el.k], multi));
+    }
     if (el.t === 'B' && T.BOX[el.k] && T.BOX[el.k].inst && !el.inst) el.inst = nextInstanceName(T.BOX[el.k]);
     if (el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].timer && !el.inst) el.inst = nextInstanceName(T.BOX[el.k]);
     if (el.t === 'O' && T.COILS[el.k] && T.COILS[el.k].count && !el.n) el.n = 1;
@@ -2465,9 +2643,21 @@
     where = where || {};
     // kijelölt csomópont (kattintással): oda kerül az új elem (TIA: a vezeték egy pontjának kijelölése)
     if (!where.slot && !where.ref && S.selSlot && S.selSlot.net === ni) { where = { slot: { seriesId: S.selSlot.sid, index: S.selSlot.idx } }; S.selSlot = null; }
-    prepareNew(el);
+    // időzítő / számláló / él: előbb a hívási beállítások (TIA: Call options), mégse = nem kerül be
+    if (sysInstEl(el) && !el.inst && S.callOpts !== false) {
+      const blk = block();
+      return callOptions(el).then((r) => {
+        if (!r || block() !== blk || !blk.networks[ni]) return;
+        insertElementNow(ni, el, where, () => applySysInst(el, r.mode, r.name, r.num));
+      });
+    }
+    insertElementNow(ni, el, where);
+  }
+  function insertElementNow(ni, el, where, pre) {
     const net = block().networks[ni];
     mutate(() => {
+      if (pre) pre();
+      prepareNew(el);
       const root = net.root;
       if (where.slot) {
         const ser = where.slot.seriesId === root.id ? root : T.findNode(root, where.slot.seriesId);
@@ -4176,11 +4366,12 @@
     } else if (el.t === 'O') {
       rows.push(h('label', {}, 'Utasítás'), h('select', { onchange: (e) => mutate(() => {
         el.k = e.target.value;
-        if (T.COILS[el.k].timer) { if (!el.inst) el.inst = nextInstanceName(T.BOX[el.k]); if (!el.pt) el.pt = 'T#1s'; }
+        if (T.COILS[el.k].timer) { if (!el.inst) prepareNew(el); if (!el.pt) el.pt = 'T#1s'; }
       }) }, Object.entries(T.COILS).map(([k, d]) => h('option', { value: k, selected: k === el.k }, d.sym + '  ' + d.desc))));
       const d = T.COILS[el.k];
       if (d.label) field('Ugrási címke', 'op', 'pl. L1');
       else if (d.timer) { field('Időzítő példánya', 'inst'); field('Idő (PT)', 'pt', 'pl. T#5s'); }
+      else if (d.pt) { field('Időzítő példánya', 'inst', 'pl. IEC_Timer_0_DB vagy #IEC_Timer_0_Instance'); field('Időtartam (PT)', 'pt', 'pl. T#5s'); }
       else if (d.timerRef) field('Nullázandó időzítő példánya', 'inst', 'pl. IEC_Timer_0_DB');
       else if (!d.noOp) field('Operandus', 'op', 'pl. "Motor" vagy %Q0.0');
       if (d.mem) field('Élbit (memória)', 'mem', 'üres = automatikus');
@@ -4226,6 +4417,7 @@
     TP: 'Impulzus tekercsként. Az eredmény: "Példány".Q, az eltelt idő: "Példány".ET.',
     TONR: 'Tároló bekapcsolás-késleltetés tekercsként; nullázni a -(RT)- tekerccsel lehet. Az eredmény: "Példány".Q.',
     RT: 'Ha az áramút 1, a megadott időzítő példányát nullázza (ET = 0, Q = 0).',
+    PT: 'Ha az áramút 1, az alul megadott időtartamot a fölötte megadott időzítő-példány PT tagjába írja (a futó időzítés az új idővel folytatódik). Csak látható példánnyal (példány-DB vagy multipéldány) működik.',
   };
   const BOX_HELP = {
     TON: 'Ha IN felfut, az időzítő elindul; Q akkor lesz 1, ha IN folyamatosan 1 legalább PT ideig. ET az eltelt idő.',
@@ -7468,7 +7660,7 @@
   const REPO = 'https://github.com/punciuszgrimbusz/TaltosPLC';
   // ---------- Kézikönyvek (docs/*.md): a build beágyazza (window.TPLC_DOCS), fejlesztői módban a ../docs/-ból töltődik ----------
   // A képek a GitHubról jönnek (a beágyazott Studio kicsi marad); internet nélkül a kép helyén a felirata látszik.
-  const DOCS = { putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' } };
+  const DOCS = { prog: { file: 'Programozas_kezikonyv.md', title: 'Programozási kézikönyv – adattípusok, példányok, megszakítások, idő' }, putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' } };
   const DOC_RAW = 'https://raw.githubusercontent.com/punciuszgrimbusz/TaltosPLC/main/docs/';
   const docSlug = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
   // egyszerű Markdown → DOM (címsor, bekezdés, lista, jelölőnégyzet, táblázat, idézet, kép, hivatkozás, kód, kiemelés)

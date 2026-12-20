@@ -27,7 +27,7 @@ const hmiGz = zlib.gzipSync(Buffer.from(hmiPage, 'utf8'), { level: 9 });
 html = html.replace('<script>', '<script>window.TPLC_HMI_PAGE_GZ = ' + JSON.stringify(hmiGz.toString('base64')) + ';</script>\n<script>');
 console.log('HMI-oldal: ' + Math.round(hmiPage.length / 1024) + ' kB, tömörítve ' + Math.round(hmiGz.length / 1024) + ' kB');
 // Kézikönyvek (Súgó menü): a Markdown-szöveg beágyazva, a képek a GitHubról töltődnek
-const docs = { putget: 'PUT_GET_kezikonyv.md' };
+const docs = { putget: 'PUT_GET_kezikonyv.md', prog: 'Programozas_kezikonyv.md' };
 const docText = {};
 for (const [k, f] of Object.entries(docs)) docText[k] = fs.readFileSync(path.join(root, 'docs', f), 'utf8');
 html = html.replace('<script>', () => '<script>window.TPLC_DOCS = ' + JSON.stringify(docText).replace(/<\//g, '<\\/') + ';</script>\n<script>');
