@@ -14,3 +14,4 @@ _autosave-*
 tests/panel_link
 firmware/*/build/
 tests/tio_link
+tests/mismatch_scen.txt

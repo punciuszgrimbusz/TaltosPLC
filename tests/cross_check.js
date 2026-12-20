@@ -333,7 +333,7 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0, withIrqN = 0;
 const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
@@ -351,12 +351,30 @@ for (let k = 0; k < N; k++) {
       { name: 'x0', type: 'DTL' }, { name: 'x1', type: 'DTL' }, { name: 'x2', type: 'DTL' }, { name: 'dat', type: 'Date', start: 'D#2026-12-19' }, { name: 'tod', type: 'Time_Of_Day', start: 'TOD#23:59:00' }, { name: 'tim', type: 'Time', start: 'T#1h' }]) });
   if (rnd() < 0.5) p.device.clock = { off: pick([60, -300, 330, 0, 840]), dst: rnd() < 0.7, dstOff: pick([60, 30]), start: [ri(1, 12), ri(1, 5), ri(1, 7), ri(0, 23), 0], end: [ri(1, 12), ri(1, 5), ri(1, 7), ri(0, 23), 30] };
   if (withBlocks) p.blocks.push(...genBlocks());
+  // megszakítás-OB-k (fw 0.13.0): ciklikus, késleltetett, hardveres – a VM-ek a folyamattükörből és a gazda órájából
+  const withIrq = rnd() < 0.5;
+  if (withIrq) {
+    const X = (k, pins, dt) => ({ t: 'B', k, dt: dt || '', dt2: '', inst: '', pins });
+    const ob = (name, number, nets, x) => Object.assign({ name, type: 'OB', number, lang: 'LAD', iface: {}, networks: nets.map((n) => E.newNetwork(n)) }, x || {});
+    const cyc = ri(1, 40);
+    p.blocks.push(ob('Cyc', 30 + ri(0, 2), [[X('INC', { 'IN/OUT': '%MW90' }, 'Int')], [X('MOVE', { IN: '#Event_Count', OUT1: '%MW92' }, 'Int')], [{ t: 'C', k: 'NO', op: '#Initial_Call' }, { t: 'O', k: 'S', op: '%M94.0' }]], { cyclic: { cycleMs: cyc, phaseMs: ri(0, cyc - 1) }, prio: pick([undefined, ri(2, 24)]) }),
+      ob('Del', 20, [[X('INC', { 'IN/OUT': '%MW96' }, 'Int')], [X('MOVE', { IN: '#Sign', OUT1: '%MW98' }, 'Word')]], { prio: pick([undefined, ri(2, 24)]) }),
+      ob('Hw', 40, [[X('INC', { 'IN/OUT': '%MW100' }, 'Int')], [X('MOVE', { IN: '#IChannel', OUT1: '%MB102' }, 'USInt'), X('MOVE', { IN: '#EventType', OUT1: '%MB103' }, 'Byte')]]));
+    p.device.pins = [{ addr: '%I0.' + ri(0, 3), kind: 'DI', gpio: 18, invert: false, pullup: false, hwRise: 40, hwFall: pick([40, undefined]) }];
+    const srt = X('SRT_DINT', { OB_NR: pick(['Del', '20', '21']), DTIME: 'T#' + ri(0, 60) + 'ms', SIGN: 'W#16#' + ri(0, 65535).toString(16), RET_VAL: '%MW104' });
+    p.blocks[0].networks = [E.newNetwork([{ t: 'C', k: 'NO', op: '%I0.' + ri(4, 7) }, srt])];
+    const extra = [X('CAN_DINT', { OB_NR: '20', RET_VAL: '%MW106' }), X('QRY_DINT', { OB_NR: '20', RET_VAL: '%MW108', STATUS: '%MW110' }),
+      X('SET_CINT', { OB_NR: 'Cyc', CYCLE: String(1000 * ri(0, 30)), PHASE: '0', RET_VAL: '%MW112' }), X('QRY_CINT', { OB_NR: 'Cyc', RET_VAL: '%MW114', CYCLE: '%MD116', PHASE: '%MD120', STATUS: '%MW124' }),
+      X('DETACH', { OB_NR: '40', EVENT: '', RET_VAL: '%MW126' }), X('ATTACH', { OB_NR: '40', EVENT: '1', ADD: 'TRUE', RET_VAL: '%MW126' }), X('DIS_AIRT', { RET_VAL: '%MW128' }), X('EN_AIRT', { RET_VAL: '%MW128' })];
+    for (const b of extra) if (rnd() < 0.4) p.blocks[0].networks.push(E.newNetwork([{ t: 'C', k: pick(['NO', 'NC']), op: '%I0.' + ri(4, 7) }, b]));
+  }
   TIMERS = []; COUNTERS = []; TRIGS = [];
   SC = { bits: [], bitsOut: [], ints: [], intsOut: [] };
   const nNet = ri(2, 8);
   const labelAt = new Map();
   for (let q = 1; q < nNet; q++) if (rnd() < 0.3) { const L = 'L' + q; labelAt.set(q, L); LABELS.push(L); }
-  p.blocks[0].networks = Array.from({ length: nNet }, (_, q) => { const nw = E.newNetwork(randNetwork(withBlocks)); if (labelAt.has(q)) nw.label = labelAt.get(q); return nw; });
+  const irqNets = withIrq ? p.blocks[0].networks : [];
+  p.blocks[0].networks = Array.from({ length: nNet }, (_, q) => { const nw = E.newNetwork(randNetwork(withBlocks)); if (labelAt.has(q)) nw.label = labelAt.get(q); return nw; }).concat(irqNets);
   // tag-hivatkozás az utolsó hálózatban is (a példány a doboz előtt / után)
   if (TIMERS.length || COUNTERS.length || TRIGS.length) p.blocks[0].networks.unshift(E.newNetwork([{ t: 'C', k: 'NO', op: memberBit() }, { t: 'O', k: '=', op: bitOut() }]));
   if (COUNTERS.length && rnd() < 0.5) { const c = pick(COUNTERS); p.blocks[0].networks.push(E.newNetwork([{ t: 'B', k: 'MOVE', dt: NT_T[c[2]] ? c[2] : 'Int', dt2: '', inst: '', pins: { IN: '"' + c[0] + '".CV', OUT1: NT_T[c[2]] ? ntOut(c[2]) : intOut() } }])); }
@@ -372,6 +390,7 @@ for (let k = 0; k < N; k++) {
   if (fwv(r.minFirmware) >= fwv('0.4.0')) newInstr++;
   if (fwv(r.minFirmware) >= fwv('0.10.0')) newTypes++;
   if (fwv(r.minFirmware) >= fwv('0.12.0')) withTime++;
+  if (fwv(r.minFirmware) >= fwv('0.13.0')) withIrqN++;
   if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
   for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
@@ -379,6 +398,9 @@ for (let k = 0; k < N; k++) {
   const lines = [];
   const expect = [];
   let now = ri(0, 0xFFFFFFFF);
+  // a gazda órája ciklus közben (64 lépésenként egy hívás): a ciklus idejétől lépésenként 1 ms
+  let hc = 0;
+  if (withIrq && rnd() < 0.5) { lines.push('H'); vm.irqHook = () => (hc = (hc + 1) >>> 0); }
   for (let s = 0; s < 60; s++) {
     const writes = [[0, 0, ri(0, 255)]];
     if (rnd() < 0.2) for (let w = 0; w < 4; w++) writes.push([2, ri(20, 59), ri(0, 255)]);
@@ -387,6 +409,7 @@ for (let k = 0; k < N; k++) {
     now = (now + ri(0, 300)) >>> 0;
     if (rnd() < 0.5) { lines.push('J'); loopbackJobs(vm); }
     lines.push(`${s === 0 ? 'R' : 'S'} ${now}`);
+    hc = now;
     const good = vm.scan(now, s === 0);
     expect.push(`Q:${hexs(vm.mem[1], 8)} M:${hexs(vm.mem[2], 128)} X:${hexs(vm.mem[3], 256)} D:${hexs(vm.mem[6], 2048)} T:${hexs(vm.trace, 32)} F:${good ? 0 : 1} S:${vm.stopReq ? 1 : 0}${vm.retrig ? 1 : 0}`);
     if (!good) break;
@@ -398,11 +421,11 @@ for (let k = 0; k < N; k++) {
     if (out[i] !== expect[i]) {
       console.log(`ELTÉRÉS a(z) ${k}. programban, ${i}. ciklus`);
       console.log(' JS :', expect[i].slice(0, 400)); console.log(' C++:', (out[i] || '').slice(0, 400));
-      fs.writeFileSync(path.join(__dirname, 'mismatch_project.json'), JSON.stringify(p, null, 1));
+      fs.writeFileSync(path.join(__dirname, 'mismatch_project.json'), JSON.stringify(p, null, 1)); fs.writeFileSync(path.join(__dirname, 'mismatch_scen.txt'), lines.join('\n') + '\n');
       process.exit(1);
     }
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással, ${withIrqN} megszakítás-OB-val (${skipped} kihagyva fordítási hiba miatt).`);
 if (process.env.SHOWALL) console.log(seen);

@@ -40,7 +40,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.12.0"
+#define TPLC_FW_VERSION "0.13.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -67,7 +67,8 @@ static ImageInfo info;
 static bool hasProg = false;
 static PlcState state = ST_STOP;
 static uint8_t minCycleMs = 0;            // 0 = szabadon futó ciklus (S7-1200 alapértelmezés)
-static uint16_t maxCycleMs = 150;         // ciklusidő-felügyelet (S7-1200 alapérték: 150 ms)
+static uint16_t maxCycleMs = 150;
+static uint32_t timeErrs = 0;             // időhiba-OB-hívások (fw 0.13.0)         // ciklusidő-felügyelet (S7-1200 alapérték: 150 ms)
 // Rendszer-watchdog: a PLC-ciklust (a loop taszkot) figyeli, nem az üresjárati taszkot – így a ciklus
 // szabadon futhat. Ha a firmware maga akadna el, ennyi idő után hardveres újraindítás jön.
 static const uint32_t SYS_WDT_MS = 3000;
@@ -363,20 +364,47 @@ static void configurePins() {
   }
 }
 
+// egy digitális bemenet logikai (invertált, szűrt) szintje – a folyamattükör és a hardveres megszakítás közös szűrője
+static uint8_t sampleDi(uint8_t i) {
+  const PinMap &p = pins[i];
+  uint8_t v = digitalRead(p.gpio) ? 1 : 0;
+  if (p.flags & 1) v = !v;
+  // szoftveres szűrés: az új szint csak akkor érvényes, ha a szűrési ideig stabil (pergésmentesítés)
+  uint32_t fus = FILTER_US[((p.flags >> 2) & 0x0F) < 11 ? ((p.flags >> 2) & 0x0F) : 0];
+  if (fus) {
+    uint32_t t = (uint32_t)monoUs();
+    if (v != diCand[i]) { diCand[i] = v; diSince[i] = t; }
+    if (diCand[i] != diStable[i] && (uint32_t)(t - diSince[i]) >= fus) diStable[i] = diCand[i];
+    v = diStable[i];
+  } else diStable[i] = v;
+  return v;
+}
+
+// hardveres megszakítások (fw 0.13.0): a bemenetek éleit a ciklus elején, ciklus közben (a VM 64 lépésenként hívja)
+// és a ciklusok között is figyeljük – a folyamattükör a ciklus alatt nem változik, az OB a saját indítási adatait kapja
+static int8_t hwPin[32];
+static void hwMap() {
+  for (uint8_t k = 0; k < vm.hwN; k++) {
+    hwPin[k] = -1;
+    for (uint8_t i = 0; i < pinCount; i++) if (pins[i].kind == PK_DI && pins[i].byte == vm.hwEv[k].byte && pins[i].bit == vm.hwEv[k].bit) { hwPin[k] = (int8_t)i; break; }
+    vm.hwEv[k].last = hwPin[k] >= 0 ? sampleDi((uint8_t)hwPin[k]) : 0;   // a már fennálló szint nem esemény
+  }
+}
+static void hwPoll() {
+  for (uint8_t k = 0; k < vm.hwN; k++) {
+    if (hwPin[k] < 0) continue;
+    tplc::VM::HwEv &v = vm.hwEv[k];
+    uint8_t lvl = sampleDi((uint8_t)hwPin[k]);
+    if (lvl != v.last) { v.last = lvl; if (lvl ? v.edge == 0 : v.edge == 1) vm.hwEvent(v.ev); }
+  }
+}
+static uint32_t irqHookFw() { hwPoll(); return monoMs(); }
+
 static void readInputs() {
   for (uint8_t i = 0; i < pinCount; i++) {
     const PinMap &p = pins[i];
     if (p.kind == PK_DI || p.kind == PK_PFAIL) {
-      uint8_t v = digitalRead(p.gpio) ? 1 : 0;
-      if (p.flags & 1) v = !v;
-      // szoftveres szűrés: az új szint csak akkor érvényes, ha a szűrési ideig stabil (pergésmentesítés)
-      uint32_t fus = FILTER_US[((p.flags >> 2) & 0x0F) < 11 ? ((p.flags >> 2) & 0x0F) : 0];
-      if (fus) {
-        uint32_t t = (uint32_t)monoUs();
-        if (v != diCand[i]) { diCand[i] = v; diSince[i] = t; }
-        if (diCand[i] != diStable[i] && (uint32_t)(t - diSince[i]) >= fus) diStable[i] = diCand[i];
-        v = diStable[i];
-      } else diStable[i] = v;
+      uint8_t v = sampleDi(i);
       if (p.kind == PK_PFAIL) { pfActive = v; continue; }
       if (p.byte < SIZE_I) { if (v) vm.I[p.byte] |= (1 << p.bit); else vm.I[p.byte] &= ~(1 << p.bit); }
     } else if (p.kind == PK_AI) {
@@ -835,6 +863,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   tcpSetup();
   pgSetup();
   ntpLoad();
+  hwMap();
   hasProg = true;
   return true;
 }
@@ -2246,6 +2275,7 @@ static void setupWatchdog() {
 
 void setup() {
   vm.onRetrig = []() { wdStartUs = monoUs(); esp_task_wdt_reset(); };   // RE_TRIGR (fw 0.4.0)
+  vm.irqHook = irqHookFw; vm.hwImageEdges = false;   // megszakítás-OB-k (fw 0.13.0): a lábak élei közvetlenül, nem a tükörből
   clockInit();
   Serial.setRxBufferSize(2048);
   Serial.begin(115200);
@@ -2347,6 +2377,9 @@ void loop() {
       // foglalta a processzort (és a ciklus 1 s alatt maradt): ezt csak számoljuk
       if (ok && maxCycleMs && wdUs > (uint32_t)maxCycleMs * 1000u) {
         if (netBusy && cycleLastUs < NETBUSY_MAX_US) sysOverruns++;
+        // időhiba-OB (OB80, fw 0.13.0): az első túllépésnél a CPU RUN-ban marad és az OB80 fut; a kétszeres
+        // ciklusidőn túl (az iparban is) mindenképp leáll
+        else if (vm.hasTimeErrOb() && wdUs <= (uint32_t)maxCycleMs * 2000u) { vm.timeError(1, 1); timeErrs++; diagAdd(DE_LONGCYC, 2, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u); }
         else {
           ok = false;
           snprintf(vm.fault, sizeof vm.fault, "Ciklusido-tullepes: %lu ms > %u ms", (unsigned long)(cycleLastUs / 1000), (unsigned)maxCycleMs);
@@ -2370,6 +2403,11 @@ void loop() {
       if (cycleLastUs > 20000 && diagRateOk(rc)) diagAdd(DE_LONGCYC, netBusy, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u);
       scanCount++;
       if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
+    }
+    else if (vm.irqN) {
+      // rögzített ciklusidő: a várakozás alatt is futnak a megszakítás-OB-k (fw 0.13.0)
+      hwPoll();
+      if (!vm.irqIdle(now)) { state = ST_FAULT; writeOutputs(true); }
     }
   } else {
     // STOP-ban is frissítjük a bemeneti tükörképet a megfigyeléshez
