@@ -83,6 +83,7 @@ with sync_playwright() as p:
     n2 = pg.locator('.network').count() - 1
     M = f'.network[data-net="{n2}"]'
     pg.locator('#cards .ci:has-text("Felfelé számláló")').first.drag_to(pg.locator(f'{M} .empty-slot').first); pg.wait_for_timeout(300)
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)   # Hívási beállítások: egyszeres példány
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
     pg.locator(f'{M} [data-op$="|pin:PV"]').first.click(); pg.wait_for_timeout(150)
     pg.keyboard.type('10'); pg.keyboard.press('Enter'); pg.wait_for_timeout(250)
@@ -141,7 +142,8 @@ with sync_playwright() as p:
     pg.keyboard.type('Száml'); pg.wait_for_timeout(200); pg.keyboard.press('Enter'); pg.wait_for_timeout(400)
     ok(pg.locator('.modal').count() == 0, 'DB-változó a listából: nincs „Változó definiálása” ablak')
     ok(len(pg.evaluate('window.TaltosStudio.S.project.tags')) == ntags, 'nem jött létre PLC-változó')
-    ok(pg.locator('.network[data-net="1"] .opnd:has-text("Data_block_1")').count() >= 1, 'a kontaktus a "Data_block_1".Számláló változót kapta')
+    gdb = pg.evaluate('window.TaltosStudio.S.project.blocks.filter((b) => b.type === "DB" && !b.instanceOf).pop().name')
+    ok(pg.locator('.network[data-net="1"] .opnd:has-text("%s")' % gdb).count() >= 1, 'a kontaktus a "%s".Számláló változót kapta' % gdb)
 
     # --- 6. CTU DInt-tel: DInt változó a CV-re → a doboz magától DInt lesz ---
     pg.evaluate('''(() => { const S = window.TaltosStudio.S; S.project.tags.push({ name: 'Darab32', type: 'DInt', addr: '%MD40', comment: '' }); window.TaltosStudio.renderAll(); })()''')

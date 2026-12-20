@@ -42,6 +42,10 @@ with sync_playwright() as p:
     tgt = pg.locator('.network[data-net="2"] .slot').last
     src.drag_to(tgt)
     pg.wait_for_timeout(300)
+    # TIA: Hívási beállítások – egyszeres példány (IEC_Timer_0_DB)
+    ok(pg.locator('#co-single').is_checked(), 'Hívási beállítások ablak: egyszeres példány az alap (OB1-ben)')
+    pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
+    ok(S('return !!S.project.blocks.find(b => b.type === "DB" && b.instanceOf === "IEC_TIMER")'), 'IEC_TIMER példány-DB létrejött')
     if pg.locator('.op-editor').count():
         pg.keyboard.type('T#2s'); pg.keyboard.press('Enter')
     pg.wait_for_timeout(200)

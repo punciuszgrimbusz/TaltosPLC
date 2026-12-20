@@ -1371,4 +1371,46 @@ test('Megszakítás-OB-k: ciklikus, késleltetett, hardveres, időhiba (0.15.0, 
   const msgs = E.compileProject(bad).errors.map((e) => e.msg).join('|');
   assert.ok(/ilyen szervezőblokk nincs/.test(msgs) && /fáziseltolás/.test(msgs), msgs);
 });
+test('TIA-szerű példányok: látható IEC_Timer DB, multipéldány, FB az FB-ben, -(PT)- (0.16.0, fw 0.14.0)', () => {
+  const p = proj([['Go', 'Bool', '%M0.0'], ['Up', 'Bool', '%M0.1']], []);
+  const V = (name, type, x) => Object.assign({ name, type, default: '', comment: '' }, x || {});
+  p.blocks.push(
+    { id: E.newId(), name: 'IEC_Timer_0_DB', type: 'DB', number: 5, instanceOf: 'IEC_TIMER' },
+    { id: E.newId(), name: 'Cnt_DB', type: 'DB', number: 6, instanceOf: 'IEC_COUNTER' },
+    { id: E.newId(), name: 'Adat', type: 'DB', number: 7, vars: [V('T2', 'TON_TIME'), V('n', 'Int')] },
+    { id: E.newId(), name: 'Motor', type: 'FB', number: 1, lang: 'LAD', iface: { Input: [V('Be', 'Bool')], Output: [V('Ki', 'Bool'), V('Db', 'Int')], InOut: [], Static: [V('T', 'TON_TIME'), V('C', 'IEC_COUNTER'), V('E', 'R_TRIG')], Temp: [] },
+      networks: [E.newNetwork([NO('#Be'), BX('TON', { PT: 'T#50ms', ET: '' }, { inst: '#T' }), CO('=', '#Ki')]),
+        E.newNetwork([NO('#Be'), BX('R_TRIG', {}, { inst: '#E' }), BX('CTU', { R: '', PV: '100', CV: '#Db' }, { inst: '#C', dt: 'Int' })])] },
+    { id: E.newId(), name: 'Gep', type: 'FB', number: 2, lang: 'LAD', iface: { Input: [V('Start', 'Bool')], Output: [V('K1', 'Bool'), V('K2', 'Bool')], InOut: [], Static: [V('M1', '"Motor"'), V('M2', '"Motor"')], Temp: [] },
+      networks: [E.newNetwork([{ t: 'B', k: 'CALL', block: 'Motor', inst: '#M1', pins: { Be: '#Start', Ki: '#K1' } }]),
+        E.newNetwork([{ t: 'B', k: 'CALL', block: 'Motor', inst: '#M2', pins: { Be: '#M1.Ki', Ki: '#K2' } }])] },
+    { id: E.newId(), name: 'Gep_DB', type: 'DB', number: 8, instanceOf: 'Gep' });
+  p.blocks[0].networks = [
+    E.newNetwork([NO('"Go"'), BX('TON', { PT: 'T#100ms', ET: '' }, { inst: 'IEC_Timer_0_DB' }), CO('=', '%M1.0')]),
+    E.newNetwork([NO('"Up"'), BX('CTU', { R: '', PV: '3', CV: '' }, { inst: '"Cnt_DB"', dt: 'Int' }), CO('=', '%M1.1')]),
+    E.newNetwork([NO('"Go"'), { t: 'O', k: 'TON', inst: '"Adat".T2', pt: 'T#30ms' }]),
+    E.newNetwork([NO('%M2.0'), { t: 'O', k: 'PT', inst: 'IEC_Timer_0_DB', pt: 'T#20ms' }]),
+    E.newNetwork([{ t: 'B', k: 'CALL', block: 'Gep', inst: 'Gep_DB', pins: { Start: '"Go"', K1: '%M3.0', K2: '%M3.1' } }]),
+  ];
+  const io = mk(p);
+  assert.strictEqual(io.r.minFirmware, '0.14.0');
+  io.vm.scan(1000, true);
+  io.set('"Go"', 1); io.scan(1010);
+  assert.strictEqual(io.get('"IEC_Timer_0_DB".PT'), 100, 'a PT a példányban');
+  assert.strictEqual(io.get('"IEC_Timer_0_DB".IN'), 1);
+  io.scan(1060); assert.strictEqual(io.get('"Adat".T2.Q'), 1, '-(TON)- a globális DB tagjában');
+  assert.strictEqual(io.get('%M3.0'), 1, 'multipéldány: Gep.M1.T lejárt (50 ms)'); assert.strictEqual(io.get('%M3.1'), 0, 'M2 még nem');
+  assert.strictEqual(io.get('"Gep_DB".M1.T.Q'), 1); assert.strictEqual(io.get('"Gep_DB".M2.T.IN'), 1);
+  io.scan(1111); assert.strictEqual(io.get('%M3.1'), 1); assert.strictEqual(io.get('%M1.0'), 1);
+  assert.strictEqual(io.get('"Gep_DB".M1.Db'), 1, 'R_TRIG + CTU a multipéldányban');
+  assert.ok(io.get('"IEC_Timer_0_DB".ET') === 100);
+  for (let k = 0; k < 3; k++) { io.set('"Up"', 1); io.scan(1200 + k * 2); io.set('"Up"', 0); io.scan(1201 + k * 2); }
+  assert.strictEqual(io.get('"Cnt_DB".CV'), 3); assert.strictEqual(io.get('%M1.1'), 1);
+  io.set('%M2.0', 1); io.scan(1300); assert.strictEqual(io.get('"IEC_Timer_0_DB".PT'), 20, '-(PT)- betöltötte az időtartamot');
+  // hibák: rossz típus, FB-típus nem Static-ban, rejtett példány -(PT)-
+  const q = proj([], [[NO('%M0.0'), BX('TON', { PT: 'T#1s', ET: '' }, { inst: 'Cnt_DB' })], [NO('%M0.0'), { t: 'O', k: 'PT', inst: 'Rejtett', pt: 'T#1s' }], [NO('%M0.0'), BX('TON', { PT: 'T#1s', ET: '' }, { inst: 'Rejtett' })]]);
+  q.blocks.push({ id: E.newId(), name: 'Cnt_DB', type: 'DB', number: 6, instanceOf: 'IEC_COUNTER' }, { id: E.newId(), name: 'F', type: 'FB', number: 3, lang: 'LAD', iface: { Input: [V('X', '"F"')], Output: [], InOut: [], Static: [], Temp: [] }, networks: [] });
+  const msgs = E.compileProject(q).errors.map((e) => e.msg).join(' | ');
+  assert.ok(/IEC_TIMER kell/.test(msgs) && /rejtett példány/.test(msgs) && /csak FB Static/.test(msgs), msgs);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));
