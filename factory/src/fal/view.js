@@ -120,8 +120,8 @@ export class FalView {
   plate(it) {
     const key = it.type + JSON.stringify(it.p) + '|' + it.name; let t = this.plates.get(key); if (t) return t;
     // minden kicsinyítési szintet külön rajzolunk: távolról a vonalak vastagabbak, így a jel nem mosódik el
-    const s = sizeOf(it.type, it.p), W = Math.round(s.w * PX), H0 = Math.round(s.h * PX), mips = [];
-    for (let l = 0, n = Math.floor(Math.log2(Math.max(W, H0))); l <= n; l++) mips.push(this.face(it, s, Math.max(1, W >> l), Math.max(1, H0 >> l), PX / 2 ** l));
+    const s = sizeOf(it.type, it.p), px = Math.min(PX, 4096 / Math.max(s.w, s.h)), W = Math.round(s.w * px), H0 = Math.round(s.h * px), mips = [];
+    for (let l = 0, n = Math.floor(Math.log2(Math.max(W, H0))); l <= n; l++) mips.push(this.face(it, s, Math.max(1, W >> l), Math.max(1, H0 >> l), px / 2 ** l));
     t = new THREE.CanvasTexture(mips[0]); t.mipmaps = mips; t.generateMipmaps = false; t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 16; this.plates.set(key, t); return t;
   }
   // px: képpont milliméterenként

@@ -831,6 +831,18 @@ FB Static típusválasztójában a rendszer-példánytípusok és a többi FB; �
 látható DB-je, régi rejtett példányok átalakítása. Teszt: `core.test.js`, `cross_check.js` (látható DB-k, Static időzítő, FB az FB-ben, -(PT)-),
 `tests/ui_inst.py`.
 
+### Szimulált CPU: Táltos SIM (Studio 0.18.0, Gyár 0.7.0 – a felhasználó kérésére, 2026-12-23: „fiktív szimulált PLC … sok ki és bemenetes dolgot”)
+Katalógustétel és lapprofil: `taltos-sim` (`SIM_CPU`, `virtual: true`; `isVirtual(dev)`), csak szimulátorban fut, valódi PLC-re nem tölthető
+(`simOnly()` a ui.js-ben). I/O: **modulsor** `device.modules = [{ id, t, at }]` (`SIM_MODULES`: DI16, DI32, DQ16, DQ32, AI8; `at` = kezdőbájt), alap 64 DI / 64 DQ,
+legfeljebb 512 / 512 (a 64 bájtos I/Q-terület – a Gyár-kapcsolat is ennyit visz át). A `device.pins`-t a `syncRack` állítja elő (`{ addr, kind, mod, ch, comment,
+hwRise, hwFall }`, **nincs `gpio`** – új kód, ami a lábakat járja be, ezt vegye figyelembe). `addModule`, `growRack` (a megadott címekig bővít),
+`rackProblems` (ütközés, kilógás; a hiba `mod` mezővel), `setCpu(plc, típus, címek)` = CPU-váltás. A programképbe nem kerülnek lábak; a képméret-korlát 65535 bájt
+(`maxImageOf`), a nyomkövetés 16384 elem. Firmware-csere nincs. UI: `rackSection` (`#rack-card`), a bemenetpanel modulonként csoportosít (`details.io-mod`).
+**Gyár**: `scene.cpu` ('auto' | katalóguskulcs; `pickCpu`, `withCpu`, `CPUS`, `#sc-cpu`); ha a gép használ olyan címet, amely a PLC-n nincs, `growHint` →
+`#plc-grow`: élő kapcsolaton a `grow` üzenet (a Studio megerősítést kér: `growCpu`), beépített PLC-nél `setCpu`. A Gyakorlófalon a `plc` elem `cpu` paramétere
+`sim32` / `sim64` (`PLC_IO`, `PLC_PORTS`, `PLC_CPU`). Példa: „Nyolcsoros válogatóüzem”. Teszt: `core.test.js`, `factory.test.js`, `gyakorlofal.test.js`,
+`tests/ui_simcpu.py`, `tests/ui_gyarlink.py`.
+
 ### Színes projektfa-ikonok (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20)
 A projektfa saját, kétszínű ikonkészletet kap (`TI` a ui.js-ben, `tiSvg`, osztály `tic`; rögzített színek, világos és sötét módban is
 olvashatók): projekt, mappa (nyitva `folderOpen` – a `treeItem` cseréli), „Új …” zöld plusz, PLC, eszközkonfiguráció, diagnosztika, online,
@@ -939,7 +951,7 @@ g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_h
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots && python3 tests/ui_inst.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots && python3 tests/ui_inst.py /tmp/shots && python3 tests/ui_simcpu.py /tmp/shots
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
@@ -1015,4 +1027,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

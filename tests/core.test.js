@@ -1413,4 +1413,32 @@ test('TIA-szerű példányok: látható IEC_Timer DB, multipéldány, FB az FB-b
   const msgs = E.compileProject(q).errors.map((e) => e.msg).join(' | ');
   assert.ok(/IEC_TIMER kell/.test(msgs) && /rejtett példány/.test(msgs) && /csak FB Static/.test(msgs), msgs);
 });
+test('Szimulált CPU (Táltos SIM): modulsor, címek, CPU-váltás (0.18.0)', () => {
+  const T = require('../app/src/core.js'), plc = T.createPlc(T.SIM_CPU, 'PLC_1'), d = plc.device;
+  assert.ok(T.isVirtual(d) && T.hasRs485(d)); assert.strictEqual(d.pins.length, 128); assert.strictEqual(d.pins[63].addr, '%I7.7'); assert.strictEqual(d.pins[127].addr, '%Q7.7');
+  const run = (nets, tags) => { plc.blocks[0].networks = nets.map((n) => T.newNetwork(n)); plc.tags = tags || []; return T.compileProject(plc); };
+  // teljes kiépítés: 512 DI / 512 DQ, az utolsó csatorna is működik; több modul már nem fér el
+  while (T.addModule(d, 'DI32')); while (T.addModule(d, 'DQ32'));
+  assert.strictEqual(d.modules.length, 32); assert.strictEqual(d.pins.filter((p) => p.kind === 'DI').length, 512); assert.ok(d.pins.some((p) => p.addr === '%Q63.7')); assert.strictEqual(T.addModule(d, 'AI8'), null);
+  let r = run([[NO('%I63.7'), CO('=', '%Q63.7')]]); assert.deepStrictEqual(r.errors, []);
+  assert.strictEqual(r.image[6] | r.image[7] << 8, 0, 'a programképben nincs láb');
+  let vm = new T.VM(); vm.load(r.image); vm.setBit(0, 63, 7, 1); vm.scan(0, true); assert.strictEqual(vm.getBit(1, 63, 7), 1);
+  // nagy program: a valódi lap korlátja fölött is lefordul és fut, az áramút-követéssel együtt
+  const big = Array.from({ length: 1500 }, (_, i) => [NO(`%I${(i >> 3) % 64}.${i & 7}`), CO('=', `%Q${(i >> 3) % 64}.${i & 7}`)]);
+  r = run(big); assert.deepStrictEqual(r.errors, []); assert.ok(r.image.length > 16384 && r.image.length < T.maxImageOf(d), String(r.image.length));
+  vm = new T.VM(); vm.load(r.image); vm.setBit(0, 63, 3, 1); assert.ok(vm.scan(0, true)); assert.strictEqual(vm.getBit(1, 63, 3), 1);
+  const real = T.createPlc('taltos-s3', 'R'); real.blocks[0].networks = big.map((n) => T.newNetwork(n)); assert.ok(T.compileProject(real).errors.some((e) => /túl nagy/.test(e.msg)), 'valódi lapon marad a korlát');
+  // ütköző és kilógó modul: hiba a modul megjelölésével
+  T.setCpu(plc, 'esp32c6-supermini'); assert.ok(!T.isVirtual(d) && !d.modules && d.pins.some((p) => p.addr === '%I0.0' && +p.gpio === 18));
+  T.setCpu(plc, T.SIM_CPU, ['%I40.2', '%Q9.0', '%IW2', '%M3.0']);
+  assert.ok(d.pins.some((p) => p.addr === '%I40.2') && d.pins.some((p) => p.addr === '%Q9.0') && d.modules.length === 6, 'a modulsor a használt címekig bővül');
+  d.modules[1].at = 2; T.syncRack(d); r = run([[NO('%I0.0'), CO('=', '%Q0.0')]]); assert.ok(r.errors.some((e) => e.mod && /ütköznek/.test(e.msg)));
+  d.modules[1].at = 62; T.syncRack(d); assert.ok(T.compileProject(plc).errors.some((e) => e.mod === d.modules[1].id && /nem fér el/.test(e.msg)));
+  d.modules[1].at = 4; T.syncRack(d); assert.deepStrictEqual(T.compileProject(plc).errors, []);
+  // mentés és megnyitás: a csatornák megjegyzése és megszakítása megmarad, a régi projekt CPU-ja nem változik
+  d.pins.find((p) => p.addr === '%I4.1').comment = 'Szint'; const sol = T.createSolution('S'); sol.devices.push(plc);
+  const q = T.normalizeSolution(JSON.parse(JSON.stringify(sol))).devices[0]; assert.strictEqual(q.device.pins.find((p) => p.addr === '%I4.1').comment, 'Szint'); assert.deepStrictEqual(T.compileProject(q).errors, []);
+  // más CPU-n nem jelenik meg a modulsor
+  assert.ok(!T.isVirtual(T.normalizeProject(T.createProject()).device));
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

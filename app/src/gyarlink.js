@@ -1,6 +1,6 @@
 // Élő kapcsolat a Táltos Gyárral (0.17.0): a PLC-t a Studio szimulátora futtatja, a Gyár a gépet.
 // Azonos eredetű lapok közti BroadcastChannel (böngésző, asztali alkalmazás) – hálózat, szerver nem kell hozzá.
-// Üzenetek a Gyártól:  hello | io { plc, seq, in, mask, scene } | bye | tags { plc, tags } | project { sol }
+// Üzenetek a Gyártól:  hello | io { plc, seq, in, mask, scene } | bye | tags { plc, tags } | project { sol } | grow { plc, addrs }
 //         a Studiótól: info { project, plcs } | out { plc, seq, state, q } | busy { plc } | ack { ok, msg } | bye
 // `in`/`mask`: 64–64 bájt; a maszk a Gyár által hajtott %I-biteket jelöli, a többi bemenet a Studióban kapcsolható.
 (function (root, factory) {
@@ -10,7 +10,7 @@
   'use strict';
   const CHANNEL = 'taltos.gyar.v1', N = 64, TIMEOUT = 3000;
   const isBytes = (b) => b instanceof Uint8Array && b.length === N;
-  // env: { project(), plcs(): [{ plc, sim, pins, tags }], tick(), changed(), addTags(plcId, tags), openProject(sol), now() }
+  // env: { project(), plcs(): [{ plc, sim, pins, tags }], tick(), changed(), addTags(plcId, tags), growCpu(plcId, címek), openProject(sol), now() }
   function create(env, Channel) {
     const Ch = Channel || (typeof BroadcastChannel === 'function' ? BroadcastChannel : null);
     const links = new Map();      // PLC-azonosító → { gid, in, mask, at, scene }
@@ -19,7 +19,7 @@
     const ch = new Ch(CHANNEL);
     const send = (m) => ch.postMessage(Object.assign({ v: 1, from: 'studio', sid }, m));
     const find = (id) => env.plcs().find((x) => x.plc.id === id) || null;
-    const info = () => send({ t: 'info', project: env.project(), plcs: env.plcs().map((x) => ({ id: x.plc.id, name: x.plc.device.name, active: !!x.active, state: stateOf(x.sim), pins: x.pins, tags: x.tags })) });
+    const info = () => send({ t: 'info', project: env.project(), plcs: env.plcs().map((x) => ({ id: x.plc.id, name: x.plc.device.name, active: !!x.active, state: stateOf(x.sim), cpu: x.cpu, pins: x.pins, tags: x.tags })) });
     const stateOf = (sim) => (sim && sim.vm ? sim.state : 'NINCS PROGRAM');
     // a hajtott bemenetek beírása; a felszabaduló bitek 0-ra esnek (mint a kihúzott vezeték)
     function apply(l, x, inp, mask) {
@@ -51,6 +51,7 @@
         send({ t: 'out', gid: m.gid, plc: m.plc, seq: m.seq, state: stateOf(x.sim), q: vm ? vm.mem[1].slice(0, N) : new Uint8Array(N) });
         if (fresh) env.changed(l, true);
       } else if (m.t === 'tags') Promise.resolve(env.addTags(m.plc, m.tags)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
+      else if (m.t === 'grow') Promise.resolve(env.growCpu(m.plc, m.addrs)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
       else if (m.t === 'project') Promise.resolve(env.openProject(m.sol)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
     };
     info();

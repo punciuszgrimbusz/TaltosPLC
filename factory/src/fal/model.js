@@ -1,5 +1,5 @@
 // Gyakorlófal – adatmodell (.tfal): elemek a falon, csövek és vezetékek, elrendezés, PLC-jelek
-import { PARTS, defaults, sizeOf, CYL_H, VX } from './parts.js';
+import { PARTS, PLC_CPU, defaults, sizeOf, CYL_H, VX } from './parts.js';
 import { bitAddr, buildProject } from '../scene.js';
 
 export const FORMAT = 'taltos-fal', W = 3200, H = 1700, SNAP = 10, MAX_WIRES = 4, TIP = 3 * VX;
@@ -165,11 +165,11 @@ export function wallIo(doc) {
   const up = new Map(), key = (r) => r[0] + '.' + r[1], find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
   for (const c of doc.cables) if (!isAir(doc, c)) join(key(c.a), key(c.b));
   for (const i of doc.items) if (PARTS[i.type].joins) for (const g of PARTS[i.type].joins(i.p)) for (const k of g) join(i.id + '.' + g[0], i.id + '.' + k);
-  const out = [], used = new Set();
+  const out = [], used = new Set(), nets = new Map();
+  for (const i of doc.items) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p)) if (t.kind === 'el') { const n = find(i.id + '.' + t.k); if (nets.has(n)) nets.get(n).push([i, t]); else nets.set(n, [[i, t]]); }
   for (const p of PARTS.plc.ports(plc.p)) {
     if (!/^[IQ]\d/.test(p.k)) continue;
-    const net = find(plc.id + '.' + p.k), ends = [];
-    for (const i of doc.items) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p)) if (t.kind === 'el' && find(i.id + '.' + t.k) === net) ends.push([i, t]);
+    const ends = nets.get(find(plc.id + '.' + p.k)) || [];
     const wired = cablesAt(doc, [plc.id, p.k]).length > 0, e = ends[0];
     let name = '', comment = '';
     if (e) {
@@ -183,5 +183,6 @@ export function wallIo(doc) {
 }
 export function exportWall(doc) {
   const rows = wallIo(doc).filter((r) => r.wired && r.name).map((r) => ({ name: r.name, a: bitAddr(r.addr, r.dir), comment: r.comment })), plc = plcItem(doc);
-  return buildProject(doc.name, doc.plc, rows, plc && plc.p.cpu === 's3' ? 'taltos-s3' : 'esp32c6-supermini');
+  // a falon lévő PLC típusa dönt; a csatolt projekt valódi CPU-ja (pl. C6C) csak akkor változik, ha a falon szimulált PLC van
+  const cpu = PLC_CPU[plc ? plc.p.cpu : 'c6']; return buildProject(doc.name, doc.plc, rows, doc.plc && cpu !== PLC_CPU.sim32 ? null : cpu);
 }

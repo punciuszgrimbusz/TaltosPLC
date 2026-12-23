@@ -893,3 +893,20 @@ tr.st-add td { padding: 1px 0; }
 .ob-info .ro { padding: 0 6px; color: var(--muted); }
 .hw-cell { display: inline-flex; gap: 4px; }
 .hw-cell select { max-width: 150px; }
+/* Szimulált CPU (Táltos SIM): modulsor az eszközkonfigurációban, modulonkénti I/O a kártyán */
+.devwrap.one { grid-template-columns: minmax(520px, 1100px); }
+.rack { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-radius: 6px; background: var(--line2); }
+.rk { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; width: 62px; height: 92px; padding: 6px 2px; font: inherit; font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--muted); border-radius: 4px; }
+button.rk { cursor: pointer; }
+.rk span { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.rk i { position: absolute; top: 4px; left: 6px; font-style: normal; font-size: 11px; color: var(--muted); }
+.rk-DI { border-top-color: #2896f0; } .rk-DO { border-top-color: #f5a01e; } .rk-AI { border-top-color: #8c5ae6; }
+.rk.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rk.bad b { color: var(--err); }
+.rack-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.rack-h { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 6px 0; }
+.rack-h .sp { flex: 1; }
+.rack-h input { width: 64px; }
+.rack-ch { max-height: 420px; overflow: auto; }
+.rack-ch .mono { font-family: var(--mono); padding: 0 8px; }
+.io-mod { margin-top: 6px; } .io-mod summary { cursor: pointer; font-size: 12px; }

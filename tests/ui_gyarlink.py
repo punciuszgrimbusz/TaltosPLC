@@ -72,6 +72,10 @@ with sync_playwright() as p:
     # jelek átadása változóként
     gy.click('#stop'); gy.evaluate("() => { const G = TaltosGyar, e = G.A.scene.elems.find((x) => x.name === 'Szalag'); e.io.Vissza = '%Q0.5'; G.touched(); }"); gy.click('#side [data-tab=plc]'); gy.click('#st-tags')
     st.wait_for_function("TaltosStudio.S.project.tags.some((t) => t.name === 'Szalag_Vissza' && t.addr === '%Q0.5')"); check(True, 'új jel PLC-változóként a Studióban')
+    # kevés a PLC lába: a Gyárból kért bővítés szimulált PLC-re vált, a program megmarad
+    gy.evaluate("() => { const G = TaltosGyar, e = G.A.scene.elems.find((x) => x.name === 'Jelzo'); e.io.Sarga = '%Q30.5'; G.touched(); }"); gy.click('#side [data-tab=plc]'); gy.screenshot(path=f'{out}/gyarlink_bovites.png'); gy.click('#plc-grow')
+    st.wait_for_selector('text=Kérés a Táltos Gyárból'); n0 = st.evaluate('TaltosStudio.S.project.blocks[0].networks.length'); st.click('.modal button:has-text("Váltás")')
+    gy.wait_for_function("TaltosGyar.A.link.pins && TaltosGyar.A.link.pins.has('%Q30.5')"); check(gy.locator('#plc-grow').count() == 0 and gy.inner_text('#st-cpu') == 'Táltos SIM' and st.evaluate('TaltosStudio.S.project.blocks[0].networks.length') == n0, 'bővítés szimulált PLC-re a Gyárból')
     st.wait_for_function('TaltosStudio.S.sim.vm.getBit(0, 0, 1) === 0'); check(st.locator('#st-gyar').count() == 1, 'álló gépnél a kapcsolat él, a bemenetek felszabadulnak')
     gy.close(run_before_unload=False); st.wait_for_function("!document.querySelector('#st-gyar')", timeout=8000); check(True, 'a Gyár bezárása: a kapcsolat bontva')
     cx.close()

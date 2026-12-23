@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.17.0';
+  const VERSION = '0.18.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -27,6 +27,8 @@
   const AREA_LETTER = { 0: 'I', 1: 'Q', 2: 'M', 3: 'X' };
   const MAX_TRACE = 1024;
   const MAX_IMAGE = 16384;
+  // szimulált CPU (Táltos SIM, 0.18.0): nem fut lapon, ezért a programkép felső határa a formátumé (16 bites hosszak)
+  const MAX_IMAGE_SIM = 65535, MAX_TRACE_SIM = 16384;
 
   // Adattípusok. 1..8: az eredeti készlet; 9..13 (Studio 0.12.0, fw 0.10.0 – TIA V20): SInt, USInt, UInt, UDInt, LReal.
   // A VM-ben a típuskód 4 bites (operandus alsó fele, doboz dt-bájtja). A Char, Date és Time_Of_Day csak a fordítóban
@@ -455,6 +457,8 @@
     return best;
   }
   const PROFILES = {
+    // szimulált CPU: nincs lapka, nincsenek lábak (lásd SIM_MODULES)
+    'taltos-sim': { name: 'Táltos SIM (szimulált)', chip: '', virtual: true, gpios: [], reserved: {}, adc: [], strapping: [], pins: [] },
     'esp32c6-supermini': {
       name: 'ESP32-C6 SuperMini', chip: 'ESP32-C6',
       gpios: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
@@ -1886,10 +1890,11 @@
   function createPlc(key, name) {
     const c = catalogPlc(key) || catalogPlc('esp32c6-supermini');
     const dev = { profile: c.profile, cpu: c.key, name: name || 'PLC_1', minCycleMs: 0, maxCycleMs: 150, cycleCfg: 2, pins: catalogPins(c) };
+    if (c.modules) { dev.modules = c.modules(); syncRack(dev); }
     // új PLC (0.10.0, TIA-szerűen): IP-cím és eszköznév a projektben; a projektbe illesztéskor a UI a szabad címet adja (freePlcIp)
     dev.host = hostNameFor(dev.name);
     dev.netIf = { ipMode: 'project', ip: IP_DEFAULT_BASE + '1', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'project', subnet: '' };
-    if (c.comm && c.pins) dev.modbus = modbusDefaults(c.profile);
+    if (c.comm && (c.pins || c.modules)) dev.modbus = modbusDefaults(c.profile);
     return normalizeProject({ format: 'taltosplc-project', version: 1, id: newId(), type: 'plc', device: dev, tags: [], blocks: [emptyMain()], watch: [], hmi: null });
   }
   function createSolution(name) {
@@ -2046,6 +2051,92 @@
     for (const t of plc.tags) t.addr = f(t.addr);
   }
 
+  // ---- Szimulált CPU (Táltos SIM, 0.18.0) ----
+  // Nincs mögötte lap: csak a szimulátorban (és az élő kapcsolaton a Táltos Gyárban) fut. Az I/O-t modulsor adja, mint a
+  // moduláris ipari PLC-ken: `device.modules = [{ id, t, at }]` (at = kezdőbájt). A csatornák a `device.pins`-ben vannak
+  // ({ addr, kind, mod, ch, comment, hwRise, hwFall }, GPIO nélkül) – a `syncRack` a modulsorból állítja elő őket.
+  const SIM_CPU = 'taltos-sim';
+  const SIM_MODULES = {
+    DI16: { name: 'DI 16', kind: 'DI', ch: 16, bytes: 2, order: 'TSIM-DI16', desc: '16 digitális bemenet' },
+    DI32: { name: 'DI 32', kind: 'DI', ch: 32, bytes: 4, order: 'TSIM-DI32', desc: '32 digitális bemenet' },
+    DQ16: { name: 'DQ 16', kind: 'DO', ch: 16, bytes: 2, order: 'TSIM-DQ16', desc: '16 digitális kimenet' },
+    DQ32: { name: 'DQ 32', kind: 'DO', ch: 32, bytes: 4, order: 'TSIM-DQ32', desc: '32 digitális kimenet' },
+    AI8: { name: 'AI 8', kind: 'AI', ch: 8, bytes: 16, order: 'TSIM-AI8', desc: '8 analóg bemenet, 0…27648' },
+  };
+  const isVirtual = (dev) => { const p = dev && PROFILES[dev.profile]; return !!(p && p.virtual); };
+  const maxImageOf = (dev) => (isVirtual(dev) ? MAX_IMAGE_SIM : MAX_IMAGE);
+  const modArea = (t) => (SIM_MODULES[t].kind === 'DO' ? AREA.Q : AREA.I);
+  // a csatornák a modulsorból; a csatorna megjegyzése és megszakítása (modul + csatorna szerint) megmarad
+  function syncRack(dev) {
+    const old = new Map((dev.pins || []).filter((p) => p.mod).map((p) => [p.mod + ':' + p.ch, p]));
+    const ids = new Set();
+    dev.modules = (Array.isArray(dev.modules) ? dev.modules : []).filter((m) => m && Object.prototype.hasOwnProperty.call(SIM_MODULES, m.t));
+    for (const m of dev.modules) { if (!m.id || ids.has(m.id)) m.id = newId(); ids.add(m.id); m.at = Math.max(0, Math.round(+m.at) || 0); }
+    dev.pins = dev.modules.flatMap((m) => {
+      const M = SIM_MODULES[m.t], L = M.kind === 'DO' ? 'Q' : 'I';
+      return Array.from({ length: M.ch }, (_, ch) => Object.assign({ comment: '' }, old.get(m.id + ':' + ch), { addr: M.kind === 'AI' ? `%IW${m.at + ch * 2}` : `%${L}${m.at + (ch >> 3)}.${ch & 7}`, kind: M.kind, mod: m.id, ch }));
+    });
+    return dev;
+  }
+  // első szabad kezdőbájt; `taken`: a területen máshol (pl. hálózati eszközben) használt bájtok. -1, ha nincs hely
+  function freeModuleAt(dev, t, taken) {
+    const used = new Set(taken || []), n = SIM_MODULES[t].bytes, size = AREA_SIZE[modArea(t)];
+    for (const m of dev.modules || []) if (modArea(m.t) === modArea(t)) for (let b = m.at; b < m.at + SIM_MODULES[m.t].bytes; b++) used.add(b);
+    for (let o = 0; o + n <= size; o += 2) { let ok = true; for (let b = o; b < o + n; b++) if (used.has(b)) { ok = false; break; } if (ok) return o; }
+    return -1;
+  }
+  function addModule(dev, t, taken) {
+    const at = freeModuleAt(dev, t, taken); if (at < 0) return null;
+    const m = { id: newId(), t, at };
+    dev.modules = (dev.modules || []).concat([m]); syncRack(dev);
+    return m;
+  }
+  // a digitális csatornák bővítése, hogy a felsorolt bitcímek mind meglegyenek (a meglévő modulok nem mozdulnak)
+  function growRack(dev, addrs) {
+    let n = 0;
+    const has = new Set((dev.pins || []).map((p) => p.addr));
+    for (const s of addrs || []) {
+      const a = parseAddress(s);
+      if (!a || a.db !== undefined || a.width !== 0 || a.area > AREA.Q || a.offset >= AREA_SIZE[a.area] || has.has(a.text)) continue;
+      const k = a.area === AREA.I ? 'DI' : 'DQ', busy = new Set();
+      for (const m of dev.modules) if (modArea(m.t) === a.area) for (let b = m.at; b < m.at + SIM_MODULES[m.t].bytes; b++) busy.add(b);
+      const fit = (at, len) => { if (at < 0 || at + len > AREA_SIZE[a.area]) return false; for (let b = at; b < at + len; b++) if (busy.has(b)) return false; return true; };
+      const q = [[k + '32', a.offset & ~3], [k + '16', a.offset & ~1], [k + '16', a.offset], [k + '16', a.offset - 1]].find(([t, at]) => fit(at, SIM_MODULES[t].bytes));
+      if (!q) continue;
+      dev.modules.push({ id: newId(), t: q[0], at: q[1] }); syncRack(dev); n++;
+      for (const p of dev.pins) has.add(p.addr);
+    }
+    return n;
+  }
+  function rackProblems(dev) {
+    const out = [], used = { 0: new Map(), 1: new Map() };
+    (dev.modules || []).forEach((m, i) => {
+      const M = SIM_MODULES[m.t], ar = modArea(m.t), L = AREA_LETTER[ar], me = `${i + 1}. hely (${M.name})`;
+      if (m.at + M.bytes > AREA_SIZE[ar]) { out.push({ mod: m.id, msg: `${me}: a kezdőcím (%${L}B${m.at}) túl nagy, a modul ${M.bytes} bájtja nem fér el a ${AREA_SIZE[ar]} bájtos ${L}-területen.` }); return; }
+      if (M.kind === 'AI' && m.at & 1) out.push({ mod: m.id, msg: `${me}: analóg modul csak páros bájton kezdődhet.` });
+      let hit = '';
+      for (let b = m.at; b < m.at + M.bytes; b++) { if (used[ar].has(b)) hit = hit || used[ar].get(b); else used[ar].set(b, me); }
+      if (hit) out.push({ mod: m.id, msg: `${me}: a címei ütköznek ezzel: ${hit}.` });
+    });
+    return out;
+  }
+  // CPU-típus váltása: a lap alapkiosztása; szimulált CPU-nál a modulsor úgy bővül, hogy a `need` címek is meglegyenek
+  function setCpu(plc, key, need) {
+    const c = catalogPlc(key); if (!c) throw new Error('Ismeretlen CPU-típus: ' + key);
+    const d = plc.device, was = isVirtual(d);
+    d.cpu = c.key; d.profile = c.profile;
+    if (isVirtual(d)) {
+      if (!was || !Array.isArray(d.modules)) { d.modules = c.modules(); d.pins = []; }
+      syncRack(d); growRack(d, need);
+      delete d.i2c;
+    } else { delete d.modules; d.pins = catalogPins(c); }
+    // valódi lapra visszaváltva az RS485 lábai is a lap alapértelmezései
+    const mb = modbusDefaults(c.profile);
+    if (c.comm && !d.modbus) d.modbus = mb;
+    else if (d.modbus && was && !isVirtual(d)) Object.assign(d.modbus, { tx: mb.tx, rx: mb.rx, de: mb.de });
+    return plc;
+  }
+
   // Eszközkatalógus (TIA: „Új eszköz hozzáadása”). A korlátok a kiválasztáskor látszanak.
   // `cores`: egymagos lapon a WiFi ugyanazon a magon fut, mint a PLC-ciklus.
   const DEVICE_CATALOG = {
@@ -2082,6 +2173,11 @@
         pins: (prof) => prof.pins.filter((x) => +x.gpio !== 8 && +x.gpio !== 3 && x.kind !== 'PFAIL'), pfail: { addr: '', kind: 'PFAIL', gpio: 9, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' },
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '12 (%I0.0–%I1.3), ebből 4 gyors (H11L1)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1), ebből 4 impulzuskimenet-képes'], ['Analóg bemenet', '4 × 0–10 V (ADS1115)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO8, RX GPIO3)'], ['Kommunikáció', 'natív USB, WiFi 2,4 GHz (webes HMI)']],
         limits: ['Tervezett hordozólap – a lábkiosztás még változhat.', 'Az RS485-höz TTL–RS485 átalakító kell.', 'Egy buszon legfeljebb 16 lekérdezés.', 'Programletöltés, RUN/STOP csak USB-n.'] },
+      { key: SIM_CPU, profile: SIM_CPU, comm: true, group: 'Szimulált PLC', name: 'Táltos SIM', order: 'TPLC-SIM', status: 'csak szimulátor',
+        cores: 2, desc: 'Fiktív, moduláris PLC sok be- és kimenethez. Nincs mögötte valódi lap: a Studio szimulátora futtatja, és élő kapcsolaton a Táltos Gyár nagy gépeit is hajtja. Az I/O-t az Eszközkonfiguráció modulsorában bővítheted.',
+        modules: () => ['DI32', 'DI32', 'DQ32', 'DQ32'].map((t, i) => ({ id: newId(), t, at: (i & 1) * 4 })),
+        specs: [['Futtatja', 'a Studio szimulátora'], ['Induló kiépítés', '64 DI és 64 DQ (4 modul)'], ['Bővíthető', 'legfeljebb 512 DI és 512 DQ (%I0.0–%I63.7, %Q0.0–%Q63.7)'], ['Modulok', Object.values(SIM_MODULES).map((m) => m.name).join(', ')], ['Betöltési memória', '64 kB (a valódi lapokon 16 kB)'], ['Kommunikáció', 'TáltosNet, TáltosBus és PUT/GET a projekt többi szimulált PLC-jével']],
+        limits: ['Valódi PLC-re nem tölthető le, csak a szimulátorba.', 'Ha a programot később valódi lapra viszed, a CPU-típust váltani kell, és a program csak annak a be- és kimeneteit használhatja.', 'Az analóg és a digitális bemeneti modulok ugyanazon a 64 bájtos I-területen osztoznak.'] },
       { key: 'esp32-devkit', profile: 'esp32-devkit', comm: true, group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
         cores: 2, desc: 'Általános ESP32 fejlesztőlap szabad GPIO-kiosztással. Kísérletezéshez; a lábkiosztást neked kell összeállítanod.',
         specs: [['Processzor', 'ESP32, 2 mag, 240 MHz'], ['Alap I/O', '4 DI, 4 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB (soros átalakító), WiFi 2,4 GHz']],
@@ -3600,12 +3696,17 @@
       if (sysCfg.sys !== 0xFFFF && sysCfg.sys === sysCfg.clk) errors.push({ where: 'device', msg: 'A rendszer- és az órajel-memória nem lehet ugyanabban a bájtban.' });
     }
     const prof = PROFILES[dev.profile] || PROFILES['esp32c6-supermini'];
-    const pinEntries = [];
+    const pinEntries = [], maxTrace = prof.virtual ? MAX_TRACE_SIM : MAX_TRACE;
     const usedGpio = new Map();
     const usedAddr = new Map();
     let usedPfail = false;
     const aixList = [];
-    (dev.pins || []).forEach((p, i) => {
+    // szimulált CPU: a modulsor csatornái, GPIO nélkül – a programképbe nem kerülnek lábak
+    if (prof.virtual) {
+      for (const x of rackProblems(dev)) errors.push(Object.assign({ where: 'device', index: -1, block: 'Eszközkonfiguráció' }, x));
+      for (const p of dev.pins || []) { const a = parseAddress(p.addr); if (a && a.offset < AREA_SIZE[a.area]) pinEntries.push([PIN_KIND[p.kind], a.offset, a.bit, 0, 0]); }
+    }
+    (prof.virtual ? [] : dev.pins || []).forEach((p, i) => {
       const kind = PIN_KIND[p.kind];
       const where = { where: 'device', index: i, block: 'Eszközkonfiguráció' };
       if (!kind) { errors.push(Object.assign({ msg: `${i + 1}. sor: ismeretlen típus.` }, where)); return; }
@@ -4141,7 +4242,7 @@
         return st.kmap.get(key);
       }
       function trace(el) {
-        if (st.traceCount >= MAX_TRACE) return;
+        if (st.traceCount >= maxTrace) return;
         st.traceMap[el.id] = st.traceCount;
         e.u8(OP.TRACE); e.u16(st.traceCount++);
       }
@@ -4687,7 +4788,7 @@
     // --- Programkép (v2) ---
     const nameBytes = new TextEncoder().encode(String(project.name || 'Projekt').slice(0, 15));
     const header = 48;
-    const pinBytes = pinEntries.length * 5;
+    const imgPins = prof.virtual ? [] : pinEntries, pinBytes = imgPins.length * 5;
     const tblBytes = table.length * 6;
     // --- Remanens adatok (TIA: „Retain”): M-bájtok MB0-tól + a megjelölt DB-k → függelék a kód után ---
     const retainRanges = [];
@@ -4930,7 +5031,8 @@
       st.fw0130 = true;
     }
     const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length;
-    if (total > MAX_IMAGE) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${MAX_IMAGE}).` });
+    const maxImage = maxImageOf(dev);
+    if (total > maxImage) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${maxImage}).` });
     const img = new Uint8Array(total);
     img.set([0x54, 0x50, 0x4C, 0x43], 0); // 'TPLC'
     img[4] = 2;
@@ -4938,7 +5040,7 @@
     // a 46. bájttól a ciklusidő-felügyelet (max. ciklusidő, ms)
     img[5] = Math.max(0, Math.min(100, dev.minCycleMs | 0));
     const w16 = (o, v) => { img[o] = v & 0xFF; img[o + 1] = (v >> 8) & 0xFF; };
-    w16(6, pinEntries.length);
+    w16(6, imgPins.length);
     w16(8, e.b.length);
     w16(10, st.traceCount);
     w16(12, st.xTop);
@@ -4951,7 +5053,7 @@
     w16(44, startup ? codeBlocks.indexOf(startup) : 0xFFFF);
     w16(46, Math.max(1, Math.min(6000, dev.maxCycleMs | 0 || 150)));
     let p = header;
-    for (const pe of pinEntries) { img.set(pe, p); p += 5; }
+    for (const pe of imgPins) { img.set(pe, p); p += 5; }
     for (const t of table) { w16(p, t.entry); w16(p + 2, t.frame); w16(p + 4, t.flags); p += 6; }
     img.set(dInit, p); p += dInit.length;
     img.set(e.b, p); p += e.b.length;
@@ -5212,6 +5314,7 @@
         }
       }
     }
+    if (p.device && isVirtual(p.device)) { if (!Array.isArray(p.device.modules)) p.device.modules = catalogPlc(SIM_CPU).modules(); syncRack(p.device); }
     return p;
   }
 
@@ -5293,6 +5396,7 @@
       if (crc32(img, 36) !== h.crc) throw new Error('Programkép CRC hiba');
       this.header = h;
       this.tz = h.tz || TZ_DEFAULT;
+      this.trace = new Uint8Array(Math.ceil(Math.max(MAX_TRACE, h.traceCount) / 8));
       this.irqInit(h);
       this.code = img.subarray(h.codeAt, h.codeAt + h.codeLen);
       this.blocks = h.blocks;
@@ -5550,7 +5654,7 @@
           }
           case OP.TRACE: {
             const id = c[pc] | (c[pc + 1] << 8); pc += 2;
-            if (id < MAX_TRACE) { if (this.top()) this.trace[id >> 3] |= 1 << (id & 7); else this.trace[id >> 3] &= ~(1 << (id & 7)); }
+            if (id < this.trace.length * 8) { if (this.top()) this.trace[id >> 3] |= 1 << (id & 7); else this.trace[id >> 3] &= ~(1 << (id & 7)); }
             break;
           }
           case OP.JMP: case OP.JMPN: {
@@ -6635,6 +6739,7 @@
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     useTypes, structOf, DTL_MEMBERS, isStructTypeText, checkTypes, flatStruct, stringDesc, formatString, parseStringText,
     DTL_T, CLOCK_DEFAULT_UTC, TZ_DEFAULT, daysFromCivil, civilFromDays, dtlDecode, dtlEncode, parseDtlLiteral, formatDtl, tzIsDst, tzLocal, clockCfgOf, checkClockCfg, tConvOk,
+    SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
