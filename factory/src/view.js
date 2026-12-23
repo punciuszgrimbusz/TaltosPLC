@@ -19,7 +19,7 @@ export class View {
     this.host = host;
     const r = this.r = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;   // a PCFSoft ebben a three.js-kiadásban simítatlan (kockás) árnyékot ad
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
     host.append(r.domElement);
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x9fb0ba); this.scene.fog = new THREE.Fog(0x9fb0ba, 30, 85);

@@ -17,6 +17,7 @@ with sync_playwright() as p:
     pg = watch(cx.new_page()); pg.goto('file://' + dist + '/TaltosGyar.html#gyakorlofal'); pg.wait_for_function('window.TaltosGyar', timeout=60000)
     ev = pg.evaluate
     check(ev('TaltosGyar.A.world') == 'fal' and ev('TaltosGyar.fal.doc.items.length') > 10, 'a #gyakorlofal cím a falat nyitja, a mintakapcsolással')
+    ev('TaltosGyar.fal.mouse = true')   # egérmutatós szerelés; a séta módot lejjebb külön nézzük
     ev('TaltosGyar.freeze(true)')   # a képeket és a szimulációt a teszt lépteti
     ev('''() => { const F = TaltosGyar.fal, G = TaltosGyar; window.F = F; window.go = (s) => { for (let i = 0; i < s * 20; i++) F.pump(0.05); G.draw(0.01); F.refresh(); };
       window.it = (n) => F.doc.items.find((i) => i.name === n); window.st = (n) => F.sim.st.get(it(n).id);
@@ -60,9 +61,21 @@ with sync_playwright() as p:
     # forgatás, törlés
     click(ev('(n) => scr(it(n).x + 30, it(n).y + 22, 30)', s)); pg.keyboard.press('r'); draw(); check(ev('(n) => it(n).rot', s) == 3, 'R: forgatás'); pg.keyboard.press('Control+z'); draw()
     # séta: a billentyűk mozgatnak, az egér a nézetet forgatja
-    pg.evaluate('TaltosGyar.freeze(false)'); m0 = ev('Object.assign({}, F.me)'); pg.mouse.move(700, 450); pg.click('#walk'); pg.wait_for_timeout(400); lock = ev('document.pointerLockElement && F.walk'); check(bool(lock), 'Séta: az egér a nézetet irányítja')
+    pg.evaluate('() => { F.mouse = false; TaltosGyar.freeze(false); }'); m0 = ev('Object.assign({}, F.me)'); pg.mouse.move(700, 450); pg.click('#walk'); pg.wait_for_timeout(400); lock = ev('document.pointerLockElement && F.walk'); check(bool(lock), 'Séta: az egér a nézetet irányítja')
     pg.keyboard.down('w'); pg.wait_for_timeout(600); pg.keyboard.up('w'); m1 = ev('Object.assign({}, F.me)'); pg.keyboard.down('d'); pg.wait_for_timeout(600); pg.keyboard.up('d'); m2 = ev('Object.assign({}, F.me)'); check(m1['z'] < m0['z'] - 0.15 and m2['x'] > m1['x'] + 0.15, f"W előre ({m0['z']:.2f} → {m1['z']:.2f}), D jobbra ({m1['x']:.2f} → {m2['x']:.2f})")
     pg.keyboard.down('w'); pg.keyboard.down('Shift'); pg.wait_for_timeout(2500); pg.keyboard.up('Shift'); pg.keyboard.up('w'); check(ev('F.me.z') >= 0.39, 'a falon nem lehet átmenni'); pg.keyboard.press('Space'); pg.wait_for_timeout(150); check(ev('F.me.y') > 1.63, 'ugrás'); pg.screenshot(path=out + '/fal_seta.png')
+    # egér: nézelődés; jobb gomb: közelítés; görgő: nem közelít; paletta a fal mellett
+    y0 = ev('F.me.yaw'); pg.mouse.move(700, 450); pg.wait_for_timeout(200); y0 = ev('F.me.yaw')
+    for i in range(1, 6): pg.mouse.move(700 + i * 40, 450); pg.wait_for_timeout(120)
+    check(ev('F.me.yaw') < y0 - 0.3, f"egér: fordul ({y0:.2f} → {ev('F.me.yaw'):.2f})")
+    ev('Object.assign(F.me, { x: 0.3, y: 1.62, z: 2.6, yaw: 0, pitch: 0 })'); pg.mouse.wheel(0, 300); pg.wait_for_timeout(300); check(ev('F.me.fov') == 58, 'a görgő nem közelít')
+    pg.mouse.down(button='right'); pg.wait_for_timeout(900); check(ev('F.me.fov') < 25, 'jobb gomb: ráközelítés'); pg.mouse.up(button='right'); pg.wait_for_timeout(900); check(ev('F.me.fov') > 55, 'elengedve vissza')
+    look = '''([x, y, z]) => { const m = F.me, p = [x / 1000 - m.x, y / 1000 + 0.6 - m.y, z / 1000 - m.z]; m.yaw = Math.atan2(-p[0], -p[2]); m.pitch = Math.atan2(p[1], Math.hypot(p[0], p[2])); }'''
+    tile = "(t) => { const e = F.view.tiles.find((v) => v.type === t), x = (e.x0 + e.x1) / 2, a = -F.view.pal.rotation.y; return [F.view.pal.position.x + x * Math.cos(a), (e.y0 + e.y1) / 2, x * Math.sin(a)]; }"
+    ev('Object.assign(F.me, { x: 1.4, z: 2.4 })'); ev(look, ev(tile, 'lampa')); pg.wait_for_timeout(300); check(ev('F.aim.k') == 'paletta' and ev('F.aim.type') == 'lampa', 'célkereszt a paletta lámpáján: ' + str(ev('[F.aim.k, F.aim.type]'))); pg.screenshot(path=out + '/fal_paletta.png')
+    n = ev('F.doc.items.length'); pg.mouse.down(); pg.mouse.up(); pg.wait_for_timeout(150); check(ev('F.place && F.place.type') == 'lampa', 'kattintás: kézben'); ev(look, [1200, 1400, 0]); pg.wait_for_timeout(300); pg.mouse.down(); pg.mouse.up(); pg.wait_for_timeout(200); check(ev('F.doc.items.length') == n + 1 and not ev('!!F.place'), 'és a falra téve'); pg.keyboard.press('Control+z')
+    ev(look, ev(tile, 'es')); pg.wait_for_timeout(300); pg.mouse.down(); pg.mouse.up(); pg.wait_for_timeout(150); pg.mouse.down(button='right'); pg.mouse.up(button='right'); pg.wait_for_timeout(150); check(not ev('!!F.place') and ev('F.walk'), 'rövid jobb gomb: mégse')
+    ev('() => { F.me.x = 2.4; F.me.z = 0.5; }'); pg.wait_for_timeout(200); check(ev('F.me.z') > 0.9, 'a palettán nem lehet átmenni')
     pg.keyboard.press('Tab'); pg.wait_for_timeout(300); check(not ev('F.walk') and pg.locator('#cat').is_visible(), 'Tab: vissza a szereléshez')
     # mentés / visszatöltés, világváltás
     saved = ev('JSON.stringify([F.doc.items.length, F.doc.cables.length])'); pg.wait_for_timeout(600); pg.reload(); pg.wait_for_function('window.TaltosGyar', timeout=60000); check(ev('JSON.stringify([TaltosGyar.fal.doc.items.length, TaltosGyar.fal.doc.cables.length])') == saved, 'újratöltés után megmarad')

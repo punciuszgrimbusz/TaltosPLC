@@ -907,6 +907,10 @@ z a faltól), a világban m. A szimuláció mindig fut (élő fal, menet közben
 szelep 2 bar alatt nem vált; nyitott szelepkimenet fúj, az elosztó önzáró. A Studióval ugyanaz a `StudioLink` köti össze, mint a csarnokot: egyszerre csak a
 látható világ kapcsolódik, és csak a vezetékkel bekötött PLC-láb hajtott. Új elem: `PARTS` tétel + `sim.js` (szelepnél elég a táblázat). Új példa: a
 `gyakorlofal.test.js` minden példán ellenőrzi az ütközést, a bekötést és a kábelek megnyugvását.
+Gyár 0.5.1 (a felhasználó első visszajelzése, 2026-12-23): a képre kattintva azonnal FPS-szerű nézelődés (egérbefogás, `lock`; az egérmutatós szerelés, `F.mouse`, csak
+tartalék: érintőképernyő, tiltott befogás, tesztek); **elempaletta** a fal jobb oldalán a 3D-térben (`PAL`, `FalView.palette/pickPal`); ráközelítés a jobb gomb nyomva
+tartásával (röviden: mégse / kihúzás), a görgő csak a kábel hosszát és a kézben lévő elemet állítja; az árnyéktérkép a látott falrészt követi (`focus`).
+Árnyéktípus: `PCFShadowMap` – a three r182 `PCFSoftShadowMap`-je simítatlan árnyékra esik vissza. A `koppan` hang csak megérkezéskor szól (`s.free`).
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)
