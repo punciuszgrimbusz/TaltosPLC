@@ -25,6 +25,10 @@ jobs:
           node tests/flasher.test.js
           node tests/avrflash.test.js
           node tests/arduino_order.test.js
+      - name: Táltos Gyár – fizika, érzékelők, válogatószalag a PLC-programmal
+        run: |
+          npm ci --prefix factory --no-audit --no-fund
+          node tests/factory.test.js
       - name: JS <-> C++ virtuális gép keresztellenőrzés
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host
@@ -157,6 +161,10 @@ jobs:
           cp assets/icon-256.png site/icon.png
           echo "${GITHUB_SHA::7}" > site/version.txt
           node tools/fw_manifest.js firmware-bin site/firmware
+          npm ci --prefix factory --no-audit --no-fund
+          npm run build --prefix factory
+          mkdir -p site/gyar
+          cp dist/TaltosGyar.html site/gyar/index.html
       - uses: actions/upload-artifact@v4
         with: { name: web-site, path: site }
       - uses: actions/upload-pages-artifact@v3
