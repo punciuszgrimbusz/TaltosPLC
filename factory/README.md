@@ -17,6 +17,10 @@
    **Beépített PLC**: a jelenetbe mentett `.taltos` programot a Gyár maga futtatja, Studio nélkül.
 5. A **Kényszer** oszlop egy jelet 0-ra vagy 1-re rögzít: így próbálható ki egy beragadt érzékelő.
 
+Válogatáshoz: **görgős pálya** (egyenes és íves), **fordítóasztal** (90°), **emelő** két vagy három szinttel. Emeletes pályához az
+*Alátámasztás* legyen *Bakokon* vagy *Láb nélkül*, a munkamagasság pedig az emelő tulajdonságainál kiírt szint. A **darabadagoló**
+darabjait te állítod össze (név, alak, méret, szín, anyag, arány; legfeljebb hatfélét). A **felső érzékelő** fentről lefelé néz a pályára.
+
 Az elemek nem csúszhatnak egymásba: ütköző helyen a keret piros, elengedéskor az elem az utolsó szabad helyre ugrik vissza.
 
 ## Felhasznált könyvtárak

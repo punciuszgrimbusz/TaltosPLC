@@ -1,6 +1,6 @@
 // Táltos Gyár – felület: építés, futtatás, I/O-tábla, PLC-kapcsolat
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ELEMENTS, CATEGORIES, PARTS, defaultParams, signalsOf } from './elements.js';
+import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, MAX_LEVEL, defaultParams, normalizePart, signalsOf } from './elements.js';
 import * as Sc from './scene.js';
 import { Sim, DT } from './sim.js';
 import { SoftPlc } from './plc.js';
@@ -9,7 +9,7 @@ import { hits, pairs, overlaps } from './collide.js';
 import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
 
-const VERSION = '0.2.0', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.3.0', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -311,7 +311,7 @@ function help() {
 }
 function renderCat() {
   $('#cat').replaceChildren(...CATEGORIES.map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(ELEMENTS).filter(([, d]) => d.cat === c).map(([t, d]) =>
-    h('button', { class: 'card' + (A.place && A.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Szállító|Darab|Munka|Gyűjtő|Nyomó|Vész|Jelző|Védő)(?=[a-zé])/, '$1\u00AD')))))));
+    h('button', { class: 'card' + (A.place && A.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Szállító|Darab|Munka|Gyűjtő|Nyomó|Vész|Jelző|Védő|Fordító)(?=[a-zé])/, '$1\u00AD')))))));
 }
 
 // ---------------- Rajzolás: jobb oldal ----------------
@@ -327,7 +327,7 @@ function paneElem(p) {
   const e = A.sel.length === 1 && elem(A.sel[0]), run = !!A.sim;
   if (A.sel.length > 1) { p.append(h('h2', {}, `${A.sel.length} elem kijelölve`), h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste(A.sel.map(elem)) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
     const lv = A.sel.map(elem).filter((x) => 'h' in x.p);
-    if (lv.length) p.append(h('label', { class: 'f' }, 'Munkamagasság', h('span', { class: 'u' }, h('input', { type: 'number', id: 'sel-h', min: 6, max: 48, step: 1, disabled: run, value: lv.every((x) => x.p.h === lv[0].p.h) ? lv[0].p.h : '', placeholder: 'eltérő', onchange: (ev) => { const v = ev.target.value; if (v !== '') tryChange(A.sel, () => lv.forEach((x) => { x.p = Sc.normalizeParams(x.type, Object.assign({}, x.p, { h: v })); })); } }), h('span', {}, 'voxel'))));
+    if (lv.length) p.append(h('label', { class: 'f' }, 'Munkamagasság', h('span', { class: 'u' }, h('input', { type: 'number', id: 'sel-h', min: 6, max: MAX_LEVEL, step: 1, disabled: run, value: lv.every((x) => x.p.h === lv[0].p.h) ? lv[0].p.h : '', placeholder: 'eltérő', onchange: (ev) => { const v = ev.target.value; if (v !== '') tryChange(A.sel, () => lv.forEach((x) => { x.p = Sc.normalizeParams(x.type, Object.assign({}, x.p, { h: v })); })); } }), h('span', {}, 'voxel'))));
     return;
   }
   if (!e) {
@@ -342,10 +342,13 @@ function paneElem(p) {
   p.append(h('h2', {}, d.name), h('p', {}, d.desc),
     h('label', { class: 'f wide' }, 'Név', h('input', { id: 'el-name', value: e.name, disabled: run, onchange: (ev) => { const v = ev.target.value.trim(); if (!v || A.scene.elems.some((x) => x !== e && x.name.toLowerCase() === v.toLowerCase())) { toast(v ? 'Ilyen nevű elem már van.' : 'A név nem lehet üres.', 'err'); ev.target.value = e.name; return; } change(() => { e.name = v; }); } })));
   for (const q of d.params) {
+    if (q.show && !q.show(e.p)) continue;
+    if (q.kind === 'parts') { paneParts(p, e, run); continue; }
     const set = (v) => tryChange([e.id], () => { e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [q.key]: v })); });
     if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
-    else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => set(ev.target.value) }, Object.entries(q.options).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
+    else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }, Object.entries(q.options).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
   }
+  if (d.info) p.append(h('p', { id: 'el-info' }, d.info(e.p)));
   p.append(h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste([e]) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
   const over = run ? [] : hits(e, A.scene.elems);
   if (over.length) p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, 'Egymásba lóg ezzel: ' + over.map((o) => o.name).join(', ') + '. Húzd arrébb.')));
@@ -357,8 +360,30 @@ function paneElem(p) {
   }
   if (e.type === 'lada') {
     const st = h('div', { class: 'stat' }); p.append(h('h4', {}, 'Beérkezett darabok'), st);
-    const f = () => { const i = A.sim && A.sim.byId.get(e.id); st.replaceChildren(...Object.entries(PARTS).flatMap(([k, q]) => [h('span', {}, q.name), h('span', {}, String(i ? i.kinds[k] || 0 : 0))])); }; f(); live.push(f);
+    const f = () => { const i = A.sim && A.sim.byId.get(e.id); const names = new Set(A.scene.elems.flatMap((x) => (x.type === 'adagolo' ? x.p.items.map((q) => q.name) : []))); if (i) for (const k in i.names) names.add(k);
+      if (names.size) st.replaceChildren(...[...names].flatMap((k) => [h('span', {}, k), h('span', {}, String(i ? i.names[k] || 0 : 0))])); else st.replaceChildren(h('span', {}, 'Összesen'), h('span', {}, '0')); }; f(); live.push(f);
   }
+}
+// a darabadagoló saját darabjai
+function paneParts(p, e, run) {
+  const L = PART_LIMITS, set = (fn) => { tryChange([e.id], () => { const l = structuredClone(e.p.items); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { items: l })); }); renderSide(); };
+  const sum = e.p.items.reduce((s, q) => s + q.share, 0);
+  p.append(h('h4', {}, 'Darabok'));
+  e.p.items.forEach((q, i) => {
+    const num = (k, label, min, max) => h('label', {}, label, h('input', { type: 'number', 'data-k': k, min, max, step: 1, value: q[k], disabled: run, onchange: (ev) => set((l) => { l[i][k] = ev.target.value; if (k === 'w' && q.shape === 'henger') l[i].d = l[i].w; }) }));
+    const pick = (k, label, opts, val, conv) => h('label', {}, label, h('select', { 'data-k': k, disabled: run, onchange: (ev) => set((l) => { l[i][k] = conv ? conv(ev.target.value) : ev.target.value; }) }, opts.map(([v, t]) => h('option', { value: v, selected: v === val }, t))));
+    p.append(h('div', { class: 'part', 'data-part': i }, h('div', { class: 'ph' }, h('img', { src: view.partThumb(q), alt: '' }),
+      h('input', { 'data-k': 'name', 'aria-label': 'Darab neve', value: q.name, maxlength: 40, disabled: run, onchange: (ev) => { const v = ev.target.value.trim(); if (!v || e.p.items.some((x, k) => k !== i && x.name.toLowerCase() === v.toLowerCase())) { toast(v ? 'Ilyen nevű darab már van ebben az adagolóban.' : 'A név nem lehet üres.', 'err'); ev.target.value = q.name; return; } set((l) => { l[i].name = v; }); } }),
+      h('button', { class: 'del', title: 'Darab törlése', 'aria-label': `${q.name} törlése`, disabled: run || e.p.items.length < 2, onclick: () => set((l) => l.splice(i, 1)) }, '✕')),
+      h('div', { class: 'pg' }, pick('shape', 'Alak', [['doboz', 'Doboz'], ['henger', 'Henger']], q.shape), pick('metal', 'Anyag', [['0', 'Műanyag'], ['1', 'Fém']], q.metal ? '1' : '0', (v) => v === '1'),
+        h('label', {}, 'Szín', h('input', { type: 'color', 'data-k': 'color', value: q.color, disabled: run, onchange: (ev) => set((l) => { l[i].color = ev.target.value; }) })),
+        num('w', q.shape === 'henger' ? 'Átmérő' : 'Hossz', L.min, L.size), q.shape === 'henger' ? null : num('d', 'Szélesség', L.min, L.size), num('h', 'Magasság', L.min, L.h), num('share', `Arány (${Math.round(q.share / sum * 100)}%)`, 1, L.share))));
+  });
+  const names = new Set(e.p.items.map((q) => q.name.toLowerCase()));
+  const add = (src) => set((l) => { let k = l.length + 1, name = src ? src.name : 'Darab ' + k; while (names.has(name.toLowerCase())) name = (src ? src.name + ' ' : 'Darab ') + (++k); const used = new Set(l.map((x) => x.id)); let n = 1; while (used.has('d' + n)) n++; l.push(normalizePart(Object.assign({}, src || { color: ['#3fae5a', '#c94f9b', '#e3c02b', '#7d5bd0', '#2f74d6', '#e5761c'][l.length % 6] }, { id: 'd' + n, name }), l.length)); });
+  const full = run || e.p.items.length >= L.count;
+  p.append(h('div', { class: 'row' }, h('button', { id: 'part-add', disabled: full, onclick: () => add() }, '+ Új darab'), h('select', { id: 'part-base', 'aria-label': 'Alapdarab hozzáadása', disabled: full, onchange: (ev) => add(PARTS[ev.target.value]) }, h('option', { value: '' }, '+ Alapdarab…'), Object.entries(PARTS).map(([k, q]) => h('option', { value: k }, q.name)))),
+    h('p', {}, `Méretek voxelben (16 voxel = 1 cella). Legfeljebb ${L.count} féle darab, ${L.size} × ${L.size} × ${L.h} voxelig.`));
 }
 // a Studio címe: a webes változatnál (gyar/ alatt) és az asztali alkalmazásban ismert, különálló fájlnál nem
 const studioUrl = () => (/\/gyar\/(index\.html)?$/.test(location.pathname) ? '../' : /\/gyar\.html$/.test(location.pathname) ? 'index.html' : null);
@@ -479,7 +504,7 @@ async function main() {
   try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
   await RAPIER.init();
   bindMouse(); view.startControls();
-  thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' ? { len: 2 } : {})]));
+  thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
   new ResizeObserver(() => { view.resize(); draw(); }).observe($('#stage'));
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }

@@ -9,61 +9,185 @@ const C = {
 };
 export const COLORS = C;
 
-// Munkadarabok: méret voxelben
+// Munkadarabok: méret voxelben. A darabadagolóban szabadon szerkeszthetők, ezek a kiinduló darabok.
 export const PARTS = {
-  kicsi: { name: 'Alacsony (kék műanyag)', w: 8, h: 7, d: 8, color: 0x2f74d6, metal: false, mass: 1 },
-  magas: { name: 'Magas (narancs műanyag)', w: 8, h: 13, d: 8, color: 0xe5761c, metal: false, mass: 1.6 },
-  fem: { name: 'Fém (alacsony)', w: 8, h: 7, d: 8, color: 0xb4bec6, metal: true, mass: 3 },
+  kicsi: { id: 'kicsi', name: 'Alacsony (kék műanyag)', shape: 'doboz', w: 8, h: 7, d: 8, color: '#2f74d6', metal: false, share: 1 },
+  magas: { id: 'magas', name: 'Magas (narancs műanyag)', shape: 'doboz', w: 8, h: 13, d: 8, color: '#e5761c', metal: false, share: 1 },
+  fem: { id: 'fem', name: 'Fém (alacsony)', shape: 'doboz', w: 8, h: 7, d: 8, color: '#b4bec6', metal: true, share: 1 },
 };
-export const MIXES = {
-  vegyes: { name: 'Vegyes (mindhárom)', kinds: ['kicsi', 'magas', 'fem'] },
-  magassag: { name: 'Alacsony és magas', kinds: ['kicsi', 'magas'] },
-  anyag: { name: 'Műanyag és fém', kinds: ['kicsi', 'fem'] },
-  kicsi: { name: 'Csak alacsony', kinds: ['kicsi'] },
-  magas: { name: 'Csak magas', kinds: ['magas'] },
-  fem: { name: 'Csak fém', kinds: ['fem'] },
-};
-export function partModel(kind) {
-  const p = PARTS[kind], m = new Vox(p.w, p.h, p.d);
-  const edge = kind === 'fem' ? 0x8b969f : kind === 'magas' ? 0xb85a10 : 0x2359ab;
-  m.box(0, 0, 0, p.w, p.h, p.d, p.color, 0.05);
-  for (let i = 0; i < p.w; i++) for (const y of [0, p.h - 1]) { m.set(i, y, 0, edge); m.set(i, y, p.d - 1, edge); m.set(0, y, i, edge); m.set(p.w - 1, y, i, edge); }
-  if (kind === 'fem') m.box(3, p.h - 1, 3, 2, 1, 2, 0x5d676f);
-  else m.box(2, p.h - 1, 2, 4, 1, 4, edge);
+export const partsOf = (...ids) => ids.map((k) => Object.assign({}, PARTS[k]));
+// a 0.2-es jelenetek előre megadott keverékei
+export const MIXES = { vegyes: ['kicsi', 'magas', 'fem'], magassag: ['kicsi', 'magas'], anyag: ['kicsi', 'fem'], kicsi: ['kicsi'], magas: ['magas'], fem: ['fem'] };
+export const PART_LIMITS = { count: 6, min: 3, size: 12, h: 15, share: 20 };
+const whole = (v, lo, hi, def) => { v = Math.round(+v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def; };
+export function normalizePart(q, n) {
+  const L = PART_LIMITS, o = q && typeof q === 'object' ? q : {}, shape = o.shape === 'henger' ? 'henger' : 'doboz', w = whole(o.w, L.min, L.size, 8);
+  return { id: String(o.id || 'd' + (n + 1)), name: String(o.name || '').trim().slice(0, 40) || 'Darab ' + (n + 1), shape, w, h: whole(o.h, L.min, L.h, 8), d: shape === 'henger' ? w : whole(o.d, L.min, L.size, 8),
+    color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.toLowerCase() : '#2f74d6', metal: !!o.metal, share: whole(o.share, 1, L.share, 1) };
+}
+export function normalizeParts(list, mix) {
+  let l = Array.isArray(list) ? list : Object.hasOwn(MIXES, mix || '') ? partsOf(...MIXES[mix]) : partsOf(...MIXES.vegyes);
+  l = l.slice(0, PART_LIMITS.count); if (!l.length) l = partsOf('kicsi');
+  const ids = new Set();
+  return l.map((q, i) => { const r = normalizePart(q, i); for (let k = i + 1; ids.has(r.id); k++) r.id = 'd' + k; ids.add(r.id); return r; });
+}
+export const partMass = (q) => q.w * q.h * q.d * (q.shape === 'henger' ? 0.785 : 1) / 448 * (q.metal ? 3 : 1);
+const shade = (c, k) => [16, 8, 0].reduce((r, s) => r | (Math.min(255, Math.round(((c >> s) & 255) * k)) << s), 0);
+export const partKey = (q) => [q.shape, q.w, q.h, q.d, q.color, q.metal].join('|');
+export function partModel(q) {
+  const m = new Vox(q.w, q.h, q.d), col = parseInt(q.color.slice(1), 16), edge = shade(col, col === 0 ? 1 : 0.74), T = q.h - 1;
+  if (q.shape === 'henger') {
+    const r = q.w / 2; m.cyl('y', r, r, r, 0, q.h, col, 0.05); m.cyl('y', r, r, r, 0, 1, edge).cyl('y', r, r, r, T, 1, edge);
+    if (q.w >= 6) m.cyl('y', r, r, r - 1.2, T, 1, col, 0.05);
+    if (q.h >= 7) m.cyl('y', r, r, r, T >> 1, 1, edge);
+  } else {
+    m.box(0, 0, 0, q.w, q.h, q.d, col, 0.05);
+    for (const y of [0, T]) { for (let i = 0; i < q.w; i++) { m.set(i, y, 0, edge); m.set(i, y, q.d - 1, edge); } for (let k = 0; k < q.d; k++) { m.set(0, y, k, edge); m.set(q.w - 1, y, k, edge); } }
+  }
+  // a fémet kis csavarfej, a műanyagot nagyobb mező jelöli a tetején
+  const k = q.metal ? 2 : 4, x = (q.w - k) >> 1, z = (q.d - k) >> 1;
+  if (x >= 1 && z >= 1 && (q.shape === 'doboz' || q.metal)) m.box(x, T, z, k, 1, k, q.metal ? shade(col, 0.5) : edge);
   return m;
 }
 
-const num = (key, label, def, min, max, step, unit) => ({ key, label, kind: 'num', def, min, max, step, unit: unit || '' });
+const num = (key, label, def, min, max, step, unit, show) => ({ key, label, kind: 'num', def, min, max, step, unit: unit || '', show });
 const sel = (key, label, def, options) => ({ key, label, kind: 'select', def, options });
-const LEVEL = num('h', 'Munkamagasság', 16, 6, 48, 1, 'voxel');
+export const MAX_LEVEL = 80;
+const LEVEL = num('h', 'Munkamagasság', 16, 6, MAX_LEVEL, 1, 'voxel');
+const RAIL = (def) => sel('rail', 'Terelősín', def, { nincs: 'Nincs', bal: 'Bal oldalon', jobb: 'Jobb oldalon', ket: 'Mindkét oldalon' });
+const LEGS = sel('legs', 'Alátámasztás', 'lab', { lab: 'Lábakon', bak: 'Bakokon (alatta elfér egy másik pálya)', nincs: 'Láb nélkül' });
+// melyik oldalon van terelősín: [bal (−z), jobb (+z)] a haladási irányba nézve
+export const rails = (p) => [p.rail === 'bal' || p.rail === 'ket', p.rail === 'jobb' || p.rail === 'ket'];
 const QI = (dir) => (key, label, x) => Object.assign({ key, label, dir }, x || {});
 const Q = QI('Q'), I = QI('I');
 
 // lábak a padlóig (a modell alja = padló)
 const leg = (m, x, z, h) => { m.box(x, 0, z, 2, h, 2, C.leg); m.box(x - 1, 0, z - 1, 4, 1, 4, C.dark); };
 const g = (name, vox, x, y, z, more) => Object.assign({ name, vox, pos: [x, y, z] }, more || {});
+// egyenes pálya lábai külön csoportban: a bakok a pályánál szélesebbek. A lábhelyek x-koordinátái a pálya elejétől.
+export const legXs = (len) => { const L = len * 16, n = Math.max(2, Math.round(len / 2) + 1); return Array.from({ length: n }, (_, i) => Math.round(5 + i * (L - 12) / (n - 1))); };
+const beam = (m, x, z, y) => { m.box(x, 0, z, 2, y, 2, C.leg).box(x - 1, 0, z, 4, 1, 2, C.dark); };
+function straightLegs(p, y) {
+  const L = p.len * 16;
+  if (p.legs === 'nincs') return [];
+  if (p.legs === 'bak') { const m = new Vox(L, y + 2, 22); for (const x of legXs(p.len)) { beam(m, x, 0, y + 2); beam(m, x, 20, y + 2); m.box(x, y, 0, 2, 1, 22, C.leg); } return [g('labak', m, -L / 2, 0, -11)]; }
+  const m = new Vox(L, y, 16);
+  for (const x of legXs(p.len)) { leg(m, x, 1, y); leg(m, x, 13, y); if (y > 4) m.box(x, 3, 3, 2, 1, 10, C.leg); }
+  return [g('labak', m, -L / 2, 0, -8)];
+}
+function straightRails(m, p) { const [b, j] = rails(p), L = p.len * 16; for (const [on, z] of [[b, 0], [j, 15]]) if (on) { m.box(0, p.h + 1, z, L, 2, 1, C.yellow, 0.03); for (let x = 2; x < L; x += 6) m.box(x, p.h - 1, z, 1, 2, 1, C.steel); } }
+// Görgősor: a görgők külön forognak (view.js). [{ x, z: a görgő közepe, len: hossz voxelben, yaw }]
+const ROLL = (len) => Array.from({ length: len * 4 }, (_, i) => ({ x: -len * 8 + 2 + i * 4, z: 0, len: 14, yaw: 0 }));
+// Íves pálya: a fordulás középpontja és a pálya pontjai. fi = 0 a bemenet, π/2 a kimenet; r cella
+export const curve = (p) => {
+  const R = +p.r, s = (R + 0.5) / 2, k = p.turn === 'bal' ? -1 : 1;     // k = +1: jobbra (+z felé)
+  return { R, s, k, cx: -s, cz: k * s, at: (r, fi) => ({ x: -s + r * Math.sin(fi), z: k * (s - r * Math.cos(fi)), yaw: -k * fi }) };
+};
 const cube = (w, h, d, col, noise) => new Vox(w, h, d).box(0, 0, 0, w, h, d, col, noise);
 
 export const ELEMENTS = {
   szalag: {
     name: 'Szállítószalag', cat: 'Anyagmozgatás', prefix: 'Szalag', desc: 'Motoros szalag. A Fut jelre a nyíl irányába viszi a darabokat.',
-    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL],
+    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, RAIL('nincs'), LEGS],
     signals: () => [Q('Fut', 'Szalag fut'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a szalag visszafelé megy.' })],
     size: (p) => [p.len, 1],
     build: (p) => {
-      const L = p.len * 16, h = p.h, m = new Vox(L, h, 16);   // pontosan egy cella széles: két szalag hézag nélkül egymás mellé tehető
+      const L = p.len * 16, h = p.h, m = new Vox(L, h + 3, 16);   // pontosan egy cella széles: két szalag hézag nélkül egymás mellé tehető
       m.box(2, h - 5, 0, L - 4, 4, 1, C.frame).box(2, h - 5, 15, L - 4, 4, 1, C.frame);
       m.box(1, h - 4, 1, L - 2, 3, 14, C.belt, 0.04);
       m.cyl('z', 2.5, h - 2.5, 2.5, 1, 14, C.belt, 0.04).cyl('z', L - 2.5, h - 2.5, 2.5, 1, 14, C.belt, 0.04);
       for (const x of [2, L - 3]) for (const z of [0, 15]) m.set(x, h - 3, z, C.steel);
-      const n = Math.max(2, Math.round(p.len / 2) + 1);
-      for (let i = 0; i < n; i++) { const x = Math.round(5 + i * (L - 12) / (n - 1)); leg(m, x, 1, h - 5); leg(m, x, 13, h - 5); if (h > 9) m.box(x, 3, 3, 2, 1, 10, C.leg); }
       // iránynyilak a kereten
       for (let x = 9; x < L - 8; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
-      m.box(L - 12, h - 7, 13, 7, 5, 3, C.blue);
-      return [g('fix', m, -L / 2, 0, -8)];
+      m.box(L - 12, h - 7, 13, 7, 5, 3, C.blue); straightRails(m, p);
+      return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 5));
     },
     belt: (p) => ({ len: p.len, y: p.h }),
+  },
+  gorgos: {
+    name: 'Görgős pálya', cat: 'Anyagmozgatás', prefix: 'Gorgos', desc: 'Hajtott görgősor: a Fut jelre a nyíl irányába viszi a darabokat.',
+    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, RAIL('nincs'), LEGS],
+    signals: () => [Q('Fut', 'Görgők futnak'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a pálya visszafelé visz.' })],
+    size: (p) => [p.len, 1],
+    build: (p) => {
+      const L = p.len * 16, h = p.h, m = new Vox(L, h + 3, 16);
+      m.box(0, h - 6, 1, L, 1, 14, C.dark);
+      for (const z of [0, 15]) { m.box(0, h - 5, z, L, 4, 1, C.frame); for (let x = 1; x < L; x += 4) m.box(x, h - 3, z, 2, 1, 1, C.steel); }
+      for (let x = 9; x < L - 4; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
+      m.box(L - 10, h - 6, 4, 6, 1, 8, C.blue); straightRails(m, p);
+      return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 6));
+    },
+    rollers: (p) => ROLL(p.len),
+  },
+  iv: {
+    name: 'Görgős ív', cat: 'Anyagmozgatás', prefix: 'Iv', desc: 'Hajtott, 90°-os íves görgőspálya. A darab a kanyarban a pályával együtt fordul.',
+    params: [sel('turn', 'Kanyar iránya', 'jobb', { jobb: 'Jobbra', bal: 'Balra' }), sel('r', 'Sugár a pálya közepén', '1', { 1: '1 cella', 1.5: '1,5 cella', 2: '2 cella' }), num('speed', 'Sebesség a pálya közepén', 1, 0.2, 2.5, 0.1, 'cella/s'), LEVEL, RAIL('ket'), LEGS],
+    signals: () => [Q('Fut', 'Görgők futnak'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a pálya visszafelé visz.' })],
+    size: (p) => [+p.r + 0.5, +p.r + 0.5],
+    build: (p) => {
+      const c = curve(p), S = Math.round(c.s * 32), h = p.h, ro = S, ri = S - 16, m = new Vox(S, h + 3, S), [b, j] = rails(p), out = c.k > 0 ? b : j, inn = c.k > 0 ? j : b;
+      for (let k = 0; k < S; k++) for (let i = 0; i < S; i++) {
+        const z = c.k > 0 ? S - 1 - k : k, r = Math.hypot(i + 0.5, z + 0.5), fi = Math.atan2(i + 0.5, z + 0.5) * (r - 0.5);
+        if (r > ro || r < ri) continue;
+        const eO = r > ro - 1.2, eI = r < ri + 1.2;
+        if (!eO && !eI) { m.set(i, h - 6, k, C.dark); continue; }
+        m.box(i, h - 5, k, 1, 4, 1, C.frame);
+        if ((eO && out) || (eI && inn)) { m.box(i, h + 1, k, 1, 2, 1, C.yellow, 0.03); if (Math.floor(fi) % 6 === 2) m.box(i, h - 1, k, 1, 2, 1, C.steel); }
+      }
+      // iránynyíl a pálya belépő végén
+      const zo = c.k > 0 ? 0 : S - 1; m.set(3, h - 2, zo, C.amber); m.set(4, h - 3, zo, C.amber); m.set(3, h - 4, zo, C.amber);
+      const gs = [g('fix', m, -S / 2, 0, -S / 2)];
+      if (p.legs !== 'nincs') {
+        const bak = p.legs === 'bak', y = bak ? h - 4 : h - 6, l = new Vox(S + 6, y, S + 6);
+        for (const fi of [0.16, Math.PI / 4, Math.PI / 2 - 0.16]) for (const r of bak ? [c.R + 0.62, c.R - 0.62] : [c.R + 0.36, c.R - 0.36]) {
+          if (bak && r < 0.45 && Math.abs(fi - Math.PI / 4) > 0.1) continue;      // a szűk ív belső oldalán egy láb is elég
+          const q = c.at(r, fi), x = Math.round((q.x + c.s) * 16) + 2, z = Math.round((q.z + c.s) * 16) + 2; l.box(x, 0, z, 2, y, 2, C.leg).box(x - 1, 0, z - 1, 4, 1, 4, C.dark);
+        }
+        gs.push(g('labak', l, -S / 2 - 3, 0, -S / 2 - 3));
+      }
+      return gs;
+    },
+    rollers: (p) => { const c = curve(p), n = Math.round(c.R * Math.PI / 2 * 4); return Array.from({ length: n }, (_, i) => { const q = c.at(c.R, (i + 0.5) / n * Math.PI / 2); return { x: q.x * 16, z: q.z * 16, len: 14, yaw: q.yaw, thin: c.R < 1.2 }; }); },
+  },
+  fordito: {
+    name: 'Fordítóasztal', cat: 'Anyagmozgatás', prefix: 'Fordito', desc: 'Forgatható görgősor: a darabot 90°-kal elfordítja, így egyenesen vagy oldalra adható tovább. A Fordul jel alatt elfordul, elvételekor visszaáll.',
+    params: [sel('turn', 'Fordulás iránya', 'jobb', { jobb: 'Jobbra 90°', bal: 'Balra 90°' }), num('tout', 'Fordulási idő', 1.5, 0.3, 10, 0.1, 's'), num('speed', 'Görgők sebessége', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL],
+    signals: () => [Q('Fut', 'Görgők futnak'), Q('Vissza', 'Görgők vissza', { opt: true, hint: 'A Fut jellel együtt a görgők visszafelé visznek.' }), Q('Fordul', 'Asztal elfordítása'),
+      I('Alap', 'Alaphelyzetben', { opt: true }), I('Elfordulva', '90°-ra elfordulva', { opt: true }), I('Darab', 'Darab az asztalon', { opt: true, hint: 'Az asztallal együtt forduló érzékelő: akkor jelez, amikor a darab középre ér.' })],
+    size: () => [1.5, 1.5], carrier: 'fordul',
+    build: (p) => {
+      const h = p.h, m = new Vox(24, h, 24), r = new Vox(24, h, 24);
+      for (const x of [1, 21]) for (const z of [1, 21]) leg(m, x, z, h - 3);
+      if (h > 9) { m.cyl('y', 12, 12, 5, 0, h - 7, C.frame).cyl('y', 12, 12, 7, 0, 1, C.dark).box(17, 1, 9, 4, Math.min(5, h - 8), 6, C.blue); }
+      for (let x = 0; x < 24; x++) for (let z = 0; z < 24; z++) if (Math.hypot(x + 0.5 - 12, z + 0.5 - 12) > 12.4) m.box(x, h - 3, z, 1, 1, 1, C.yellow);
+      r.cyl('y', 12, 12, 12, h - 6, 1, C.dark);
+      for (const z of [4, 19]) r.box(3, h - 5, z, 18, 4, 1, C.frame);
+      for (const z of [4, 19]) { r.set(12, h - 2, z, C.amber); r.set(13, h - 3, z, C.amber); r.set(12, h - 4, z, C.amber); }
+      return [g('fix', m, -12, 0, -12), g('asztal', r, -12, 0, -12, { carry: true })];
+    },
+    rollers: () => [-10, -6, -2, 2, 6, 10].map((x) => ({ x, z: 0, len: Math.abs(x) === 10 ? 8 : 14, yaw: 0 })),
+  },
+  emelo: {
+    name: 'Emelő', cat: 'Anyagmozgatás', prefix: 'Emelo', desc: 'Görgős kocsi két vagy három szint között. A Fel és a Le jel alatt mozog, nélkülük megáll; a szinteket érzékelő jelzi. Bármelyik végén és bármelyik szinten csatlakozhat hozzá pálya.',
+    params: [num('len', 'Kocsi hossza', 1, 1, 3, 1, 'cella'), Object.assign({}, LEVEL, { label: 'Alsó szint magassága' }), num('up', 'Felső szint az alsó fölött', 24, 12, 64, 1, 'voxel'),
+      sel('levels', 'Szintek', '3', { 2: 'Kettő: alsó és felső', 3: 'Három: alsó, középső, felső' }), num('mid', 'Középső szint az alsó fölött', 12, 4, 60, 1, 'voxel', (p) => p.levels === '3'),
+      num('lift', 'Emelési sebesség', 1, 0.2, 1.5, 0.1, 'cella/s'), num('speed', 'Görgők sebessége', 1, 0.2, 3, 0.1, 'cella/s')],
+    signals: (p) => [Q('Fel', 'Emelés'), Q('Le', 'Süllyesztés'), Q('Fut', 'Görgők futnak'), Q('Vissza', 'Görgők vissza', { opt: true, hint: 'A Fut jellel együtt a görgők visszafelé visznek.' }), I('Lent', 'Alsó szinten')]
+      .concat(p.levels === '3' ? [I('Kozep', 'Középső szinten')] : [], [I('Fent', 'Felső szinten'), I('Darab', 'Darab a kocsin', { opt: true, hint: 'A kocsival együtt mozgó érzékelő: akkor jelez, amikor a darab középre ér.' })]),
+    size: (p) => [p.len, 1.5], carrier: 'emel',
+    fix: (p) => { p.mid = Math.min(p.mid, p.up - 4); },
+    info: (p) => 'A csatlakozó pályák munkamagassága: ' + [p.h].concat(p.levels === '3' ? [p.h + p.mid] : [], [p.h + p.up]).join(', ') + ' voxel.',
+    build: (p) => {
+      const L = p.len * 16, h = p.h, H = h + p.up + 14, m = new Vox(8, H + 4, 24), k = new Vox(L, 9, 16);
+      for (const z of [0, 21]) { m.box(1, 0, z, 6, H, 1, C.frame).box(1, 0, z + 2, 6, H, 1, C.frame).box(2, 0, z + 1, 4, H, 1, C.dark).box(0, 0, z, 8, 1, 3, C.dark); for (let y = 6; y < H; y += 8) m.box(1, y, z ? 23 : 0, 6, 1, 1, C.amber); }
+      m.box(1, H, 0, 6, 2, 24, C.frame).box(1, H, 8, 6, 4, 8, C.blue);
+      // szintjelölők az oszlopon
+      for (const y of [h].concat(p.levels === '3' ? [h + p.mid] : [], [h + p.up])) for (const z of [0, 23]) m.box(1, y - 1, z, 6, 2, 1, C.yellow, 0);
+      k.box(0, 0, 1, L, 1, 14, C.dark);
+      for (const z of [0, 15]) { k.box(0, 0, z, L, 5, 1, C.orange).box(0, 7, z, L, 2, 1, C.orange); for (const x of [0, L - 1]) k.box(x, 5, z, 1, 2, 1, C.orange); }
+      return [g('fix', m, -4, 0, -12), g('kocsi', k, -L / 2, h - 6, -8, { carry: true })];
+    },
+    rollers: (p) => ROLL(p.len),
   },
   csuszda: {
     name: 'Csúszda', cat: 'Anyagmozgatás', prefix: 'Csuszda', desc: 'Lejtős pálya, hajtás nélkül. A munkamagasság a felső vége.', passive: true,
@@ -91,18 +215,20 @@ export const ELEMENTS = {
     },
   },
   adagolo: {
-    name: 'Darabadagoló', cat: 'Darabok', prefix: 'Adagolo', desc: 'A szalag fölé állítható tár: az Adagol jel alatt a megadott időközönként ejt egy darabot.',
-    params: [sel('mix', 'Darabok', 'vegyes', Object.fromEntries(Object.entries(MIXES).map(([k, v]) => [k, v.name]))), num('ival', 'Időköz', 3, 0.5, 20, 0.5, 's'),
+    name: 'Darabadagoló', cat: 'Darabok', prefix: 'Adagolo', desc: 'A szalag fölé állítható tár: az Adagol jel alatt a megadott időközönként ejt egy darabot. A darabokat te állítod össze.',
+    params: [{ key: 'items', label: 'Darabok', kind: 'parts', def: partsOf('kicsi', 'magas', 'fem') }, sel('order', 'Sorrend', 'veletlen', { veletlen: 'Véletlenszerű, az arányok szerint', sor: 'Sorban, az arányok szerint' }), num('ival', 'Időköz', 3, 0.5, 20, 0.5, 's'),
       sel('mode', 'Vezérlés', 'plc', { plc: 'Jelre adagol', auto: 'Folyamatosan (jel nélkül)' }), LEVEL],
     signals: (p) => (p.mode === 'auto' ? [] : [Q('Adagol', 'Adagolás')]),
-    size: () => [0.875, 1.5],
+    // a tár a legnagyobb darabhoz igazodik: nyílás (w × d) és szabad magasság a szalag fölött
+    bin: (p) => { const e = (v) => Math.max(10, 2 * Math.ceil(v / 2) + 2), mx = (k) => Math.max(...p.items.map((q) => q[k])); return { w: e(mx('w')), d: e(mx('d')), y: Math.max(15, mx('h') + 2) }; },
+    size: (p) => [(ELEMENTS.adagolo.bin(p).w + 4) / 16, 1.5],
     build: (p) => {
-      const y = p.h + 15, m = new Vox(14, y + 15, 24);
-      for (const x of [1, 11]) for (const z of [0, 22]) m.box(x, 0, z, 2, y, 2, C.leg).box(x - 1, 0, z, 4, 1, 2, C.dark);
-      m.box(0, y, 0, 14, 2, 24, C.frame).box(2, y, 7, 10, 2, 10, null);
-      m.box(0, y + 2, 5, 14, 11, 14, C.orange).box(2, y + 2, 7, 10, 11, 10, null);
-      m.box(0, y + 11, 5, 14, 2, 14, C.dark).box(2, y + 11, 7, 10, 2, 10, null);
-      return [g('fix', m, -7, 0, -12), g('led', cube(3, 2, 1, C.green, 0), -1, y + 6, 7, { glow: C.green })];
+      const b = ELEMENTS.adagolo.bin(p), X = b.w + 4, D = b.d + 4, z0 = 12 - D / 2, y = p.h + b.y, m = new Vox(X, y + 15, 24);
+      for (const x of [1, X - 3]) for (const z of [0, 22]) m.box(x, 0, z, 2, y, 2, C.leg).box(x - 1, 0, z, 4, 1, 2, C.dark);
+      m.box(0, y, 0, X, 2, 24, C.frame).box(2, y, z0 + 2, b.w, 2, b.d, null);
+      m.box(0, y + 2, z0, X, 11, D, C.orange).box(2, y + 2, z0 + 2, b.w, 11, b.d, null);
+      m.box(0, y + 11, z0, X, 2, D, C.dark).box(2, y + 11, z0 + 2, b.w, 2, b.d, null);
+      return [g('fix', m, -X / 2, 0, -12), g('led', cube(3, 2, 1, C.green, 0), -1, y + 6, D / 2, { glow: C.green })];
     },
   },
   lada: {
@@ -165,6 +291,19 @@ export const ELEMENTS = {
     signals: () => [I('Jel', 'Fém érzékelve')], size: () => [0.25, 0.25], ray: { metal: true, color: 0x39a0ff },
     build: (p) => sensor(p, C.steel, C.blue),
   },
+  felso: {
+    name: 'Felső érzékelő', cat: 'Érzékelők', prefix: 'Felso', desc: 'Karon a pálya fölé nyúlik, és lefelé néz a darabokra. A legkisebb magassággal állítod be, hogy az alacsony darabot is lássa, vagy csak a magasat.',
+    params: [sel('kind', 'Típus', 'opt', { opt: 'Optikai (minden tárgyat lát)', ind: 'Induktív (csak a fémet)' }), num('off', 'Fej a munkamagasság fölött', 20, 8, 40, 1, 'voxel'), num('min', 'Legkisebb érzékelt magasság', 2, 1, 30, 1, 'voxel'),
+      num('arm', 'Kar hossza az oszlopig', 10, 10, 32, 1, 'voxel'), sel('contact', 'Kimenet', 'NO', { NO: 'Záró (NO): tárgynál 1', NC: 'Nyitó (NC): tárgynál 0' }), LEVEL],
+    fix: (p) => { p.min = Math.min(p.min, p.off - 2); },
+    signals: (p) => [I('Jel', p.kind === 'ind' ? 'Fém érzékelve' : 'Tárgy érzékelve')], size: () => [0.25, 0.25], ray: { down: true },
+    build: (p) => {
+      const y = p.h + p.off, m = new Vox(4, y + 6, p.arm + 5), ind = p.kind === 'ind';      // z = 2: a pálya közepe, az oszlop a +z oldalon
+      m.box(1, 0, p.arm + 2, 2, y + 4, 2, C.leg).box(0, 0, p.arm + 1, 4, 1, 4, C.dark).box(1, y + 3, 1, 2, 2, p.arm + 3, C.frame);
+      m.box(0, y, 0, 4, 4, 4, ind ? C.steel : C.dark).box(1, y, 1, 2, 1, 2, ind ? C.blue : C.red);
+      return [g('fix', m, -2, 0, -2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 5, -1, { glow: C.yellow })];
+    },
+  },
   gomb: {
     name: 'Nyomógomb', cat: 'Kezelés és jelzés', prefix: 'Gomb', desc: 'Addig jelez, amíg nyomva tartod. A leállító gomb az iparban nyitó (NC) érintkezős.',
     params: [sel('color', 'Szín', 'green', { green: 'Zöld', red: 'Piros', blue: 'Kék', yellow: 'Sárga', white: 'Fehér' }), sel('contact', 'Érintkező', 'NO', { NO: 'Záró (NO)', NC: 'Nyitó (NC)' })],
@@ -221,6 +360,12 @@ export const ELEMENTS = {
   },
 };
 
+// az érzékelő sugara: kiindulópont, hossz, irány, szín; metal = csak a fémet látja
+export function rayOf(e) {
+  const r = ELEMENTS[e.type].ray, p = e.p;
+  if (r.down) return { x: 0, y: p.h + p.off, len: (p.off - p.min) / 16, down: true, metal: p.kind === 'ind', color: p.kind === 'ind' ? 0x39a0ff : 0xff3a2a };
+  return { x: 2, y: p.h + p.off, len: p.range, down: false, metal: r.metal, color: r.color };
+}
 function sensor(p, body, accent) {
   const y = p.h + p.off, m = new Vox(4, y + 3, 4);
   m.box(1, 0, 1, 2, y - 1, 2, C.leg).box(0, 0, 0, 4, 1, 4, C.dark);
@@ -235,5 +380,5 @@ function post(col) {
 
 export const CATEGORIES = ['Anyagmozgatás', 'Darabok', 'Beavatkozók', 'Érzékelők', 'Kezelés és jelzés', 'Környezet'];
 export const defOf = (type) => ELEMENTS[type];
-export function defaultParams(type) { const o = {}; for (const p of ELEMENTS[type].params) o[p.key] = p.def; return o; }
+export function defaultParams(type) { const o = {}; for (const p of ELEMENTS[type].params) o[p.key] = structuredClone(p.def); return o; }
 export const signalsOf = (e) => ELEMENTS[e.type].signals(e.p);

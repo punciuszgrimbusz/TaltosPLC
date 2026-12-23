@@ -1,13 +1,14 @@
 // Beépített példajelenetek a hozzájuk tartozó PLC-programmal
 import T from '../../app/src/core.js';
+import { partsOf } from './elements.js';
 import { createScene, createElem } from './scene.js';
 
 const NO = (op) => ({ t: 'C', k: 'NO', op }), NC = (op) => ({ t: 'C', k: 'NC', op }), P = (op) => ({ t: 'C', k: 'P', op, mem: '' }), CO = (k, op) => ({ t: 'O', k, op });
 const PAR = (...brs) => ({ t: 'P', branches: brs.map((items) => ({ t: 'S', items })) });
 const net = (title, comment, items) => Object.assign(T.newNetwork(items), { title, comment });
 
-function attach(scene, name, tags, nets) {
-  const sol = T.createSolution(name), plc = T.createPlc('esp32c6-supermini', 'PLC_1');
+function attach(scene, name, tags, nets, cpu) {
+  const sol = T.createSolution(name), plc = T.createPlc(cpu || 'esp32c6-supermini', 'PLC_1');
   plc.tags = tags.map(([n, addr, comment]) => ({ name: n, type: 'Bool', addr, comment }));
   plc.blocks[0].networks = nets;
   sol.devices.push(plc);
@@ -19,7 +20,7 @@ function add(s, type, name, x, z, rot, p, io) { const e = createElem(s, type, x,
 function valogato() {
   const s = createScene('Válogatószalag');
   add(s, 'szalag', 'Szalag', 0, 0, 0, { len: 8, speed: 1 }, { Fut: '%Q0.0' });
-  add(s, 'adagolo', 'Adagolo', -3.25, 0, 0, { mix: 'magassag', ival: 3 }, { Adagol: '%Q0.1' });
+  add(s, 'adagolo', 'Adagolo', -3.25, 0, 0, { items: partsOf('kicsi', 'magas'), ival: 3 }, { Adagol: '%Q0.1' });
   add(s, 'optikai', 'Magas', 0.5, 0.75, 1, { off: 10, range: 1 }, { Jel: '%I0.2' });
   add(s, 'optikai', 'Hengernel', 1.375, 0.75, 1, { off: 4, range: 1 }, { Jel: '%I0.3' });
   add(s, 'henger', 'Henger', 1, 1, 1, { stroke: 1, tout: 0.4 }, { Ki: '%Q0.2', Hatul: '%I0.4', Elol: '%I0.5' });
@@ -53,7 +54,7 @@ function valogato() {
 function femValogato() {
   const s = valogato();
   s.name = 'Fémválogató (feladat)';
-  s.elems.find((e) => e.name === 'Adagolo').p.mix = 'anyag';
+  s.elems.find((e) => e.name === 'Adagolo').p.items = partsOf('kicsi', 'fem');
   const old = s.elems.find((e) => e.name === 'Magas'), n = createElem(s, 'induktiv', old.x, old.z, old.rot, {});
   n.name = 'Fem'; n.io = { Jel: '%I0.2' };
   s.elems[s.elems.indexOf(old)] = n;
@@ -61,7 +62,70 @@ function femValogato() {
   s.plc = null; s.mode = 'kezi';
   return s;
 }
+// két szintre válogat az emelővel, az alsó soron a fémet a fordítóasztal oldalra adja
+function ketszint() {
+  const s = createScene('Kétszintes válogató'), hi = 40, mid = 28, lo = 16;
+  add(s, 'szalag', 'Szalag', -2.5, 0, 0, { len: 4, h: mid }, { Fut: '%Q0.0' });
+  add(s, 'adagolo', 'Adagolo', -3.75, 0, 0, { h: mid, ival: 2, items: [
+    { id: 'd1', name: 'Kék doboz', shape: 'doboz', w: 8, d: 8, h: 7, color: '#2f74d6', metal: false, share: 1 }, { id: 'd2', name: 'Narancs torony', shape: 'doboz', w: 8, d: 8, h: 14, color: '#e5761c', metal: false, share: 1 },
+    { id: 'd3', name: 'Fémkocka', shape: 'doboz', w: 8, d: 8, h: 8, color: '#b4bec6', metal: true, share: 1 }, { id: 'd4', name: 'Zöld hordó', shape: 'henger', w: 8, d: 8, h: 10, color: '#3fae5a', metal: false, share: 1 }] }, { Adagol: '%Q0.1' });
+  add(s, 'optikai', 'Belepo', -2.75, 0.75, 1, { h: mid, off: 3 }, { Jel: '%I1.3' });
+  add(s, 'felso', 'Magas', -2, 0, 0, { h: mid, min: 12 }, { Jel: '%I0.2' });
+  add(s, 'induktiv', 'Fem', -1.25, 0.75, 1, { h: mid, off: 4 }, { Jel: '%I0.3' });
+  add(s, 'emelo', 'Emelo', 0, 0, 0, { h: lo, up: hi - lo, mid: mid - lo }, { Fel: '%Q0.2', Le: '%Q0.3', Fut: '%Q0.4', Lent: '%I0.4', Kozep: '%I0.5', Fent: '%I0.6', Darab: '%I0.7' });
+  add(s, 'gorgos', 'Felso_1', 1.5, 0, 0, { len: 2, h: hi, legs: 'nincs' }, { Fut: '%Q0.7' });
+  add(s, 'gorgos', 'Felso_2', 3.5, 0, 0, { len: 2, h: hi }, { Fut: '%Q0.7' });
+  add(s, 'csuszda', 'Csuszda', 6, 0, 0, { len: 3, drop: 28, h: hi });
+  add(s, 'lada', 'Lada_magas', 8.25, 0, 0, { size: 1.5, wall: 7, empty: 6 });
+  add(s, 'iv', 'Also_iv', 1.25, 0.25, 0, { h: lo }, { Fut: '%Q0.7' });
+  add(s, 'gorgos', 'Also', 1.5, 2, 3, { len: 2, h: lo }, { Fut: '%Q0.7' });
+  add(s, 'fordito', 'Asztal', 1.5, 3.75, 3, { h: lo, turn: 'bal' }, { Fut: '%Q0.5', Fordul: '%Q0.6', Alap: '%I1.0', Elfordulva: '%I1.1', Darab: '%I1.2' });
+  add(s, 'lada', 'Lada_muanyag', 1.5, 5.25, 0, { size: 1.5, wall: 9, empty: 6 });
+  add(s, 'lada', 'Lada_fem', 3, 3.75, 0, { size: 1.5, wall: 9, empty: 6 });
+  add(s, 'gomb', 'Start', -2.5, 2.25, 3, { color: 'green' }, { Jel: '%I0.0' });
+  add(s, 'gomb', 'Stop', -1.75, 2.25, 3, { color: 'red', contact: 'NC' }, { Jel: '%I0.1' });
+  add(s, 'oszlop', 'Jelzo', -3.5, 2.25, 0, {}, { Zold: '%Q1.0', Piros: '%Q1.1' });
+  add(s, 'szekreny', 'Szekreny', -4.75, 2.25, 3, {});
+  const TON = (inst, pt) => ({ t: 'B', k: 'TON', dt: '', dt2: '', inst, pins: { PT: pt, ET: '' } }), n = (x) => NO('"' + x + '"'), c = (x) => NC('"' + x + '"'), o = (k, x) => CO(k, '"' + x + '"');
+  attach(s, 'Ketszintes_valogato', [
+    ['Start', '%I0.0', 'Start nyomógomb (záró)'], ['Stop', '%I0.1', 'Stop nyomógomb (nyitó: nyugalomban 1)'], ['Magas_erzekelo', '%I0.2', 'Csak a magas darab takarja'], ['Fem_erzekelo', '%I0.3', 'Induktív érzékelő'],
+    ['Emelo_lent', '%I0.4', 'Emelő az alsó szinten'], ['Emelo_kozep', '%I0.5', 'Emelő a középső szinten (itt fogad)'], ['Emelo_fent', '%I0.6', 'Emelő a felső szinten'], ['Emelo_darab', '%I0.7', 'Darab a kocsin'],
+    ['Asztal_alap', '%I1.0', 'Fordítóasztal alaphelyzetben'], ['Asztal_elfordulva', '%I1.1', 'Fordítóasztal 90°-on'], ['Asztal_darab', '%I1.2', 'Darab az asztal közepén'], ['Belepo', '%I1.3', 'Darab érkezett a szalagra'],
+    ['Szalag', '%Q0.0', 'Érkező szalag'], ['Adagolo', '%Q0.1', 'Darabadagoló'], ['Emelo_fel', '%Q0.2', 'Emelés'], ['Emelo_le', '%Q0.3', 'Süllyesztés'], ['Emelo_gorgok', '%Q0.4', 'A kocsi görgői'],
+    ['Asztal_gorgok', '%Q0.5', 'Az asztal görgői'], ['Asztal_fordul', '%Q0.6', 'Asztal elfordítása'], ['Palyak', '%Q0.7', 'Az alsó és a felső görgőspályák'], ['Zold_lampa', '%Q1.0', 'Üzem'], ['Piros_lampa', '%Q1.1', 'Áll'],
+    ['Uzem', '%M0.0', 'A gép üzemel'], ['Darab_uton', '%M0.1', 'Darab van a szalagon'], ['Magas_darab', '%M0.2', 'Az aktuális darab magas'], ['Fem_darab', '%M0.3', 'Az aktuális darab fém'],
+    ['Szallit', '%M0.4', 'A kocsin darab van, szállítás vagy kiadás'], ['Fentrol_jon', '%M0.5', 'Az emelő utoljára fent járt'], ['Kiad', '%M0.6', 'A kocsi a célszinten, kiadja a darabot'], ['Kiadva', '%M0.7', 'A darab elhagyta a kocsit'],
+    ['Also_foglalt', '%M1.0', 'Darab van az alsó soron'], ['Asztal_fem', '%M1.1', 'Az alsó soron fém darab van'], ['Asztalon', '%M1.2', 'A darab elérte az asztal közepét'], ['Asztal_kesz', '%M1.3', 'A darab elhagyta az asztalt'],
+  ], [
+    net('Üzem: öntartás', 'A Stop gomb nyitó érintkezős, ezért nyugalomban 1.', [PAR([n('Start')], [n('Uzem')]), n('Stop'), o('=', 'Uzem')]),
+    net('Érkező szalag', 'Csak akkor jár, ha az emelő a középső szinten fogadni tud.', [n('Uzem'), n('Emelo_kozep'), c('Szallit'), o('=', 'Szalag')]),
+    net('Adagoló', 'Egyszerre egy darab van úton az emelőig.', [n('Szalag'), c('Darab_uton'), o('=', 'Adagolo')]),
+    net('Darab úton', '', [n('Belepo'), o('S', 'Darab_uton')]),
+    net('Magas darab megjegyzése', '', [n('Magas_erzekelo'), o('S', 'Magas_darab')]),
+    net('Fém darab megjegyzése', '', [n('Fem_erzekelo'), o('S', 'Fem_darab')]),
+    net('Darab a kocsin', 'Innen kezdve a kocsi szállít, a szalag megáll.', [n('Szalag'), n('Emelo_darab'), o('S', 'Szallit'), o('R', 'Darab_uton')]),
+    net('Honnan jön az emelő: fentről', '', [n('Emelo_fent'), o('S', 'Fentrol_jon')]),
+    net('Honnan jön az emelő: lentről', '', [n('Emelo_lent'), o('R', 'Fentrol_jon')]),
+    net('Emelés', 'Magas darabbal a felső szintig, üresen lentről a középsőig.', [n('Uzem'), PAR([n('Szallit'), n('Magas_darab'), c('Emelo_fent')], [c('Szallit'), c('Emelo_kozep'), c('Fentrol_jon')]), o('=', 'Emelo_fel')]),
+    net('Süllyesztés', 'A többi darabbal az alsó szintig, üresen fentről a középsőig.', [n('Uzem'), PAR([n('Szallit'), c('Magas_darab'), c('Emelo_lent')], [c('Szallit'), c('Emelo_kozep'), n('Fentrol_jon')]), o('=', 'Emelo_le')]),
+    net('Kiadás a célszinten', 'Lent csak akkor, ha az alsó sor szabad.', [n('Uzem'), n('Szallit'), PAR([n('Magas_darab'), n('Emelo_fent')], [c('Magas_darab'), n('Emelo_lent'), c('Also_foglalt')]), o('=', 'Kiad')]),
+    net('A kocsi görgői', 'Fogadáskor és kiadáskor járnak.', [PAR([n('Szalag')], [n('Kiad')]), o('=', 'Emelo_gorgok')]),
+    net('A darab elhagyta a kocsit', 'Az érzékelő után még egy másodperc kell, hogy a darab teljesen átérjen.', [n('Kiad'), c('Emelo_darab'), TON('Kiadas_ido', 'T#1s'), o('=', 'Kiadva')]),
+    net('Átadás az alsó sornak: fém', '', [n('Kiadva'), c('Magas_darab'), n('Fem_darab'), o('S', 'Asztal_fem')]),
+    net('Átadás az alsó sornak', '', [n('Kiadva'), c('Magas_darab'), o('S', 'Also_foglalt')]),
+    net('Szállítás vége', '', [n('Kiadva'), o('R', 'Szallit'), o('R', 'Magas_darab'), o('R', 'Fem_darab')]),
+    net('Darab az asztal közepén', '', [n('Also_foglalt'), n('Asztal_darab'), o('S', 'Asztalon')]),
+    net('Az asztal elfordítása', 'Csak a fém darabbal fordul.', [n('Uzem'), n('Asztalon'), n('Asztal_fem'), o('=', 'Asztal_fordul')]),
+    net('Az asztal görgői', 'Fogadáskor alaphelyzetben; a műanyagot egyenesen, a fémet elfordulva adja tovább.', [n('Uzem'), n('Also_foglalt'), PAR([c('Asztalon'), n('Asztal_alap')], [n('Asztalon'), c('Asztal_fem')], [n('Asztalon'), n('Asztal_elfordulva')]), o('=', 'Asztal_gorgok')]),
+    net('A darab elhagyta az asztalt', '', [n('Asztalon'), n('Asztal_gorgok'), c('Asztal_darab'), TON('Asztal_ido', 'T#1s200ms'), o('=', 'Asztal_kesz')]),
+    net('Alsó sor szabad', '', [n('Asztal_kesz'), o('R', 'Asztalon'), o('R', 'Asztal_fem'), o('R', 'Also_foglalt')]),
+    net('Görgőspályák és üzemlámpa', '', [n('Uzem'), o('=', 'Palyak'), o('=', 'Zold_lampa')]),
+    net('Jelzőlámpa: áll', '', [c('Uzem'), o('=', 'Piros_lampa')]),
+  ], 'taltos-s3');
+  return s;
+}
 export const EXAMPLES = [
   { id: 'valogato', name: 'Válogatószalag', desc: 'Kész programmal: a magas darabokat a henger lelöki, az alacsonyak továbbmennek.', make: valogato },
+  { id: 'ketszint', name: 'Kétszintes válogató', desc: 'Kész programmal: az emelő a magas darabot fentre, a többit lentre viszi, a fémet a fordítóasztal oldalra adja.', make: ketszint },
   { id: 'fem', name: 'Fémválogató – feladat', desc: 'Kész gép, program nélkül: a fém darabokat kell a hengerrel kiválogatni. A programot a Studióban írd meg.', make: femValogato },
 ];

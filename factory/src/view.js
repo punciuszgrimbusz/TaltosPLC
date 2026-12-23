@@ -1,8 +1,8 @@
 // Voxeles 3D megjelenítés (Three.js): csarnok, elemek, darabok, kijelölés, kamera
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ELEMENTS, PARTS, partModel } from './elements.js';
-import { meshVox, V } from './voxel.js';
+import { ELEMENTS, rayOf, partModel, partKey } from './elements.js';
+import { Vox, meshVox, V } from './voxel.js';
 
 const canvasTex = (w, h, draw, repeat) => {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -90,6 +90,7 @@ export class View {
   }
   makeElem(e, ghost) {
     const def = ELEMENTS[e.type], key = e.type + JSON.stringify(e.p), o = { key, nodes: {}, group: new THREE.Group(), own: [] };
+    if (def.carrier) { o.carrier = new THREE.Group(); o.turns = def.carrier === 'fordul'; o.group.add(o.carrier); }      // az elemmel együtt forduló / emelkedő rész
     for (const g of def.build(e.p)) {
       let mat = ghost ? this.ghostMat : this.mat;
       if (g.glow !== undefined && !ghost) { mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: g.glow, emissiveIntensity: 0 }); o.own.push(mat); }
@@ -97,8 +98,9 @@ export class View {
       m.castShadow = !ghost; m.receiveShadow = !ghost;
       if (g.tilt) { m.position.set(g.tilt.x * V, g.tilt.y * V, g.pos[2] * V); m.rotation.z = g.tilt.angle; } else m.position.set(g.pos[0] * V, g.pos[1] * V, g.pos[2] * V);
       m.userData = { base: m.position.clone(), move: g.move, glow: g.glow !== undefined, dim: g.dim || 0 };
-      o.nodes[g.name] = m; o.group.add(m);
+      o.nodes[g.name] = m; (g.carry ? o.carrier : o.group).add(m);
     }
+    if (def.rollers) this.makeRollers(o, def.rollers(e.p), e.p.h, ghost);
     if (def.belt) {
       const b = def.belt(e.p), t = this.beltTex.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(b.len, 1);
       const mat = ghost ? this.ghostMat.clone() : new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }), geo = new THREE.PlaneGeometry(b.len, 1);
@@ -114,11 +116,28 @@ export class View {
       this.drawSign(o, 0);
     }
     if (def.ray) {
-      const mat = new THREE.MeshBasicMaterial({ color: def.ray.color, transparent: true, opacity: 0.4, depthWrite: false }), geo = new THREE.BoxGeometry(1, 0.025, 0.025); geo.translate(0.5, 0, 0);
-      const m = new THREE.Mesh(geo, mat); m.position.set(2 * V, (e.p.h + e.p.off) * V, 0); m.scale.x = e.p.range; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
+      const r = rayOf(e), mat = new THREE.MeshBasicMaterial({ color: r.color, transparent: true, opacity: 0.4, depthWrite: false }), geo = new THREE.BoxGeometry(1, 0.025, 0.025); geo.translate(0.5, 0, 0);
+      const m = new THREE.Mesh(geo, mat); m.position.set(r.x * V, r.y * V, 0); if (r.down) m.rotation.z = -Math.PI / 2; m.scale.x = o.range = r.len; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
     }
     this.place(o, e);
     return o;
+  }
+  // görgősor: hosszanként egy példányosított háló, a forgást a rollTo() állítja
+  makeRollers(o, list, h, ghost) {
+    const by = new Map(); for (const r of list) { const k = r.len + (r.thin ? 't' : ''); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+    o.rollers = [];
+    for (const [k, rs] of by) {
+      const len = rs[0].len, geo = this.bufGeo('gorgo|' + k, () => { const m = new Vox(4, 4, len); m.cyl('z', 2, 2, 2.3, 0, len, 0xaab4bc, 0.05); if (rs[0].thin) { m.box(0, 0, 0, 1, 4, len, null).box(3, 0, 0, 1, 4, len, null); m.box(0, 1, 0, 4, 2, len, 0xaab4bc, 0.05); } for (let z = 1; z < len - 1; z++) { m.set(1, 3, z, 0x59646c); m.set(2, 0, z, 0x59646c); } return m; });
+      if (!geo.userData.c) { geo.translate(-2 * V, -2 * V, -len * V / 2); geo.computeBoundingSphere(); geo.userData.c = true; }
+      const m = new THREE.InstancedMesh(geo, ghost ? this.ghostMat : this.mat, rs.length); m.castShadow = !ghost; m.receiveShadow = !ghost;
+      o.rollers.push({ m, rs, y: h * V - 2 * V }); o.own.push(m); (o.carrier || o.group).add(m);
+    }
+    this.rollTo(o, 0);
+  }
+  rollTo(o, dist) {
+    const a = Math.round(dist / (2 * V) * 8) / 8; if (o.rollA === a) return; o.rollA = a;
+    const M = new THREE.Matrix4(), R = new THREE.Matrix4();
+    for (const { m, rs, y } of o.rollers) { rs.forEach((r, i) => { M.makeRotationY(r.yaw).multiply(R.makeRotationZ(-a)).setPosition(r.x * V, y, r.z * V); m.setMatrixAt(i, M); }); m.instanceMatrix.needsUpdate = true; if (!m.boundingSphere) m.computeBoundingSphere(); }
   }
   drawSign(o, n) {
     if (o.sign.n === n) return; o.sign.n = n;
@@ -172,8 +191,10 @@ export class View {
     for (const [id, o] of this.elems) {
       const i = sim && sim.byId.get(id), n = o.nodes, mv = i ? mix(i.prevMove, i.move) : 0;
       const glow = (k, on) => { const m = n[k]; if (m) { m.material.emissiveIntensity = on ? 0.95 : m.userData.dim; m.material.color.setScalar(on || m.userData.dim ? 1 : 0.35); } };
+      if (o.rollers) this.rollTo(o, mv);
+      if (o.carrier) { const q = i ? mix(i.prevPos, i.pos) : 0; if (o.turns) o.carrier.rotation.y = q; else o.carrier.position.y = q; }
       if (o.belt) o.belt.offset.x = -Math.floor((((mv % 1) + 1) % 1) * 16) / 16;
-      if (o.beam) { const p = i ? i.hit : null, len = i ? i.e.p.range : o.beam.scale.x; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); }
+      if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); }
       if (o.sign) this.drawSign(o, i ? i.count : 0);
       if (n.lap) for (const k of ['lap', 'rud']) { const m = n[k]; if (!m) continue; const u = m.userData; if (u.move === 'x') m.position.x = u.base.x + mv; else m.position.y = u.base.y - mv; }
       if (n.ledSzelep) { glow('ledSzelep', i && i.on); glow('ledHatul', !i || i.move <= 0.02 * i.e.p.stroke); glow('ledElol', i && i.move >= 0.98 * i.e.p.stroke); }
@@ -187,7 +208,7 @@ export class View {
     if (sim) for (const q of sim.parts) {
       live.add(q.id);
       let m = this.parts.get(q.id);
-      if (!m) { const d = PARTS[q.kind], g = this.bufGeo('part|' + q.kind, () => partModel(q.kind)); if (!g.userData.c) { g.translate(-d.w * V / 2, -d.h * V / 2, -d.d * V / 2); g.userData.c = true; } m = new THREE.Mesh(g, this.mat); m.castShadow = m.receiveShadow = true; m.userData.part = q; this.parts.set(q.id, m); this.root.add(m); }
+      if (!m) { const d = q.spec, g = this.bufGeo('part|' + partKey(d), () => partModel(d)); if (!g.userData.c) { g.translate(-d.w * V / 2, -d.h * V / 2, -d.d * V / 2); g.userData.c = true; } m = new THREE.Mesh(g, this.mat); m.castShadow = m.receiveShadow = true; m.userData.part = q; this.parts.set(q.id, m); this.root.add(m); }
       m.position.set(mix(q.pPos.x, q.pos.x), mix(q.pPos.y, q.pos.y), mix(q.pPos.z, q.pos.z));
       m.quaternion.copy(q.pRot).slerp(this.tmpQ.copy(q.rot), alpha);
     }
@@ -222,12 +243,22 @@ export class View {
   // katalóguskép egy elemről
   thumb(type, p) {
     const s = new THREE.Scene(), o = this.makeElem({ type, p, x: 0, z: 0, rot: 0 }); s.add(o.group);
-    if (o.beam) o.beam.scale.x = 0.4;
+    if (o.beam && !ELEMENTS[type].ray.down) o.beam.scale.x = 0.4;
     s.add(new THREE.HemisphereLight(0xdce8f2, 0x7a6c5c, 1.7)); const d = new THREE.DirectionalLight(0xffe9c8, 3); d.position.set(4, 7, 5); s.add(d);
     const b = new THREE.Box3().setFromObject(o.group), c = b.getCenter(new THREE.Vector3()), sp = b.getBoundingSphere(new THREE.Sphere()), cam = new THREE.PerspectiveCamera(24, 1.25, 0.1, 100);
     cam.position.copy(c).add(new THREE.Vector3(1, 0.75, 1.25).normalize().multiplyScalar(sp.radius / Math.sin(12 * Math.PI / 180) * 0.95)); cam.lookAt(c);
     this.r.setClearColor(0, 0); this.r.render(s, cam); const url = this.r.domElement.toDataURL('image/png');
     this.drop(o); s.remove(o.group); return url;
+  }
+  // egy munkadarab képe a tulajdonságlaphoz (gyorsítótárazva)
+  partThumb(q) {
+    const key = partKey(q); this.partImg = this.partImg || new Map(); if (this.partImg.has(key)) return this.partImg.get(key);
+    const d = meshVox(partModel(q)), g = new THREE.BufferGeometry(); for (const [k, a] of [['position', d.position], ['normal', d.normal], ['color', d.color]]) g.setAttribute(k, new THREE.BufferAttribute(a, 3)); g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.translate(-q.w * V / 2, -q.h * V / 2, -q.d * V / 2);
+    const s = new THREE.Scene(); s.add(new THREE.Mesh(g, this.mat), new THREE.HemisphereLight(0xdce8f2, 0x7a6c5c, 1.7)); const l = new THREE.DirectionalLight(0xffe9c8, 3); l.position.set(4, 7, 5); s.add(l);
+    const cam = new THREE.PerspectiveCamera(20, 1, 0.1, 50); cam.position.set(1, 0.8, 1.35).normalize().multiplyScalar(4); cam.lookAt(0, 0, 0);
+    const pr = this.r.getPixelRatio(), bg = this.r.getClearColor(new THREE.Color()); this.r.setPixelRatio(1); this.r.setSize(96, 96); this.r.setClearColor(0, 0); this.r.render(s, cam); const url = this.r.domElement.toDataURL('image/png');
+    this.r.setClearColor(bg, 1); this.r.setPixelRatio(pr); this.resize(); g.dispose(); this.r.render(this.scene, this.cam);
+    if (this.partImg.size > 200) this.partImg.clear(); this.partImg.set(key, url); return url;
   }
   thumbs(list) {
     const pr = this.r.getPixelRatio(); this.r.setPixelRatio(1); this.r.setSize(150, 120);

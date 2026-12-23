@@ -28,7 +28,7 @@ with sync_playwright() as p:
     def io(tag): return pg.locator(f'#io tr[data-io="{tag}"]')
 
     # 1. példa PLC-vel: a Start gombot a 3D-képen nyomjuk meg
-    check(pg.locator('#cat .card').count() == 15 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
+    check(pg.locator('#cat .card').count() == 20 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
     pg.click('#play'); adv(0.1)
     x, y = at('Start', 1.15, 0, 0.2); pg.mouse.move(x, y); pg.mouse.down(); adv(0.1); pg.mouse.up(); adv(25)
     n = ev('''() => { const A = TaltosGyar.A, k = (n) => A.sim.byId.get(A.scene.elems.find((e) => e.name === n).id).kinds; return [A.plc.state, k('Lada_magas'), k('Lada_alacsony'), A.sim.spawned]; }''')
@@ -47,7 +47,7 @@ with sync_playwright() as p:
     sb = pg.locator('#stage canvas').bounding_box(); mx, my = sb['x'] + sb['width'] / 2, sb['y'] + sb['height'] / 2
     pg.click('#cat .card[data-type=szalag]'); pg.mouse.move(mx, my + 40); ev('TaltosGyar.draw()'); pg.keyboard.press('r'); pg.mouse.click(mx, my + 40); ev('TaltosGyar.draw()')
     s = el('Szalag_1'); check(s and s['rot'] == 3 and s['io'] == {'Fut': '%Q0.0'}, 'szalag lerakva, elforgatva, szabad címmel: ' + json.dumps(s))
-    c = pg.locator('#cat .card[data-type=gomb]').bounding_box()
+    pg.locator('#cat .card[data-type=gomb]').scroll_into_view_if_needed(); c = pg.locator('#cat .card[data-type=gomb]').bounding_box()
     pg.mouse.move(c['x'] + 20, c['y'] + 20); pg.mouse.down(); pg.mouse.move(mx - 100, my, steps=4); pg.mouse.move(mx - 220, my + 60, steps=3); pg.mouse.up(); ev('TaltosGyar.draw()')
     g = el('Gomb_1'); check(g and g['io'] == {'Jel': '%I0.0'}, 'gomb behúzva a katalógusból')
     check(ev('TaltosGyar.A.place') is None, 'a behúzás után nem marad elem a kurzoron')
@@ -99,6 +99,27 @@ with sync_playwright() as p:
     fc.value.set_files(f); pg.wait_for_function("TaltosGyar.A.scene.name === 'Új jelenet' && !TaltosGyar.A.plc"); check(el('Szalag_1')['p']['len'] == 12, '.tgyar megnyitás')
     # 6. az automatikus mentés újratöltés után visszajön
     pg.wait_for_timeout(600); pg.reload(); pg.wait_for_function('window.TaltosGyar', timeout=60000); check(ev('TaltosGyar.A.scene.elems.length') == 2, 'automatikus mentés')
+    # 6/b saját darabok az adagolóban, majd futás közben a megadott darab jelenik meg
+    ev("() => { const G = TaltosGyar; G.freeze(true); G.A.dirty = false; }"); pg.click('#top button:text-is("Új")'); pg.click('#cat .card[data-type=adagolo]'); pg.mouse.move(mx, my); pg.mouse.click(mx, my); check(pg.locator('.part').count() == 3, 'három alapdarab')
+    pg.locator('.part').nth(2).locator('.del').click(); pg.locator('.part').nth(1).locator('.del').click(); check(pg.locator('.part').count() == 1 and pg.locator('.part .del').is_disabled(), 'az utolsó darab nem törölhető')
+    pg.click('#part-add'); q = pg.locator('.part').nth(1); f1 = q.locator('[data-k=name]'); f1.fill('Kis hordó'); f1.press('Tab')
+    pg.locator('.part').nth(1).locator('[data-k=shape]').select_option('henger'); pg.locator('.part').nth(1).locator('[data-k=metal]').select_option('1')
+    for k, v in (('w', '6'), ('h', '99'), ('share', '3')): f1 = pg.locator('.part').nth(1).locator(f'[data-k={k}]'); f1.fill(v); f1.press('Tab')
+    pg.locator('.part').nth(1).locator('[data-k=color]').evaluate("(e) => { e.value = '#c0a020'; e.dispatchEvent(new Event('change')); }")
+    d = el('Adagolo_1')['p']['items']; check(d[1] == {'id': 'd1', 'name': 'Kis hordó', 'shape': 'henger', 'w': 6, 'h': 15, 'd': 6, 'color': '#c0a020', 'metal': True, 'share': 3}, 'saját darab: ' + json.dumps(d[1], ensure_ascii=False))
+    f1 = pg.locator('.part').nth(1).locator('[data-k=name]'); f1.fill(d[0]['name']); f1.press('Tab'); check(el('Adagolo_1')['p']['items'][1]['name'] == 'Kis hordó', 'azonos név elutasítva')
+    pg.select_option('#part-base', 'fem'); check(pg.locator('.part').count() == 3, 'alapdarab hozzáadása'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_4_darabok.png'); pg.keyboard.press('Escape')
+    ev("() => { const G = TaltosGyar; G.A.scene.elems[0].p.mode = 'auto'; G.A.scene.elems[0].p.order = 'sor'; G.A.scene.elems[0].p.ival = 0.5; G.touched(); }"); pg.click('#play'); adv(2.5); check(ev('TaltosGyar.A.sim.parts.map((q) => q.spec.name).slice(0, 2)') == [d[0]['name'], 'Kis hordó'], 'a saját darab kijön az adagolóból'); pg.click('#stop')
+    # 6/c a kétszintes példa: emelő, ív, fordítóasztal
+    ev("TaltosGyar.A.dirty = false"); pg.click('#ex-btn'); pg.click('[data-ex=ketszint]'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_5_ketszint.png'); pg.click('#play'); adv(0.2); ev("() => { const A = TaltosGyar.A, s = A.scene.elems.find((e) => e.name === 'Start'); A.sim.press(s.id, true); }"); adv(0.1); ev("() => { const A = TaltosGyar.A, s = A.scene.elems.find((e) => e.name === 'Start'); A.sim.press(s.id, false); }")
+    seen = {'emel': 0, 'fordul': 0}
+    ev("() => { const v = TaltosGyar.view; v.setCam({ pos: [4.5, 5.5, 7.5], target: [0.6, 1.4, 1] }); }")
+    for i in range(160):
+        adv(0.5); w = ev("() => { const G = TaltosGyar, k = (n) => G.view.elems.get(G.A.scene.elems.find((e) => e.name === n).id).carrier; return [k('Emelo').position.y, Math.abs(k('Asztal').rotation.y)]; }")
+        if w[0] > 1.4 and not seen['emel']: seen['emel'] = 1; pg.screenshot(path=f'{out}/gyar_6_emelo.png')
+        if w[1] > 0.5 and not seen['fordul']: seen['fordul'] = 1; pg.screenshot(path=f'{out}/gyar_7_fordito.png')
+        if all(seen.values()): break
+    check(all(seen.values()), 'a kocsi emelkedik, az asztal fordul a képen: ' + json.dumps(seen)); pg.click('#stop'); w = ev("() => { const G = TaltosGyar; return [...G.view.elems.values()].filter((o) => o.carrier).map((o) => [o.carrier.position.y, o.carrier.rotation.y]); }"); check(w == [[0, 0], [0, 0]], 'leállítás után alaphelyzet: ' + json.dumps(w)); ev("TaltosGyar.freeze(false)")
     # 7. folyamatos futás: a valós idejű hurok is halad
     pg.click('#play'); pg.wait_for_timeout(1500); check(ev('TaltosGyar.A.sim.ms') > 200, 'valós idejű futás'); b.close()
 print('HIBÁK:', errors) if errors else print('Táltos Gyár felület: rendben')
