@@ -7,10 +7,11 @@ export const NO = (op) => ({ t: 'C', k: 'NO', op }), NC = (op) => ({ t: 'C', k: 
 export const PAR = (...brs) => ({ t: 'P', branches: brs.map((items) => ({ t: 'S', items })) });
 export const net = (title, comment, items) => Object.assign(T.newNetwork(items), { title, comment });
 
-export function attach(scene, name, tags, nets, cpu) {
+export function attach(scene, name, tags, nets, cpu, blocks) {
   const sol = T.createSolution(name), plc = T.createPlc(cpu || 'esp32c6-supermini', 'PLC_1');
   plc.tags = tags.map(([n, addr, comment]) => ({ name: n, type: 'Bool', addr, comment }));
   plc.blocks[0].networks = nets;
+  if (blocks) plc.blocks.push(...blocks);
   sol.devices.push(plc);
   scene.plc = { sol: T.normalizeSolution(sol), plcId: plc.id, file: '' };
   scene.mode = 'plc';
@@ -60,6 +61,41 @@ function femValogato() {
   s.elems[s.elems.indexOf(old)] = n;
   s.elems.find((e) => e.name === 'Lada_magas').name = 'Lada_fem'; s.elems.find((e) => e.name === 'Lada_alacsony').name = 'Lada_muanyag';
   s.plc = null; s.mode = 'kezi';
+  return s;
+}
+// nyolc egyforma válogatósor egyetlen szimulált PLC-n: soronként ugyanannak az FB-nek egy példánya
+function nyolcsoros() {
+  const s = createScene('Nyolcsoros válogatóüzem'), tags = [['Start', '%I0.6', 'Start nyomógomb (záró)'], ['Stop', '%I0.7', 'Stop nyomógomb (nyitó: nyugalomban 1)'], ['Uzem', '%M0.0', 'Az üzem fut']], dbs = [];
+  const nets = [net('Üzem: öntartás', 'Közös Start és Stop gomb mind a nyolc sorhoz.', [PAR([NO('"Start"')], [NO('"Uzem"')]), NO('"Stop"'), CO('=', '"Uzem"')])];
+  add(s, 'gomb', 'Start', -0.5, 17, 3, { color: 'green' }, { Jel: '%I0.6' });
+  add(s, 'gomb', 'Stop', 0.5, 17, 3, { color: 'red', contact: 'NC' }, { Jel: '%I0.7' });
+  for (let n = 1; n <= 8; n++) {
+    const x = n % 2 ? -7 : 6, z = -11 + ((n - 1) >> 1) * 7, S = `Sor${n}_`, I = (b) => `%I${n - 1}.${b}`, Q = (b) => `%Q${n - 1}.${b}`;
+    add(s, 'szalag', S + 'Szalag', x, z, 0, { len: 8, speed: 1 }, { Fut: Q(0) });
+    add(s, 'adagolo', S + 'Adagolo', x - 3.25, z, 0, { items: partsOf('kicsi', 'magas'), ival: 3 }, { Adagol: Q(1) });
+    add(s, 'optikai', S + 'Magas', x + 0.5, z + 0.75, 1, { off: 10, range: 1 }, { Jel: I(0) });
+    add(s, 'optikai', S + 'Hengernel', x + 1.375, z + 0.75, 1, { off: 4, range: 1 }, { Jel: I(1) });
+    add(s, 'henger', S + 'Henger', x + 1, z + 1, 1, { stroke: 1, tout: 0.4 }, { Ki: Q(2), Hatul: I(2), Elol: I(3) });
+    add(s, 'csuszda', S + 'Csuszda', x + 1, z - 1.5, 1, { len: 2, drop: 8 });
+    add(s, 'lada', S + 'Lada_magas', x + 1, z - 3.25, 1, { size: 1.5, wall: 6, empty: 6 });
+    add(s, 'lada', S + 'Lada_alacsony', x + 4.75, z, 0, { size: 1.5, wall: 9, empty: 6 });
+    add(s, 'oszlop', S + 'Jelzo', x - 2.5, z + 2, 0, {}, { Zold: Q(3), Piros: Q(4) });
+    const pins = { Uzem: '"Uzem"' };
+    for (const [k, t, a, c] of [['Magas', 'Magas', I(0), 'magas darab a szalagon'], ['Darab', 'Hengernel', I(1), 'darab a henger előtt'], ['Hatul', 'Henger_Hatul', I(2), 'henger hátsó véghelyzet'], ['Elol', 'Henger_Elol', I(3), 'henger első véghelyzet'],
+      ['Szalag', 'Szalag', Q(0), 'szalagmotor'], ['Adagolo', 'Adagolo', Q(1), 'darabadagoló'], ['Henger', 'Henger', Q(2), 'hengerszelep (egyoldali)'], ['Zold', 'Zold', Q(3), 'zöld lámpa'], ['Piros', 'Piros', Q(4), 'piros lámpa']]) { tags.push([S + t, a, `${n}. sor: ${c}`]); pins[k] = `"${S + t}"`; }
+    dbs.push({ name: `Sor${n}_DB`, type: 'DB', number: n, instanceOf: 'Valogatosor' });
+    nets.push(net(`${n}. sor`, '', [{ t: 'B', k: 'CALL', block: 'Valogatosor', inst: `Sor${n}_DB`, pins }]));
+  }
+  const V = (name, comment) => ({ name, type: 'Bool', comment });
+  attach(s, 'Nyolcsoros', tags, nets, T.SIM_CPU, [{
+    name: 'Valogatosor', type: 'FB', number: 1, lang: 'LAD',
+    iface: { Input: [V('Uzem', 'Az üzem fut'), V('Magas', 'Érzékelő a magas darab szintjén'), V('Darab', 'Darab a henger előtt'), V('Hatul', 'Henger hátul'), V('Elol', 'Henger elöl')], Output: [V('Szalag', ''), V('Adagolo', ''), V('Henger', ''), V('Zold', ''), V('Piros', '')], InOut: [], Static: [V('Magas_jon', 'Magas darab közeledik a hengerhez')], Temp: [] },
+    networks: [
+      net('Szalag', 'Áll, amíg a henger nincs hátul.', [NO('#Uzem'), NO('#Hatul'), NC('#Henger'), CO('=', '#Szalag')]), net('Adagoló', '', [NO('#Szalag'), CO('=', '#Adagolo')]),
+      net('Magas darab megjegyzése', '', [NO('#Magas'), CO('S', '#Magas_jon')]), net('Kilökés indítása', '', [NO('#Uzem'), P('#Darab'), NO('#Magas_jon'), CO('S', '#Henger')]),
+      net('Kilökés vége', '', [NO('#Elol'), CO('R', '#Henger'), CO('R', '#Magas_jon')]), net('Lámpák: üzem', '', [NO('#Uzem'), CO('=', '#Zold')]), net('Lámpák: áll', '', [NC('#Uzem'), CO('=', '#Piros')]),
+    ],
+  }, ...dbs]);
   return s;
 }
 // két szintre válogat az emelővel, az alsó soron a fémet a fordítóasztal oldalra adja
@@ -127,5 +163,6 @@ function ketszint() {
 export const EXAMPLES = [
   { id: 'valogato', name: 'Válogatószalag', desc: 'Kész programmal: a magas darabokat a henger lelöki, az alacsonyak továbbmennek.', make: valogato },
   { id: 'ketszint', name: 'Kétszintes válogató', desc: 'Kész programmal: az emelő a magas darabot fentre, a többit lentre viszi, a fémet a fordítóasztal oldalra adja.', make: ketszint },
+  { id: 'nyolcsor', name: 'Nyolcsoros válogatóüzem', desc: 'Kész programmal, sok jellel: nyolc sort egyetlen szimulált PLC (Táltos SIM) vezérel, soronként ugyanazzal a függvényblokkal.', make: nyolcsoros },
   { id: 'fem', name: 'Fémválogató – feladat', desc: 'Kész gép, program nélkül: a fém darabokat kell a hengerrel kiválogatni. A programot a Studióban írd meg.', make: femValogato },
 ];

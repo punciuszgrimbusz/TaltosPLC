@@ -426,27 +426,38 @@ function paneColors(p, e, run) {
 }
 // a Studio címe: a webes változatnál (gyar/ alatt) és az asztali alkalmazásban ismert, különálló fájlnál nem
 const studioUrl = () => (/\/gyar\/(index\.html)?$/.test(location.pathname) ? '../' : /\/gyar\.html$/.test(location.pathname) ? 'index.html' : null);
+// PLC típusa: ezzel készül a gép projektje, és a jelenethez csatolt program is erre vált
+function setCpu(cpu) {
+  let sol = null; A.scene.cpu = cpu;
+  if (cpu !== 'auto' && A.scene.plc) { try { sol = Sc.withCpu(A.scene.plc, cpu, Sc.usedAddrs(A.scene)); } catch (e) { toast(e.message, 'err', 6000); } }
+  if (sol) { loadPlc(sol.sol, sol.plc.id, A.scene.plc.file, true); A.plcFile = null; if (A.sim) A.sim.rewire(); }
+  touched();
+}
+const cpuField = () => h('label', { class: 'f wide' }, 'A gép PLC-jének típusa', h('select', { id: 'sc-cpu', onchange: (e) => setCpu(e.target.value) }, Sc.CPUS.map(([k, l]) => h('option', { value: k, selected: k === A.scene.cpu }, l))));
+// kevés a PLC be- vagy kimenete: egy gombbal szimulált, bővíthető PLC lesz belőle
+const growHint = (pins, addrs, grow) => { const m = Sc.missingPins(addrs, pins); return m.length ? [h('ul', { class: 'errs' }, h('li', { class: 'w' }, `${m.length} használt cím nincs meg ezen a PLC-n: ${m.slice(0, 4).join(', ')}${m.length > 4 ? ' …' : ''}`)), h('div', { class: 'row' }, h('button', { id: 'plc-grow', class: 'pri', title: 'Fiktív, szimulált PLC legfeljebb 512 bemenettel és 512 kimenettel. A program megmarad.', onclick: () => grow(m) }, 'Bővítés szimulált PLC-re (Táltos SIM)'))] : []; };
 function paneStudio(p) {
   const all = link.list(), c = link.cur;
   p.append(h('h2', {}, 'Élő kapcsolat a Studióval'), h('p', {}, 'A PLC-programot a TaltosPLC Studio szimulátora futtatja. A Gyár folyamatosan küldi az érzékelők jeleit, és fogadja a kimeneteket, közben a Studióban megy a megfigyelés.'));
   if (!c) {
     const st = [...link.studios.values()], u = studioUrl();
     p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, st.length ? 'A Studio nyitva van, de nincs benne PLC.' : 'Nem találok nyitott Studiót. Nyisd meg ugyanebben a böngészőben, egy másik ablakban.')),
-      h('div', { class: 'row' }, st.length ? h('button', { id: 'st-project', class: 'pri', onclick: () => sendProject(st[0].sid) }, 'A gép projektjének megnyitása a Studióban') : u ? h('button', { id: 'st-open', class: 'pri', onclick: () => window.open(u, '_blank', 'noopener') }, 'Studio megnyitása') : null));
+      h('div', { class: 'row' }, st.length ? h('button', { id: 'st-project', class: 'pri', onclick: () => sendProject(st[0].sid) }, 'A gép projektjének megnyitása a Studióban') : u ? h('button', { id: 'st-open', class: 'pri', onclick: () => window.open(u, '_blank', 'noopener') }, 'Studio megnyitása') : null), cpuField());
     return;
   }
   const key = (x) => x.sid + '|' + x.plc.id;
   p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, c.project), h('span', {}, 'PLC'),
     all.length > 1 ? h('select', { id: 'st-plc', onchange: (e) => { const [sid, id] = e.target.value.split('|'); link.choose(sid, id); A.scene.studio = { id: link.cur.plc.id, name: link.cur.plc.name }; autosave(); } }, all.map((x) => h('option', { value: key(x), selected: key(x) === key(c) }, `${x.plc.name} (${x.project})`))) : h('span', {}, c.plc.name),
-    h('span', {}, 'Állapot'), h('span', { class: 'st ' + (link.online ? link.state : '') }, link.online ? link.state : 'nincs kapcsolat')));
+    h('span', {}, 'Típus'), h('span', { id: 'st-cpu' }, Sc.cpuName(c.plc.cpu) || '–'), h('span', {}, 'Állapot'), h('span', { class: 'st ' + (link.online ? link.state : '') }, link.online ? link.state : 'nincs kapcsolat')));
   const w = { 'NINCS PROGRAM': 'A Studio szimulátorában még nincs program. A Studióban: célrendszer Szimulátor, majd Letöltés (Ctrl+L).', FOGLALT: 'Ezt a PLC-t már egy másik Gyár-ablak hajtja. Zárd be azt, vagy válassz másik PLC-t.', STOP: 'A CPU áll. Indítsd el a Studióban (RUN).', HIBA: 'A CPU hibára futott. Az okát a Studio mutatja.' }[link.state];
   if (w) p.append(h('ul', { class: 'errs' }, h('li', { class: link.state === 'HIBA' ? '' : 'w' }, w)));
+  p.append(...growHint(link.pins, Sc.usedAddrs(A.scene), (m) => link.grow(m)));
   const miss = Sc.ioList(A.scene).filter((r) => { const a = r.addr && Sc.bitAddr(r.addr, r.sig.dir); return a && !link.tagAt.has(a.text); }).length;
   p.append(h('div', { class: 'row' },
     h('button', { id: 'st-tags', class: miss ? 'pri' : '', disabled: !miss, onclick: sendTags }, miss ? `${miss} jel felvétele PLC-változóként` : 'Minden címzett jelnek van PLC-változója'),
     h('button', { id: 'st-names', title: 'Az üres című jelek az azonos nevű (Elem_Jel) PLC-változó címét kapják', onclick: () => { let n = 0; change(() => { n = Sc.assignByName(A.scene, c.plc.tags); }); if (A.sim) A.sim.rewire(); toast(n ? `${n} jel kapott címet a változók nevéből.` : 'Nincs üres című jel, amelyhez azonos nevű változó tartozna.'); } }, 'Címek a változónevekből'),
     h('button', { id: 'st-project', onclick: () => sendProject(c.sid) }, 'A gép projektjének megnyitása a Studióban')));
-  p.append(h('p', {}, A.scene.plc ? 'A jelenethez tartozik kész program: a „megnyitása a Studióban” gombbal átadhatod, és ott szerkesztheted tovább.' : 'A „megnyitása a Studióban” új projektet készít, amelyben a gép jelei már PLC-változók.'));
+  p.append(cpuField(), h('p', {}, A.scene.plc ? 'A jelenethez tartozik kész program: a „megnyitása a Studióban” gombbal átadhatod, és ott szerkesztheted tovább.' : 'A „megnyitása a Studióban” új projektet készít, amelyben a gép jelei már PLC-változók.'));
 }
 function panePlc(p) {
   if (A.scene.mode === 'studio') { paneStudio(p); return; }
@@ -454,15 +465,16 @@ function panePlc(p) {
   p.append(h('h2', {}, 'Beépített PLC'), h('p', {}, 'Studio nélkül futtatja a jelenetbe mentett programot. Programíráshoz és megfigyeléshez válaszd fent a „Studio (élő)” módot.'));
   if (c) {
     const plcs = c.sol.devices.filter((x) => x.type === 'plc');
-    p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, A.scene.plc.file || c.sol.name), h('span', {}, 'PLC'), plcs.length > 1 ? h('select', { onchange: (e) => { loadPlc(A.scene.plc.sol, e.target.value, A.scene.plc.file); touched(); } }, plcs.map((x) => h('option', { value: x.id, selected: x.id === c.plc.id }, x.device.name))) : h('span', {}, c.plc.device.name), h('span', {}, 'Állapot'), h('span', { class: 'st ' + c.state }, c.state)));
+    p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, A.scene.plc.file || c.sol.name), h('span', {}, 'PLC'), plcs.length > 1 ? h('select', { onchange: (e) => { loadPlc(A.scene.plc.sol, e.target.value, A.scene.plc.file); touched(); } }, plcs.map((x) => h('option', { value: x.id, selected: x.id === c.plc.id }, x.device.name))) : h('span', {}, c.plc.device.name), h('span', {}, 'Típus'), h('span', { id: 'plc-cpu' }, Sc.cpuName(c.plc.device.cpu || c.plc.device.profile)), h('span', {}, 'Állapot'), h('span', { class: 'st ' + c.state }, c.state)));
     if (c.fault) p.append(h('ul', { class: 'errs' }, h('li', {}, c.fault)));
+    p.append(...growHint(c.pins, Sc.usedAddrs(A.scene), () => setCpu('taltos-sim')));
     if (c.errors.length) p.append(h('h4', {}, 'Fordítási hibák'), h('ul', { class: 'errs' }, c.errors.slice(0, 30).map((m) => h('li', {}, m))));
     p.append(h('p', {}, A.plcFile ? 'A fájlt figyelem: amikor a Studióban mented, a program itt magától frissül.' : 'A program a jelenettel együtt mentődik.'));
     if (A.sim && A.scene.mode === 'plc') p.append(h('div', { class: 'row' }, c.state === 'RUN' ? h('button', { onclick: () => { c.stop(); render(); } }, 'STOP') : h('button', { class: 'go', disabled: !c.vm, onclick: () => { c.run(A.sim.ms); render(); } }, 'RUN')));
   }
   p.append(h('div', { class: 'row' }, h('button', { id: 'plc-open', class: c ? '' : 'pri', onclick: openPlc }, 'PLC-projekt megnyitása (.taltos)…'), h('button', { id: 'plc-export', onclick: exportPlc }, 'PLC-projekt mentése a Studióhoz…'),
     c ? h('button', { onclick: () => { stopSim(); A.plc = null; A.plcFile = null; A.scene.plc = null; A.scene.mode = 'kezi'; touched(); } }, 'PLC leválasztása') : null));
-  p.append(h('p', {}, 'A mentett projektben a gép jelei kész PLC-változóként szerepelnek a kiosztott címekkel. Meglévő program mellé csak a hiányzó változók kerülnek be.'));
+  p.append(cpuField(), h('p', {}, 'A mentett projektben a gép jelei kész PLC-változóként szerepelnek a kiosztott címekkel. Meglévő program mellé csak a hiányzó változók kerülnek be.'));
 }
 
 // ---------------- Rajzolás: I/O-tábla ----------------
@@ -550,7 +562,7 @@ async function main() {
   bindMouse(); view.startControls();
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
+  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
   new ResizeObserver(() => { view.resize(); F.resize(); draw(); }).observe($('#stage'));
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }

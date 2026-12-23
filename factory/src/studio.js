@@ -45,6 +45,8 @@ export class StudioLink {
   choose(sid, id) { const x = this.list().find((y) => y.sid === sid && y.plc.id === id); if (!x) return; this.want = { sid, id, name: x.plc.name }; this.pick(); this.changed(); }
   start(want) { this.active = true; if (want) this.want = want; this.pick(); this.hello(); }
   end() { if (!this.active) return; this.active = false; this.send({ t: 'bye' }); this.lose(); }
+  // a Studióban lévő PLC bővítése, hogy ezek a címek meglegyenek (Táltos SIM típusra vált, ha kell; a Studio megerősítést kér)
+  grow(addrs) { if (this.cur) this.send({ t: 'grow', sid: this.cur.sid, plc: this.cur.plc.id, addrs }); }
   // ---- a szimuláció felé ----
   begin() { this.in.fill(0); this.mask.fill(0); }
   setIn(a, v) { const b = 1 << a.bit; this.mask[a.offset] |= b; if (v) this.in[a.offset] |= b; else this.in[a.offset] &= ~b; }

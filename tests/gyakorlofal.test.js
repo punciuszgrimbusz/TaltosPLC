@@ -1,6 +1,7 @@
 // Gyakorlófal – modell, pneumatika, villamos hálózat, csövek, példák (Node, megjelenítés nélkül)
 // Futtatás: cd factory && npm ci && cd .. && node tests/gyakorlofal.test.js
 const path = require('path'), assert = require('assert'), { pathToFileURL } = require('url');
+const T = require('../app/src/core.js');
 const src = (f) => import(pathToFileURL(path.join(__dirname, '..', 'factory', 'src', f)).href);
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 (async () => {
@@ -11,7 +12,15 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
   // minden elem felépül, a csatlakozók egyediek
   for (const t of Object.keys(PARTS)) for (const e of ['def', 'min', 'max']) { const p = M.normParams(t, Object.fromEntries(PARTS[t].params.filter((d) => d.kind === 'num').map((d) => [d.key, d[e]]))); ok(meshVox(modelOf(t, p)).index.length > 0, t); const k = PARTS[t].ports(p).map((x) => x.k); ok(new Set(k).size === k.length, t + ': csatlakozók'); }
-  ok(M.normParams('plc', { cpu: 's3' }).cpu === 's3' && PARTS.plc.ports({ cpu: 's3' }).length === 26, 'PLC S3 lábai'); ok(conductance(6, 0, 0.5) < conductance(6, 5.9, 0.5), 'átáramlás');
+  ok(M.normParams('plc', { cpu: 's3' }).cpu === 's3' && PARTS.plc.ports({ cpu: 's3' }).length === 26, 'PLC S3 lábai');
+  // nagy, szimulált PLC a falon: minden kapocs a testen belül, távolság a szomszédtól, projekt Táltos SIM-mel
+  for (const [cpu, i, o] of [['sim32', 32, 32], ['sim64', 64, 64]]) {
+    const ps = PARTS.plc.ports({ cpu }), z = sizeOf('plc', { cpu }); ok(ps.length === 2 + i + o && ps.every((q) => Math.abs(q.x) <= z.w / 2 - 20 && Math.abs(q.y) <= z.h / 2 - 20) && ps.every((q, k) => ps.every((r, j) => j <= k || Math.hypot(q.x - r.x, q.y - r.y) >= 25)), cpu + ' kapcsai');
+    const last = `${(i >> 3) - 1}.7`, t = make([PWR, ['plc', 'PLC', 0, 800, { cpu }], ['gomb', 'S1', -900, 400], ['lampa', 'H1', 900, 400]], ['G:L1>PLC:L+', 'G:M1>PLC:M', 'G:L2>S1:13', 'S1:14>PLC:I' + last, 'PLC:Q' + last + '>H1:X1', 'H1:X2>G:M2']), x = M.exportWall(t.d);
+    ok(x.plc.device.cpu === 'taltos-sim' && x.plc.tags.some((g) => g.addr === '%I' + last) && x.plc.tags.some((g) => g.addr === '%Q' + last) && x.plc.device.pins.some((q) => q.addr === '%Q' + last), cpu + ' projektje');
+    x.plc.blocks[0].networks = [T.newNetwork([{ id: 'c1', t: 'C', k: 'NO', op: '%I' + last }, { id: 'o1', t: 'O', k: '=', op: '%Q' + last }])]; const w = new WallPlc().load(x.sol, x.plc.id); assert.deepStrictEqual(w.errors, []); t.s.plc = w;
+    t.run(1); ok(!t.st('H1').el.X, 'nyugalomban sötét'); t.st('S1').press.be = true; t.run(0.3); ok(t.st('H1').el.X, cpu + ': az utolsó bemenet az utolsó kimenetet kapcsolja');
+  } ok(conductance(6, 0, 0.5) < conductance(6, 5.9, 0.5), 'átáramlás');
 
   // egyszeres működésű henger 3/2-es szeleppel: ki, majd rugóval vissza
   { const t = make([AIR, ['sz32gomb', 'S', 0, 300], ['henger1', 'A', 0, 800]], ['Z:1>S:1', 'S:2>A:A']); t.run(1); ok(t.st('A').x === 0, 'alaphelyzet'); t.st('S').press.be = true; t.run(1); ok(t.st('A').x === 100 && Math.abs(t.p('A:A') - 6) < 0.05, 'kitol, a kamrában 6 bar: ' + t.p('A:A')); t.st('S').press = {}; t.run(1); ok(t.st('A').x === 0 && t.p('A:A') < 0.05, 'rugó visszahúzza'); t.d.items[0].sw.be = false; t.run(1); ok(t.p('Z:1') < 0.05, 'zárt elzárócsap leszellőztet'); }

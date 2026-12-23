@@ -6,7 +6,7 @@ export const FORMAT = 'taltos-gyar';
 let seq = 0;
 export const newId = () => 'e' + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
 
-export const createScene = (name) => ({ format: FORMAT, version: 1, name: name || 'Új jelenet', elems: [], plc: null, studio: null, mode: 'kezi', cam: null });
+export const createScene = (name) => ({ format: FORMAT, version: 1, name: name || 'Új jelenet', elems: [], cpu: 'auto', plc: null, studio: null, mode: 'kezi', cam: null });
 
 export function uniqueName(scene, prefix) {
   const used = new Set(scene.elems.map((e) => e.name.toLowerCase()));
@@ -46,6 +46,7 @@ export function normalizeScene(s) {
     out.elems.push({ id, type: e.type, name: String(e.name || ELEMENTS[e.type].prefix), x: pos(e.x), z: pos(e.z), rot: ((Math.round(+e.rot) || 0) % 4 + 4) % 4, p: normalizeParams(e.type, e.p), io });
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
+  if (CPUS.some(([k]) => k === s.cpu)) out.cpu = s.cpu;
   // mode: 'kezi' | 'studio' (élő kapcsolat, a Studio szimulátora vezérel) | 'plc' (beépített PLC)
   if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };
   out.mode = s.mode === 'plc' && out.plc ? 'plc' : s.mode === 'studio' ? 'studio' : 'kezi';
@@ -98,17 +99,38 @@ export function assignFree(scene, elems, pinList, all) {
   return n;
 }
 
+// ---- PLC típusa ----
+// auto: a legkisebb CPU, amelyen a jelenet minden címe megvan; a szimulált CPU modulsora a címekhez igazodik
+export const CPUS = [['auto', 'Automatikus (a címek szerint)'], ['esp32c6-supermini', 'Táltos C6 (9 DI / 6 DO)'], ['taltos-s3', 'Táltos S3 (14 DI / 10 DO)'], [T.SIM_CPU, 'Táltos SIM, szimulált (64 DI / 64 DQ, bővíthető)']];
+export const cpuName = (key) => (T.catalogPlc(key) || {}).name || key;
+export function pickCpu(addrs) {
+  for (const k of ['esp32c6-supermini', 'taltos-s3']) { const has = new Set(T.createPlc(k, 'X').device.pins.map((p) => p.addr)); if (addrs.every((a) => has.has(a))) return k; }
+  return T.SIM_CPU;
+}
+// a használt címek, amelyek a PLC-n nincsenek meg
+export const missingPins = (addrs, pins) => (pins ? [...new Set(addrs)].filter((a) => !pins.has(a)) : []);
+export const usedAddrs = (scene) => ioList(scene).map((r) => r.addr && bitAddr(r.addr, r.sig.dir)).filter(Boolean).map((a) => a.text);
+
 // ---- Átadás a Studiónak: a jelenet jelei PLC-változóként ----
 export function exportProject(scene) {
   const rows = ioList(scene).map((r) => ({ name: r.tag, a: r.addr ? bitAddr(r.addr, r.sig.dir) : null, comment: `${r.elem.name}: ${r.sig.label}` })).filter((x) => x.a);
-  const n = (area) => new Set(rows.filter((x) => x.a.area === area).map((x) => x.a.text)).size;
-  return buildProject(scene.name, scene.plc, rows, n(T.AREA.I) > 9 || n(T.AREA.Q) > 6 ? 'taltos-s3' : 'esp32c6-supermini');
+  return buildProject(scene.name, scene.plc, rows, scene.cpu === 'auto' ? null : scene.cpu);
+}
+// a csatolt projekt a kívánt CPU-típussal, a program és a változók érintetlenül
+export function withCpu(att, cpu, need) {
+  const sol = T.normalizeSolution(structuredClone(att.sol)), plc = sol.devices.find((d) => d.type === 'plc' && d.id === att.plcId) || T.plcsOf(sol)[0];
+  if (T.catalogOf(plc.device).key !== cpu) T.setCpu(plc, cpu, need); else if (T.isVirtual(plc.device)) T.growRack(plc.device, need);
+  return { sol, plc };
 }
 // a csatolt projekt (vagy egy új) kiegészítve a hiányzó változókkal; rows: { name, a: cím, comment }
+// cpu: a kívánt CPU-típus; null = új projektnél a címek szerint, meglévőnél a benne lévő marad
 export function buildProject(name, att, rows, cpu) {
   let sol, plc, added = 0;
   if (att) { sol = T.normalizeSolution(structuredClone(att.sol)); plc = sol.devices.find((d) => d.type === 'plc' && d.id === att.plcId) || T.plcsOf(sol)[0]; }
-  if (!plc) { sol = T.createSolution(name); plc = T.createPlc(cpu, 'PLC_1'); sol.devices.push(plc); }
+  const need = rows.map((r) => r.a.text);
+  if (!plc) { sol = T.createSolution(name); plc = T.createPlc(cpu || pickCpu(need), 'PLC_1'); sol.devices.push(plc); }
+  else if (cpu && T.catalogOf(plc.device).key !== cpu) T.setCpu(plc, cpu, need);
+  if (T.isVirtual(plc.device)) T.growRack(plc.device, need);
   const names = new Set(plc.tags.map((t) => t.name.toLowerCase())), addrs = new Set(plc.tags.map((t) => { const a = T.parseAddress(t.addr); return a ? a.text : ''; }));
   for (const { name: tag, a, comment } of rows) {
     if (addrs.has(a.text)) continue;

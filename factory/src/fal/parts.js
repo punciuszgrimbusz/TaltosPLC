@@ -132,7 +132,14 @@ const relayPorts = (n) => [el('A1', 25 - relayW(n) / 2, 50, 'A1', 'red', 40), el
 const coil = (g, x, y, p, w = 20) => { g.strokeRect(x - w, y - 7, 2 * w, 14); if (!p.mode) return; g.strokeRect(x - 20, y - 7, 9, 14); if (p.mode === 'be') line(g, x - 20, y - 7, x - 11, y + 7), line(g, x - 20, y + 7, x - 11, y - 7); else g.fillRect(x - 20, y - 7, 9, 14); txt(g, p.t.toLocaleString('hu') + ' s', x + 4.5, y, 7.5); };
 const relayContacts = (n, on) => { const out = []; for (let i = 1; i <= n; i++) out.push([`${i}1`, on ? `${i}4` : `${i}2`]); return out; };
 const DI = (n) => Array.from({ length: n }, (_, i) => `I${i >> 3}.${i & 7}`), DQ = (n) => Array.from({ length: n }, (_, i) => `Q${i >> 3}.${i & 7}`);
-export const PLC_IO = { c6: [9, 6], s3: [14, 10] };
+// a falra tehető PLC-k: [bemenetek, kimenetek, szélesség, magasság] és a hozzájuk tartozó CPU-típus a Studióban
+const PLC_IO = { c6: [9, 6, 300, 130], s3: [14, 10, 440, 130], sim32: [32, 32, 930, 130], sim64: [64, 64, 930, 230] };
+export const PLC_CPU = { c6: 'esp32c6-supermini', s3: 'taltos-s3', sim32: 'taltos-sim', sim64: 'taltos-sim' };
+// soronként 32 kapocs, bájtonként kis hézaggal; a bemenetek felül, a kimenetek alul
+const PLC_PORTS = Object.fromEntries(Object.entries(PLC_IO).map(([k, [i, o, w, h]]) => {
+  const x0 = 25 - w / 2, y0 = h / 2 - 25, at = (dir, x) => (n) => [x + (n % 32) * 25 + ((n % 32) >> 3) * 10, dir * (y0 - (n >> 5) * 50)], I = at(1, x0 + 25), Q = at(-1, x0 + 75);
+  return [k, [el('L+', x0, -y0, 'L+', 'red', 50), el('M', x0 + 25, -y0, 'M', 'blue', 50), ...DI(i).map((t, n) => el(t, ...I(n), t, 'black', 50)), ...DQ(o).map((t, n) => el(t, ...Q(n), t, 'black', 50))]];
+}));
 const CYL_H = 30;                              // a bütyök fele a rúdra merőlegesen
 
 export const CATS = ['Levegőellátás', 'Munkahengerek', 'Szelepek', 'Áramlás és logika', 'Villamos ellátás és PLC', 'Kapcsolók, relék, lámpák', 'Érzékelők'];
@@ -229,13 +236,13 @@ export const PARTS = {
     ports: () => [0, 1].flatMap((r) => Array.from({ length: 8 }, (_, i) => el((r ? 'M' : 'L') + (i + 1), -87.5 + i * 25, r ? -15 : 15, r ? 'M' : 'L+', r ? 'blue' : 'red', 35))), joins: () => [[1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'L' + i), [1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'M' + i)],
     body: (m) => m.soft(0, 0, 0, 230, 70, 35, 0xd5d8d4, 0.03).box(15, 45, 30, 200, 10, 5, 0xc62f27).box(15, 15, 30, 200, 10, 5, 0x2b62c2), plate: (g) => { g.fillStyle = '#23282c'; txt(g, 'L+', -108, 15, 7); txt(g, 'M', -108, -15, 7); }, sym: (g) => { for (const y of [6, -6]) { line(g, -30, y, 30, y); for (const x of [-20, -7, 7, 20]) circ(g, x, y, 1.8, true); } } },
   plc: {
-    name: 'PLC', cat: CATS[4], prefix: 'PLC', size: (p) => ({ w: p.cpu === 's3' ? 440 : 300, h: 130, d: 50 }), max: 1, desc: 'A PLC be- és kimenetei. A program a TaltosPLC Studióban vagy a beépített PLC-ben fut. Az L+ és az M bekötése nélkül nem működik, a kimenetek 24 V-ot kapcsolnak az L+-ról.',
-    params: [{ key: 'cpu', label: 'Típus', kind: 'sel', def: 'c6', options: { c6: 'Táltos C6 (9 DI / 6 DO)', s3: 'Táltos S3 (14 DI / 10 DO)' } }],
-    ports: (p) => { const [i, o] = PLC_IO[p.cpu], x0 = -sizeOf('plc', p).w / 2 + 25; return [el('L+', x0, -40, 'L+', 'red', 50), el('M', x0 + 25, -40, 'M', 'blue', 50), ...DI(i).map((k, n) => el(k, x0 + 25 + n * 25 + (n > 7 ? 10 : 0), 40, k, 'black', 50)), ...DQ(o).map((k, n) => el(k, x0 + 75 + n * 25 + (n > 7 ? 10 : 0), -40, k, 'black', 50))]; },
+    name: 'PLC', cat: CATS[4], prefix: 'PLC', size: (p) => ({ w: PLC_IO[p.cpu][2], h: PLC_IO[p.cpu][3], d: 50 }), max: 1, desc: 'A PLC be- és kimenetei. A program a TaltosPLC Studióban vagy a beépített PLC-ben fut. Az L+ és az M bekötése nélkül nem működik, a kimenetek 24 V-ot kapcsolnak az L+-ról.',
+    params: [{ key: 'cpu', label: 'Típus', kind: 'sel', def: 'c6', options: { c6: 'Táltos C6 (9 DI / 6 DO)', s3: 'Táltos S3 (14 DI / 10 DO)', sim32: 'Táltos SIM, szimulált (32 DI / 32 DQ)', sim64: 'Táltos SIM, szimulált (64 DI / 64 DQ)' } }],
+    ports: (p) => PLC_PORTS[p.cpu],
     drivers: (p, st) => (st.power ? Object.keys(st.q).filter((k) => st.q[k]).map((k) => ['L+', k]) : []),
-    body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 50, 0xe4e4dd, 0.02).box(0, 45, 45, s.w, 40, 5, 0x3a444b, 0.03).box(10, 45, 45, 5, 40, 5, ORANGE),
-    parts: (p) => PARTS.plc.ports(p).filter((x) => /^[IQ]/.test(x.k)).map((x) => led(x.x, x.k[0] === 'I' ? 15 : -15, 0x40e060, (st) => (x.k[0] === 'I' ? st.i[x.k] : st.power && st.q[x.k]))).concat([led(-sizeOf('plc', p).w / 2 + 25, 5, 0x40e060, (st) => st.power && st.state === 'RUN'), led(-sizeOf('plc', p).w / 2 + 25, -10, 0xf0a020, (st) => st.power && st.state !== 'RUN')]),
-    plate: (g, p, it) => { const s = sizeOf('plc', p); g.fillStyle = '#f3f1e8'; txt(g, it.name, 20, 0, 12); g.fillStyle = '#23282c'; for (const x of PARTS.plc.ports(p)) txt(g, x.label, x.x, x.y > 0 ? 57 : -57, 7.5); g.fillStyle = '#f3f1e8'; txt(g, 'RUN', -s.w / 2 + 32, 5, 6, 'left'); txt(g, 'STOP', -s.w / 2 + 32, -10, 6, 'left'); }, sym: (g) => { g.strokeRect(-26, -13, 52, 26); txt(g, 'PLC', 0, 0, 13); }, own: true,
+    body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 50, 0xe4e4dd, 0.02).box(0, s.h / 2 - 20, 45, s.w, 40, 5, 0x3a444b, 0.03).box(10, s.h / 2 - 20, 45, 5, 40, 5, ORANGE),
+    parts: (p) => PARTS.plc.ports(p).filter((x) => /^[IQ]/.test(x.k)).map((x) => led(x.x, x.y - Math.sign(x.y) * 25, 0x40e060, (st) => (x.k[0] === 'I' ? st.i[x.k] : st.power && st.q[x.k]))).concat([led(-sizeOf('plc', p).w / 2 + 25, 5, 0x40e060, (st) => st.power && st.state === 'RUN'), led(-sizeOf('plc', p).w / 2 + 25, -10, 0xf0a020, (st) => st.power && st.state !== 'RUN')]),
+    plate: (g, p, it) => { const s = sizeOf('plc', p); g.fillStyle = '#f3f1e8'; txt(g, it.name, 20, 0, 12); g.fillStyle = '#23282c'; for (const x of PARTS.plc.ports(p)) txt(g, x.label, x.x, x.y + Math.sign(x.y) * 17, 7.5); g.fillStyle = '#f3f1e8'; txt(g, 'RUN', -s.w / 2 + 32, 5, 6, 'left'); txt(g, 'STOP', -s.w / 2 + 32, -10, 6, 'left'); }, sym: (g) => { g.strokeRect(-26, -13, 52, 26); txt(g, 'PLC', 0, 0, 13); }, own: true,
   },
   // ================= Kapcsolók, relék, lámpák =================
   gomb: button('Nyomógomb', 'S', false, 'Egy záró (13–14) és egy nyitó (21–22) érintkezővel.'), kapcsolo: button('Kapcsoló, reteszelt', 'S', true, 'Kattintásra vált, és úgy marad. Egy záró (13–14) és egy nyitó (21–22) érintkező.'),

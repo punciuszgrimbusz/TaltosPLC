@@ -3242,7 +3242,7 @@
         h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)'),
         h('div', { class: 'grow' }), G.toolbar('tags')),
       sysN ? h('div', { class: 'sys-note hint' }, `${sysN} rendszerváltozó (rendszer- és órajel-memória: FirstScan, Clock_1Hz …) ${hideSys ? 'rejtve – a programban a változóválasztóban érhetők el.' : 'látható.'} `,
-        h('button', { class: 'linkbtn', id: 'sys-toggle', onclick: () => { S.showSysTags = !S.showSysTags; renderEditor(); } }, hideSys ? 'Megjelenítés' : 'Elrejtés')) : null,
+        h('button', { class: 'linkbtn', id: 'sys-toggle', onclick: () => { S.showSysTags = !S.showSysTags; renderEditor(); } }, hideSys ? 'Megjelenítés' : 'Elrejtés')) : '',
       h('div', { class: 'tblwrap' }, table));
     G.attach(table, tagGridSpec());
     updateValueCells();
@@ -3273,7 +3273,8 @@
   function tagAddrPicker(i, anchor) {
     const t = S.project.tags[i];
     if (!t) return;
-    const pinLabel = (p) => (p.kind === 'AIX' ? `ADS1115 0x${(p.ads || 0x48).toString(16)} cs. ${p.ch}` : `GPIO${p.gpio}`) + ` · ${p.kind}`;
+    const modName = (id) => { const k = S.project.device.modules.findIndex((m) => m.id === id); return `${k + 1}. hely`; };
+    const pinLabel = (p) => (p.mod ? `${modName(p.mod)}, ${p.ch}. csatorna` : p.kind === 'AIX' ? `ADS1115 0x${(p.ads || 0x48).toString(16)} cs. ${p.ch}` : `GPIO${p.gpio}`) + ` · ${p.kind}`;
     const pins = S.project.device.pins.filter((p) => p.addr && T.parseAddress(p.addr)).map((p) => ({ addr: T.parseAddress(p.addr).text, label: pinLabel(p) }));
     const usedBy = (txt) => {
       const a = T.parseAddress(txt);
@@ -3407,7 +3408,8 @@
       p[key] !== undefined && p[key] !== null && p[key] !== '' && !hwObs.some((b) => b.number === +p[key]) ? h('option', { value: p[key], selected: true }, `${label[0]} OB${p[key]} (nincs ilyen)`) : null,
       h('option', { value: 'new' }, '+ új hardveres OB…'));
     const hwCell = (p, i) => p.kind === 'DI' ? h('span', { class: 'hw-cell' }, hwSel(p, i, 'hwRise', '↑ Felfutó él'), hwSel(p, i, 'hwFall', '↓ Lefutó él')) : null;
-    const rows = d.pins.map((p, i) => h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '' },
+    const virt = !!prof.virtual;
+    const rows = virt ? [] : d.pins.map((p, i) => h('tr', { class: errs.has(i) ? 'bad' : '', title: errs.get(i) || '' },
       h('td', { class: 'num' }, i + 1),
       h('td', {}, p.kind === 'STATUS' || p.kind === 'PFAIL' ? h('span', { class: 'hint', style: { padding: '0 6px' } }, '–') : h('input', { value: p.addr, onchange: (e) => setPin(i, 'addr', (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text) })),
       h('td', {}, h('select', { onchange: (e) => setPin(i, 'kind', e.target.value) }, Object.keys(kinds).map((k) => h('option', { value: k, selected: k === p.kind }, kinds[k])))),
@@ -3425,7 +3427,7 @@
       byGpio.set(+m.tx, { kind: 'I2C', addr: 'RS485 TX' }); byGpio.set(+m.rx, { kind: 'I2C', addr: 'RS485 RX' });
       if (m.de !== null && m.de !== undefined && +m.de >= 0) byGpio.set(+m.de, { kind: 'I2C', addr: 'RS485 DE' });
     }
-    const board = h('div', { class: 'board' }, h('h4', {}, prof.name + ' – kivezetések'),
+    const board = virt ? null : h('div', { class: 'board' }, h('h4', {}, prof.name + ' – kivezetések'),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' } }, prof.gpios.map((g) => {
         const p = byGpio.get(g);
         const col = !p ? 'rgba(127,140,155,.10)' : { DI: 'rgba(40,150,240,.20)', DO: 'rgba(245,160,30,.25)', AI: 'rgba(140,90,230,.22)', STATUS: 'rgba(30,180,90,.22)', PFAIL: 'rgba(220,60,60,.22)', I2C: 'rgba(140,90,230,.22)' }[p.kind];
@@ -3436,7 +3438,7 @@
       h('p', { class: 'hint' }, 'A lapon lévő LED vagy gomb logikája lapgyártónként eltérhet; ha fordítva működik, kapcsold be a „Negált” jelölőt.'));
     ed.append(
       h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)' } }, 'Eszközkonfiguráció – ' + d.name)),
-      h('div', { class: 'devwrap' },
+      h('div', { class: 'devwrap' + (virt ? ' one' : '') },
         h('div', {},
           h('div', { class: 'devform' },
             h('label', {}, 'PLC neve'), h('input', { value: d.name, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } mutate(() => { d.name = n; }); } }),
@@ -3448,9 +3450,11 @@
                 mutate(() => { d.cpu = k; if (free.length) d.pins = d.pins.filter((p) => free.indexOf(p) < 0); if (c.comm && !d.modbus) d.modbus = T.modbusDefaults(d.profile); });
                 return;
               }
-              const ok = await confirmBox('CPU típusának váltása', `Másik lapra váltasz (${c.name}): a lábkiosztás az új lap alapértelmezésére áll vissza. Folytatod?`, 'Váltás');
+              const toSim = T.PROFILES[c.profile].virtual;
+              const ok = await confirmBox('CPU típusának váltása', toSim ? `${c.name}: szimulált PLC, valódi lapra nem tölthető le. A program címei maradnak, a lábkiosztás helyére bővíthető modulsor kerül. Folytatod?`
+                : `Másik lapra váltasz (${c.name}): a ${virt ? 'modulsor megszűnik, és ' : ''}lábkiosztás az új lap alapértelmezésére áll vissza. Folytatod?`, 'Váltás');
               if (!ok) { renderEditor(); return; }
-              mutate(() => { d.cpu = k; d.profile = c.profile; d.pins = T.catalogPins(c); if (c.comm && !d.modbus) d.modbus = T.modbusDefaults(c.profile); });
+              mutate(() => T.setCpu(S.project, k, ioAddrsOf(S.project)));
             } }, T.DEVICE_CATALOG.plc.map((c) => h('option', { value: c.key, selected: c.key === T.cpuOf(d) }, c.name + (c.status ? ' – ' + c.status : '')))),
             h('label', { title: '0 = szabadon futó ciklus: amint egy ciklus kész, indul a következő (S7-1200 alapértelmezés). 1–100 ms: rögzített minimális ciklusidő.' }, 'Min. ciklusidő (ms, 0 = szabadon futó)'),
             h('input', { type: 'number', min: 0, max: 100, value: d.minCycleMs | 0, onchange: (e) => mutate(() => { d.minCycleMs = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0)); }) }),
@@ -3464,10 +3468,10 @@
             h('span', { style: { flex: 1 } }, 'A bemenetek még a régi sorrendben vannak (%I0.0 = GPIO14). A Táltos C6C nyákján fordított a sorrend: az első bemeneti kapocs (%I0.0) a GPIO17, az utolsó (%I0.6) a GPIO14.'),
             h('button', { class: 'btn pri', id: 'pins-fix', onclick: () => resetPins(prof) }, 'Átállás a nyák sorrendjére…')) : null,
           netIfSection(S.project),
-          h('table', { class: 'grid' },
+          virt ? rackSection(d, hwCell) : h('table', { class: 'grid' },
             h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', { title: 'Bemeneti szűrés (pergésmentesítés), ill. analóg kalibráció' }, 'Szűrés / kalibr.'), h('th', { title: 'Hardveres megszakítás: a bemenet élére a hozzárendelt OB (40–47) fut' }, 'Megszakítás'), h('th', {}, 'Megjegyzés'), h('th', {}))),
             h('tbody', {}, rows)),
-          h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
+          virt ? null : h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DI'), kind: 'DI', gpio: freeGpio(prof), invert: true, pullup: true, comment: '' })) }, '+ Bemenet'),
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DO'), kind: 'DO', gpio: freeGpio(prof), invert: false, pullup: false, comment: '' })) }, '+ Kimenet'),
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('AI'), kind: 'AI', gpio: prof.adc.find((g) => !d.pins.some((p) => +p.gpio === g)) || prof.adc[0], invert: false, pullup: false, comment: '' })) }, '+ Analóg bemenet'),
@@ -3477,7 +3481,7 @@
               d.pins.push({ addr: nextPinAddr('AI'), kind: 'AIX', ads: v >> 2, ch: v & 3, gain: 100, offsetMv: 0, comment: '0–10 V' });
             }) }, '+ Analóg 0–10 V (ADS1115)'),
             h('button', { class: 'btn warn', onclick: () => resetPins(prof) }, 'Alapértelmezett kiosztás')),
-          h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
+          virt ? null : h('p', { class: 'hint' }, 'A DI bemenetek felhúzóval és negálással: a lábat GND-re kötve lesz 1 – így hardver nélkül, egy drótdarabbal is tesztelhetsz. Az analóg bemenet 0–3,3 V-ot 0–27648 közé skáláz (mint a Siemens analóg modulok).'),
           hasAix ? h('p', { class: 'hint' }, 'ADS1115 (0–10 V): a jel 47k–10k osztón át megy a modul A0…A3 bemenetére (a modul 3,3 V-ról jár, ADDR → GND = 0x48). 0 V = 0, 10 V = 27648, túlvezérlés 32511-ig; ha a modul nem válaszol vagy túlcsordul: 32767. Kb. 6 ms csatornánként, a ciklustól függetlenül.') : null,
           sysClockSection(d),
           clockSection(d),
@@ -3485,6 +3489,49 @@
           modbusSection(d, prof),
           commSection(d)),
         board));
+  }
+  // ---------- Szimulált CPU (Táltos SIM, 0.18.0): modulsor ----------
+  // a program és a változótábla által használt I/Q bitcímek (CPU-váltáskor a modulsor ezeket is lefedi)
+  function ioAddrsOf(plc) {
+    const out = new Set(), add = (s) => { const a = T.parseAddress(s); if (a && a.db === undefined && a.area < 2 && a.width === 0) out.add(a.text); };
+    for (const t of plc.tags) add(t.addr);
+    for (const b of plc.blocks) for (const n of b.networks || []) T.walk(n.root, (el) => { for (const x of [el.op, el.mem].concat(Object.values(el.pins || {}))) add(x); });
+    return out;
+  }
+  const modRange = (d, m) => { const c = d.pins.filter((p) => p.mod === m.id); return c.length ? `${c[0].addr} – ${c[c.length - 1].addr}` : ''; };
+  function rackSection(d, hwCell) {
+    const M = T.SIM_MODULES, errs = new Map();
+    if (S.compiled) for (const e of S.compiled.errors) if (e.mod) errs.set(e.mod, (errs.get(e.mod) ? errs.get(e.mod) + ' ' : '') + e.msg);
+    const tagOf = new Map(); for (const t of S.project.tags) { const a = T.parseAddress(t.addr); if (a && !tagOf.has(a.text)) tagOf.set(a.text, t.name); }
+    const sel = d.modules.find((m) => m.id === S.rackSel) || d.modules[0] || null;
+    const add = (t) => {
+      const u = T.usedIoBytes(S.sol, { id: S.project.id, device: Object.assign({}, d, { pins: [] }) });
+      let m = null; mutate(() => { m = T.addModule(d, t, M[t].kind === 'DO' ? u.Q : u.I); if (m) S.rackSel = m.id; });
+      if (!m) toast(`Nincs hely több ${M[t].name} modulnak: a ${M[t].kind === 'DO' ? 'kimeneti' : 'bemeneti'} terület 64 bájtja (512 bit) betelt.`, 'err', 6000);
+    };
+    const del = async (m) => {
+      const used = d.pins.filter((p) => p.mod === m.id && tagOf.has(p.addr)).length;
+      if (used && !(await confirmBox('Modul törlése', `A modul ${used} csatornájához PLC-változó tartozik. A változók megmaradnak, de nem lesz mögöttük csatorna. Törlöd a modult?`, 'Törlés'))) return;
+      mutate(() => { d.modules = d.modules.filter((x) => x !== m); T.syncRack(d); });
+    };
+    const cnt = (k) => d.pins.filter((p) => p.kind === k).length;
+    return h('div', { class: 'syscard', id: 'rack-card' },
+      h('h4', {}, 'Modulsor (szimulált)'),
+      h('p', { class: 'hint', style: { marginTop: 0 } }, `${cnt('DI')} digitális bemenet, ${cnt('DO')} digitális kimenet` + (cnt('AI') ? `, ${cnt('AI')} analóg bemenet` : '') + '. A modulok címei a kezdőbájttól folytonosak; új modul az első szabad helyre kerül.'),
+      h('div', { class: 'rack', role: 'listbox', 'aria-label': 'Modulsor' },
+        h('div', { class: 'rk rk-cpu' }, h('b', {}, 'CPU'), h('span', {}, 'SIM')),
+        d.modules.map((m, i) => h('button', { class: 'rk rk-' + M[m.t].kind + (m === sel ? ' on' : '') + (errs.has(m.id) ? ' bad' : ''), role: 'option', 'aria-selected': String(m === sel), 'data-rk': m.id, title: errs.get(m.id) || modRange(d, m), onclick: () => { S.rackSel = m.id; renderEditor(); } }, h('i', {}, i + 1), h('b', {}, M[m.t].name), h('span', {}, `%${M[m.t].kind === 'DO' ? 'Q' : 'I'}B${m.at}`)))),
+      h('div', { class: 'rack-add' }, h('span', {}, 'Modul hozzáadása:'), Object.entries(M).map(([k, x]) => h('button', { class: 'btn', 'data-addmod': k, title: `${x.desc} (${x.order})`, onclick: () => add(k) }, '+ ' + x.name))),
+      errs.size ? h('div', { id: 'rack-errs' }, [...errs.values()].map((t) => h('p', { class: 'cat-warn' }, t))) : null,
+      sel ? h('div', { class: 'rack-mod' },
+        h('div', { class: 'rack-h' }, h('b', {}, `${d.modules.indexOf(sel) + 1}. hely: ${M[sel.t].name}`), h('span', { class: 'hint' }, M[sel.t].desc),
+          h('label', {}, 'Kezdőcím: %' + (M[sel.t].kind === 'DO' ? 'Q' : 'I') + 'B ', h('input', { type: 'number', id: 'rack-at', min: 0, max: 64 - M[sel.t].bytes, step: M[sel.t].kind === 'AI' ? 2 : 1, value: sel.at, onchange: (e) => mutate(() => { sel.at = Math.max(0, Math.min(63, Math.round(+e.target.value) || 0)); T.syncRack(d); }) })),
+          h('span', { class: 'sp' }), h('button', { class: 'btn warn', id: 'rack-del', onclick: () => del(sel) }, 'Modul törlése')),
+        h('div', { class: 'rack-ch' }, h('table', { class: 'grid' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'Csatorna'), h('th', {}, 'Cím'), h('th', {}, 'PLC-változó'), M[sel.t].kind === 'DI' ? h('th', { title: 'Hardveres megszakítás: a bemenet élére a hozzárendelt OB (40–47) fut' }, 'Megszakítás') : null, h('th', {}, 'Megjegyzés'))),
+          h('tbody', {}, d.pins.map((p, i) => (p.mod !== sel.id ? null : h('tr', { 'data-ch': p.addr }, h('td', { class: 'num' }, p.ch), h('td', { class: 'mono' }, p.addr), h('td', {}, tagOf.get(p.addr) || ''), p.kind === 'DI' ? h('td', {}, hwCell(p, i)) : null,
+            h('td', {}, h('input', { value: p.comment || '', 'aria-label': p.addr + ' megjegyzése', onchange: (e) => { S.undo.push(snapUndo()); d.pins[i].comment = e.target.value; afterChange({ render: false }); } })))))))))
+        : h('p', { class: 'hint' }, 'A modulsor üres: adj hozzá legalább egy modult.'));
   }
   // ---------- Modbus RTU master (RS485) ----------
   // A tételek a háttérben futnak (mint az ADS1115): olvasás → %IW, írás ← %QW, tételenként állapotbájt (%IB).
@@ -3574,9 +3621,9 @@
         h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés', onclick: () => mutate(() => d.modbus.items.splice(k, 1)) }, '✕')));
     });
     const busForm = h('div', { class: 'devform', style: { marginTop: '8px' } },
-      h('label', {}, 'TX láb (→ modul TXD/DI)'), gpioSel(m.tx, 'tx'),
-      h('label', {}, 'RX láb (← modul RXD/RO)'), gpioSel(m.rx, 'rx'),
-      h('label', { title: 'MAX485-ös modulnál a DE (és RE) láb; az „SCM” típusú modul magától vált, ott nem kell.' }, 'DE láb (adás engedélyezése)'), gpioSel(m.de, 'de', true),
+      ...(prof.virtual ? [] : [h('label', {}, 'TX láb (→ modul TXD/DI)'), gpioSel(m.tx, 'tx'),
+        h('label', {}, 'RX láb (← modul RXD/RO)'), gpioSel(m.rx, 'rx'),
+        h('label', { title: 'MAX485-ös modulnál a DE (és RE) láb; az „SCM” típusú modul magától vált, ott nem kell.' }, 'DE láb (adás engedélyezése)'), gpioSel(m.de, 'de', true)]),
       h('label', {}, 'Átviteli sebesség'), h('select', { id: 'mb-baud', onchange: (e) => setM('baud', +e.target.value) }, T.MB_BAUDS.map((b) => h('option', { value: b, selected: +m.baud === b }, b + ' baud'))),
       h('label', {}, 'Keretformátum'), h('select', { onchange: (e) => setM('format', e.target.value) }, T.MB_FORMATS.map((f) => h('option', { value: f, selected: (m.format || '8N1') === f }, f))),
       h('label', { title: 'Ennyi ideig vár a válaszra (az adás után). Ha az eszköz nem válaszol, a kérés állapota 1 lesz, és a következő jön.' }, 'Válasz időtúllépés (ms)'),
@@ -3590,7 +3637,7 @@
         h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Slave'), h('th', {}, 'Funkció'), h('th', {}, 'Regiszter'), h('th', {}, 'Db'), h('th', {}, 'PLC-cím'), h('th', {}, 'Állapot'), h('th', {}, 'Időköz (ms)'), h('th', {}, 'Megjegyzés'), h('th', {}))),
         h('tbody', {}, rows)) : null,
       convertBtn ? h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } }, convertBtn) : null,
-      h('p', { class: 'hint' }, 'Bekötés: „SCM” TTL–RS485 modul (automatikus irányváltás): VCC → 3,3 V, TXD/RXD → a fenti TX/RX láb (ha nem válaszol, cseréld fel), A/B → az eszközök A+/B− kapcsa. MAX485 modul: 5 V-ról, a DE+RE lábbal, és az RO → RX ágba 10k/18k osztó kell (a C6 nem bírja az 5 V-ot). Több eszköz egy buszon: mindegyiknek más slave-cím kell.'));
+      prof.virtual ? null : h('p', { class: 'hint' }, 'Bekötés: „SCM” TTL–RS485 modul (automatikus irányváltás): VCC → 3,3 V, TXD/RXD → a fenti TX/RX láb (ha nem válaszol, cseréld fel), A/B → az eszközök A+/B− kapcsa. MAX485 modul: 5 V-ról, a DE+RE lábbal, és az RO → RX ágba 10k/18k osztó kell (a C6 nem bírja az 5 V-ot). Több eszköz egy buszon: mindegyiknek más slave-cím kell.'));
   }
   // ---------- Eszközök közti kommunikáció (Studio 0.6.0): TáltosNet / TáltosBus – Modbus a gerinc ----------
   // A PLC mint eszköz (Modbus-szerver átadási területekkel, mint a PROFINET I-eszköz / PROFIBUS DP-slave), és a PUT/GET-
@@ -4174,7 +4221,7 @@
         h('td', {}, max && used !== null ? h('div', { class: 'res-bar' }, h('i', { style: { width: Math.min(100, Math.round(used * 100 / max)) + '%' } })) : ''), h('td', { class: 'num' }, max && used !== null ? Math.round(used * 100 / max) + ' %' : ''));
       body.append(h('table', { class: 'grid', id: 'res-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Erőforrás'), h('th', {}, 'Használt'), h('th', {}, 'Rendelkezésre áll'), h('th', {}), h('th', {}))),
         h('tbody', {},
-          row('Programkép (betöltési memória)', c ? img : null, 16384),
+          row('Programkép (betöltési memória)', c ? img : null, T.maxImageOf(S.project.device)),
           row('Kód', c ? c.codeSize : null, null),
           row('Adatblokkok (D)', c ? c.dSize : null, T.AREA_SIZE[T.AREA.D]),
           row('Bitmemória (M) – legmagasabb használt bájt', c ? c.maxM : null, T.AREA_SIZE[T.AREA.M]),
@@ -4760,9 +4807,25 @@
     const nameFor = (addr) => { const t = S.project.tags.find((x) => (T.parseAddress(x.addr) || {}).text === addr); return t ? t.name : ''; };
     const wrap = h('div');
     if (!pins.length) wrap.append(h('div', { class: 'hint' }, 'Nincs bekötött láb az eszközkonfigurációban.'));
+    // modulsornál (Táltos SIM) modulonként összecsukható, alapból csak a változóval rendelkező csatornák
+    const root = wrap, d = S.project.device, mods = T.isVirtual(d) ? d.modules : null, body = new Map();
+    const tagged = mods ? new Set(S.project.tags.map((t) => (T.parseAddress(t.addr) || {}).text)) : null;
+    const only = mods && S.ioTagged !== false && pins.some((p) => tagged.has(p.addr));
+    if (mods) {
+      const closed = S.ioClosed || (S.ioClosed = new Set());
+      root.append(h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'io-tagged', checked: S.ioTagged !== false, onchange: (e) => { S.ioTagged = e.target.checked; renderCards(); } }), ' Csak a változóval rendelkezők'));
+      for (const m of mods) {
+        const n = pins.filter((p) => p.mod === m.id && tagged.has(p.addr)).length;
+        if (only && !n) continue;
+        const el = h('details', { class: 'io-mod', 'data-iomod': m.id, open: !closed.has(m.id), ontoggle: (e) => { if (e.target.open) closed.delete(m.id); else closed.add(m.id); } }, h('summary', {}, h('b', {}, T.SIM_MODULES[m.t].name), ` ${modRange(d, m)}, ${n} változó`));
+        body.set(m.id, el); root.append(el);
+      }
+    }
     for (const p of pins) {
       const a = T.parseAddress(p.addr);
       if (!a) continue;
+      if (mods && (!body.has(p.mod) || (only && !tagged.has(p.addr)))) continue;
+      const wrap = mods ? body.get(p.mod) : root;
       const nm = nameFor(a.text) || p.comment || '';
       if (p.kind === 'DI') {
         wrap.append(h('div', { class: 'io-row' },
@@ -4881,7 +4944,7 @@
     const simPins = (d) => d.pins.filter((p) => (p.kind === 'DI' || p.kind === 'DO') && p.addr).map((p) => T.parseAddress(p.addr)).filter(Boolean).map((a) => a.text);
     GY = window.TPLC_GYARLINK.create({
       now: () => performance.now(), tick: simTick, project: () => (S.sol ? S.sol.name : ''),
-      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })) })),
+      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })) })),
       changed: (l, on) => {
         log(on ? 'ok' : 'info', on ? `Táltos Gyár kapcsolódott: ${l.scene}. A bemeneteket a gép érzékelői adják.` : `Táltos Gyár: a kapcsolat megszűnt (${l.scene}), a gép bemenetei 0-ra álltak.`);
         if (on) toast('Táltos Gyár kapcsolódott: ' + l.scene + (S.target === 'sim' ? '' : '. A gépet a szimulátor vezérli, ezért a megfigyeléshez a célrendszer legyen Szimulátor.'), 'ok');
@@ -4899,6 +4962,17 @@
         }
         if (add.length) { mutate(() => { plc.tags.push(...add); }); log('ok', `Táltos Gyár: ${add.length} új PLC-változó (${plc.device.name}).`); }
         return { ok: true, msg: add.length ? `${add.length} változó felvéve a Studióban (${plc.device.name}).` : 'Minden jelnek van már változója.' };
+      },
+      // a Gyár gépe több I/O-t használ, mint amennyi a PLC-n van: váltás a szimulált CPU-ra, ill. a modulsor bővítése
+      growCpu: async (id, addrs) => {
+        const plc = plcById(id); if (!plc || !Array.isArray(addrs)) return { ok: false, msg: 'A PLC már nincs a projektben.' };
+        const need = addrs.slice(0, 1024).map(String), virt = T.isVirtual(plc.device), c = T.catalogPlc(T.SIM_CPU);
+        if (!virt && !(await confirmBox('Kérés a Táltos Gyárból', `A gép több be- és kimenetet használ, mint amennyi a(z) ${plc.device.name} (${(T.catalogOf(plc.device) || {}).name}) PLC-n van. Átváltasz ${c.name} típusra? Ez szimulált PLC: a program és a címek maradnak, de valódi lapra így nem tölthető le.`, 'Váltás'))) return { ok: false, msg: 'A Studióban nem váltottak CPU-típust.' };
+        if (!virt && S.link && S.project === plc) await disconnectPlc();
+        mutate(() => { if (virt) T.growRack(plc.device, need); else T.setCpu(plc, T.SIM_CPU, [...ioAddrsOf(plc), ...need]); });
+        if (S.project === plc && S.target !== 'sim') setTarget('sim');
+        log('ok', `Táltos Gyár: ${plc.device.name} – ${c.name}, ${plc.device.modules.length} modul. Töltsd le újra a szimulátorba.`);
+        return { ok: true, msg: `A Studióban a(z) ${plc.device.name} már ${c.name}, elég be- és kimenettel. Ha a program futott, töltsd le újra (Ctrl+L).` };
       },
       openProject: async (raw) => {
         let sol; try { sol = T.normalizeSolution(raw); } catch (e) { return { ok: false, msg: 'A projekt nem nyitható meg: ' + e.message }; }
@@ -5035,7 +5109,7 @@
   }
   const USB_FILTERS = [{ usbVendorId: 0x303A }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x1A86 }, { usbVendorId: 0x0403 }, { usbVendorId: 0x2341 }, { usbVendorId: 0x2A03 }];
   async function connectPlc() {
-    if (S.link) return;
+    if (S.link || simOnly()) return;
     if (S.target !== 'plc') setTarget('plc');
     if (!('serial' in navigator)) {
       modal('Az USB-kapcsolat nem érhető el', h('div', {}, h('p', {}, 'Ez a környezet nem támogatja a soros (USB) kapcsolatot.'), h('p', {}, 'Használd a TaltosPLC Studio asztali alkalmazást, vagy nyisd meg a programot Google Chrome vagy Microsoft Edge böngészőben.')), [{ label: 'OK', value: 1, cls: 'pri' }]);
@@ -5199,7 +5273,7 @@
   const plcOfHost = (host) => host && S.sol ? S.sol.devices.find((d) => d.type === 'plc' && d.device && (d.device.host || 'taltosplc') === host) : null;
   let netFound = [];   // a legutóbbi keresés eredménye (a párbeszéd újranyitásakor is látszik)
   async function connectNet(iface) {
-    if (S.link) return;
+    if (S.link || simOnly()) return;
     if (!S.project) { toast('Előbb nyiss meg vagy hozz létre egy projektet PLC-vel.', 'err'); return; }
     if (S.target !== 'plc') setTarget('plc');
     const saved = netSaved()[netKeyOf()] || {};
@@ -5538,6 +5612,7 @@
     if (!compileCmd()) return;
     const c = S.compiled;
     const sim = S.target === 'sim';
+    if (!sim && simOnly()) return;
     if (!sim && !S.link) { await connectPlc(); if (!S.link) return; }
     // a program új utasításokat használ, amit a PLC régebbi firmware-je nem ismer → előbb frissíteni kell
     if (!sim && S.plc && c.minFirmware && T.versionLess(S.plc.firmware, c.minFirmware)) {
@@ -5796,8 +5871,14 @@
     if (S.monitor && S.target === 'plc' && !S.link) toast('A megfigyeléshez kapcsolódj a PLC-hez (Online kapcsolat).');
     renderAll();
   }
+  // szimulált CPU-nak nincs valódi párja: letöltés, online kapcsolat helyett jelez (true = megállt)
+  function simOnly() {
+    if (!S.project || !T.isVirtual(S.project.device)) return false;
+    toast(`A(z) ${S.project.device.name} szimulált PLC (Táltos SIM): csak a szimulátorban fut. Valódi PLC-hez válassz más CPU-típust az Eszközkonfigurációban.`, 'err', 7000);
+    return true;
+  }
   function setTarget(t) {
-    if (S.target === t) return;
+    if (S.target === t || (t === 'plc' && simOnly())) return;
     S.target = t;
     S.snap = t === 'sim' ? simSnapshot() : null;
     renderAll();
@@ -6975,8 +7056,8 @@
       const gsel = (cur, f, none) => h('select', { 'data-bus': f, onchange: (e) => setB(f, e.target.value === '' ? null : +e.target.value) }, (none ? [h('option', { value: '', selected: cur === null || cur === undefined || +cur < 0 }, 'nincs – automatikus irányváltású modul')] : []).concat(prof.gpios.map((g) => h('option', { value: g, selected: cur !== null && cur !== undefined && +cur === g }, 'GPIO' + g))));
       box.append(h('h4', {}, `${p.device.name} – RS485-port (Modbus RTU master)`),
         h('div', { class: 'devform' },
-          h('label', {}, 'TX / RX láb'), h('span', { class: 'i2c-pins' }, gsel(m.tx, 'tx'), gsel(m.rx, 'rx')),
-          h('label', {}, 'DE láb'), gsel(m.de, 'de', true),
+          ...(prof.virtual ? [] : [h('label', {}, 'TX / RX láb'), h('span', { class: 'i2c-pins' }, gsel(m.tx, 'tx'), gsel(m.rx, 'rx')),
+            h('label', {}, 'DE láb'), gsel(m.de, 'de', true)]),
           h('label', {}, 'Sebesség / formátum'), h('span', { class: 'i2c-pins' },
             h('select', { 'data-bus': 'baud', onchange: (e) => setB('baud', +e.target.value) }, T.MB_BAUDS.map((b) => h('option', { value: b, selected: +m.baud === b }, b + ' baud'))),
             h('select', { onchange: (e) => setB('format', e.target.value) }, T.MB_FORMATS.map((f) => h('option', { value: f, selected: m.format === f }, f)))),

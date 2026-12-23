@@ -224,6 +224,23 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     ok(plc.state === 'RUN' && Object.keys(a).join() === 'Narancs torony' && Object.keys(c).join() === 'Fémkocka' && Object.keys(b).sort().join() === 'Kék doboz,Zöld hordó' && a['Narancs torony'] >= 4 && c['Fémkocka'] >= 2, 'két szintre válogat');
     ok(Object.values(a).concat(Object.values(b), Object.values(c)).reduce((x, y) => x + y, 0) >= sim.spawned - 3, 'nem marad el darab'); sim.free();
   }
+  // sok I/O: nyolc sor egyetlen szimulált PLC-n
+  {
+    const s = S.normalizeScene(EXAMPLES.find((x) => x.id === 'nyolcsor').make()), by = (nm) => s.elems.find((e) => e.name === nm), plc = new SoftPlc().load(s.plc.sol, s.plc.plcId), sim = new Sim(RAPIER, s, plc), t0 = Date.now();
+    ok(T.isVirtual(plc.plc.device) && plc.pins.size === 128, 'szimulált PLC 64/64');
+    plc.run(0); run(sim, 1); sim.press(by('Start').id, true); run(sim, 0.1); sim.press(by('Start').id, false); run(sim, 60);
+    let good = 0; for (let n = 1; n <= 8; n++) { const a = sim.byId.get(by(`Sor${n}_Lada_magas`).id).kinds, b = sim.byId.get(by(`Sor${n}_Lada_alacsony`).id).kinds; if (a.magas >= 2 && !a.kicsi && b.kicsi >= 2 && !b.magas) good++; }
+    console.log('  nyolcsoros, 60 s:', good, 'sor válogat jól, számítási idő', Date.now() - t0, 'ms'); ok(plc.state === 'RUN' && good === 8, 'mind a nyolc sor válogat'); sim.free();
+  }
+  // PLC-típus: a címek szerint, kézzel választva, a csatolt program megtartásával
+  {
+    const s = S.createScene('Nagy'), B = (a) => { const e = S.createElem(s, 'gomb', 0, 0, 0, {}); e.io.Jel = a; s.elems.push(e); }, cpu = () => S.exportProject(s).plc.device;
+    ok(S.pickCpu(['%I0.0', '%Q0.5']) === 'esp32c6-supermini' && S.pickCpu(['%I1.5']) === 'taltos-s3' && S.pickCpu(['%I1.6']) === T.SIM_CPU);
+    B('%I0.0'); ok(cpu().profile === 'esp32c6-supermini'); B('%I30.7'); ok(T.isVirtual(cpu()) && cpu().pins.some((p) => p.addr === '%I30.7'), 'a modulsor a címig bővül');
+    s.cpu = 'taltos-s3'; ok(S.normalizeScene(JSON.parse(JSON.stringify(s))).cpu === 'taltos-s3' && cpu().profile === 'taltos-s3', 'kézi választás');
+    ok(S.normalizeScene({ format: 'taltos-gyar', elems: [] }).cpu === 'auto' && S.missingPins(['%I0.0', '%I30.7'], new Set(['%I0.0'])).join() === '%I30.7');
+    const v = S.normalizeScene(EXAMPLES[0].make()), w = S.withCpu(v.plc, T.SIM_CPU, ['%Q20.0']), p = new SoftPlc().load(w.sol, w.plc.id); assert.deepStrictEqual(p.errors, []); ok(p.pins.has('%Q20.0') && p.plc.tags.length === 13 && v.plc.sol.devices[0].device.profile === 'esp32c6-supermini', 'a program marad, az eredeti érintetlen');
+  }
   // átadás a Studiónak
   {
     const s = S.normalizeScene(EXAMPLES.find((x) => x.id === 'fem').make()), x = S.exportProject(s);
