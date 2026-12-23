@@ -114,5 +114,40 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     for (const e of s.elems) e.io = {}; ok(S.assignByName(s, x.plc.tags) === 11 && s.elems.find((e) => e.name === 'Fem').io.Jel === '%I0.2', 'címek név szerint');
     const s2 = EXAMPLES[0].make(); ok(S.exportProject(s2).added === 0, 'a meglévő változókhoz nem nyúl');
   }
+  // ütközésvizsgálat: ami látszólag egymásba lóg, az ütközik; ami csak érintkezik vagy átnyúlik fölötte, az nem
+  {
+    const { overlaps, pairs } = await import('../factory/src/collide.js'), { defaultParams } = await import('../factory/src/elements.js');
+    const E = (type, x, z, rot, p) => ({ id: type + x + z, type, x, z, rot: rot || 0, p: Object.assign(defaultParams(type), p) }), b = E('szalag', 0, 0);
+    for (const o of [E('szalag', 0, 1), E('szalag', 4, 0), E('szalag', 0, 2.5, 1), E('kapu', 0, 0), E('adagolo', 0, 0), E('optikai', 0, 0.75, 1), E('henger', 0, 1, 1), E('csuszda', 3, 0)]) ok(!overlaps(b, o) && !overlaps(o, b), 'elfér: ' + o.type);
+    for (const o of [E('szalag', 0, 0.75), E('szalag', 3.75, 0), E('kapu', 0, 0.5), E('optikai', 0, 0.5, 1), E('henger', 0, 0.75, 1), E('gomb', 1, 0.5), E('lada', 0, 0), E('kerites', 0, 0.25)]) ok(overlaps(b, o) && overlaps(o, b), 'ütközik: ' + o.type);
+    ok(overlaps(E('henger', 0, 0), E('oszlop', 1, 0)), 'a tolólap útjában álló oszlop'); ok(!overlaps(E('henger', 0, 0), E('oszlop', 2, 0)));
+    for (const ex of EXAMPLES) { const s = ex.make(); ok(pairs(s.elems, s.elems.map((e) => e.id)).size === 0, 'a példában nincs ütközés'); }
+  }
+  // élő kapcsolat: a Studio oldala (gyarlink.js) és a Gyár oldala együtt, valódi üzenetcsatornán
+  {
+    const { StudioLink } = await import('../factory/src/studio.js'), HOST = require('../app/src/gyarlink.js');
+    const s = S.normalizeScene(EXAMPLES[0].make()), by = (nm) => s.elems.find((e) => e.name === nm), sol = T.normalizeSolution(s.plc.sol), plc = T.plcsOf(sol)[0];
+    s.mode = 'studio'; ok(S.normalizeScene(JSON.parse(JSON.stringify(s))).mode === 'studio');
+    let clock = 0, sims = {}, first = true, wall = 0; const events = [], x = { plc, get sim() { return sims[plc.id]; }, active: true, pins: ['%I0.0'], tags: plc.tags };
+    const host = HOST.create({ now: () => wall, project: () => sol.name, plcs: () => [x], changed: (l, on) => events.push(on), tick: () => { const q = sims[plc.id]; if (q && q.state === 'RUN') { q.vm.scan(clock >>> 0, first); first = false; } }, addTags: () => ({ ok: true, msg: 'x' }), openProject: () => ({ ok: true, msg: 'y' }) });
+    const link = new StudioLink({ now: () => wall }), settle = () => new Promise((r) => setTimeout(r, 4));
+    link.start(); for (let i = 0; i < 50 && !link.cur; i++) await settle();
+    ok(link.cur && link.cur.plc.id === plc.id && link.tagAt.get('%Q0.0') === 'Szalag', 'a Gyár megtalálja a Studiót');
+    const sim = new Sim(RAPIER, s, link), go = async (sec) => { for (let i = Math.round(sec / 0.01); i > 0; i--) { clock += 10; wall += 10; sim.step(); const q = link.seq; for (let k = 0; k < 200 && link.got !== q; k++) await new Promise((r) => setImmediate(r)); } };
+    await go(0.1); ok(link.state === 'NINCS PROGRAM' && events.join() === 'true');
+    const vm = new T.VM(); vm.load(T.compileProject(plc, T.plcContext(sol, plc)).image); sims[plc.id] = { vm, state: 'RUN' };
+    await go(0.2); ok(link.state === 'RUN' && vm.getBit(0, 0, 1) === 1, 'a Stop gomb nyugalmi 1-e a Studio bemenetén');
+    vm.setBit(0, 1, 0, 1); await go(0.05); ok(vm.getBit(0, 1, 0) === 1 && !host.driven(plc.id, 1, 0) && host.driven(plc.id, 0, 0), 'a Gyár által nem hajtott bemenet a Studióé marad');
+    sim.press(by('Start').id, true); await go(0.1); sim.press(by('Start').id, false); await go(30);
+    const k = [sim.byId.get(by('Lada_magas').id).kinds, sim.byId.get(by('Lada_alacsony').id).kinds];
+    ok(link.state === 'RUN' && vm.getBit(1, 0, 3) === 1 && sim.spawned >= 8 && k[0].magas > 0 && k[1].kicsi > 0 && !k[0].kicsi && !k[1].magas, 'a Studio programja hajtja a gépet: ' + sim.spawned + JSON.stringify(k));
+    const g2 = new StudioLink({ now: () => wall }); g2.start(); for (let i = 0; i < 50 && !g2.cur; i++) await settle(); g2.flush(); await settle(); await settle(); ok(g2.state === 'FOGLALT', 'második Gyár: foglalt'); g2.close();
+    sims[plc.id].state = 'STOP'; vm.mem[1].fill(0); await go(0.1); ok(link.state === 'STOP' && sim.value(by('Szalag').id + '.Fut') === 0);
+    // megszakadás mindkét oldalon
+    wall += 4000; host.poll(); ok(!host.linkOf(plc.id) && vm.getBit(0, 0, 1) === 0 && vm.getBit(0, 1, 0) === 1, 'kapcsolatvesztés: a hajtott bemenetek 0-ra esnek');
+    ok(!link.online && link.out(S.bitAddr('%Q0.0', 'Q')) === 0); link.beat(true); ok(link.state === 'KERES');
+    await settle(); await go(0.1); ok(link.online && host.linkOf(plc.id), 'magától visszakapcsolódik'); link.end(); await settle(); ok(!host.linkOf(plc.id), 'leválás');
+    sim.free(); link.close(); host.close();
+  }
   console.log(`Táltos Gyár: ${n} ellenőrzés rendben`);
 })().catch((e) => { console.error(e); process.exit(1); });

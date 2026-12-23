@@ -342,6 +342,7 @@
         { l: 'Memória törlése (MRES)', f: () => cpuCmd('mres') },
         { l: 'Tápkimaradás szimulálása (szimulátor)', f: () => cpuCmd('power'), dis: S.target !== 'sim' },
         '-',
+        { l: 'Táltos Gyár megnyitása (szimulált gép)…', f: openGyar },
         { l: 'HMI futtatása (előnézet)', f: () => HE.openPreview(), dis: !S.project.hmi },
         { l: 'Hálózati és biztonsági beállítások (online)…', f: () => HE.netDialog(), dis: !S.link },
         { l: 'Megbízható gépek (online)…', f: () => HE.netDialog('trust'), dis: !S.link },
@@ -4749,6 +4750,7 @@
           S.link ? h('button', { class: 'btn', id: 'btn-assign-ip', onclick: assignNetDialog, title: 'TIA: Online és diagnosztika → Funkciók → IP-cím / eszköznév hozzárendelése' }, 'IP-cím és eszköznév…') : null) : null,
         (sim ? S.sim.vm : S.link) ? h('div', { style: { marginTop: '6px' } }, h('button', { class: 'btn', id: 'btn-compare', onclick: compareDialog, title: 'Blokkonként: azonos, eltér, csak offline, csak online' }, 'Összehasonlítás: online / offline…')) : null),
       h('div', { class: 'sect' }, h('h4', {}, 'CPU kezelőpanel'), cpu),
+      ...(sim ? [gyarCard()] : []),
       h('div', { class: 'sect' }, h('h4', {}, sim ? 'Szimulált bemenetek és kimenetek' : 'Bemenetek és kimenetek (élő)'), ioPanel(sim)));
     updateCardsLive();
   }
@@ -4764,9 +4766,9 @@
       const nm = nameFor(a.text) || p.comment || '';
       if (p.kind === 'DI') {
         wrap.append(h('div', { class: 'io-row' },
-          h('button', { class: 'sw', 'data-io': a.text, disabled: !sim, title: sim ? 'Kapcsoló' : 'Élő állapot', onclick: () => simToggle(a) }),
+          h('button', { class: 'sw', 'data-io': a.text, disabled: !sim || byGyar(a), title: byGyar(a) ? 'A Táltos Gyár érzékelője adja' : sim ? 'Kapcsoló' : 'Élő állapot', onclick: () => simToggle(a) }),
           h('span', { class: 'a' }, a.text), h('span', { class: 'n', title: nm }, nm),
-          sim ? h('button', { class: 'pb', title: 'Nyomógomb (tartsd lenyomva)', onpointerdown: (e) => { e.target.setPointerCapture(e.pointerId); simSet(a, 1); }, onpointerup: () => simSet(a, 0), onpointercancel: () => simSet(a, 0) }, 'nyom') : null));
+          sim && byGyar(a) ? h('span', { class: 'gy-tag', title: 'A Táltos Gyár érzékelője adja' }, 'Gyár') : sim ? h('button', { class: 'pb', title: 'Nyomógomb (tartsd lenyomva)', onpointerdown: (e) => { e.target.setPointerCapture(e.pointerId); simSet(a, 1); }, onpointerup: () => simSet(a, 0), onpointercancel: () => simSet(a, 0) }, 'nyom') : null));
       } else if (p.kind === 'DO') {
         wrap.append(h('div', { class: 'io-row' }, h('span', { class: 'led', 'data-io': a.text }), h('span', { class: 'a' }, a.text), h('span', { class: 'n', title: nm }, nm)));
       } else if (p.kind === 'AI' || p.kind === 'AIX') {
@@ -4851,8 +4853,65 @@
       h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ' – ● Online, WiFi: ' + S.link.base.replace(/^https?:\/\//, '') + (S.link.hello && S.link.hello.open ? ' · VÉDELEM NÉLKÜL' : S.link.trusted ? ' · megbízható gép' : '') : ' – ● Online, USB') : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
       st ? h('span', {}, 'CPU: ' + st) : null,
       (S.target === 'sim' ? S.sim.vm : S.plc) ? h('span', {}, match ? 'Online ≡ offline ✓' : 'Online ≠ offline') : null,
+      S.project && gyarLink() ? h('span', { id: 'st-gyar', style: { color: '#ffc861' }, title: 'A bemeneteket a Táltos Gyár gépe adja, a kimenetek azt mozgatják' }, '● Táltos Gyár: ' + gyarLink().scene) : null,
       S.selSlot ? h('span', { style: { color: '#9cc4ff' } }, `▼ Beszúrás: ${S.selSlot.net + 1}. hálózat, kijelölt pont (Esc: mégse)`) : null,
       S.monitor ? h('span', { style: { color: '#8ff0b0' } }, '● Megfigyelés') : null].filter(Boolean));
+  }
+
+  // ==================================================================
+  // Táltos Gyár – élő kapcsolat (gyarlink.js): a szimulált PLC bemeneteit a Gyár gépe adja
+  // ==================================================================
+  let GY = null;
+  const gyarLink = () => (GY && S.project ? GY.linkOf(S.project.id) : null);
+  const byGyar = (a) => S.target === 'sim' && !!GY && a.area === T.AREA.I && GY.driven(S.project.id, a.offset, a.bit);
+  function openGyar() {
+    // az asztali alkalmazásban, a letöltött egyfájlos változatnál és a weben más néven van
+    const url = window.taltosDesktop ? 'gyar.html' : location.protocol === 'file:' ? 'TaltosGyar.html' : 'gyar/';
+    const w = Math.min(1500, Math.round(screen.availWidth * 0.8)), ht = Math.round(screen.availHeight * 0.85);
+    window.open(url, '_blank', `noopener,popup,width=${w},height=${ht}`);
+  }
+  function gyarCard() {
+    const l = gyarLink();
+    return h('div', { class: 'sect', id: 'gyar-card' }, h('h4', {}, 'Táltos Gyár (szimulált gép)'),
+      l ? h('div', { class: 'kv' }, h('span', {}, 'Kapcsolat'), h('span', {}, '● élő'), h('span', {}, 'Jelenet'), h('span', {}, l.scene))
+        : h('div', { class: 'hint' }, 'Nincs kapcsolódva. A Gyárban válaszd a „Studio (élő)” módot: a gép érzékelői adják a bemeneteket, a program kimenetei mozgatják a gépet.'),
+      l ? null : h('button', { class: 'btn', id: 'btn-gyar', style: { marginTop: '6px' }, onclick: openGyar }, 'Táltos Gyár megnyitása…'));
+  }
+  function initGyar() {
+    const simPins = (d) => d.pins.filter((p) => (p.kind === 'DI' || p.kind === 'DO') && p.addr).map((p) => T.parseAddress(p.addr)).filter(Boolean).map((a) => a.text);
+    GY = window.TPLC_GYARLINK.create({
+      now: () => performance.now(), tick: simTick, project: () => (S.sol ? S.sol.name : ''),
+      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })) })),
+      changed: (l, on) => {
+        log(on ? 'ok' : 'info', on ? `Táltos Gyár kapcsolódott: ${l.scene}. A bemeneteket a gép érzékelői adják.` : `Táltos Gyár: a kapcsolat megszűnt (${l.scene}), a gép bemenetei 0-ra álltak.`);
+        if (on) toast('Táltos Gyár kapcsolódott: ' + l.scene + (S.target === 'sim' ? '' : '. A gépet a szimulátor vezérli, ezért a megfigyeléshez a célrendszer legyen Szimulátor.'), 'ok');
+        renderCards(); renderStatus();
+      },
+      addTags: (id, list) => {
+        const plc = plcById(id); if (!plc || !Array.isArray(list)) return { ok: false, msg: 'A PLC már nincs a projektben.' };
+        const names = new Set(plc.tags.map((t) => t.name.toLowerCase())), addrs = new Set(plc.tags.map((t) => (T.parseAddress(t.addr) || {}).text)), add = [];
+        for (const t of list.slice(0, 1024)) {
+          const a = T.parseAddress(String(t.addr || ''));
+          if (!a || a.width !== 0 || (a.area !== T.AREA.I && a.area !== T.AREA.Q) || addrs.has(a.text)) continue;
+          const base = String(t.name || 'Jel').replace(/[".]/g, '_').slice(0, 60); let nm = base, k = 1;
+          while (names.has(nm.toLowerCase())) nm = base + '_' + (++k);
+          names.add(nm.toLowerCase()); addrs.add(a.text); add.push({ name: nm, type: 'Bool', addr: a.text, comment: String(t.comment || '').slice(0, 200) });
+        }
+        if (add.length) { mutate(() => { plc.tags.push(...add); }); log('ok', `Táltos Gyár: ${add.length} új PLC-változó (${plc.device.name}).`); }
+        return { ok: true, msg: add.length ? `${add.length} változó felvéve a Studióban (${plc.device.name}).` : 'Minden jelnek van már változója.' };
+      },
+      openProject: async (raw) => {
+        let sol; try { sol = T.normalizeSolution(raw); } catch (e) { return { ok: false, msg: 'A projekt nem nyitható meg: ' + e.message }; }
+        if (!(await confirmBox('Projekt a Táltos Gyárból', `A Táltos Gyár átadta a(z) „${sol.name}” projektet. Megnyitod?` + (S.sol && S.dirty ? ' A jelenlegi projekt nem mentett változásai elvesznek.' : ''), 'Megnyitás'))) return { ok: false, msg: 'A Studióban nem nyitották meg a projektet.' };
+        if (S.link) await disconnectPlc();
+        loadProject(raw, ''); S.dirty = true; if (S.target !== 'sim') setTarget('sim');
+        S.card = 'online'; renderAll();
+        toast('Projekt megnyitva. Letöltés a szimulátorba (Ctrl+L), és a gép elindul.', 'ok', 6000);
+        return { ok: true, msg: 'A Studio megnyitotta a projektet. Ott töltsd le a szimulátorba (Ctrl+L).' };
+      },
+    });
+    setInterval(() => GY.poll(), 500);
+    window.addEventListener('pagehide', (e) => { if (!e.persisted) GY.close(); });
   }
 
   // ==================================================================
@@ -8312,6 +8371,7 @@
     window.addEventListener('beforeunload', (e) => { autosave(); if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
     desktopHooks();
     simEnsureTimer();
+    initGyar();
     // élő frissítés (megfigyelés)
     setInterval(() => {
       if (!S.project) return;

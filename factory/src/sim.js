@@ -42,7 +42,7 @@ export class Sim {
   // kimenet a gép felé
   output(key) {
     if (this.force.has(key)) return this.force.get(key);
-    if (this.scene.mode !== 'plc') return this.manual.get(key) || 0;
+    if (this.scene.mode === 'kezi') return this.manual.get(key) || 0;
     const s = this.sigMap.get(key);
     return s && s.a && this.plc ? this.plc.out(s.a) : 0;
   }
@@ -200,7 +200,8 @@ export class Sim {
   sense() { for (const i of this.insts) if (i.sense) i.sense(); }
   step() {
     const now = this.ms, until = now + STEP_MS;
-    if (this.plc && this.scene.mode === 'plc') {
+    if (this.plc && this.scene.mode !== 'kezi') {
+      if (this.plc.begin) this.plc.begin();
       for (const s of this.sigs) if (s.dir === 'I' && s.a) this.plc.setIn(s.a, this.input(s.key));
       this.plc.scanUntil(now, until);
     }

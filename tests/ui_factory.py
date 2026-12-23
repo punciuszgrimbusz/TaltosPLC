@@ -64,6 +64,17 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); ev("TaltosGyar.select([TaltosGyar.A.scene.elems[2].id])"); pg.keyboard.press('Delete'); check(el('Gomb_2') is None, 'törlés')
     ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_2_epites.png')
 
+    # 2/b ütközés: a gomb nem húzható a szalagba, elengedéskor az utolsó szabad helyen marad; lerakni sem lehet rá
+    def over(): return ev('() => { const G = TaltosGyar, E = G.A.scene.elems; return G.overlaps(E[0], E[1]); }')
+    ev("() => { const G = TaltosGyar, E = G.A.scene.elems; Object.assign(E[0], { x: 0, z: 0, rot: 0 }); E[0].p.len = 4; Object.assign(E[1], { x: 0, z: 2.5, rot: 0 }); G.touched(); G.view.fit(); G.draw(); }")
+    x, y = at('Gomb_1', 1.1); x2, y2 = at('Szalag_1', 1.1); pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, (y + y2) / 2, steps=6); pg.mouse.move(x2, y2, steps=8); check(over(), 'húzás közben a szalag fölé ér'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_3_utkozes.png'); pg.mouse.up()
+    q = el('Gomb_1'); check(not over() and q['z'] < 2.5 and 'egymásba lógna' in pg.inner_text('#toasts'), f"elengedéskor visszaugrik a szabad helyre: z = {q['z']}")
+    for i in range(12): pg.keyboard.press('ArrowUp')
+    q = el('Gomb_1'); check(not over() and q['z'] == 0.75, f"a nyilakkal is megáll a szalag mellett: z = {q['z']}")
+    n0 = ev('TaltosGyar.A.scene.elems.length'); pg.keyboard.press('Escape'); pg.click('#cat .card[data-type=oszlop]'); x, y = at('Szalag_1', 0); pg.mouse.move(x, y); pg.mouse.click(x, y); check(ev('TaltosGyar.A.scene.elems.length') == n0 and 'nem fér el' in pg.inner_text('#toasts'), 'lerakás a szalagra: elutasítva'); pg.keyboard.press('Escape')
+    ev("TaltosGyar.select([TaltosGyar.A.scene.elems[0].id])"); pg.keyboard.press('Control+d'); check(ev('() => { const G = TaltosGyar, E = G.A.scene.elems; return E.every((a) => E.every((b) => a === b || !G.overlaps(a, b))); }'), 'a kettőzött szalag szabad helyre kerül'); pg.keyboard.press('Delete')
+    ev("() => { const G = TaltosGyar; G.A.scene.elems[0].p.len = 12; G.touched(); }")
+
     # 3. kézi vezérlés: a kimenetet az I/O-tábla kapcsolja
     pg.click('#play'); adv(0.1); io('Szalag_1_Fut').locator('button.val').click(); adv(1)
     check(ev('() => { const s = TaltosGyar.A.sim; return s.insts[0].move; }') > 0.7 and io('Szalag_1_Fut').locator('.v1').count() == 1, 'kézi vezérlés')
