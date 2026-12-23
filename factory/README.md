@@ -35,7 +35,10 @@ csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 4. Rendezés: a kábelt megfogva bilincset teszel rá, felette a görgő a hosszát állítja, a T magától elrendezi vagy újra lazára engedi.
    Beállítások (nyomás, fojtás, idő, löket, szín…): séta közben kattints az elemre, kis ablakban nyílnak meg.
 5. Az elzárócsapot, a tápegységet, a gombokat és karokat kattintással működteted. Alul az **Ellenőrzés** sorolja a bekötési hibákat.
-6. A falon lévő PLC-t a **Studio (élő)** vagy a **Beépített PLC** futtatja, ha az L+ és az M be van kötve.
+   Az elemek előlapján rajzjel mutatja, melyik érintkező nyitó (NC) és melyik záró (NO), mindig alaphelyzetben. Ha egy tekercs vagy lámpa
+   a bekötés miatt sosem kaphat feszültséget, azt is jelzi.
+6. Másolás: Ctrl+C a megcélzott vagy kijelölt elemen, Ctrl+V a kézbe adja a másolatot a beállításaival.
+7. A falon lévő PLC-t a **Studio (élő)** vagy a **Beépített PLC** futtatja, ha az L+ és az M be van kötve.
 
 A fal `.tfal` fájlba menthető.
 

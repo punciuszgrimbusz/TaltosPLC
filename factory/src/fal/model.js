@@ -32,6 +32,8 @@ export function normalizeDoc(s) {
   }
   out.items = out.items.filter((i) => !PARTS[i.type].host || out.items.some((h) => h.id === i.host && PARTS[h.type].cyl));
   settle(out);
+  // a négyérintkezős relé szélesebb a réginél: ha emiatt a szomszédjába lógna, a legközelebbi szabad helyre kerül
+  for (const i of out.items) if (i.type === 'rele' && clash(out, i)) { const { x, y } = i; let ok = false; for (let r = 1; r <= 30 && !ok; r++) for (const [a, b] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { i.x = x + a * SNAP; i.y = y + b * SNAP; if (!clash(out, i)) { ok = true; break; } } if (!ok) { i.x = x; i.y = y; } }
   for (const c of Array.isArray(s.cables) ? s.cables : []) {
     if (!c || !Array.isArray(c.a) || !Array.isArray(c.b)) continue;
     const e = canPlug(out, c.a, c.b); if (e) continue;

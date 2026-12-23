@@ -46,7 +46,7 @@ export class Rope {
     for (let i = 0; i < n; i++) {
       if (pin[i]) continue; const k = i * 3; let z = floor; const x = p[k], y = p[k + 1];
       for (const b of boxes) if (x > b[0] - this.r && x < b[2] + this.r && y > b[1] - this.r && y < b[3] + this.r) z = Math.max(z, b[4] + this.r + 1);
-      if (p[k + 2] < z) { p[k + 2] = Math.min(z, p[k + 2] + 3); o[k + 2] = p[k + 2]; o[k] += (x - o[k]) * 0.3; o[k + 1] += (y - o[k + 1]) * 0.3; }
+      if (p[k + 2] < z) { p[k + 2] = Math.max(this.r + 1, Math.min(z, p[k + 2] + 3)); o[k + 2] = p[k + 2]; o[k] += (x - o[k]) * 0.3; o[k + 1] += (y - o[k + 1]) * 0.3; }
       mv = Math.max(mv, Math.abs(p[k] - o[k]) + Math.abs(p[k + 2] - o[k + 2]) + Math.abs(p[k + 1] - o[k + 1]));
     }
     this.still = mv < 0.12 ? this.still + 1 : 0; this.ver++;

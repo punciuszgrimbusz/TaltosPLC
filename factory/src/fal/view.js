@@ -9,7 +9,7 @@ import { W, H, cableColor, toWall, turn } from './model.js';
 export const PAL = { x0: 1700, w: 1180, h: 1700, a: 0.5, cols: 6 };
 export const BASE = 0.6;                        // a fal alsó éle (m)
 const S = 16 * VX;                              // voxelmodell → mm
-const INK = '#1c2226', PAPER = '#f1efe6', PX = 4;
+const LIVE = '#ffab1a', INK = '#1c2226', PAPER = '#f1efe6', PX = 4;
 const NY = new THREE.Vector3(0, 1, 0);
 const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
 
@@ -190,7 +190,7 @@ export class FalView {
       if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: new THREE.MeshStandardMaterial({ roughness: air ? 0.35 : 0.55 }) }; this.cables.set(c.id, o); this.root.add(o.g); }
       if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); this.dirty = true; }
       C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
-      if (o2.show) { if (air) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); else if (sim.volt(key) === 1) glow = 0.55; }
+      if (o2.show) { if (air) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); else if (sim.volt(key) === 1) { glow = 0.55; if (Math.max(C.r, C.g, C.b) < 0.12) { C.set(LIVE); glow = 0.6; } } }   // a sötét vezeték feszültség alatt borostyánsárgán világít
       if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
       const p = rope.pos;

@@ -30,6 +30,12 @@ function reles() {
   return b.link('G1:L1 > X1:L1', 'G1:M1 > X1:M1', 'X1:L2 > S2:21', 'S2:22 > S1:13', 'S1:14 > K1:A1', 'K1:A2 > X1:M4', 'S2:22 > K1:11', 'K1:14 > K1:A1', 'X1:L6 > K1:21', 'K1:24 > V1:Y1+', 'V1:Y1- > X1:M8', 'K1:24 > H1:X1', 'H1:X2 > X1:M7',
     'Z1:1 > V1:1', 'V1:4 > F1:1', 'F1:2 > A1:A', 'V1:2 > F2:1', 'F2:2 > A1:B').done();
 }
+function levegos() {
+  const b = new Build('Öntartás levegővel');
+  b.add('tapegyseg', 'Z1', -860, 460, 0, {}, true).add('eloszto', 'E1', -520, 480).add('sz32gomb', 'S1', -620, 740).add('sz32gomb', 'S2', -420, 1200, 0, { alap: 'nyitott' }).add('vagy', 'O1', -440, 980).add('sz52levr', 'K1', 60, 800)
+    .add('tidom', 'T1', 30, 980, 1).add('henger2', 'A1', 160, 1300, 0, { stroke: 160 }).add('fojto', 'F1', 60, 1130, 1, { k: 20 }).add('fojto', 'F2', 265, 1130, 1, { k: 20 });
+  return b.link('Z1:1 > E1:P', 'E1:1 > S1:1', 'S1:2 > O1:X', 'O1:2 > S2:1', 'S2:2 > K1:14', 'E1:6 > K1:1', 'K1:4 > T1:1', 'T1:3 > O1:Y', 'T1:2 > F1:1', 'F1:2 > A1:A', 'K1:2 > F2:1', 'F2:2 > A1:B').done(true);
+}
 function harom() {
   const b = new Build('Három henger, egy PLC');
   b.add('tapegyseg', 'Z1', -540, 380, 0, {}, true).add('eloszto', 'E1', -180, 400).add('tap', 'G1', 640, 420, 0, {}, true).add('sorkapocs', 'X1', 940, 440).add('gomb', 'S1', 180, 420, 0, { color: 'green' }).add('gomb', 'S2', 300, 420, 0, { color: 'red' }).add('lampa', 'H1', 420, 420, 0, { color: 'green' }).add('plc', 'PLC', 900, 760, 0, { cpu: 'c6' });
@@ -53,5 +59,6 @@ export const EXAMPLES = [
   { id: 'harom', name: 'Három henger, egy PLC', desc: 'Kész programmal: Start után egymás után tolnak ki, majd együtt húznak vissza.', make: harom },
   { id: 'kozvetlen', name: 'Közvetlen vezérlés', desc: 'Egyszeres működésű henger egy nyomógombos 3/2-es szeleppel.', make: kozvetlen },
   { id: 'gorgos', name: 'Folyamatos járatás levegővel', desc: 'Áram nélkül: görgős végállásszelepek váltják az impulzusszelepet, a karral indítod.', make: gorgos },
-  { id: 'reles', name: 'Öntartás relével', desc: 'PLC nélkül: Start és Stop gomb, relés öntartás, tekercses szelep.', make: reles },
+  { id: 'reles', name: 'Öntartás relével', desc: 'PLC nélkül, törlésre domináns: Start és Stop gomb, relés öntartás, tekercses szelep.', make: reles },
+  { id: 'levegos', name: 'Öntartás levegővel', desc: 'Áram nélkül, törlésre domináns: nyomógombos szelepek, VAGY-szelep és pneumatikus szelep.', make: levegos },
 ];
