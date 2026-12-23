@@ -105,7 +105,7 @@ export class WallSim {
         let F = 100 * (pa * AREA * 1000 - pb * (AREA - ROD) * 1000) - (s.d.dbl ? 0 : 55 + 45 * s.x / L); // N (1 bar = 1e5 Pa)
         const fr = 22, vis = 90; if (Math.abs(s.vel) < 1e-3 && Math.abs(F) < fr) { s.vel = 0; continue; }
         F -= fr * Math.sign(s.vel || F); s.vel = (s.vel + F / MASS * dt) / (1 + vis / MASS * dt);
-        s.x = Math.max(0, Math.min(L, s.x + s.vel * dt * 1000)); if ((s.x === 0 && s.vel < 0) || (s.x === L && s.vel > 0)) { if (Math.abs(s.vel) > 0.08) this.sounds.push(['koppan', s.it.id, Math.abs(s.vel)]); s.vel = 0; }
+        s.x = Math.max(0, Math.min(L, s.x + s.vel * dt * 1000)); if ((s.x === 0 && s.vel < 0) || (s.x === L && s.vel > 0)) { if (s.free && Math.abs(s.vel) > 0.03) this.sounds.push(['koppan', s.it.id, Math.abs(s.vel)]); s.free = false; s.vel = 0; } else if (s.x > 2 && s.x < L - 2) s.free = true;   // csak a megérkezés koppan, a nekifeszülés nem
         // a kamrák térfogatváltozása a bezárt levegőt összenyomja / tágítja
         const dx = s.x - x0; if (dx) { const f = (n, dv) => { const q = air[n]; q.p = Math.max(-0.9, (q.p + P0) * q.v / (q.v + dv) - P0); q.v += dv; }; f(a, AREA * dx); if (b >= 0) f(b, -(AREA - ROD) * dx); }
       }

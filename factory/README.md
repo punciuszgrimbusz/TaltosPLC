@@ -29,9 +29,9 @@ Az elemek nem csúszhatnak egymásba: ütköző helyen a keret piros, elengedés
 Fent a **Gyakorlófal** gombbal váltasz át. Pneumatikai oktatófal: szelepek, hengerek, érzékelők, relék és egy PLC kerülhet rá, és
 csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 
-1. A **Példák** menüben a *Három henger, egy PLC* kész programmal indul. A **Séta (Tab)** gomb után W A S D: járás, egér: nézelődés.
-2. Elem: kattints rá balról, majd a helyére a falon (R: forgatás). A hengerérzékelő a hengerre pattan.
-3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket jobb gombbal húzol ki.
+1. A **Példák** menüben a *Három henger, egy PLC* kész programmal indul. Kattints a képre: W A S D: járás, egér: nézelődés, jobb gomb nyomva tartva: ráközelítés, Tab: vissza a menükhöz.
+2. Elem: a fal jobb oldalán álló palettáról kattintással veszed kézbe, majd kattints a helyére a falon (R vagy görgő: forgatás). A hengerérzékelő a hengerre pattan.
+3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket a jobb gomb rövid megnyomásával húzol ki.
 4. Rendezés: a kábelt megfogva bilincset teszel rá, felette a görgő a hosszát állítja, a T magától elrendezi vagy újra lazára engedi.
 5. Az elzárócsapot, a tápegységet, a gombokat és karokat kattintással működteted. Alul az **Ellenőrzés** sorolja a bekötési hibákat.
 6. A falon lévő PLC-t a **Studio (élő)** vagy a **Beépített PLC** futtatja, ha az L+ és az M be van kötve.
