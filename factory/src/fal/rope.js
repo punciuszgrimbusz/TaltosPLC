@@ -1,0 +1,71 @@
+// Csövek és vezetékek lógása: pontsor távolság- és hajlításkényszerrel (Verlet), a fal és az elemek előtt. Egység: mm.
+import { sizeOf } from './parts.js';
+import { bodyRect, portPos, plugNo, isAir } from './model.js';
+
+const STEP = 1 / 90, GRAV = 9000;
+export class Rope {
+  constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; }
+  // ends: [{x,y,z,dir}] kezdő- és végpont; clips: [[x,y]]; zAt(x,y): az ott lévő elem magassága
+  shape(a, b, clips, slack, air, lane, zAt) {
+    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
+    const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]);
+    if (key === this.key) return;
+    // szakaszonként annyi pont, amennyi a (lazasággal növelt) hosszhoz kell; a régi alak átmintavételezve marad
+    const spans = []; let n = 1;
+    for (let i = 1; i < fix.length; i++) { const d = Math.hypot(fix[i].x - fix[i - 1].x, fix[i].y - fix[i - 1].y, fix[i].z - fix[i - 1].z), hard = i === 1 || (i === fix.length - 1 && !b.free), L = hard ? d : d * (1 + slack / 100) + slack * 0.6, m = hard ? 1 : Math.max(2, Math.min(70, Math.round(L / seg))); spans.push([m, L / m]); n += m; }
+    const keepShape = this.pos && this.spanN === spans.length && this.n, old = this.pos, on = this.n;
+    this.key = key; this.grav = GRAV * Math.min(1, 0.04 + slack / 12); this.air = air; this.r = r; this.lane = lane; this.spanN = spans.length;
+    const pos = new Float64Array(n * 3), pin = new Uint8Array(n), rest = new Float64Array(n - 1);
+    let k = 0; const put = (i, p) => { pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z; };
+    put(0, fix[0]); pin[0] = 1;
+    spans.forEach(([m, l], s) => {
+      const p = fix[s], q = fix[s + 1], d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), extra = 0.45 * Math.sqrt(Math.max(0, m * l * m * l - d * d)), t1 = s === 1 ? a.dir : null, t2 = s === spans.length - 2 && !b.free ? b.dir : null, h = Math.min(130, m * l * 0.45);
+      // a kezdő alak a csatlakozók irányából induló ív: így nem gyűrődik hurok a cső végébe
+      const P = [p, t1 ? { x: p.x + t1[0] * h, y: p.y + t1[1] * h, z: p.z + t1[2] * h * 0.4 } : { x: p.x + (q.x - p.x) / 3, y: p.y + (q.y - p.y) / 3 - extra, z: p.z }, t2 ? { x: q.x + t2[0] * h, y: q.y + t2[1] * h, z: q.z + t2[2] * h * 0.4 } : { x: q.x - (q.x - p.x) / 3, y: q.y - (q.y - p.y) / 3 - extra, z: q.z }, q];
+      for (let j = 1; j <= m; j++) { const t = j / m, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t], c = (k) => w[0] * P[0][k] + w[1] * P[1][k] + w[2] * P[2][k] + w[3] * P[3][k]; rest[k + j - 1] = l; put(k + j, { x: c('x'), y: c('y'), z: c('z') }); }
+      k += m; pin[k] = 1;
+    });
+    if (keepShape && on > 3) for (let i = 1; i < n - 1; i++) if (!pin[i]) { const t = i / (n - 1) * (on - 1), j = Math.min(on - 2, Math.floor(t)), f = t - j; for (let c = 0; c < 3; c++) pos[i * 3 + c] = old[j * 3 + c] * (1 - f) + old[j * 3 + 3 + c] * f; }
+    this.n = n; this.pos = pos; this.old = pos.slice(); this.pin = pin; this.rest = rest; this.wake(); this.ver++;
+  }
+  wake() { this.still = 0; this.age = 0; this.snap = null; }
+  step(boxes) {
+    if (this.still > 40) return false;
+    const { n, pos: p, old: o, pin, rest } = this, floor = this.r + 1 + (this.lane % 4) * this.r, damp = this.age < 270 ? 0.94 : this.age < 540 ? 0.8 : 0.4; let mv = 0; this.age++;
+    for (let i = 0; i < n; i++) { if (pin[i]) continue; for (let c = 0; c < 3; c++) { const k = i * 3 + c, v = Math.max(-30, Math.min(30, (p[k] - o[k]) * damp)); o[k] = p[k]; p[k] += v; } p[i * 3 + 1] -= this.grav * STEP * STEP; }
+    const pull = (i, j, L, w) => {
+      const a = i * 3, b = j * 3, dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, wi = pin[i] ? 0 : 1, wj = pin[j] ? 0 : 1; if (!(wi + wj)) return;
+      const f = (d - L) / d * w / (wi + wj); if (wi) { p[a] += dx * f; p[a + 1] += dy * f; p[a + 2] += dz * f; } if (wj) { p[b] -= dx * f; p[b + 1] -= dy * f; p[b + 2] -= dz * f; }
+    };
+    const stiff = this.air ? 0.5 : 0.2;
+    for (let q = 0; q < 14; q++) {
+      for (let i = 0; i + 2 < n; i++) { const L = (rest[i] + rest[i + 1]) * 0.985, a = i * 3, d = Math.hypot(p[a + 6] - p[a], p[a + 7] - p[a + 1], p[a + 8] - p[a + 2]); if (d < L) pull(i, i + 2, L, stiff); }
+      if (this.air) for (let i = 0; i + 5 < n; i++) { const L = rest[i] * 4.1, a = i * 3, d = Math.hypot(p[a + 15] - p[a], p[a + 16] - p[a + 1], p[a + 17] - p[a + 2]); if (d < L) pull(i, i + 5, L, 0.25); }
+      if (q & 1) for (let i = n - 2; i >= 0; i--) pull(i, i + 1, rest[i], 1); else for (let i = 0; i < n - 1; i++) pull(i, i + 1, rest[i], 1);
+    }
+    for (let i = 0; i < n; i++) {
+      if (pin[i]) continue; const k = i * 3; let z = floor; const x = p[k], y = p[k + 1];
+      for (const b of boxes) if (x > b[0] - this.r && x < b[2] + this.r && y > b[1] - this.r && y < b[3] + this.r) z = Math.max(z, b[4] + this.r + 1);
+      if (p[k + 2] < z) { p[k + 2] = Math.min(z, p[k + 2] + 3); o[k + 2] = p[k + 2]; o[k] += (x - o[k]) * 0.3; o[k + 1] += (y - o[k + 1]) * 0.3; }
+      mv = Math.max(mv, Math.abs(p[k] - o[k]) + Math.abs(p[k + 2] - o[k + 2]) + Math.abs(p[k + 1] - o[k + 1]));
+    }
+    this.still = mv < 0.12 ? this.still + 1 : 0; this.ver++;
+    // helyben remegő vagy alig kúszó kábel is megáll: 45 lépésenként az akkori alakhoz mérve
+    if (this.age % 45 === 0) { let far = 0; if (this.snap) for (let i = 0; i < p.length; i++) far = Math.max(far, Math.abs(p[i] - this.snap[i])); if (this.snap && far < (this.age > 540 ? 3 : 0.5)) this.still = 41; this.snap = p.slice(); }
+    return true;
+  }
+}
+export class Ropes {
+  constructor() { this.map = new Map(); this.acc = 0; this.boxes = []; }
+  // drag: húzott kábel { ref, to:[x,y,z], air } – a szabad vége követi a célkeresztet
+  sync(doc, drag) {
+    this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], sizeOf(i.type, i.p).d]; });
+    const bk = JSON.stringify(this.boxes); if (bk !== this.bk) { this.bk = bk; for (const r of this.map.values()) r.wake(); }
+    const zAt = (x, y) => { let z = 0; for (const b of this.boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) z = Math.max(z, b[4]); return z; }, seen = new Set();
+    doc.cables.forEach((c, i) => { const a = portPos(doc, c.a, plugNo(doc, c, 'a')), b = portPos(doc, c.b, plugNo(doc, c, 'b')); if (!a || !b) return; seen.add(c.id); let r = this.map.get(c.id); if (!r) this.map.set(c.id, r = new Rope(c.id)); r.shape(a, b, c.clips, c.slack, isAir(doc, c), i, zAt); });
+    if (drag) { const a = portPos(doc, drag.ref, doc.cables.filter((c) => c.a.join() === drag.ref.join() || c.b.join() === drag.ref.join()).length); if (a) { seen.add('*'); let r = this.map.get('*'); if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: drag.to[0], y: drag.to[1], z: drag.to[2], free: true, dir: [0, 0, 1] }, [], 12, drag.air, 0, zAt); } }
+    for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
+  }
+  run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; for (const r of this.map.values()) r.step(this.boxes); } }
+  settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
+}

@@ -3,11 +3,11 @@ import T from '../../app/src/core.js';
 import { partsOf } from './elements.js';
 import { createScene, createElem } from './scene.js';
 
-const NO = (op) => ({ t: 'C', k: 'NO', op }), NC = (op) => ({ t: 'C', k: 'NC', op }), P = (op) => ({ t: 'C', k: 'P', op, mem: '' }), CO = (k, op) => ({ t: 'O', k, op });
-const PAR = (...brs) => ({ t: 'P', branches: brs.map((items) => ({ t: 'S', items })) });
-const net = (title, comment, items) => Object.assign(T.newNetwork(items), { title, comment });
+export const NO = (op) => ({ t: 'C', k: 'NO', op }), NC = (op) => ({ t: 'C', k: 'NC', op }), P = (op) => ({ t: 'C', k: 'P', op, mem: '' }), CO = (k, op) => ({ t: 'O', k, op });
+export const PAR = (...brs) => ({ t: 'P', branches: brs.map((items) => ({ t: 'S', items })) });
+export const net = (title, comment, items) => Object.assign(T.newNetwork(items), { title, comment });
 
-function attach(scene, name, tags, nets, cpu) {
+export function attach(scene, name, tags, nets, cpu) {
   const sol = T.createSolution(name), plc = T.createPlc(cpu || 'esp32c6-supermini', 'PLC_1');
   plc.tags = tags.map(([n, addr, comment]) => ({ name: n, type: 'Bool', addr, comment }));
   plc.blocks[0].networks = nets;

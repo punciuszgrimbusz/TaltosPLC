@@ -1,0 +1,146 @@
+// Gyakorlófal – működés: villamos hálózat, pneumatikus hálózat, hengerek. 10 ms-os lépés, megjelenítés nélkül (Node-ban is fut).
+import { PARTS, ATM, CYL_H, sizeOf } from './parts.js';
+import { itemOf, toWall, turn, wallIo } from './model.js';
+import { bitAddr } from '../scene.js';
+
+export const DT = 0.01;
+const SUB = 5, P0 = 1.013;                              // részlépések, légköri nyomás (bar)
+const AREA = 8.04e-4, ROD = 1.13e-4, MASS = 1.2;        // Ø32-es henger, Ø12-es rúd
+const DEAD = 0.012, CELL = 0.01;                        // holttér és csomópont-térfogat (liter)
+// átáramlás egy fojtáson: hangsebességű, majd ellipszis szerinti szakasz; visszaadja a (linearizált) vezetőképességet
+export function conductance(pa, pb, c) {
+  const hi = Math.max(pa, pb) + P0, lo = Math.min(pa, pb) + P0, r = lo / hi, f = (x) => (x <= 0.3 ? 1 : Math.sqrt(1 - ((x - 0.3) / 0.7) ** 2));
+  return r > 0.98 ? c * f(0.98) / 0.02 : c * hi * f(r) / (hi - lo);
+}
+export class WallSim {
+  constructor(doc) { this.doc = doc; this.ms = 0; this.st = new Map(); this.p = new Map(); this.plc = null; this.sounds = []; this.rebuild(); }
+  // a kapcsolás (elemek, kábelek) változása után; az állapotok és a nyomások megmaradnak
+  rebuild() {
+    const doc = this.doc, old = this.st; this.st = new Map();
+    for (const it of doc.items) {
+      const d = PARTS[it.type]; let s = old.get(it.id);
+      if (!s) { s = { pil: {}, press: {}, el: {}, q: {}, i: {}, pos: 0, on: false, t: 0, x: 0, vel: 0 }; if (d.init) d.init(s); }
+      s.it = it; s.sw = it.sw; s.d = d; s.v = (k) => this.volt(it.id + '.' + k); s.io = { p: (k) => this.press(it.id + '.' + k) }; if (d.cyl) s.x = Math.min(s.x, it.p.stroke);
+      this.st.set(it.id, s);
+    }
+    this.io = wallIo(doc).filter((r) => r.wired).map((r) => Object.assign(r, { a: bitAddr(r.addr, r.dir) }));
+    // csomópontok: légnemű és villamos külön; a kábelek és az állandó átkötések összevonják a csatlakozókat
+    const up = new Map(), find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
+    const ports = [], plugged = new Set();
+    for (const it of doc.items) { const d = PARTS[it.type]; for (const p of d.ports(it.p)) ports.push([it, p]); if (d.joins) for (const g of d.joins(it.p)) g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); if (d.merge) { const g = d.merge(it.p); g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); } }
+    for (const c of doc.cables) { join(c.a.join('.'), c.b.join('.')); plugged.add(c.a.join('.')); plugged.add(c.b.join('.')); }
+    this.node = new Map(); this.air = []; this.nEl = 0; const elIx = new Map(), airIx = new Map();
+    for (const [it, p] of ports) {
+      const k = it.id + '.' + p.k, r = find(k);
+      if (p.kind === 'el') { if (!elIx.has(r)) elIx.set(r, this.nEl++); this.node.set(k, elIx.get(r)); continue; }
+      if (!airIx.has(r)) { airIx.set(r, this.air.length); this.air.push({ p: 0, n: 0, v: CELL, open: [], g: [], flow: 0 }); }
+      const n = airIx.get(r), a = this.air[n]; this.node.set(k, n);
+      const was = this.p.get(k); if (was !== undefined) { a.p += was; a.n++; }
+      if (!plugged.has(k) && !p.close) a.open.push({ k, exh: !!p.exh, id: it.id, port: p });
+    }
+    for (const a of this.air) if (a.n) a.p /= a.n;
+    this.keep(); this.vl = new Int8Array(this.nEl).fill(-1); this.leaks = []; this.short = false;
+  }
+  keep() { this.p.clear(); for (const [k, n] of this.node) if (this.air[n] && this.isAir(k)) this.p.set(k, this.air[n].p); }
+  isAir(k) { if (!this.kinds) this.kinds = new Map(); const i = k.indexOf('.'), it = itemOf(this.doc, k.slice(0, i)); const id = it.type + k.slice(i); let v = this.kinds.get(id); if (v === undefined) { const p = PARTS[it.type].ports(it.p).find((x) => x.k === k.slice(i + 1)); v = !!p && p.kind === 'air'; this.kinds.set(id, v); } return v; }
+  press(k) { const n = this.node.get(k); return n === undefined ? 0 : this.air[n].p; }
+  // 1 = 24 V, 0 = M, null = lebeg
+  volt(k) { const n = this.node.get(k), v = n === undefined ? -1 : this.vl[n]; return v < 0 ? null : v; }
+
+  // ---- érzékelés: a bütyök a görgőnél / az érzékelő előtt, a dugattyú a mágneses érzékelőnél ----
+  sense() {
+    const cams = [];
+    for (const s of this.st.values()) if (s.d.cyl) { const w = sizeOf(s.it.type, s.it.p).w, [cx, cy] = toWall(s.it, w / 2 + 20 + s.x, 0), hor = s.it.rot % 2 === 0; cams.push([cx, cy, hor ? 10 : CYL_H, hor ? CYL_H : 10]); }
+    for (const s of this.st.values()) {
+      if (s.d.probe) { const q = s.d.probe(s.it.p), [x, y] = toWall(s.it, q.x, q.y), [dx, dy] = turn(s.it.rot, 0, 1), X = x + dx * q.r, Y = y + dy * q.r, m = 5; s.on = cams.some(([cx, cy, a, b]) => Math.min(x, X) - (dy ? m : 0) < cx + a && Math.max(x, X) + (dy ? m : 0) > cx - a && Math.min(y, Y) - (dx ? m : 0) < cy + b && Math.max(y, Y) + (dx ? m : 0) > cy - b); } else if (s.d.host) { const h = this.st.get(s.it.host); s.on = !!h && Math.abs(s.it.u - (h.x - h.it.p.stroke / 2)) <= 6 && s.v('BN') === 1 && s.v('BU') === 0; }
+      if (s.d.drivers && s.d.probe) s.on = s.on && s.v('BN') === 1 && s.v('BU') === 0;
+    }
+  }
+  // ---- villamos hálózat: hova jut el a 24 V és az M a zárt érintkezőkön át ----
+  electric() {
+    const v = this.vl, N = this.nEl, adj = Array.from({ length: N }, () => []), id = (s, k) => this.node.get(s.it.id + '.' + k);
+    for (const s of this.st.values()) if (s.d.contacts) for (const [a, b] of s.d.contacts(s.it.p, s)) { const x = id(s, a), y = id(s, b); adj[x].push(y); adj[y].push(x); }
+    const sup = [...this.st.values()].find((s) => s.d.supply), src = sup && sup.d.supply(sup.it.p, sup);
+    const flood = (from) => { const seen = new Uint8Array(N), q = [from]; seen[from] = 1; while (q.length) for (const n of adj[q.pop()]) if (!seen[n]) { seen[n] = 1; q.push(n); } return seen; };
+    v.fill(-1); this.short = false; if (sup) sup.fault = false;
+    for (const s of this.st.values()) s.ovl = null;
+    if (src) {
+      const M = flood(id(sup, src[1])), L = flood(id(sup, src[0]));
+      if (L[id(sup, src[1])]) { this.short = true; sup.fault = true; } else {
+        for (let i = 0; i < N; i++) v[i] = L[i] ? 1 : M[i] ? 0 : -1;
+        // félvezetős kimenetek (érzékelő, PLC): csak a tápoldal felől adnak 24 V-ot, zárlatra lekapcsolnak
+        for (let again = true, g = 0; again && g < 20; g++) { again = false; for (const s of this.st.values()) if (s.d.drivers && !s.ovl) for (const [a, b] of s.d.drivers(s.it.p, s)) { const x = id(s, a), y = id(s, b); if (v[x] !== 1) continue; if (v[y] === 0) s.ovl = b; else if (v[y] < 0) { const f = flood(y); for (let i = 0; i < N; i++) if (f[i]) v[i] = 1; again = true; } } }
+      }
+    }
+    for (const s of this.st.values()) if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) { const x = v[id(s, a)], y = v[id(s, b)], on = (x === 1 && y === 0) || (x === 0 && y === 1); if (on !== !!s.el[k] && /^[YK]/.test(k)) this.sounds.push(['katt', s.it.id]); s.el[k] = on; }
+  }
+  control(s) {
+    const c = this.plc; s.power = s.v('L+') === 1 && s.v('M') === 0;
+    if (c && c.begin) c.begin();
+    for (const r of this.io) if (r.dir === 'I') { const v = s.power && s.v(r.k) === 1; s.i[r.k] = v; if (c) c.setIn(r.a, v ? 1 : 0); }
+    if (c && c.power) c.power(s.power, this.ms);
+    if (c) c.scanUntil(this.ms, this.ms + DT * 1000);
+    s.state = c ? c.state : ''; for (const r of this.io) if (r.dir === 'Q') s.q[r.k] = !!(c && s.power && c.out(r.a));
+  }
+  // ---- levegő: csomópontonként nyomás, az elemek belső útjai fojtások ----
+  pneumatic() {
+    const air = this.air, N = air.length, dt = DT / SUB, E = [], src = [], cyls = [];
+    for (const s of this.st.values()) {
+      const id = (k) => (k === ATM ? -1 : this.node.get(s.it.id + '.' + k));
+      if (s.d.air) for (const [a, b, c, one] of s.d.air(s.it.p, s)) E.push([id(a), id(b), c, one]);
+      if (s.d.source) { const q = s.d.source(s.it.p, s); if (q) src.push([id(q.port), q.p, q.c]); }
+      if (s.d.cyl) cyls.push([s, id('A'), s.d.dbl ? id('B') : -1]);
+    }
+    air.forEach((a, i) => { for (const o of a.open) E.push([i, -1, o.exh ? 1.2 : 0.9, 0, o]); a.out = 0; });
+    for (let k = 0; k < SUB; k++) {
+      for (const a of air) a.v = CELL;
+      for (const [s, a, b] of cyls) { s.va = DEAD + AREA * s.x; s.vb = DEAD + (AREA - ROD) * (s.it.p.stroke - s.x); air[a].v += s.va; if (b >= 0) air[b].v += s.vb; }
+      // implicit lépés: a kis térfogatú csomópontok sem lengenek be
+      const gs = E.map(([a, b, c, one]) => { const x = air[a].p, y = b < 0 ? 0 : air[b].p; return one && x <= y ? 0 : conductance(x, y, c); }), gq = src.map(([n, p, c]) => (p > air[n].p ? conductance(p, air[n].p, c) : 0)), old = air.map((a) => a.p);
+      const adj = Array.from({ length: N }, () => []); E.forEach(([a, b], i) => { if (!gs[i]) return; adj[a].push([b, gs[i]]); if (b >= 0) adj[b].push([a, gs[i]]); }); src.forEach(([n, p], i) => { if (gq[i]) adj[n].push([-2 - i, gq[i]]); });
+      for (let it = 0; it < 14; it++) { let d = 0; for (let i = 0; i < N; i++) { if (!adj[i].length) continue; let q = air[i].v / dt * old[i], g = air[i].v / dt; for (const [j, c] of adj[i]) { g += c; if (j >= 0) q += c * air[j].p; else if (j <= -2) q += c * src[-2 - j][1]; } const n = q / g; d = Math.max(d, Math.abs(n - air[i].p)); air[i].p = n; } if (d < 1e-4) break; }
+      E.forEach(([a, b, , , o], i) => { if (o) { o.q = gs[i] * air[a].p; } else if (b < 0) air[a].out = gs[i] * air[a].p; });
+      for (const [s, a, b] of cyls) {
+        const L = s.it.p.stroke, pa = air[a].p, pb = b < 0 ? 0 : air[b].p, x0 = s.x;
+        let F = 100 * (pa * AREA * 1000 - pb * (AREA - ROD) * 1000) - (s.d.dbl ? 0 : 55 + 45 * s.x / L); // N (1 bar = 1e5 Pa)
+        const fr = 22, vis = 90; if (Math.abs(s.vel) < 1e-3 && Math.abs(F) < fr) { s.vel = 0; continue; }
+        F -= fr * Math.sign(s.vel || F); s.vel = (s.vel + F / MASS * dt) / (1 + vis / MASS * dt);
+        s.x = Math.max(0, Math.min(L, s.x + s.vel * dt * 1000)); if ((s.x === 0 && s.vel < 0) || (s.x === L && s.vel > 0)) { if (Math.abs(s.vel) > 0.08) this.sounds.push(['koppan', s.it.id, Math.abs(s.vel)]); s.vel = 0; }
+        // a kamrák térfogatváltozása a bezárt levegőt összenyomja / tágítja
+        const dx = s.x - x0; if (dx) { const f = (n, dv) => { const q = air[n]; q.p = Math.max(-0.9, (q.p + P0) * q.v / (q.v + dv) - P0); q.v += dv; }; f(a, AREA * dx); if (b >= 0) f(b, -(AREA - ROD) * dx); }
+      }
+    }
+    this.leaks = []; air.forEach((a, i) => { for (const o of a.open) if (o.q > 0.12) this.leaks.push({ id: o.id, port: o.port, q: o.q, exh: o.exh, p: a.p, node: i }); });
+  }
+  step() {
+    this.sense(); this.electric();
+    const plc = [...this.st.values()].find((s) => s.it.type === 'plc');
+    if (plc) { this.control(plc); this.electric(); }
+    for (const s of this.st.values()) if (s.d.tick) { const was = s.pos; s.d.tick(s.it.p, s, s.io, DT); if (was !== s.pos) this.sounds.push(['valt', s.it.id]); }
+    this.pneumatic(); this.keep(); if (this.sounds.length > 40) this.sounds.splice(0, this.sounds.length - 40);
+    this.ms += DT * 1000;
+  }
+  // alaphelyzet: minden nyomás elszáll, a hengerek és a szelepek a kiinduló állásba kerülnek
+  reset() { this.st.clear(); this.p.clear(); this.ms = 0; if (this.plc && this.plc.power) this.plc.power(false, 0); this.rebuild(); }
+  // ---- hibakeresés: mi hiányzik vagy rossz a kapcsolásban ----
+  problems() {
+    const doc = this.doc, out = [], add = (id, text, err) => out.push({ id, text, err: !!err }), has = (id, k) => doc.cables.some((c) => (c.a[0] === id && c.a[1] === k) || (c.b[0] === id && c.b[1] === k)), nm = (id) => itemOf(doc, id).name;
+    const sup = doc.items.find((i) => i.type === 'tap'), srv = doc.items.filter((i) => i.type === 'tapegyseg');
+    if (this.short) add(sup.id, `Zárlat: az L+ és az M közvetlenül össze van kötve, a ${sup.name} tápegység lekapcsolt.`, true);
+    for (const s of this.st.values()) if (s.ovl) add(s.it.id, `${s.it.name}: a(z) ${s.ovl} kimenet zárlatos, az M-re van kötve.`, true);
+    for (const l of this.leaks) if (!l.exh && l.q > 0.3) add(l.id, `${nm(l.id)}: a(z) ${l.port.label || 'szabad'} csatlakozó nyitott, itt szökik a levegő.`, true);
+    const airUse = doc.items.some((i) => PARTS[i.type].cat === 'Szelepek' || PARTS[i.type].cyl), elUse = doc.items.some((i) => PARTS[i.type].drivers || (PARTS[i.type].loads && PARTS[i.type].loads(i.p).length));
+    if (airUse && !srv.length) add(null, 'Nincs levegő-előkészítő a falon.'); for (const s of srv) if (!s.sw.be) add(s.id, `${s.name}: az elzárócsap zárva van.`);
+    if (elUse && !sup) add(null, 'Nincs tápegység a falon.'); if (sup && !sup.sw.be) add(sup.id, `${sup.name}: a tápegység ki van kapcsolva.`);
+    for (const it of doc.items) {
+      const d = PARTS[it.type], s = this.st.get(it.id), miss = [];
+      if (it.type === 'plc') { if (!has(it.id, 'L+') || !has(it.id, 'M')) add(it.id, `${it.name}: az L+ vagy az M nincs bekötve.`, true); else if (sup && sup.sw.be && !this.short && !s.power) add(it.id, `${it.name}: nem kap 24 V-ot.`, true); continue; }
+      if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: a(z) ${k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k + ' tekercs'); }
+      if (d.drivers) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
+      if (d.cat === 'Szelepek' && !has(it.id, '1')) miss.push('1-es (táplevegő)');
+      if (d.cyl) { if (!has(it.id, 'A')) miss.push('A'); if (d.dbl && !has(it.id, 'B')) miss.push('B'); }
+      if (miss.length) add(it.id, `${it.name}: nincs bekötve: ${miss.join('; ')}.`);
+    }
+    return out;
+  }
+}

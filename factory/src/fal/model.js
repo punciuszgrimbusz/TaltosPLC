@@ -1,0 +1,185 @@
+// Gyakorlófal – adatmodell (.tfal): elemek a falon, csövek és vezetékek, elrendezés, PLC-jelek
+import { PARTS, defaults, sizeOf, CYL_H, VX } from './parts.js';
+import { bitAddr, buildProject } from '../scene.js';
+
+export const FORMAT = 'taltos-fal', W = 3200, H = 1700, SNAP = 10, MAX_WIRES = 4, TIP = 3 * VX;
+let seq = 0;
+const newId = (c) => c + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
+export const createDoc = (name) => ({ format: FORMAT, version: 1, name: name || 'Új gyakorlófal', items: [], cables: [], plc: null, studio: null, mode: 'studio', cam: null });
+export const itemOf = (doc, id) => doc.items.find((i) => i.id === id);
+export function uniqueName(doc, prefix) { const used = new Set(doc.items.map((i) => i.name.toLowerCase())); if (prefix === 'PLC' && !used.has('plc')) return 'PLC'; for (let i = 1; ; i++) if (!used.has((prefix + i).toLowerCase())) return prefix + i; }
+export function createItem(doc, type, x, y, rot, p) { return { id: newId('i'), type, name: uniqueName(doc, PARTS[type].prefix), x: x || 0, y: y || 0, rot: rot || 0, p: normParams(type, p), sw: {} }; }
+export function normParams(type, p) {
+  const out = defaults(type);
+  for (const d of PARTS[type].params) {
+    const v = p && p[d.key]; if (v === undefined || v === '' || v === null) continue;
+    if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
+  }
+  return out;
+}
+const num = (v, d) => (Number.isFinite(+v) ? +v : d), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export function normalizeDoc(s) {
+  if (!s || s.format !== FORMAT || !Array.isArray(s.items)) throw new Error('Ez nem gyakorlófal-fájl (.tfal).');
+  if (+s.version > 1) throw new Error('Ezt a gyakorlófalat a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
+  const out = createDoc(String(s.name || 'Gyakorlófal')), ids = new Set();
+  for (const i of s.items) {
+    if (!i || !Object.hasOwn(PARTS, i.type) || (PARTS[i.type].max && out.items.filter((x) => x.type === i.type).length >= PARTS[i.type].max)) continue;
+    const id = i.id && !ids.has(String(i.id)) ? String(i.id) : newId('i'); ids.add(id);
+    const it = { id, type: i.type, name: String(i.name || uniqueName(out, PARTS[i.type].prefix)).slice(0, 24), x: num(i.x, 0), y: num(i.y, H / 2), rot: ((Math.round(num(i.rot, 0)) % 4) + 4) % 4, p: normParams(i.type, i.p), sw: {} };
+    for (const o of PARTS[i.type].ops(it.p)) if (o.latch && i.sw && i.sw[o.k]) it.sw[o.k] = true;
+    if (PARTS[i.type].host) { it.host = String(i.host || ''); it.u = num(i.u, 0); }
+    out.items.push(it);
+  }
+  out.items = out.items.filter((i) => !PARTS[i.type].host || out.items.some((h) => h.id === i.host && PARTS[h.type].cyl));
+  settle(out);
+  for (const c of Array.isArray(s.cables) ? s.cables : []) {
+    if (!c || !Array.isArray(c.a) || !Array.isArray(c.b)) continue;
+    const e = canPlug(out, c.a, c.b); if (e) continue;
+    out.cables.push({ id: newId('c'), a: [String(c.a[0]), String(c.a[1])], b: [String(c.b[0]), String(c.b[1])], slack: clamp(num(c.slack, 20), 0, 100), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '', clips: (Array.isArray(c.clips) ? c.clips : []).filter((q) => Array.isArray(q)).slice(0, 60).map((q) => [clamp(num(q[0], 0), -W / 2, W / 2), clamp(num(q[1], 0), 0, H)]) });
+  }
+  if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
+  if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };
+  out.mode = s.mode === 'plc' && out.plc ? 'plc' : 'studio';
+  if (s.cam && Array.isArray(s.cam) && s.cam.length === 5 && s.cam.every(Number.isFinite)) out.cam = s.cam;
+  return out;
+}
+
+// ---- geometria ----
+const CS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+export const turn = (rot, x, y) => { const [c, s] = CS[rot]; return [x * c - y * s, x * s + y * c]; };
+export const toWall = (it, x, y) => { const [a, b] = turn(it.rot, x, y); return [it.x + a, it.y + b]; };
+export const toItem = (it, x, y) => turn((4 - it.rot) % 4, x - it.x, y - it.y);
+// a hengerre pattintott érzékelő helye a hengertől függ
+export function settle(doc) {
+  for (const i of doc.items) if (PARTS[i.type].host) { const h = itemOf(doc, i.host); if (!h) continue; const w = sizeOf(h.type, h.p).w / 2 - 40; i.u = clamp(Math.round(i.u / 5) * 5, -w, w); const up = h.p.side === 'felul' ? -1 : 1; [i.x, i.y] = toWall(h, i.u, up * 35); i.rot = up > 0 ? h.rot : (h.rot + 2) % 4; }
+}
+const rectOf = (it, x0, y0, x1, y1) => { const [a, b] = toWall(it, x0, y0), [c, d] = toWall(it, x1, y1); return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; };
+export const bodyRect = (it) => { const s = sizeOf(it.type, it.p); return rectOf(it, -s.w / 2, -s.h / 2, s.w / 2, s.h / 2); };
+// a henger bütykének útja is foglalt terület
+export function rects(it) { const out = [bodyRect(it)]; if (PARTS[it.type].cyl) { const s = sizeOf(it.type, it.p); out.push(rectOf(it, s.w / 2, -CYL_H, s.w / 2 + 30 + it.p.stroke, CYL_H)); } return out; }
+const over = (a, b) => a[0] < b[2] - 0.1 && b[0] < a[2] - 0.1 && a[1] < b[3] - 0.1 && b[1] < a[3] - 0.1;
+export function clash(doc, it) {
+  const mine = rects(it);
+  if (mine.some((r) => r[0] < -W / 2 || r[2] > W / 2 || r[1] < 0 || r[3] > H)) return 'a fal széle';
+  for (const o of doc.items) if (o.id !== it.id && !(o.host && o.host === it.id) && o.id !== it.host && rects(o).some((r) => mine.some((m) => over(m, r)))) return o.name;
+  return null;
+}
+// elem + a rajta lévő érzékelők együttes vizsgálata
+export const clashAll = (doc, ids) => { for (const i of doc.items) if (ids.includes(i.id) || ids.includes(i.host)) { const c = clash(doc, i); if (c) return [i.name, c]; } return null; };
+
+// ---- csatlakozók, kábelek ----
+export const portOf = (doc, ref) => { const it = itemOf(doc, ref[0]); return it ? PARTS[it.type].ports(it.p).find((p) => p.k === ref[1]) || null : null; };
+export const sameRef = (a, b) => a[0] === b[0] && a[1] === b[1];
+export const cablesAt = (doc, ref) => doc.cables.filter((c) => sameRef(c.a, ref) || sameRef(c.b, ref));
+// a cső / vezeték végpontja a falon (mm) és a kilépés iránya; n = hányadik dugó ugyanabban a hüvelyben
+export function portPos(doc, ref, n) {
+  const it = itemOf(doc, ref[0]), p = it && portOf(doc, ref); if (!p) return null;
+  if (p.kind === 'air') { const [x, y] = toWall(it, p.x + p.dir[0] * TIP, p.y + p.dir[1] * TIP), d = turn(it.rot, p.dir[0], p.dir[1]); return { x, y, z: p.z, dir: [d[0], d[1], 0], kind: 'air' }; }
+  const [x, y] = toWall(it, p.x, p.y); return { x, y, z: p.z + 18 + (n || 0) * 12, dir: [0, 0, 1], kind: 'el' };
+}
+export const plugNo = (doc, c, end) => cablesAt(doc, c[end]).indexOf(c);
+export function canPlug(doc, a, b, skip) {
+  const p = portOf(doc, a), q = portOf(doc, b);
+  if (!p || !q) return 'Nincs ilyen csatlakozó.';
+  if (sameRef(a, b)) return 'A két vége nem mehet ugyanabba a csatlakozóba.';
+  if (p.kind !== q.kind) return 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
+  for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'air' ? 1 : MAX_WIRES)) return p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
+  if (doc.cables.some((c) => c !== skip && ((sameRef(c.a, a) && sameRef(c.b, b)) || (sameRef(c.a, b) && sameRef(c.b, a))))) return 'Ez a két pont már össze van kötve.';
+  return null;
+}
+export function connect(doc, a, b, o) { const e = canPlug(doc, a, b); if (e) throw new Error(e); const c = Object.assign({ id: newId('c'), a, b, slack: portOf(doc, a).kind === 'air' ? 14 : 22, color: '', clips: [] }, o); doc.cables.push(c); return c; }
+export function removeItems(doc, ids) { const all = new Set(ids); for (const i of doc.items) if (all.has(i.host)) all.add(i.id); doc.items = doc.items.filter((i) => !all.has(i.id)); doc.cables = doc.cables.filter((c) => !all.has(c.a[0]) && !all.has(c.b[0])); }
+// megváltozott paraméterek után a megszűnt csatlakozók kábelei kiesnek
+export const pruneCables = (doc) => { doc.cables = doc.cables.filter((c) => portOf(doc, c.a) && portOf(doc, c.b)); };
+export const isAir = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'air'; };
+export function cableColor(doc, c) {
+  if (c.color) return c.color;
+  if (isAir(doc, c)) return '#3f86d8';
+  const k = [portOf(doc, c.a), portOf(doc, c.b)].map((p) => p && p.color);
+  return k.includes('red') ? '#d23a30' : k.includes('blue') ? '#2f62c8' : '#22272b';
+}
+
+// ---- rendezés: derékszögű nyomvonal az elemek között, bilincsekkel ----
+const G = 20, NX = W / G + 1, NY = H / G + 1;
+export function tidy(doc, ids) {
+  const list = doc.cables.filter((c) => !ids || ids.includes(c.id)), block = new Uint8Array(NX * NY), used = new Float32Array(NX * NY * 2);
+  const at = (x, y) => [clamp(Math.round((x + W / 2) / G), 0, NX - 1), clamp(Math.round(y / G), 0, NY - 1)];
+  for (const i of doc.items) for (const r of rects(i)) for (let y = Math.ceil((r[1] - 6) / G); y <= (r[3] + 6) / G; y++) for (let x = Math.ceil((r[0] + W / 2 - 6) / G); x <= (r[2] + W / 2 + 6) / G; x++) if (x >= 0 && y >= 0 && x < NX && y < NY) block[y * NX + x] = 1;
+  // a már rendezett kábelek sávjai foglaltak
+  const mark = (pts) => { for (let i = 1; i < pts.length; i++) { let [x, y] = at(...pts[i - 1]); const [X, Y] = at(...pts[i]), hor = Math.abs(X - x) >= Math.abs(Y - y) ? 0 : 1; for (let k = 0; k < 400 && (x !== X || y !== Y); k++) { used[(y * NX + x) * 2 + hor]++; x += Math.sign(X - x); y += Math.sign(Y - y); } used[(y * NX + x) * 2 + hor]++; } };
+  for (const c of doc.cables) if (!list.includes(c) && c.clips.length > 1) mark(c.clips);
+  const D = [[1, 0], [0, 1], [-1, 0], [0, -1]], len = (c) => { const a = portPos(doc, c.a), b = portPos(doc, c.b); return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); };
+  let done = 0;
+  for (const c of list.slice().sort((a, b) => len(a) - len(b))) {
+    const a = portPos(doc, c.a), b = portPos(doc, c.b);
+    // kilépés: a cső a csatlakozó irányába, a vezeték az elem legközelebbi széléig
+    const out = (p, ref) => {
+      if (p.kind === 'air') { let [x, y] = at(p.x + p.dir[0] * 25, p.y + p.dir[1] * 25); for (let k = 0; k < 4 && block[y * NX + x]; k++) { x = clamp(x + p.dir[0], 0, NX - 1); y = clamp(y + p.dir[1], 0, NY - 1); } return [x, y]; }
+      const r = bodyRect(itemOf(doc, ref[0])), o = [[r[1] - 24, 0, -1], [r[3] + 24, 0, 1]].map(([y, , d]) => ({ y, d, c: Math.abs(p.y - y) })).sort((u, v) => u.c - v.c);
+      for (const q of o) { let [x, y] = at(p.x, q.y); for (let k = 0; k < 3 && block[y * NX + x]; k++) y = clamp(y + q.d, 0, NY - 1); if (!block[y * NX + x]) return [x, y]; }
+      return at(p.x, o[0].y);
+    };
+    const s = out(a, c.a), e = out(b, c.b), path = route(s, e);
+    if (!path) continue;
+    // vezetéknél a sarkon egy bilincs, csőnél a kanyar két oldalán egy-egy, a hosszú egyenesen közbülsők
+    const pt = ([x, y]) => [x * G - W / 2, y * G], clips = [];
+    const cor = path.filter((p, i) => i === 0 || i === path.length - 1 || (path[i + 1][0] - p[0] !== p[0] - path[i - 1][0]) || (path[i + 1][1] - p[1] !== p[1] - path[i - 1][1])).map(pt);
+    // az első és az utolsó szakasz a csatlakozó vonalába áll, így nincs törés a dugónál
+    const line = (p, i, n) => { const v = p.dir[0] ? 1 : 0, o = v ? p.y : p.x; if (cor[n] && cor[n][v] === cor[i][v] && cor.length > 2) cor[n][v] = o; cor[i][v] = o; };
+    line(a, 0, 1); line(b, cor.length - 1, cor.length - 2);
+    const thin = a.kind === 'el';
+    cor.forEach((p, i) => {
+      const n = cor[i + 1], prev = cor[i - 1], cut = (t) => { const L = Math.hypot(t[0] - p[0], t[1] - p[1]) || 1, k = Math.min(18, L * 0.4); return [p[0] + (t[0] - p[0]) / L * k, p[1] + (t[1] - p[1]) / L * k]; };
+      if (prev && n && !thin) clips.push(cut(prev), cut(n)); else clips.push(p);
+      if (n) { const L = Math.hypot(n[0] - p[0], n[1] - p[1]), m = Math.floor(L / (thin ? 340 : 260)); for (let k = 1; k <= m; k++) clips.push([p[0] + (n[0] - p[0]) * k / (m + 1), p[1] + (n[1] - p[1]) * k / (m + 1)]); }
+    });
+    c.clips = clips.map(([x, y]) => [clamp(Math.round(x), -W / 2, W / 2), clamp(Math.round(y), 0, H)]); c.slack = 0; mark(cor); done++;
+  }
+  return done;
+  function route(s, e) {
+    const cost = new Float64Array(NX * NY * 4).fill(Infinity), from = new Int32Array(NX * NY * 4).fill(-1), heap = [];
+    const push = (f, k) => { heap.push([f, k]); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const t = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; let i = 0; for (;;) { let m = 2 * i + 1; if (m >= heap.length) break; if (m + 1 < heap.length && heap[m + 1][0] < heap[m][0]) m++; if (heap[i][0] <= heap[m][0]) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return t; };
+    for (let d = 0; d < 4; d++) { const k = (s[1] * NX + s[0]) * 4 + d; cost[k] = 0; push(0, k); }
+    while (heap.length) {
+      const [, k] = pop(), d = k & 3, cell = k >> 2, x = cell % NX, y = (cell - x) / NX, g = cost[k];
+      if (x === e[0] && y === e[1]) { const out = []; for (let q = k; q >= 0; q = from[q]) { const w = q >> 2, X = w % NX, p = [X, (w - X) / NX], l = out[0]; if (!l || l[0] !== p[0] || l[1] !== p[1]) out.unshift(p); } return out; }
+      for (let n = 0; n < 4; n++) {
+        if (((n + 2) & 3) === d && g > 0) continue;
+        const X = x + D[n][0], Y = y + D[n][1]; if (X < 0 || Y < 0 || X >= NX || Y >= NY) continue;
+        const w = Y * NX + X, end = X === e[0] && Y === e[1], hor = n & 1, c = g + 1 + (n !== d ? 3 : 0) + (block[w] && !end ? 40 : 0) + used[w * 2 + hor] * 6 + used[w * 2 + (hor ^ 1)] * 0.7;
+        const m = w * 4 + n; if (c < cost[m] - 1e-9) { cost[m] = c; from[m] = k; push(c + Math.abs(X - e[0]) + Math.abs(Y - e[1]), m); }
+      }
+    }
+    return null;
+  }
+}
+
+// ---- PLC-jelek: melyik lábra mi van kötve ----
+export const plcItem = (doc) => doc.items.find((i) => i.type === 'plc') || null;
+export function wallIo(doc) {
+  const plc = plcItem(doc); if (!plc) return [];
+  // hálózatok a vezetékek és a sínek mentén
+  const up = new Map(), key = (r) => r[0] + '.' + r[1], find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
+  for (const c of doc.cables) if (!isAir(doc, c)) join(key(c.a), key(c.b));
+  for (const i of doc.items) if (PARTS[i.type].joins) for (const g of PARTS[i.type].joins(i.p)) for (const k of g) join(i.id + '.' + g[0], i.id + '.' + k);
+  const out = [], used = new Set();
+  for (const p of PARTS.plc.ports(plc.p)) {
+    if (!/^[IQ]\d/.test(p.k)) continue;
+    const net = find(plc.id + '.' + p.k), ends = [];
+    for (const i of doc.items) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p)) if (t.kind === 'el' && find(i.id + '.' + t.k) === net) ends.push([i, t]);
+    const wired = cablesAt(doc, [plc.id, p.k]).length > 0, e = ends[0];
+    let name = '', comment = '';
+    if (e) {
+      const [i, t] = e, d = PARTS[i.type], multi = d.coils === 2 || (i.type === 'gomb' && ends.length > 1);
+      name = i.name + (d.coils === 2 ? (t.k.startsWith('Y1') ? '_14' : '_12') : ''); if (i.host) { const h = itemOf(doc, i.host); comment = `${d.name} a(z) ${h.name} hengeren, ${i.u < 0 ? 'behúzva' : 'kitolva'}`; } else comment = d.name + (multi || d.contacts ? ' ' + t.label : '');
+      const base = name; for (let n = 2; used.has(name.toLowerCase()); n++) name = base + '_' + n; used.add(name.toLowerCase());
+    }
+    out.push({ k: p.k, dir: p.k[0], addr: '%' + p.k, wired, ends: ends.map(([i, t]) => ({ id: i.id, name: i.name, term: t.label })), name, comment });
+  }
+  return out;
+}
+export function exportWall(doc) {
+  const rows = wallIo(doc).filter((r) => r.wired && r.name).map((r) => ({ name: r.name, a: bitAddr(r.addr, r.dir), comment: r.comment })), plc = plcItem(doc);
+  return buildProject(doc.name, doc.plc, rows, plc && plc.p.cpu === 's3' ? 'taltos-s3' : 'esp32c6-supermini');
+}

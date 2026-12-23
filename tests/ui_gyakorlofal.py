@@ -1,0 +1,83 @@
+# Gyakorlófal – valódi egér és billentyűzet: letevés, cső és vezeték bekötése, kezelés, rendezés, séta, élő kapcsolat a Studióval.
+# Futtatás: node tools/build.js && (cd factory && npm run build) && python3 tests/ui_gyakorlofal.py [kimeneti_mappa]
+import sys, os, json
+from playwright.sync_api import sync_playwright
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
+os.makedirs(out, exist_ok=True)
+dist = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'dist'))
+errors = []
+def check(c, m):
+    print(('  ok  ' if c else ' HIBA ') + m)
+    if not c: errors.append(m)
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+    cx = b.new_context(viewport={'width': 1500, 'height': 900})
+    def watch(pg):
+        pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'favicon' not in m.text and '404' not in m.text else None); pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('dialog', lambda d: d.accept()); return pg
+    pg = watch(cx.new_page()); pg.goto('file://' + dist + '/TaltosGyar.html#gyakorlofal'); pg.wait_for_function('window.TaltosGyar', timeout=60000)
+    ev = pg.evaluate
+    check(ev('TaltosGyar.A.world') == 'fal' and ev('TaltosGyar.fal.doc.items.length') > 10, 'a #gyakorlofal cím a falat nyitja, a mintakapcsolással')
+    ev('TaltosGyar.freeze(true)')   # a képeket és a szimulációt a teszt lépteti
+    ev('''() => { const F = TaltosGyar.fal, G = TaltosGyar; window.F = F; window.go = (s) => { for (let i = 0; i < s * 20; i++) F.pump(0.05); G.draw(0.01); F.refresh(); };
+      window.it = (n) => F.doc.items.find((i) => i.name === n); window.st = (n) => F.sim.st.get(it(n).id);
+      window.scr = (x, y, z) => { const r = document.querySelector('#stage canvas').getBoundingClientRect(), [u, v] = F.view.screenOf(x, y, z || 0); return [r.left + u * r.width, r.top + v * r.height]; };
+      window.prt = (n, k) => { const p = F.model.portPos(F.doc, [it(n).id, k], 0); return scr(p.x, p.y, p.z); };
+      window.opp = (n, k) => { const i = it(n), o = F.parts[i.type].ops(i.p).find((o) => o.k === k), [x, y] = F.model.toWall(i, o.x, o.y); return scr(x, y, o.z || 40); }; }''')
+    def draw(): ev('go(0.02)')
+    def to(q): pg.mouse.move(q[0], q[1]); draw()
+    def click(q): to(q); pg.mouse.down(); pg.mouse.up(); draw()
+    def plug(a, b): click(ev('([n, k]) => prt(n, k)', a)); click(ev('([n, k]) => prt(n, k)', b))
+    cables = lambda: ev('F.doc.cables.length')
+    # üres fal, elemek a katalógusból: kattintással és behúzással
+    ev("() => { F.load(F.model.createDoc()); F.home(); }"); draw()
+    def place(t, x, y, drag=False):
+        card = pg.locator(f'#cat [data-type="{t}"]'); q = ev('([x, y]) => scr(x, y)', [x, y]); card.scroll_into_view_if_needed()
+        if drag: r = card.bounding_box(); pg.mouse.move(r['x'] + 20, r['y'] + 20); pg.mouse.down(); pg.mouse.move(q[0] - 30, q[1]); to(q); pg.mouse.up(); draw()
+        else: card.click(); click(q)
+        return ev('F.doc.items.length ? F.doc.items[F.doc.items.length - 1].name : ""')
+    z, v, a = place('tapegyseg', -650, 600), place('sz52tek', 0, 700, True), place('henger2', 0, 1050)
+    g, s = place('tap', -650, 1000), place('gomb', 350, 700)
+    check(ev('F.doc.items.length') == 5 and ev('it(%s).y' % json.dumps(v)) == 700, f'öt elem a falon: {z}, {v}, {a}, {g}, {s}')
+    n = ev('F.doc.items.length'); place('lampa', 0, 700); check(ev('F.doc.items.length') == n, 'foglalt helyre nem tehető'); pg.keyboard.press('Escape'); draw()
+    r = place('reed', 60, 1050); check(ev('it(%s).host === it(%s).id' % (json.dumps(r), json.dumps(a))), 'a hengerérzékelő a hengerre pattan: ' + r)
+    # csövek
+    plug([z, '1'], [v, '1']); plug([v, '4'], [a, 'A']); plug([v, '2'], [a, 'B']); check(cables() == 3, 'három cső bekötve')
+    plug([v, 'Y1+'], [a, 'B']); check(cables() == 3 and ev('!!F.wire'), 'vezeték levegőcsatlakozóba nem megy'); to([700, 500]); pg.mouse.down(button='right'); pg.mouse.up(button='right'); draw(); check(not ev('!!F.wire'), 'jobb gomb: mégse')
+    plug([g, 'L1'], [s, '13']); plug([s, '14'], [v, 'Y1+']); plug([v, 'Y1-'], [g, 'M1']); check(cables() == 6 and ev('F.sim.problems().filter((p) => p.err).length') == 0, 'vezetékek: ' + str(ev('F.sim.problems().map((p) => p.text)')))
+    # kezelés: táp és levegő be, nyomógomb nyomva tartva
+    for q in (z, g): click(ev('(n) => opp(n, "be")', q))
+    ev('go(1)'); check(ev('it(%s).sw.be && it(%s).sw.be' % (json.dumps(z), json.dumps(g))), 'a kapcsolók átváltanak')
+    to(ev('(n) => opp(n, "be")', s)); pg.mouse.down(); ev('go(1.5)'); x1 = ev('(n) => st(n).x', a); pg.screenshot(path=out + '/fal_epites.png'); pg.mouse.up(); ev('go(1.5)'); check(x1 == 100 and ev('(n) => st(n).x', a) == 0, f'nyomva kitolja ({x1}), elengedve visszahúzza a hengert')
+    # cső kihúzása, visszavonás; áthelyezés; bilincs; hossz; rendezés
+    click(ev('([n, k]) => prt(n, k)', [a, 'A'])); check(cables() == 5 and ev('!!F.wire'), 'bedugott csőre kattintva a vége a kézben'); pg.keyboard.press('Escape'); draw(); check(cables() == 6 and not ev('!!F.wire'), 'Esc: visszadugva')
+    q0 = ev('(n) => scr(it(n).x + 14, it(n).y, 60)', v); to(q0); hit = ev('F.aim && F.aim.k'); pg.mouse.down(); q1 = ev('(n) => scr(it(n).x + 14, it(n).y - 200, 60)', v); to([(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2]); to(q1); pg.mouse.up(); draw(); check(ev('(n) => it(n).y', v) in range(470, 531), f'áthelyezés egérrel ({hit}): ' + str(ev('(n) => it(n).y', v)))
+    q0 = ev('(n) => scr(it(n).x + 14, it(n).y, 60)', v); to(q0); pg.mouse.down(); q1 = ev('(n) => scr(it(n).x, it(n).y, 60)', a); to([(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2]); to(q1); pg.mouse.up(); draw(); check(ev('!F.model.clashAll(F.doc, F.doc.items.map((i) => i.id))'), 'egymásba nem húzható')
+    pg.keyboard.press('Control+z'); draw(); pg.keyboard.press('Control+z'); draw(); check(ev('(n) => it(n).y', v) == 700, 'visszavonás')
+    ev('F.ropes.settle(300)'); draw(); mid = '''() => { const c = F.doc.cables[0], r = F.ropes.map.get(c.id), i = Math.round(r.n * 0.45) * 3; return scr(r.pos[i], r.pos[i + 1], r.pos[i + 2]); }'''
+    q0 = ev(mid); to(q0); check(ev('F.aim && F.aim.k') == 'kabel', 'cső eltalálva: ' + str(ev('F.aim && F.aim.k'))); sl = ev('F.doc.cables[0].slack'); pg.mouse.wheel(0, -200); draw(); check(ev('F.doc.cables[0].slack') > sl, 'görgő: hosszabb cső')
+    to(ev(mid)); q0 = ev(mid); pg.mouse.down(); to([q0[0] + 20, q0[1] + 30]); to([q0[0] + 30, q0[1] + 60]); pg.mouse.up(); draw(); check(ev('F.doc.cables[0].clips.length') == 1, 'húzás: bilincs a csövön')
+    ev('F.ropes.settle(300)'); to(ev(mid)); pg.keyboard.press('t'); draw(); pg.keyboard.press('t'); draw(); check(ev('F.doc.cables[0].clips.length') > 1, 'T: elrendezve'); ev('F.ropes.settle(300)'); draw(); pg.screenshot(path=out + '/fal_rendezve.png')
+    # forgatás, törlés
+    click(ev('(n) => scr(it(n).x + 30, it(n).y + 22, 30)', s)); pg.keyboard.press('r'); draw(); check(ev('(n) => it(n).rot', s) == 3, 'R: forgatás'); pg.keyboard.press('Control+z'); draw()
+    # séta: a billentyűk mozgatnak, az egér a nézetet forgatja
+    pg.evaluate('TaltosGyar.freeze(false)'); m0 = ev('Object.assign({}, F.me)'); pg.mouse.move(700, 450); pg.click('#walk'); pg.wait_for_timeout(400); lock = ev('document.pointerLockElement && F.walk'); check(bool(lock), 'Séta: az egér a nézetet irányítja')
+    pg.keyboard.down('w'); pg.wait_for_timeout(600); pg.keyboard.up('w'); m1 = ev('Object.assign({}, F.me)'); pg.keyboard.down('d'); pg.wait_for_timeout(600); pg.keyboard.up('d'); m2 = ev('Object.assign({}, F.me)'); check(m1['z'] < m0['z'] - 0.15 and m2['x'] > m1['x'] + 0.15, f"W előre ({m0['z']:.2f} → {m1['z']:.2f}), D jobbra ({m1['x']:.2f} → {m2['x']:.2f})")
+    pg.keyboard.down('w'); pg.keyboard.down('Shift'); pg.wait_for_timeout(2500); pg.keyboard.up('Shift'); pg.keyboard.up('w'); check(ev('F.me.z') >= 0.39, 'a falon nem lehet átmenni'); pg.keyboard.press('Space'); pg.wait_for_timeout(150); check(ev('F.me.y') > 1.63, 'ugrás'); pg.screenshot(path=out + '/fal_seta.png')
+    pg.keyboard.press('Tab'); pg.wait_for_timeout(300); check(not ev('F.walk') and pg.locator('#cat').is_visible(), 'Tab: vissza a szereléshez')
+    # mentés / visszatöltés, világváltás
+    saved = ev('JSON.stringify([F.doc.items.length, F.doc.cables.length])'); pg.wait_for_timeout(600); pg.reload(); pg.wait_for_function('window.TaltosGyar', timeout=60000); check(ev('JSON.stringify([TaltosGyar.fal.doc.items.length, TaltosGyar.fal.doc.cables.length])') == saved, 'újratöltés után megmarad')
+    pg.click('#w-gyar'); check(ev('TaltosGyar.A.world') == 'gyar' and pg.locator('#play').is_visible(), 'átváltás a gyárra'); pg.click('#w-fal'); check(pg.locator('#walk').is_visible(), 'és vissza')
+    # élő kapcsolat: a falon lévő PLC-t a Studio szimulátora futtatja
+    st = watch(cx.new_page()); st.goto('file://' + dist + '/TaltosPLC.html'); st.wait_for_function('window.TaltosStudio')
+    ev("() => { const F = window.F = TaltosGyar.fal; F.load(F.examples.find((e) => e.id === 'harom').make()); }"); pg.click('#m-studio'); pg.wait_for_selector('#st-project'); pg.click('#st-project')
+    st.wait_for_selector('text=A Táltos Gyár átadta'); st.click('.modal-bg button:has-text("Megnyitás"), .modal button:has-text("Megnyitás")'); pg.wait_for_function("TaltosGyar.A.link.cur && TaltosGyar.A.link.state === 'NINCS PROGRAM'"); check(True, 'a fal projektje a Studióban')
+    st.keyboard.press('Control+l'); st.click('button:has-text("Betöltés")'); pg.wait_for_function("TaltosGyar.A.link.state === 'RUN'"); st.wait_for_function('TaltosStudio.S.sim.vm.getBit(0, 0, 2) === 1'); check(True, 'RUN, a fal érzékelői a Studio bemenetein')
+    ev("() => { window.st = (n) => F.sim.st.get(F.doc.items.find((i) => i.name === n).id); st('S1').press.be = true; }"); st.wait_for_function('TaltosStudio.S.sim.vm.getBit(1, 0, 0) === 1', timeout=10000); ev("() => { st('S1').press = {}; }")
+    pg.wait_for_function("st('A1').x > 95 && st('A2').x > 95 && st('A3').x > 95", timeout=60000); check(True, 'Start: a Studio programja sorban kitolja a hengereket')
+    if not st.evaluate('TaltosStudio.S.monitor'): st.keyboard.press('Control+m')
+    st.wait_for_timeout(500); check('Gyakorlófal' in st.inner_text('#status') and 'Megfigyelés' in st.inner_text('#status'), 'Studio: megfigyelés, állapotsor: ' + st.inner_text('#status')[:160]); st.screenshot(path=out + '/fal_studio.png'); pg.screenshot(path=out + '/fal_elo.png')
+    # a lekötött tápvezeték a Studióbeli PLC bemeneteit is elejti
+    ev("() => { F.doc.items.find((i) => i.type === 'tap').sw.be = false; }"); st.wait_for_function('TaltosStudio.S.sim.vm.mem[0][0] === 0 && !TaltosStudio.S.sim.vm.getBit(0, 1, 0)', timeout=10000); check(ev("F.sim.st.get(F.model.plcItem(F.doc).id).power") is False, 'táp nélkül minden bemenet 0')
+    pg.click('#w-gyar'); st.wait_for_timeout(500); check(ev('TaltosGyar.A.world') == 'gyar', 'gyárba váltva a kapcsolat a gyáré'); cx.close(); b.close()
+print('HIBÁK:', errors) if errors else print('Gyakorlófal: rendben')
+sys.exit(1 if errors else 0)

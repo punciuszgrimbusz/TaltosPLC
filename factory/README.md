@@ -24,6 +24,20 @@ kimenete van, mindegyikhez saját szín és tűrés tartozik. A **felső érzék
 
 Az elemek nem csúszhatnak egymásba: ütköző helyen a keret piros, elengedéskor az elem az utolsó szabad helyre ugrik vissza.
 
+## Gyakorlófal
+
+Fent a **Gyakorlófal** gombbal váltasz át. Pneumatikai oktatófal: szelepek, hengerek, érzékelők, relék és egy PLC kerülhet rá, és
+csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
+
+1. A **Példák** menüben a *Három henger, egy PLC* kész programmal indul. A **Séta (Tab)** gomb után W A S D: járás, egér: nézelődés.
+2. Elem: kattints rá balról, majd a helyére a falon (R: forgatás). A hengerérzékelő a hengerre pattan.
+3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket jobb gombbal húzol ki.
+4. Rendezés: a kábelt megfogva bilincset teszel rá, felette a görgő a hosszát állítja, a T magától elrendezi vagy újra lazára engedi.
+5. Az elzárócsapot, a tápegységet, a gombokat és karokat kattintással működteted. Alul az **Ellenőrzés** sorolja a bekötési hibákat.
+6. A falon lévő PLC-t a **Studio (élő)** vagy a **Beépített PLC** futtatja, ha az L+ és az M be van kötve.
+
+A fal `.tfal` fájlba menthető.
+
 ## Felhasznált könyvtárak
 
 three.js (MIT), Rapier (Apache 2.0). A licencszövegek a kész HTML-fájl végén is benne vannak.
