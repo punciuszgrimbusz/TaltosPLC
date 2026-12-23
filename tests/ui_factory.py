@@ -132,12 +132,14 @@ with sync_playwright() as p:
     ev("TaltosGyar.A.dirty = false"); pg.click('#ex-btn'); pg.click('[data-ex=ketszint]'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_5_ketszint.png'); pg.click('#play'); adv(0.2); ev("() => { const A = TaltosGyar.A, s = A.scene.elems.find((e) => e.name === 'Start'); A.sim.press(s.id, true); }"); adv(0.1); ev("() => { const A = TaltosGyar.A, s = A.scene.elems.find((e) => e.name === 'Start'); A.sim.press(s.id, false); }")
     seen = {'emel': 0, 'fordul': 0}
     ev("() => { const v = TaltosGyar.view; v.setCam({ pos: [4.5, 5.5, 7.5], target: [0.6, 1.4, 1] }); }")
-    for i in range(160):
+    for i in range(400):      # a darabok sorrendje véletlen: néha sokáig nem jön olyan, amelyik elfordul
         adv(0.5); w = ev("() => { const G = TaltosGyar, k = (n) => G.view.elems.get(G.A.scene.elems.find((e) => e.name === n).id).carrier; return [k('Emelo').position.y, Math.abs(k('Asztal').rotation.y)]; }")
         if w[0] > 1.4 and not seen['emel']: seen['emel'] = 1; pg.screenshot(path=f'{out}/gyar_6_emelo.png')
         if w[1] > 0.5 and not seen['fordul']: seen['fordul'] = 1; pg.screenshot(path=f'{out}/gyar_7_fordito.png')
         if all(seen.values()): break
     check(all(seen.values()), 'a kocsi emelkedik, az asztal fordul a képen: ' + json.dumps(seen)); pg.click('#stop'); w = ev("() => { const G = TaltosGyar; return [...G.view.elems.values()].filter((o) => o.carrier).map((o) => [o.carrier.position.y, o.carrier.rotation.y]); }"); check(w == [[0, 0], [0, 0]], 'leállítás után alaphelyzet: ' + json.dumps(w)); ev("TaltosGyar.freeze(false)")
+    # hang: a Jelenet lapon kapcsolható, és megjegyzi
+    ev("TaltosGyar.select([])"); q = pg.locator('#sc-sound'); check(q.count() == 1 and q.is_checked() and ev('TaltosGyar.snd.ready'), 'hang bekapcsolva'); q.click(); check(ev("!TaltosGyar.snd.on && localStorage.getItem('taltosgyar.hang.v1')") == '0', 'hang ki, megjegyezve'); q.click()
     # 7. folyamatos futás: a valós idejű hurok is halad
     pg.click('#play'); pg.wait_for_timeout(1500); check(ev('TaltosGyar.A.sim.ms') > 200, 'valós idejű futás'); b.close()
 print('HIBÁK:', errors) if errors else print('Táltos Gyár felület: rendben')

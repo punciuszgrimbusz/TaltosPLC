@@ -2,6 +2,7 @@
 import { PARTS, sizeOf } from './parts.js';
 import { toWall, toItem, bodyRect, isAir, cablesAt } from './model.js';
 
+const CLIP = 21;      // a bilincs megfogható sugara (mm): nagyobb a látottnál, hogy könnyű legyen eltalálni
 export function pick(doc, ropes, o, d, opt) {
   opt = opt || {};
   // pont távolsága a sugártól és a sugár menti távolság
@@ -25,7 +26,7 @@ export function pick(doc, ropes, o, d, opt) {
   let cab = null, cs = 1; const lim = body ? body.t + 4 : w ? w[2] + 5 : Infinity;
   for (const c of doc.cables) {
     const r = ropes.map.get(c.id); if (!r) continue; const rad = isAir(doc, c) ? 12 : 8;
-    for (const [i, q] of c.clips.entries()) { const m = near(q[0], q[1], r.r + 3); if (m[0] > 0 && m[1] < 11 && m[1] / 11 * 0.8 < cs && m[0] < lim + 30) { cs = m[1] / 11 * 0.8; cab = { k: 'bilincs', id: c.id, clip: i, t: m[0], wall }; } }
+    for (const [i, q] of c.clips.entries()) { const m = near(q[0], q[1], r.r + 3); if (m[0] > 0 && m[1] < CLIP && m[1] / CLIP * 0.5 < cs && m[0] < lim + 30) { cs = m[1] / CLIP * 0.5; cab = { k: 'bilincs', id: c.id, clip: i, t: m[0], wall }; } }
     for (let i = 0; i + 1 < r.n; i++) for (const f of [0, 0.5]) { const k = i * 3, m = near(...[0, 1, 2].map((j) => r.pos[k + j] * (1 - f) + r.pos[k + 3 + j] * f)); if (m[0] > 0 && m[0] < lim && m[1] / rad < cs) { cs = m[1] / rad; cab = { k: 'kabel', id: c.id, node: i, t: m[0], wall }; } }
   }
   return cab || body || { k: 'fal', wall };

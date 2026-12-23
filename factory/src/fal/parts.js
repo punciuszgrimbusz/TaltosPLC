@@ -36,18 +36,32 @@ function valveSym(g, cx, cy, s, boxes, at, rest, left, right, act) {
   const side = (kind, x, d) => {
     const h = s * 0.42, w = s * 0.5, yy = cy - h / 2;
     if (kind === 'rugo') spring(g, x, cy - s * 0.15, d * w, s * 0.13);
-    else if (kind === 'tekercs') { g.strokeRect(d > 0 ? x : x - w, yy, w, h); line(g, x + d * w * 0.3, yy, x + d * w * 0.7, yy + h); }
+    else if (kind === 'tekercs') { const e = x + d * w * 0.6, W = w * 0.9; g.strokeRect(Math.min(x, e), yy, w * 0.6, h); line(g, e, yy + h * 0.1, x + d * w * 0.1, cy, e, yy + h * 0.9); g.strokeRect(Math.min(e, e + d * W), yy, W, h); line(g, e + d * W * 0.25, yy, e + d * W * 0.75, yy + h); }   // elővezérelt: levegős fokozat, kívül a tekercs
+    else if (kind === 'retesz') { const a = (t, v) => [x + d * w * t, yy + h * v]; line(g, ...a(0, 0), ...a(1.1, 0), ...a(1.1, 1), ...a(0.85, 1), ...a(0.7, 0.55), ...a(0.55, 1), ...a(0.4, 0.55), ...a(0.25, 1), ...a(0, 1)); line(g, ...a(0.7, 0.55), ...a(0.7, 1.6)); }
     else if (kind === 'levego') { line(g, x + d * w * 1.1, cy, x + d * w * 0.5, cy); g.beginPath(); g.moveTo(x, cy); g.lineTo(x + d * w * 0.5, cy + h / 2); g.lineTo(x + d * w * 0.5, cy - h / 2); g.closePath(); g.stroke(); }
-    else if (kind === 'gomb') { line(g, x, cy + h * 0.25, x + d * w, cy + h * 0.25); line(g, x, cy - h * 0.25, x + d * w, cy - h * 0.25); line(g, x + d * w, cy - h * 0.6, x + d * w, cy + h * 0.6); }
-    else if (kind === 'kar') { line(g, x, cy, x + d * w * 0.7, cy); line(g, x + d * w * 0.7, cy - h * 0.4, x + d * w * 1.1, cy + h * 0.8); }
-    else if (kind === 'gorgo') { line(g, x, cy + h * 0.2, x + d * w * 0.5, cy + h * 0.2); line(g, x, cy - h * 0.2, x + d * w * 0.5, cy - h * 0.2); circ(g, x + d * w * 0.8, cy, w * 0.28); }
-    else if (kind === 'ido') { g.strokeRect(d > 0 ? x : x - w, yy, w, h); line(g, x + d * w * 1.1, cy, x + d * w, cy); circ(g, x + d * w / 2, cy, h * 0.3); line(g, x + d * w / 2, cy, x + d * w / 2, cy + h * 0.25); }
+    else if (kind === 'gomb') { line(g, x, cy + h * 0.25, x + d * w, cy + h * 0.25); line(g, x, cy - h * 0.25, x + d * w, cy - h * 0.25); g.beginPath(); g.arc(x + d * w * 0.9, cy, h * 0.75, d > 0 ? -Math.PI / 2 : Math.PI / 2, d > 0 ? Math.PI / 2 : Math.PI * 1.5); g.closePath(); g.stroke(); }
+    else if (kind === 'kar') { line(g, x, cy + h * 0.25, x + d * w, cy + h * 0.25); line(g, x, cy - h * 0.25, x + d * w, cy - h * 0.25); line(g, x + d * w, cy - h * 0.6, x + d * w, cy + h * 0.7); circ(g, x + d * w, cy + h * 1.0, h * 0.3); }
+    else if (kind === 'gorgo') { line(g, x, cy + h * 0.2, x + d * w * 0.5, cy + h * 0.2); line(g, x, cy - h * 0.2, x + d * w * 0.5, cy - h * 0.2); circ(g, x + d * w * 0.85, cy, w * 0.35); circ(g, x + d * w * 0.85, cy, w * 0.1, true); }
   };
   side(left, x0, -1); side(right, x0 + n * s, 1);
+}
+// váltógolyó két ülék között: bal oldali bemenet, középen fel a 2-es
+const shuttle = (g) => { line(g, -29, 0, -13, 0); check(g, -8, 0, 1, 3.4); line(g, -4.6, 0, 8, 0); line(g, 8, 6, 14, 0, 8, -6); circ(g, 0, 0, 1.4, true); line(g, 0, 0, 0, 19); };
+// golyó és ülék: a nyíl hegye felől (dir = 1: balról jobbra) szabad az út, visszafelé zár
+const check = (g, x, y, dir, r = 3.4) => { circ(g, x, y, r); line(g, x + dir * r * 0.9, y + r * 1.7, x - dir * r * 1.45, y, x + dir * r * 0.9, y - r * 1.7); };
+// állítható fojtás a vezetéken
+const throttle = (g, x, y, r = 5) => { g.beginPath(); g.arc(x, y - r * 1.35, r, 0.2 * Math.PI, 0.8 * Math.PI); g.stroke(); g.beginPath(); g.arc(x, y + r * 1.35, r, 1.2 * Math.PI, 1.8 * Math.PI); g.stroke(); arrow(g, x - r, y - r * 1.5, x + r, y + r * 1.5, 3); };
+const throttleCheck = (g, x, y, w, h, dir) => { line(g, x - w, y + h, x + w, y + h); throttle(g, x, y + h, h * 0.6); const r = h * 0.38; line(g, x - w, y + h, x - w, y - h, x - r * 1.4, y - h); line(g, x + r * 1.4, y - h, x + w, y - h, x + w, y + h); check(g, x, y - h, dir, r); circ(g, x - w, y + h, 1.2, true); circ(g, x + w, y + h, 1.2, true); };
+// időzítő kapcsolás: fojtó-visszacsapó, légtartály, 3/2-es szelep; saját: a jel a szelep 1-eséről jön (differenciáló szelep)
+function timeSym(g, boxes, free, act, own) {
+  valveSym(g, 24, 0, 17, boxes, AT32, 1, 'levego', 'rugo', act); throttleCheck(g, -35, 0, 9, 5, free); line(g, -26, 5, -26, 0, -3.5, 0); line(g, -14, 0, -14, 4);
+  g.beginPath(); g.arc(-14, 7, 3, 0, Math.PI); g.lineTo(-17, 4); g.arc(-14, 4, 3, Math.PI, 0); g.closePath(); g.stroke();
+  if (own) { g.save(); g.setLineDash([2, 2]); line(g, 27.6 + 0.5, -12, -50, -12, -50, 5, -44, 5); g.restore(); } else line(g, -52, 5, -44, 5);
 }
 const AT32 = { 2: [0.3, 1], 1: [0.3, 0], 3: [0.7, 0] }, AT52 = { 4: [0.32, 1], 2: [0.68, 1], 5: [0.2, 0], 1: [0.5, 0], 3: [0.8, 0] };
 const B32 = [[['1', '2'], ['3']], [['2', '3'], ['1']]], B52 = [[['1', '4'], ['2', '3'], ['5']], [['1', '2'], ['4', '5'], ['3']]];
 const REST = { key: 'alap', label: 'Alaphelyzet', kind: 'sel', def: 'zart', options: { zart: 'Zárt (NC)', nyitott: 'Nyitott (NO)' } }, open32 = (p) => p.alap === 'nyitott';
+const NC32 = [B32[1], B32[0]], box32 = (nyit) => (nyit ? NC32 : B32);
 const B53 = [B52[0], [['1'], ['2'], ['3'], ['4'], ['5']], B52[1]];
 // érintkező: a mozgó nyelv rajza (nyugalmi állapot, élőben a pillanatnyi)
 const contact = (g, x, y, kind, on) => { const nc = kind === 'NC', closed = nc ? !on : on; line(g, x, y - 11, x, y - 5); line(g, x, y + 11, x, y + 5); if (nc) line(g, x, y + 5, x + 5, y + 5); line(g, x, y - 5, x + (closed ? (nc ? 4 : 0) : nc ? 9 : -6), y + 6); };
@@ -90,11 +104,11 @@ function valveBody(m, s, left, right, mid) {
   const end = (k, x, w, r) => {
     if (k === 'tekercs') m.soft(x, 10, 0, w, s.h - 20, 45, DARK, 0.04).box(r ? x : x + w - 5, 15, 5, 5, s.h - 30, 35, GREY);
     else if (k === 'gomb' || k === 'kar') m.soft(x, 10, 0, w, s.h - 20, 40, 0x5a646b, 0.04);
-    else if (k === 'ido') m.soft(x, 10, 0, w, s.h - 20, 45, 0x4c6a8c, 0.04);
     else m.box(x, 20, 5, w - 5, s.h - 40, 35, GREY, 0.05).box(r ? x + w - 10 : x, 25, 10, 5, s.h - 50, 25, DARK);
   };
   end(left, 0, x0, false); end(right, s.w - x0, x0, true);
 }
+const timerBody = (m) => m.box(5, 5, 0, 150, 70, 45, ALU, 0.03).box(0, 15, 5, 5, 50, 35, 0x4c6a8c).box(155, 15, 5, 5, 50, 35, 0x4c6a8c).box(5, 70, 45, 45, 5, 5, 0x4c6a8c).box(110, 70, 45, 45, 5, 5, 0x4c6a8c);
 const cap = (k, x, y, r, color, o) => Object.assign({ k, x, y, r, len: 15, color, shape: 'cyl' }, o);
 const led = (x, y, color, on, o) => Object.assign({ k: 'led' + x + '_' + y, x, y, w: 5, h: 5, len: 5, color, glow: true, on }, o);
 
@@ -132,7 +146,7 @@ export const PARTS = {
     air: (p, st) => (is(st, 'be') ? [] : [['1', ATM, C]]), source: (p, st) => (is(st, 'be') ? { port: '1', p: p.p, c: 2.4 } : null),
     body: (m) => { m.soft(5, 35, 0, 110, 40, 45, 0x566069, 0.04).soft(65, 75, 0, 40, 45, 45, DARK).box(70, 120, 5, 30, 15, 30, BLACK).soft(10, 75, 0, 50, 65, 40, 0xdfe5e6, 0.02).box(20, 85, 40, 30, 5, 5, 0xbfc7ca); m.cyl('z', 85, 20, 14, 5, 35, 0x9cc2d8, 0.05); },
     parts: () => [{ k: 'be', x: -30, y: -25, z: 45, w: 10, h: 40, len: 10, color: RED, turn: (st) => (is(st, 'be') ? Math.PI / 2 : 0) }, { k: 'mut', x: -25, y: 28, z: 41, needle: 18, turn: (st, io) => gauge(io.p('1')), color: RED }],
-    sym: (g, p) => { g.strokeRect(-24, -10, 48, 20); arrow(g, -14, -8, 14, 8); line(g, 24, 0, 34, 0); g.beginPath(); g.moveTo(-34, 6); g.lineTo(-34, -6); g.lineTo(-24, 0); g.closePath(); g.fill(); txt(g, p.p.toLocaleString('hu') + ' bar', 0, -18, 9); },
+    sym: (g, p) => { g.beginPath(); g.moveTo(-42, 6); g.lineTo(-42, -6); g.lineTo(-32, 0); g.closePath(); g.fill(); line(g, -32, 0, -9, 0); g.strokeRect(-9, -9, 18, 18); arrow(g, -9, 0, 9, 0); line(g, 9, 0, 30, 0); g.save(); g.translate(0, 9); g.rotate(Math.PI / 2); spring(g, 0, 0, 13, 4); arrow(g, 1, -7, 12, 7, 3); g.restore(); g.save(); g.setLineDash([2, 2]); line(g, 18, 0, 18, -14, 0, -14, 0, -9); g.restore(); txt(g, p.p.toLocaleString('hu') + ' bar', 30, 12, 8); },   // nyomáscsökkentő szelep
     plate: (g) => { g.strokeStyle = g.fillStyle = '#20262a'; circ(g, -25, 28, 21); for (let i = 0; i <= 10; i++) { const a = -Math.PI * 0.25 - i / 10 * Math.PI * 1.5 + Math.PI * 1.5, r = i % 2 ? 18 : 16; line(g, -25 + 21 * Math.cos(a), 28 + 21 * Math.sin(a), -25 + r * Math.cos(a), 28 + r * Math.sin(a)); } txt(g, 'bar', -25, 17, 6); g.fillStyle = '#eef2f3'; txt(g, 'BE', -53, -31, 5.5); txt(g, 'KI', -40, -48, 5.5); txt(g, 'ki', 48, -25, 9); },
   },
   eloszto: {
@@ -150,38 +164,59 @@ export const PARTS = {
   // ================= Munkahengerek =================
   henger1: cylinder(false), henger2: cylinder(true),
   // ================= Szelepek =================
-  sz32gomb: valve('3/2 szelep, nyomó\u00ADgombos', 'Nyomva tartva az 1-est a 2-esre nyitja, elengedve rugó zárja, és a 2-es a 3-ason leszellőzik. Alaphelyzetben nyitottra is állítható (Stop gombnak).', '32', 'gomb', 'rugo'),
-  sz32kar: valve('3/2 szelep, karos', 'Reteszelt karos szelep: abban az állásban marad, amelyikbe kapcsolod.', '32', 'kar', 'rugo'),
+  sz32gomb: valve('3/2-es szelep, nyomó\u00ADgombos', 'Nyomva tartva az 1-est a 2-esre nyitja, elengedve rugó zárja, és a 2-es a 3-ason leszellőzik. Alaphelyzetben nyitottra is állítható (Stop gombnak).', '32', 'gomb', 'rugo'),
+  sz32kar: valve('3/2-es szelep, kézikaros', 'Reteszelt kézikaros szelep: abban az állásban marad, amelyikbe kapcsolod.', '32', 'kar', 'retesz'),
   sz32gorgo: {
-    name: '3/2 szelep, görgős', cat: CATS[2], prefix: 'S', size: [80, 80, 45], desc: 'Végállásszelep: a henger rúdján lévő bütyök nyomja be a felső görgőt. Tedd a rúd alá úgy, hogy a görgő a bütyök helyére essen.', params: [REST],
+    name: '3/2-es szelep, görgős', cat: CATS[2], prefix: 'S', size: [80, 80, 45], desc: 'Végállásszelep: a henger rúdján lévő bütyök nyomja be a felső görgőt. Tedd a rúd alá úgy, hogy a görgő a bütyök helyére essen.', params: [REST],
     ports: () => [air('2', -25, -40, DN, '2'), air('1', 0, -40, DN, '1'), air('3', 25, -40, DN, '3', EXH)], probe: () => ({ x: 0, y: 40, r: 14 }), air: (p, st) => v32(open32(p) ? !st.pos : st.pos), tick: (p, st) => { st.pos = st.on ? 1 : 0; },
     body: (m) => m.box(0, 5, 0, 80, 60, 45, ALU, 0.03).box(25, 65, 5, 30, 10, 35, DARK), parts: () => [{ k: 'gorgo', x: 0, y: 43, z: 10, r: 10, len: 25, shape: 'cyl', color: YELLOW, down: (st) => st.on }],
-    sym: (g, p, st) => valveSym(g, 0, 0, 24, open32(p) ? [B32[1], B32[0]] : B32, AT32, 1, 'gorgo', 'rugo', st && (st.pos ? 0 : 1)),
+    sym: (g, p, st) => valveSym(g, 0, 0, 24, box32(open32(p)), AT32, 1, 'gorgo', 'rugo', st && (st.pos ? 0 : 1)),
   },
-  sz32tek: valve('3/2 szelep, tekercses', 'Áram alatt az 1-est a 2-esre nyitja. Az elővezérléshez legalább 2 bar kell az 1-esen.', '32', 'tekercs', 'rugo'),
-  sz52kar: valve('5/2 szelep, karos', 'Reteszelt karos szelep: egyik állásban a 4-es, a másikban a 2-es kap levegőt.', '52', 'kar', 'rugo'),
-  sz52tek: valve('5/2 szelep, tekercs + rugó', 'Egytekercses szelep: áram alatt a 4-es, áram nélkül a 2-es kap levegőt. Az elővezérléshez legalább 2 bar kell az 1-esen.', '52', 'tekercs', 'rugo'),
-  sz52ket: valve('5/2 szelep, két tekercses', 'Impulzusszelep: rövid jelre átvált, és az áram megszűnése után is ott marad. Az elővezérléshez legalább 2 bar kell az 1-esen.', '52', 'tekercs', 'tekercs'),
-  sz52lev: valve('5/2 szelep, pneumatikus impulzus', 'Két levegőjellel (14 és 12) vezérelt szelep, megjegyzi az utolsó állását.', '52', 'levego', 'levego'),
-  sz52levr: valve('5/2 szelep, pneumatikus + rugó', 'Amíg a 14-es vezérlőcsatlakozón nyomás van, a 4-es kap levegőt, utána rugó állítja vissza.', '52', 'levego', 'rugo'),
-  sz53tek: valve('5/3 szelep, zárt középállás', 'Két tekercs, rugós középállás: áram nélkül minden zárt, a henger útközben is megáll.', '53', 'tekercs', 'tekercs'),
+  sz32tek: valve('3/2-es szelep, elektromos, monostabil', 'Egy tekercs, rugós visszatérítés: áram alatt az 1-est a 2-esre nyitja. Az elővezérléshez legalább 2 bar kell az 1-esen.', '32', 'tekercs', 'rugo'),
+  sz32ket: valve('3/2-es szelep, elektromos, bistabil', 'Két tekercs (impulzusszelep): rövid jelre átvált, és az áram megszűnése után is ott marad. A 12-es oldal nyit, a 10-es zár. Az elővezérléshez legalább 2 bar kell az 1-esen.', '32', 'tekercs', 'tekercs'),
+  sz32levr: valve('3/2-es szelep, pneumatikus, monostabil', 'Rugós visszatérítés: amíg a 12-es vezérlőcsatlakozón nyomás van, az 1-es a 2-esre nyit.', '32', 'levego', 'rugo'),
+  sz32lev: valve('3/2-es szelep, pneumatikus, bistabil', 'Két levegőjellel vezérelt impulzusszelep: a 12-es nyit, a 10-es zár, és megjegyzi az utolsó állását.', '32', 'levego', 'levego'),
+  sz52kar: valve('5/2-es szelep, kézikaros', 'Reteszelt kézikaros szelep: egyik állásban a 4-es, a másikban a 2-es kap levegőt.', '52', 'kar', 'retesz'),
+  sz52tek: valve('5/2-es szelep, elektromos, monostabil', 'Egy tekercs, rugós visszatérítés: áram alatt a 4-es, áram nélkül a 2-es kap levegőt. Az elővezérléshez legalább 2 bar kell az 1-esen.', '52', 'tekercs', 'rugo'),
+  sz52ket: valve('5/2-es szelep, elektromos, bistabil', 'Két tekercs (impulzusszelep): rövid jelre átvált, és az áram megszűnése után is ott marad. Az elővezérléshez legalább 2 bar kell az 1-esen.', '52', 'tekercs', 'tekercs'),
+  sz52lev: valve('5/2-es szelep, pneumatikus, bistabil', 'Két levegőjellel (14 és 12) vezérelt impulzusszelep: rövid jelre átvált, és megjegyzi az utolsó állását.', '52', 'levego', 'levego'),
+  sz52levr: valve('5/2-es szelep, pneumatikus, monostabil', 'Rugós visszatérítés: amíg a 14-es vezérlőcsatlakozón nyomás van, a 4-es kap levegőt, utána rugó állítja vissza.', '52', 'levego', 'rugo'),
+  sz53tek: valve('5/3-as szelep, elektromos, középen zárt', 'Két tekercs, rugós középállás: áram nélkül minden út zárt, a henger útközben is megáll.', '53', 'tekercs', 'tekercs'),
   // ================= Áramlás és logika =================
   fojto: {
     name: 'Fojtó-visszacsapó szelep', cat: CATS[3], prefix: 'F', size: [80, 60, 45], desc: 'Az 1 → 2 irány szabad, a 2 → 1 irány fojtott. A 2-est kösd a hengerre: így a távozó levegőt fojtja, és a mozgás egyenletes lesz.', params: [{ key: 'k', label: 'Nyitás', kind: 'num', min: 0, max: 100, step: 5, def: 25, unit: '%' }],
     ports: () => [air('1', -40, 0, LT, '1'), air('2', 40, 0, RT, '2')], air: (p) => [['1', '2', C, 1], ['2', '1', 0.001 + C * (p.k / 100) ** 1.5, 1]],
     body: (m) => { m.box(0, 10, 0, 80, 40, 45, 0x39424a, 0.03); }, parts: (p) => [cap('csavar', 0, 25, 8, YELLOW, { z: 15, len: 20, slotTurn: p.k })],
-    sym: (g, p) => { g.strokeRect(-20, -13, 40, 26); line(g, -26, 0, -14, 0); line(g, 14, 0, 26, 0); line(g, -14, -7, 14, -7); line(g, -14, 7, 14, 7); line(g, -14, -7, -14, 7); line(g, 14, -7, 14, 7); g.beginPath(); g.arc(0, 1, 5, 1.1 * Math.PI, 1.9 * Math.PI); g.stroke(); g.beginPath(); g.arc(0, -15, 5, 0.1 * Math.PI, 0.9 * Math.PI); g.stroke(); arrow(g, -7, -13, 7, -1); circ(g, 0, 7, 2.4, true); line(g, -5, 11, 0, 7, -5, 3); }, light: true,
+    sym: (g) => { g.strokeRect(-20, -13, 40, 26); line(g, -28, 6, -13, 6); line(g, 13, 6, 28, 6); throttleCheck(g, 0, 0, 13, 6, 1); }, light: true,
   },
-  es: { name: 'ÉS-szelep (kétnyomású)', cat: CATS[3], prefix: 'V', size: [100, 60, 45], desc: 'A 2-esen csak akkor van nyomás, ha mindkét bemenete (X és Y) kap levegőt.', params: [], ports: () => [air('X', -50, 0, LT, 'X'), air('Y', 50, 0, RT, 'Y'), air('2', 0, 30, UP, '2')],
+  es: { name: '„ÉS” szelep', cat: CATS[3], prefix: 'V', size: [100, 60, 45], desc: 'A 2-esen csak akkor van nyomás, ha mindkét bemenete kap levegőt.', params: [], ports: () => [air('X', -50, 0, LT, '1'), air('Y', 50, 0, RT, '1'), air('2', 0, 30, UP, '2')],
     air: (p, st) => [[st.pos ? 'Y' : 'X', '2', C]], tick: (p, st, io) => { const x = io.p('X'), y = io.p('Y'); if (x < y - 0.05) st.pos = 0; else if (y < x - 0.05) st.pos = 1; },
-    body: (m) => m.box(0, 5, 0, 100, 50, 45, ALU, 0.03), sym: (g) => { g.strokeRect(-20, -10, 40, 20); line(g, -28, 0, -14, 0); line(g, 28, 0, 14, 0); line(g, -12, -7, -12, 7); line(g, 12, -7, 12, 7); line(g, -12, 0, 12, 0); line(g, 0, 10, 0, 17); } },
-  vagy: { name: 'VAGY-szelep (váltószelep)', cat: CATS[3], prefix: 'V', size: [100, 60, 45], desc: 'A 2-esen akkor van nyomás, ha legalább az egyik bemenete (X vagy Y) levegőt kap.', params: [], ports: () => [air('X', -50, 0, LT, 'X'), air('Y', 50, 0, RT, 'Y'), air('2', 0, 30, UP, '2')],
+    body: (m) => m.box(0, 5, 0, 100, 50, 45, ALU, 0.03), sym: (g) => { g.strokeRect(-20, -12, 40, 24); line(g, -29, 0, -20, 0); line(g, 29, 0, 20, 0); line(g, -13, -7, -13, 7); line(g, 13, -7, 13, 7); line(g, -13, 0, 13, 0); for (const x of [-6.5, 6.5]) { line(g, x, 12, x, 7); line(g, x, -12, x, -7); } line(g, 0, 12, 0, 19); } },
+  vagy: { name: '„VAGY” szelep', cat: CATS[3], prefix: 'V', size: [100, 60, 45], desc: 'A 2-esen akkor van nyomás, ha legalább az egyik bemenete levegőt kap.', params: [], ports: () => [air('X', -50, 0, LT, '1'), air('Y', 50, 0, RT, '1'), air('2', 0, 30, UP, '2')],
     air: (p, st) => [[st.pos ? 'Y' : 'X', '2', C]], tick: (p, st, io) => { const x = io.p('X'), y = io.p('Y'); if (x > y + 0.05) st.pos = 0; else if (y > x + 0.05) st.pos = 1; },
-    body: (m) => m.box(0, 5, 0, 100, 50, 45, 0x9fb4c4, 0.03), sym: (g) => { g.strokeRect(-20, -10, 40, 20); line(g, -28, 0, -14, 0); line(g, 28, 0, 14, 0); circ(g, 0, 0, 5); line(g, -14, 6, -7, 0, -14, -6); line(g, 14, 6, 7, 0, 14, -6); line(g, 0, 5, 0, 17); } },
+    body: (m) => m.box(0, 5, 0, 100, 50, 45, 0x9fb4c4, 0.03), sym: (g) => { g.strokeRect(-20, -12, 40, 24); shuttle(g); line(g, 14, 0, 29, 0); } },
   gyors: { name: 'Gyorsleürítő szelep', cat: CATS[3], prefix: 'V', size: [80, 60, 45], desc: 'A hengerből (2) távozó levegő itt, a 3-ason fúj ki, nem kell visszamennie a szelepig: gyorsabb a mozgás.', params: [], ports: () => [air('1', -40, 0, LT, '1'), air('2', 40, 0, RT, '2'), air('3', 0, -30, DN, '3', EXH)],
     air: (p, st) => (st.pos ? [['2', '3', 2.5 * C]] : [['1', '2', C]]), tick: (p, st, io) => { const d = io.p('2') - io.p('1'); if (d > 0.15) st.pos = 1; else if (d < 0.02) st.pos = 0; },
-    body: (m) => m.box(0, 5, 0, 80, 50, 45, 0x39424a, 0.03), sym: (g) => { g.strokeRect(-18, -11, 36, 22); line(g, -26, 0, -9, 0); line(g, 9, 0, 26, 0); line(g, 0, -4, 0, -18); circ(g, 0, 0, 4); line(g, -9, 5, -4, 0, -9, -5); }, light: true },
-  ido: Object.assign(valve('Időszelep (3/2, késleltetett)', 'A 12-es vezérlőjel megérkezése után a beállított idővel nyit az 1-esről a 2-esre. A jel megszűnésekor azonnal zár.', '32', 'ido', 'rugo'), { cat: CATS[3] }),
+    body: (m) => m.box(0, 5, 0, 80, 50, 45, 0x39424a, 0.03), sym: (g) => { g.save(); g.translate(-6, 0); g.strokeRect(-20, -12, 40, 24); shuttle(g); line(g, 14, 0, 20, 0); g.strokeRect(20, -5, 13, 10); line(g, 24, -5, 24, -1); line(g, 29, -5, 29, -1); line(g, 26.5, 5, 26.5, 1); g.beginPath(); g.moveTo(33, 3.5); g.lineTo(38, 0); g.lineTo(33, -3.5); g.closePath(); g.stroke(); g.setLineDash([2, 2]); line(g, 0, 16, 27, 16, 27, 5); g.restore(); }, light: true },
+  vissza: { name: 'Visszacsapó szelep', cat: CATS[3], prefix: 'V', size: [80, 50, 45], desc: 'Az 1 → 2 irányban átengedi a levegőt, visszafelé zár. A rugós változat csak 0,3 bar nyomáskülönbség fölött nyit, így biztosabban zár.', params: [{ key: 'fajta', label: 'Kivitel', kind: 'sel', def: 'sima', options: { sima: 'Egyszerű', rugos: 'Rugós' } }],
+    ports: () => [air('1', -40, 0, LT, '1'), air('2', 40, 0, RT, '2')], air: (p) => [['1', '2', C, 1, p.fajta === 'rugos' ? 0.3 : 0]],
+    body: (m) => m.box(0, 5, 0, 80, 40, 45, 0x39424a, 0.03), sym: (g, p) => { const k = p.fajta === 'rugos'; line(g, -26, 0, -6, 0); check(g, 0, 0, 1, 4.2); if (k) spring(g, 4.2, 0, 13, 5); line(g, k ? 17.2 : 4.2, 0, 26, 0); }, light: true },
+  ido: {
+    name: 'Pneumatikus időzítő', cat: CATS[3], prefix: 'KT', size: [160, 80, 45], desc: 'Fojtó-visszacsapó, légtartály és 3/2-es szelep egy házban. A 12-es vezérlőjelet a beállított idővel késlelteti: meghúzáskor vagy elengedéskor.',
+    params: [{ key: 't', label: 'Késleltetés', kind: 'num', min: 0.5, max: 30, step: 0.5, def: 2, unit: 's' }, { key: 'mode', label: 'Működés', kind: 'sel', def: 'be', options: { be: 'Meghúzásra késleltetett', ki: 'Elengedésre késleltetett' } }, REST],
+    ports: () => [...ports32, air('12', -80, 0, LT, '12')], air: (p, st) => v32(open32(p) ? !st.pos : st.pos),
+    tick: (p, st, io, dt) => { const on = pilot(st, 'a', io.p('12')); if (p.mode === 'be') { st.t = on ? (st.t || 0) + dt : 0; st.pos = st.t >= p.t ? 1 : 0; } else { st.t = on ? p.t : Math.max(0, (st.t || 0) - dt); st.pos = st.t > 0 ? 1 : 0; } },
+    body: timerBody, sym: (g, p, st) => { timeSym(g, box32(open32(p)), p.mode === 'be' ? -1 : 1, st && (st.pos ? 0 : 1)); txt(g, p.t.toLocaleString('hu') + ' s', -35, -13.5, 6.5); },
+  },
+  diff: {
+    name: 'Differenciáló szelep', cat: CATS[3], prefix: 'V', size: [160, 80, 45], desc: 'Tartós jelből rövid impulzust ad: amikor az 1-esre nyomás érkezik, a 2-es azonnal levegőt kap, majd a beállított idő után lezár és leszellőzik. Új impulzushoz az 1-esnek előbb le kell szellőznie. Jelátfedés ellen a bistabil szelepek elé való.',
+    params: [{ key: 't', label: 'Impulzus hossza', kind: 'num', min: 0.1, max: 5, step: 0.1, def: 0.5, unit: 's' }],
+    ports: () => ports32, air: (p, st) => v32(!st.pos), tick: (p, st, io, dt) => { st.t = pilot(st, 'a', io.p('1')) ? (st.t || 0) + dt : 0; st.pos = st.t >= p.t ? 1 : 0; },
+    body: timerBody, sym: (g, p, st) => { timeSym(g, NC32, -1, st && (st.pos ? 0 : 1), true); txt(g, p.t.toLocaleString('hu') + ' s', -35, 14.5, 6.5); },
+  },
+  latjelzo: { name: 'Pneumatikus látjelző', cat: CATS[3], prefix: 'H', size: [60, 80, 40], desc: 'Áram nélküli jelzés: színes, amíg a rákötött cső nyomás alatt van, és fekete, ha leszellőzött.', params: [{ key: 'color', label: 'Szín', kind: 'sel', def: 'green', options: colorOpts('green', 'red', 'yellow', 'blue', 'white') }],
+    ports: () => [air('1', 0, -40, DN, '1', { close: true })], air: () => [], tick: (p, st, io) => { st.on = pilot(st, 'a', io.p('1')); }, body: (m) => m.soft(0, 0, 0, 60, 80, 40, ALU, 0.03).cyl('z', 30, 50, 18, 35, 5, DARK),
+    parts: (p) => [cap('szem', 0, 10, 14, BLACK, { z: 40, len: 5 }), cap('jel', 0, 10, 14, COLORS[p.color][1], { z: 41, len: 10, show: (st) => st.on })], sym: (g, p, st) => { if (st && st.on) { g.save(); g.globalAlpha = 0.35; circ(g, 0, 3, 11, true); g.restore(); } circ(g, 0, 3, 11); line(g, -8, -5, 8, 11); line(g, -8, 11, 8, -5); line(g, 0, -8, 0, -18); g.beginPath(); g.moveTo(-3.5, -14); g.lineTo(3.5, -14); g.lineTo(0, -8); g.closePath(); g.stroke(); } },
   // ================= Villamos ellátás és PLC =================
   tap: {
     name: 'Tápegység 24 V DC', cat: CATS[4], prefix: 'G', size: [140, 120, 50], max: 1, desc: 'Az L+ és M hüvelyek adják a 24 V-ot. Zárlatnál lekapcsol, és a hiba megszüntetéséig pirosan jelez.', params: [],
@@ -190,7 +225,7 @@ export const PARTS = {
     body: (m) => { m.soft(0, 0, 0, 140, 120, 50, 0x4a545c, 0.03).box(10, 95, 45, 120, 15, 5, 0x2f3a42); }, parts: () => [{ k: 'be', x: 42.5, y: -12.5, z: 50, w: 15, h: 35, len: 5, color: 0x1a1d1f, slideY: (st) => (is(st, 'be') ? 5 : -5) }, led(42.5, 27.5, 0x40e060, (st) => is(st, 'be') && !st.fault), led(57.5, 27.5, 0xff3020, (st) => st.fault)],
     plate: (g) => { g.fillStyle = '#f3f1e8'; txt(g, '24 V DC', -25, 43, 10); txt(g, 'L+', -62, 24, 7, 'left'); txt(g, 'M', -62, -12, 7, 'left'); txt(g, 'I', 60, 0, 8); txt(g, '0', 60, -24, 8); }, sym: (g) => { g.strokeRect(-20, -13, 40, 26); line(g, -20, -13, 20, 13); txt(g, '~', -10, 5, 12); txt(g, '=', 10, -5, 12); },
   },
-  sorkapocs: { name: 'Potenciálelosztó', cat: CATS[4], prefix: 'X', size: [230, 70, 35], desc: 'Két sín, soronként nyolc összekötött hüvellyel. A pirosra az L+, a kékre az M kerüljön: innen ágaztathatod szét.', params: [],
+  sorkapocs: { name: 'Potenciál\u00ADelosztó', cat: CATS[4], prefix: 'X', size: [230, 70, 35], desc: 'Két sín, soronként nyolc összekötött hüvellyel. A pirosra az L+, a kékre az M kerüljön: innen ágaztathatod szét.', params: [],
     ports: () => [0, 1].flatMap((r) => Array.from({ length: 8 }, (_, i) => el((r ? 'M' : 'L') + (i + 1), -87.5 + i * 25, r ? -15 : 15, r ? 'M' : 'L+', r ? 'blue' : 'red', 35))), joins: () => [[1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'L' + i), [1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'M' + i)],
     body: (m) => m.soft(0, 0, 0, 230, 70, 35, 0xd5d8d4, 0.03).box(15, 45, 30, 200, 10, 5, 0xc62f27).box(15, 15, 30, 200, 10, 5, 0x2b62c2), plate: (g) => { g.fillStyle = '#23282c'; txt(g, 'L+', -108, 15, 7); txt(g, 'M', -108, -15, 7); }, sym: (g) => { for (const y of [6, -6]) { line(g, -30, y, 30, y); for (const x of [-20, -7, 7, 20]) circ(g, x, y, 1.8, true); } } },
   plc: {
@@ -212,13 +247,13 @@ export const PARTS = {
   rele: relay('Relé', 'K', false, 'Négy váltóérintkező: 11 a közös, 11–12 a nyitó (NC), 11–14 a záró (NO); a többi (21, 31, 41) ugyanígy.'), idorele: relay('Időrelé', 'KT', true, 'Két váltóérintkező (11–12 nyitó, 11–14 záró), beállítható késleltetéssel.'),
   // ================= Érzékelők =================
   reed: {
-    name: 'Hengerérzékelő (mágneses)', cat: CATS[6], prefix: 'B', size: [80, 30, 30], host: true, desc: 'A hengerre pattintható: a dugattyú mágnesét érzékeli. Vidd egy henger fölé, és húzd a végállás helyére. Barna L+, kék M, fekete a jel.', params: [], ports: () => PNP(-30, 0, 20, 30), drivers: sensorEl.drivers,
+    name: 'Mágneses közelítés\u00ADkapcsoló', cat: CATS[6], prefix: 'B', size: [80, 30, 30], host: true, desc: 'A hengerre pattintható: a dugattyú mágnesét érzékeli. Vidd egy henger fölé, és húzd a végállás helyére. Barna L+, kék M, fekete a jel.', params: [], ports: () => PNP(-30, 0, 20, 30), drivers: sensorEl.drivers,
     body: (m) => m.box(0, 5, 0, 80, 20, 30, 0x20262b, 0.03).box(0, 0, 5, 80, 5, 15, GREY), parts: () => [led(27.5, 7.5, 0xffb020, (st) => st.on, { z: 30 })], sym: (g, p, st) => sensorSym(g, p, st, 'M'),
   },
-  vegallas: { name: 'Végálláskapcsoló, görgős', cat: CATS[6], prefix: 'S', size: [80, 80, 40], desc: 'A rúd bütyke nyomja be. Váltóérintkező: nyugalomban 1–2, benyomva 1–4 zár. Tedd a rúd alá.', params: [], probe: () => ({ x: 0, y: 40, r: 14 }), ports: () => [el('2', -25, -25, '2', 'black', 40), el('1', 0, -25, '1', 'black', 40), el('4', 25, -25, '4', 'black', 40)], own: true, plate: (g) => changePlate(g, -25),
+  vegallas: { name: 'Végállás\u00ADkapcsoló, görgős', cat: CATS[6], prefix: 'S', size: [80, 80, 40], desc: 'A rúd bütyke nyomja be. Váltóérintkező: nyugalomban 1–2, benyomva 1–4 zár. Tedd a rúd alá.', params: [], probe: () => ({ x: 0, y: 40, r: 14 }), ports: () => [el('2', -25, -25, '2', 'black', 40), el('1', 0, -25, '1', 'black', 40), el('4', 25, -25, '4', 'black', 40)], own: true, plate: (g) => changePlate(g, -25),
     contacts: (p, st) => [['1', st.on ? '4' : '2']], body: (m) => m.soft(0, 0, 0, 80, 65, 40, 0x3f7a5a, 0.03).box(25, 65, 5, 30, 10, 30, DARK), parts: () => [{ k: 'gorgo', x: 0, y: 43, z: 10, r: 10, len: 20, shape: 'cyl', color: YELLOW, down: (st) => st.on }], sym: (g, p, st) => { changeSym(g, 6, -6, st && st.on, ['1', '2', '4']); circ(g, -16, 0, 3); line(g, -13, 0, 4, 0); } },
-  induktiv: prox('Induktív érzékelő', 'Fémet érzékel közvetlen közelről, itt a rúd végén lévő bütyköt. Tedd a rúd alá.', 0xe2742b, 14, 'Fe'), optikai: prox('Optikai érzékelő', 'Tárgyreflexiós fotocella: a bütyköt messzebbről is látja.', 0x2f6fc4, 110, '⟶'),
-  nyomaskap: { name: 'Nyomáskapcsoló', cat: CATS[6], prefix: 'B', size: [80, 80, 40], desc: 'Levegőnyomásból villamos jel: a beállított nyomás fölött az 1–4, alatta az 1–2 zár.', params: [{ key: 'p', label: 'Kapcsolási nyomás', kind: 'num', min: 0.5, max: 8, step: 0.5, def: 4, unit: 'bar' }],
+  induktiv: prox('Induktív közelítés\u00ADkapcsoló', 'Fémet érzékel közvetlen közelről, itt a rúd végén lévő bütyköt. Tedd a rúd alá.', 0xe2742b, 14, 'Fe'), optikai: prox('Optikai közelítés\u00ADkapcsoló', 'Tárgyreflexiós fotocella: a bütyköt messzebbről is látja.', 0x2f6fc4, 110, '⟶'),
+  nyomaskap: { name: 'Nyomás\u00ADkapcsoló', cat: CATS[6], prefix: 'B', size: [80, 80, 40], desc: 'Levegőnyomásból villamos jel: a beállított nyomás fölött az 1–4, alatta az 1–2 zár.', params: [{ key: 'p', label: 'Kapcsolási nyomás', kind: 'num', min: 0.5, max: 8, step: 0.5, def: 4, unit: 'bar' }],
     ports: () => [air('P', 0, -40, DN, 'P', { close: true }), el('2', -25, -10, '2', 'black', 40), el('1', 0, -10, '1', 'black', 40), el('4', 25, -10, '4', 'black', 40)], own: true, plate: (g) => { changePlate(g, -10); txt(g, 'P', 0, -30, 8); }, air: () => [], tick: (p, st, io) => { const v = io.p('P'); st.on = st.on ? v > p.p - 0.4 : v >= p.p; }, contacts: (p, st) => [['1', st.on ? '4' : '2']],
     body: (m) => m.soft(0, 5, 0, 80, 75, 40, 0x56707f, 0.03), parts: () => [led(27.5, 32.5, 0xffb020, (st) => st.on, { z: 40 })], sym: (g, p, st) => { changeSym(g, 8, -6, st && st.on, ['1', '2', '4']); g.strokeRect(-22, -6, 14, 12); line(g, -8, 0, 6, 0); txt(g, 'p', -15, 0, 9); } },
 };
@@ -226,7 +261,7 @@ export const PARTS = {
 // ---- elemcsaládok ----
 function cylinder(dbl) {
   return {
-    name: dbl ? 'Kettős működésű henger' : 'Egyszeres működésű henger', cat: CATS[1], prefix: 'A', size: (p) => ({ w: p.stroke + 80, h: 40, d: 45 }), cyl: true, dbl,
+    name: dbl ? 'Kettős működésű munka\u00ADhenger' : 'Egyszeres működésű munka\u00ADhenger', cat: CATS[1], prefix: 'A', size: (p) => ({ w: p.stroke + 80, h: 40, d: 45 }), cyl: true, dbl,
     desc: dbl ? 'Az A kamrába adott levegő kitolja, a B kamráé behúzza a rudat. A sebességet a távozó levegő fojtásával állítsd.' : 'A levegő kitolja, a rugó visszahúzza a rudat, ha az A csatlakozó leszellőzik.',
     params: [{ key: 'stroke', label: 'Löket', kind: 'num', min: 80, max: 300, step: 20, def: 100, unit: 'mm' }, { key: 'side', label: 'Csatlakozók', kind: 'sel', def: 'alul', options: { alul: 'Alul', felul: 'Felül' } }],
     ports: (p) => { const w = p.stroke + 80, y = p.side === 'felul' ? 20 : -20, d = p.side === 'felul' ? UP : DN; return [air('A', -w / 2 + 15, y, d, 'A'), ...(dbl ? [air('B', w / 2 - 15, y, d, 'B')] : [])]; }, air: () => [],
@@ -236,32 +271,30 @@ function cylinder(dbl) {
   };
 }
 function valve(name, desc, kind, left, right) {
-  const n5 = kind !== '32', coils = [left, right].filter((x) => x === 'tekercs').length, w = n5 ? 180 : 160, mid = n5 ? 100 : 80, e = w / 2 - 20, params = [];
+  const n5 = kind !== '32', two = right === 'tekercs' || right === 'levego', big = n5 || two, [pa, pb] = n5 ? ['14', '12'] : ['12', '10'], coils = [left, right].filter((x) => x === 'tekercs').length, w = big ? 180 : 160, mid = big ? 100 : 80, e = w / 2 - 20, params = [];
   if (left === 'gomb' || (left === 'kar' && !n5)) params.push(REST);
-  if (left === 'ido') params.push({ key: 't', label: 'Késleltetés', kind: 'num', min: 0.5, max: 30, step: 0.5, def: 2, unit: 's' });
   const ports = (n5 ? ports52 : ports32).slice();
-  if (left === 'levego') ports.push(air('14', -w / 2, 0, LT, '14')); if (left === 'ido') ports.push(air('12', -w / 2, 0, LT, '12')); if (right === 'levego') ports.push(air('12', w / 2, 0, RT, '12'));
-  if (left === 'tekercs') ports.push(...(n5 ? Y1 : Y1s)); if (right === 'tekercs') ports.push(...Y2);
-  const h1 = left === 'tekercs' && hand('k1', -w / 2 + 15, '14'), h2 = right === 'tekercs' && hand('k2', w / 2 - 15, '12'), ops = [], parts = [];
+  if (left === 'levego') ports.push(air(pa, -w / 2, 0, LT, pa)); if (right === 'levego') ports.push(air(pb, w / 2, 0, RT, pb));
+  if (left === 'tekercs') ports.push(...(big ? Y1 : Y1s)); if (right === 'tekercs') ports.push(...Y2);
+  const h1 = left === 'tekercs' && hand('k1', -w / 2 + 15, pa), h2 = right === 'tekercs' && hand('k2', w / 2 - 15, pb), ops = [], parts = [];
   if (h1) { ops.push(h1.op); parts.push(h1.part); } if (h2) { ops.push(h2.op); parts.push(h2.part); }
   if (left === 'gomb') { ops.push({ k: 'be', x: -e, y: 0, w: 40, h: 40, label: 'Nyomógomb' }); parts.push(cap('be', -e, 0, 14, GREEN, { z: 40, push: (st) => is(st, 'be') })); }
   if (left === 'kar') { ops.push({ k: 'be', x: -e, y: 0, w: 40, h: 50, label: 'Kar', latch: true }); parts.push({ k: 'be', x: -e, y: 0, z: 40, w: 10, h: 45, len: 10, color: RED, turn: (st) => (is(st, 'be') ? -0.7 : 0.7) }); }
   if (h1) parts.push(led(-w / 2 + 32.5, 0, 0xffb020, (st) => st.el.Y1, { z: 45 })); if (h2) parts.push(led(w / 2 - 32.5, 0, 0xffb020, (st) => st.el.Y2, { z: 45 }));
   return {
-    name, desc, cat: CATS[2], prefix: left === 'tekercs' || left === 'levego' ? 'V' : 'S', size: [w, 80, 45], params, ports: () => ports, ops: () => ops, parts: () => parts, coils,
+    name, desc, cat: CATS[2], prefix: left === 'tekercs' || left === 'levego' ? 'V' : 'S', size: [w, 80, 45], params, ports: () => ports, ops: () => ops, parts: () => parts, coils, pilots: [pa, pb],
     loads: () => [...(left === 'tekercs' ? [['Y1', 'Y1+', 'Y1-']] : []), ...(right === 'tekercs' ? [['Y2', 'Y2+', 'Y2-']] : [])],
     air: (p, st) => (kind === '32' ? v32(open32(p) ? !st.pos : st.pos) : kind === '52' ? v52(st.pos) : st.pos === 2 ? [] : v52(st.pos)),
     init: (st) => { st.pos = kind === '53' ? 2 : 0; },
     tick: (p, st, io, dt) => {
       const ok = pilot(st, 'p1', io.p('1'));          // elővezérlés: kell hozzá levegő
-      let a = left === 'tekercs' ? ok && (st.el.Y1 || is(st, 'k1')) : left === 'levego' ? pilot(st, 'a', io.p('14')) : is(st, 'be'), b = right === 'tekercs' ? ok && (st.el.Y2 || is(st, 'k2')) : right === 'levego' ? pilot(st, 'b', io.p('12')) : false;
-      if (left === 'ido') { st.t = pilot(st, 'a', io.p('12')) ? (st.t || 0) + dt : 0; a = st.t >= p.t; }
+      let a = left === 'tekercs' ? ok && (st.el.Y1 || is(st, 'k1')) : left === 'levego' ? pilot(st, 'a', io.p(pa)) : is(st, 'be'), b = right === 'tekercs' ? ok && (st.el.Y2 || is(st, 'k2')) : right === 'levego' ? pilot(st, 'b', io.p(pb)) : false;
       if (kind === '53') st.pos = a && !b ? 1 : b && !a ? 0 : 2;
-      else if (right === 'rugo') st.pos = a ? 1 : 0;
+      else if (!two) st.pos = a ? 1 : 0;
       else if (a && !b) st.pos = 1; else if (b && !a) st.pos = 0;
     },
     body: (m, p, s) => valveBody(m, s, left, right, mid),
-    sym: (g, p, st) => (kind === '32' ? valveSym(g, 0, 0, 24, open32(p) ? [B32[1], B32[0]] : B32, AT32, 1, left, right, st && (st.pos ? 0 : 1)) : kind === '52' ? valveSym(g, 0, 0, 24, B52, AT52, 1, left, right, st && (st.pos ? 0 : 1)) : valveSym(g, 0, 0, 20, B53, AT52, 1, left, right, st && [2, 0, 1][st.pos])),
+    sym: (g, p, st) => (kind === '32' ? valveSym(g, 0, 0, 24, box32(open32(p)), AT32, 1, left, right, st && (st.pos ? 0 : 1)) : kind === '52' ? valveSym(g, 0, 0, 24, B52, AT52, 1, left, right, st && (st.pos ? 0 : 1)) : valveSym(g, 0, 0, 20, B53, AT52, 1, left, right, st && [2, 0, 1][st.pos])),
   };
 }
 function button(name, prefix, latch, desc) {
@@ -298,11 +331,12 @@ export const contactKind = (type, k) => {
 // a névtábla (x, y, betűméret) és a rajzjel (x, y, nagyítás) helye az előlapon; dark: sötét test, világos felirat
 const LOOK = {
   tapegyseg: { name: [12, -14, 9], dark: 1 }, eloszto: { name: [-80, -17, 8], sym: [0, -4, 0.8] }, tidom: { name: [0, -12, 7], sym: [0, 1, 0.7], dark: 1 }, mero: { name: [0, 11, 7] }, henger1: { cyl: 1 }, henger2: { cyl: 1 },
-  sz32gorgo: { name: [-24, 23, 9], sym: [0, 0, 1] }, fojto: { name: [-23, -19, 8], sym: [0, -4, 0.85], dark: 1 }, es: { name: [-34, 21, 8], sym: [0, 0, 0.9] }, vagy: { name: [-34, 21, 8], sym: [0, 0, 0.9] }, gyors: { name: [-26, 21, 8], sym: [0, 2, 0.85], dark: 1 },
+  sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
+  vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
   tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 },
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
 };
-for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || (/^sz5/.test(k) ? { name: [0, 27, 9], sym: [0, 0, 1] } : { name: [-25, 27, 9], sym: [0, 0, 1] });
+for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || (/^sz5/.test(k) ? { name: [0, 27, 9], sym: [0, 0, 1.12] } : { name: [-25, 27, 9], sym: [0, 0, 1.12] });
 for (const d of Object.values(PARTS)) { d.ops = d.ops || (() => []); d.parts = d.parts || (() => []); d.params = d.params || []; }
 export const defaults = (type) => Object.fromEntries(PARTS[type].params.map((d) => [d.key, d.def]));
 export { CYL_H };

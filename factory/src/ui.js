@@ -9,8 +9,9 @@ import { hits, pairs, overlaps } from './collide.js';
 import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
+import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.5.5', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.6.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -20,6 +21,7 @@ function h(tag, a, ...ch) {
 }
 const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0, world: 'gyar' };
 let F = null;      // a Gyakorlófal
+const snd = createSound(), ear = new HallEar();
 let view, thumbs = {};
 const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
 // a vezérlő: a Studio (élő kapcsolat) vagy a beépített PLC
@@ -146,7 +148,7 @@ function setMode(m) {
 
 // ---------------- Csarnok / Gyakorlófal ----------------
 function setWorld(w) {
-  if (A.world === w) return;
+  if (A.world === w) return; snd.quiet();
   if (w === 'fal') { stopSim(); cancelPlace(); A.world = w; view.ctl.enabled = false; $('#labels').replaceChildren(); labelEls.clear(); F.enter(); } else { F.leave(); A.world = w; view.ctl.enabled = true; $('#stage').className = ''; wireLink(); render(); view.resize(); }
   try { localStorage.setItem(WORLD, w); } catch (e) { void e; }
 }
@@ -155,6 +157,7 @@ const logo = () => { const e = h('span', { class: 'logo' }); e.innerHTML = LOGO;
 
 // ---------------- Futtatás ----------------
 function play() {
+  snd.unlock();
   if (!A.sim) {
     cancelPlace(); A.sim = new Sim(RAPIER, A.scene, ctl(), (Math.random() * 1e9) | 0); A.acc = 0;
     if (A.scene.mode === 'plc') { if (!A.plc || !A.plc.run(0)) toast('A PLC-program hibás, ezért a gép PLC nélkül indul. Részletek a PLC lapon.', 'err', 6000); }
@@ -222,7 +225,7 @@ function nudge(dx, dz) { tryChange(A.sel, () => A.sel.map(elem).forEach((e) => {
 function bindMouse() {
   const c = view.r.domElement; let act = null;
   c.addEventListener('pointerdown', (ev) => {
-    if (A.world !== 'gyar') return;
+    if (A.world !== 'gyar') return; snd.unlock();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (ev.button !== 0 || act) return;
     const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
@@ -349,7 +352,7 @@ function paneElem(p) {
     p.append(h('h2', {}, 'Jelenet'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'sc-name', value: A.scene.name, disabled: run, onchange: (ev) => change(() => { A.scene.name = link.scene = ev.target.value.trim() || 'Jelenet'; }) })));
     const st = h('div', { class: 'stat' }); p.append(st);
     const f = () => { const s = A.sim, rows = [['Elemek', A.scene.elems.length]]; if (s) rows.push(['Idő', (s.ms / 1000).toFixed(1).replace('.', ',') + ' s'], ['Kiadott darab', s.spawned], ['Darab a pályán', s.parts.length]); st.replaceChildren(...rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))])); };
-    f(); live.push(f);
+    f(); live.push(f); p.append(h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'sc-sound', checked: snd.on, onchange: (ev) => snd.set(ev.target.checked) }), 'Hang'));
     if (!A.scene.elems.length) p.append(h('p', {}, 'Válassz elemet a bal oldali katalógusból, és tedd le a csarnokban. Kész gépet a Példák menüben találsz.'));
     return;
   }
@@ -522,7 +525,7 @@ let last = 0, liveAt = 0, manualClock = false;
 function draw(dt) {
   if (A.world === 'fal') { F.draw(dt); return; }
   view.update(A.sim, A.playing ? Math.min(1, A.acc / DT) : 1, A.scene.mode === 'studio' ? (link.online ? link.state : '') : A.plc && A.scene.mode === 'plc' ? A.plc.state : '');
-  view.render(); updateLabels();
+  view.render(); updateLabels(); ear.play(snd, A.sim, A.playing && !document.hidden, view.hears);
 }
 function refreshLive() { if (A.world === 'fal') { F.refresh(); return; } for (const [el, k] of ioRefs) paint(el, k); for (const f of live) f(); const s = $('#plc-st'); if (s && A.scene.mode === 'plc' && A.plc && s.textContent !== A.plc.state) render(); }
 // a gép valós időben halad: látható lapon a képkocka, élő kapcsolatnál és a háttérben a külön szálon futó óra hajtja
@@ -547,7 +550,7 @@ async function main() {
   bindMouse(); view.startControls();
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, logo, worlds, resize: () => { view.resize(); if (F) F.resize(); } });
+  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
   new ResizeObserver(() => { view.resize(); F.resize(); draw(); }).observe($('#stage'));
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
@@ -559,7 +562,7 @@ async function main() {
   try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 10)'], { type: 'text/javascript' }))); w.onmessage = tick; } catch (e) { setInterval(tick, 10); }
   window.addEventListener('pagehide', () => link.send({ t: 'bye' }));
   setInterval(watchPlc, 1500);
-  window.TaltosGyar = { A, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  window.TaltosGyar = { A, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
   requestAnimationFrame((t) => { last = performance.now(); frame(t); });
 }
 main();

@@ -12,6 +12,13 @@ export function conductance(pa, pb, c) {
   const hi = Math.max(pa, pb) + P0, lo = Math.min(pa, pb) + P0, r = lo / hi, f = (x) => (x <= 0.3 ? 1 : Math.sqrt(1 - ((x - 0.3) / 0.7) ** 2));
   return r > 0.98 ? c * f(0.98) / 0.02 : c * hi * f(r) / (hi - lo);
 }
+// a henger bütykének helye x löketnél: [közép x, y, félszélesség, félmagasság] a falon
+export function camAt(cyl, x) { const w = sizeOf(cyl.type, cyl.p).w, [cx, cy] = toWall(cyl, w / 2 + 20 + x, 0), hor = cyl.rot % 2 === 0; return [cx, cy, hor ? 10 : CYL_H, hor ? CYL_H : 10]; }
+// eléri-e a görgő / érzékelő (def.probe) a bütyköt
+export function sees(it, [cx, cy, a, b]) { const q = PARTS[it.type].probe(it.p), [x, y] = toWall(it, q.x, q.y), [dx, dy] = turn(it.rot, 0, 1), X = x + dx * q.r, Y = y + dy * q.r, m = 5; return Math.min(x, X) - (dy ? m : 0) < cx + a && Math.max(x, X) + (dy ? m : 0) > cx - a && Math.min(y, Y) - (dx ? m : 0) < cy + b && Math.max(y, Y) + (dx ? m : 0) > cy - b; }
+const magnet = (it, cyl, x) => Math.abs(it.u - (x - cyl.p.stroke / 2)) <= 6;
+// a löket mely szakaszán kapcsolna az érzékelő: [tól, ig] mm vagy null
+export function strokeRange(it, cyl) { let a = null, b = null; for (let x = 0; x <= cyl.p.stroke; x += 2) if (PARTS[it.type].host ? magnet(it, cyl, x) : sees(it, camAt(cyl, x))) { if (a === null) a = x; b = x; } return a === null ? null : [a, b]; }
 export class WallSim {
   constructor(doc) { this.doc = doc; this.ms = 0; this.st = new Map(); this.p = new Map(); this.plc = null; this.sounds = []; this.rebuild(); }
   // a kapcsolás (elemek, kábelek) változása után; az állapotok és a nyomások megmaradnak
@@ -54,9 +61,9 @@ export class WallSim {
   // ---- érzékelés: a bütyök a görgőnél / az érzékelő előtt, a dugattyú a mágneses érzékelőnél ----
   sense() {
     const cams = [];
-    for (const s of this.st.values()) if (s.d.cyl) { const w = sizeOf(s.it.type, s.it.p).w, [cx, cy] = toWall(s.it, w / 2 + 20 + s.x, 0), hor = s.it.rot % 2 === 0; cams.push([cx, cy, hor ? 10 : CYL_H, hor ? CYL_H : 10]); }
+    for (const s of this.st.values()) if (s.d.cyl) cams.push(camAt(s.it, s.x));
     for (const s of this.st.values()) {
-      if (s.d.probe) { const q = s.d.probe(s.it.p), [x, y] = toWall(s.it, q.x, q.y), [dx, dy] = turn(s.it.rot, 0, 1), X = x + dx * q.r, Y = y + dy * q.r, m = 5; s.on = cams.some(([cx, cy, a, b]) => Math.min(x, X) - (dy ? m : 0) < cx + a && Math.max(x, X) + (dy ? m : 0) > cx - a && Math.min(y, Y) - (dx ? m : 0) < cy + b && Math.max(y, Y) + (dx ? m : 0) > cy - b); } else if (s.d.host) { const h = this.st.get(s.it.host); s.on = !!h && Math.abs(s.it.u - (h.x - h.it.p.stroke / 2)) <= 6 && s.v('BN') === 1 && s.v('BU') === 0; }
+      if (s.d.probe) { s.on = cams.some((c) => sees(s.it, c)); } else if (s.d.host) { const h = this.st.get(s.it.host); s.on = !!h && magnet(s.it, h.it, h.x) && s.v('BN') === 1 && s.v('BU') === 0; }
       if (s.d.drivers && s.d.probe) s.on = s.on && s.v('BN') === 1 && s.v('BU') === 0;
     }
   }
@@ -113,7 +120,7 @@ export class WallSim {
     const air = this.air, N = air.length, dt = DT / SUB, E = [], src = [], cyls = [];
     for (const s of this.st.values()) {
       const id = (k) => (k === ATM ? -1 : this.node.get(s.it.id + '.' + k));
-      if (s.d.air) for (const [a, b, c, one] of s.d.air(s.it.p, s)) E.push([id(a), id(b), c, one]);
+      if (s.d.air) for (const [a, b, c, one, crack] of s.d.air(s.it.p, s)) E.push([id(a), id(b), c, one, null, crack || 0]);
       if (s.d.source) { const q = s.d.source(s.it.p, s); if (q) src.push([id(q.port), q.p, q.c]); }
       if (s.d.cyl) cyls.push([s, id('A'), s.d.dbl ? id('B') : -1]);
     }
@@ -122,7 +129,7 @@ export class WallSim {
       for (const a of air) a.v = CELL;
       for (const [s, a, b] of cyls) { s.va = DEAD + AREA * s.x; s.vb = DEAD + (AREA - ROD) * (s.it.p.stroke - s.x); air[a].v += s.va; if (b >= 0) air[b].v += s.vb; }
       // implicit lépés: a kis térfogatú csomópontok sem lengenek be
-      const gs = E.map(([a, b, c, one]) => { const x = air[a].p, y = b < 0 ? 0 : air[b].p; return one && x <= y ? 0 : conductance(x, y, c); }), gq = src.map(([n, p, c]) => (p > air[n].p ? conductance(p, air[n].p, c) : 0)), old = air.map((a) => a.p);
+      const gs = E.map(([a, b, c, one, , crack]) => { const x = air[a].p, y = b < 0 ? 0 : air[b].p; return one && x <= y + (crack || 0) ? 0 : conductance(x, y, c) * (crack ? 1 - crack / (x - y) : 1); }), gq = src.map(([n, p, c]) => (p > air[n].p ? conductance(p, air[n].p, c) : 0)), old = air.map((a) => a.p);
       const adj = Array.from({ length: N }, () => []); E.forEach(([a, b], i) => { if (!gs[i]) return; adj[a].push([b, gs[i]]); if (b >= 0) adj[b].push([a, gs[i]]); }); src.forEach(([n, p], i) => { if (gq[i]) adj[n].push([-2 - i, gq[i]]); });
       for (let it = 0; it < 14; it++) { let d = 0; for (let i = 0; i < N; i++) { if (!adj[i].length) continue; let q = air[i].v / dt * old[i], g = air[i].v / dt; for (const [j, c] of adj[i]) { g += c; if (j >= 0) q += c * air[j].p; else if (j <= -2) q += c * src[-2 - j][1]; } const n = q / g; d = Math.max(d, Math.abs(n - air[i].p)); air[i].p = n; } if (d < 1e-4) break; }
       E.forEach(([a, b, , , o], i) => { if (o) { o.q = gs[i] * air[a].p; } else if (b < 0) air[a].out = gs[i] * air[a].p; });

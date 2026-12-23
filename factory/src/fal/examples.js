@@ -60,5 +60,5 @@ export const EXAMPLES = [
   { id: 'kozvetlen', name: 'Közvetlen vezérlés', desc: 'Egyszeres működésű henger egy nyomógombos 3/2-es szeleppel.', make: kozvetlen },
   { id: 'gorgos', name: 'Folyamatos járatás levegővel', desc: 'Áram nélkül: görgős végállásszelepek váltják az impulzusszelepet, a karral indítod.', make: gorgos },
   { id: 'reles', name: 'Öntartás relével', desc: 'PLC nélkül, törlésre domináns: Start és Stop gomb, relés öntartás, tekercses szelep.', make: reles },
-  { id: 'levegos', name: 'Öntartás levegővel', desc: 'Áram nélkül, törlésre domináns: nyomógombos szelepek, VAGY-szelep és pneumatikus szelep.', make: levegos },
+  { id: 'levegos', name: 'Öntartás levegővel', desc: 'Áram nélkül, törlésre domináns: nyomógombos szelepek, „VAGY” szelep és pneumatikus szelep.', make: levegos },
 ];
