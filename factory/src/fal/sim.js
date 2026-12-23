@@ -3,7 +3,7 @@ import { PARTS, ATM, CYL_H, sizeOf } from './parts.js';
 import { itemOf, toWall, turn, wallIo } from './model.js';
 import { bitAddr } from '../scene.js';
 
-export const DT = 0.01;
+export const DT = 0.01, HOLD = 150;
 const SUB = 5, P0 = 1.013;                              // részlépések, légköri nyomás (bar)
 const AREA = 8.04e-4, ROD = 1.13e-4, MASS = 1.2;        // Ø32-es henger, Ø12-es rúd
 const DEAD = 0.012, CELL = 0.01;                        // holttér és csomópont-térfogat (liter)
@@ -82,6 +82,9 @@ export class WallSim {
     if (c) c.scanUntil(this.ms, this.ms + DT * 1000);
     s.state = c ? c.state : ''; for (const r of this.io) if (r.dir === 'Q') s.q[r.k] = !!(c && s.power && c.out(r.a));
   }
+  // gomb felengedése: a leggyorsabb koppintás is legalább HOLD ideig nyomja a gombot, így a relé és az elővezérelt szelep is meghúz
+  release(s) { const t = (s.down || 0) + HOLD; if (this.ms >= t) s.press = {}; else s.rel = t; }
+  pressOp(s, k) { s.press[k] = true; s.down = this.ms; s.rel = 0; }
   // ---- levegő: csomópontonként nyomás, az elemek belső útjai fojtások ----
   pneumatic() {
     const air = this.air, N = air.length, dt = DT / SUB, E = [], src = [], cyls = [];
@@ -113,6 +116,7 @@ export class WallSim {
     this.leaks = []; air.forEach((a, i) => { for (const o of a.open) if (o.q > 0.12) this.leaks.push({ id: o.id, port: o.port, q: o.q, exh: o.exh, p: a.p, node: i }); });
   }
   step() {
+    for (const s of this.st.values()) if (s.rel && this.ms >= s.rel) { s.press = {}; s.rel = 0; }
     this.sense(); this.electric();
     const plc = [...this.st.values()].find((s) => s.it.type === 'plc');
     if (plc) { this.control(plc); this.electric(); }
@@ -137,9 +141,27 @@ export class WallSim {
       if (it.type === 'plc') { if (!has(it.id, 'L+') || !has(it.id, 'M')) add(it.id, `${it.name}: az L+ vagy az M nincs bekötve.`, true); else if (sup && sup.sw.be && !this.short && !s.power) add(it.id, `${it.name}: nem kap 24 V-ot.`, true); continue; }
       if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: a(z) ${k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k + ' tekercs'); }
       if (d.drivers) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
-      if (d.cat === 'Szelepek' && !has(it.id, '1')) miss.push('1-es (táplevegő)');
+      if (d.cat === 'Szelepek' && !has(it.id, '1') && !(/^sz32(gomb|kar|gorgo)$/.test(it.type) && has(it.id, '3'))) miss.push('1-es (táplevegő)');
       if (d.cyl) { if (!has(it.id, 'A')) miss.push('A'); if (d.dbl && !has(it.id, 'B')) miss.push('B'); }
       if (miss.length) add(it.id, `${it.name}: nincs bekötve: ${miss.join('; ')}.`);
+    }
+    for (const t of this.dead()) add(t.id, t.text, true);
+    return out;
+  }
+  // olyan tekercs vagy lámpa, amely mindkét kapcsán be van kötve, de az érintkezők egyetlen állásában sem kaphat feszültséget
+  dead() {
+    const sup = [...this.st.values()].find((s) => s.d.supply), out = []; if (!sup) return out;
+    const N = this.nEl, adj = Array.from({ length: N }, () => []), id = (s, k) => this.node.get(s.it.id + '.' + k), used = new Set(this.doc.cables.flatMap((c) => [c.a.join('.'), c.b.join('.')]));
+    for (const s of this.st.values()) {
+      if (s.d.contacts) for (const on of [false, true]) for (const [a, b] of s.d.contacts(s.it.p, { on, sw: { be: on }, press: {} })) { const x = id(s, a), y = id(s, b); adj[x].push(y); adj[y].push(x); }
+      const out1 = s.it.type === 'plc' ? s.d.ports(s.it.p).filter((p) => p.k[0] === 'Q').map((p) => ['L+', p.k]) : s.d.drivers ? [['BN', 'BK']] : []; for (const [a, b] of out1) adj[id(s, a)].push(id(s, b));
+    }
+    const flood = (from) => { const seen = new Uint8Array(N), q = [from]; seen[from] = 1; while (q.length) for (const n of adj[q.pop()]) if (!seen[n]) { seen[n] = 1; q.push(n); } return seen; };
+    const L = flood(id(sup, 'L1')), M = flood(id(sup, 'M1'));
+    for (const s of this.st.values()) if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) {
+      if (!used.has(s.it.id + '.' + a) || !used.has(s.it.id + '.' + b)) continue; const x = id(s, a), y = id(s, b); if (x !== y && ((L[x] && M[y]) || (L[y] && M[x]))) continue;
+      const lab = (q) => s.d.ports(s.it.p).find((p) => p.k === q).label, why = x === y ? 'a két kapcsa össze van kötve' : !L[x] && !L[y] ? 'egyik kapcsához sem vezet út az L+-tól' : !M[x] && !M[y] ? 'egyik kapcsától sem vezet út az M-hez' : 'az L+ és az M ugyanarra a kapcsára jut';
+      out.push({ id: s.it.id, text: `${s.it.name} (${lab(a)}–${lab(b)}) így sosem kaphat feszültséget: ${why}. Nézd meg, jó érintkezőre kötötted-e.` }); void k;
     }
     return out;
   }

@@ -916,6 +916,10 @@ felszabadul, de `F.walk` marad; Enter / kattintás a képre = vissza, Esc = a f�
 árnyékot vet és elmozdul, annak be kell állítania), a lefedett terület tartalékkal lép; dugók és bilincsek `InstancedMesh`-ben, a paletta mintái egy hálóban (`fuse`); elem mozgatásakor csak a
 közeli kábelek ébrednek; a mozgás ideje a `requestAnimationFrame` órájából jön; tartósan késő képkockáknál kisebb felbontás (`tune`, `LEVELS`), ha nem segít, visszaáll. Séta közben a panelek
 nem rajzolódnak újra. Mérés: Tulajdonságok → „Képkockaszám mutatása a képen”.
+Gyár 0.5.3 (a felhasználó kérésére, 2026-12-23): az érintkezős elemek **előlapján rajzjel** a hüvelyek között (`own: true` + `plate`: `pairPlate`, `changePlate`, a relén `change` oszloponként;
+mindig alaphelyzetben, a Tulajdonságok rajza élő), `contactKind` = nyitó (NC) / záró (NO) felirat a célkeresztnél. A relé **négy** váltóérintkezős és szélesebb (210 mm): régi falon a `normalizeDoc` a legközelebbi szabad
+helyre teszi, ha a szomszédjába lógna. Koppintásra a gomb legalább `HOLD` (150 ms) ideig nyomva marad (`pressOp`/`release`). `WallSim.dead()`: tekercs vagy lámpa, amely egyetlen érintkezőállásban sem kaphat feszültséget
+(Ellenőrzés). A kézi / görgős 3/2 szelep `alap` paramétere: zárt / nyitott. Ctrl+C / Ctrl+V (`F.clip`): a másolat a kézbe kerül. A sötét vezeték 24 V alatt borostyánsárgán világít (`LIVE`, view.js). Új példa: „Öntartás levegővel”.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)

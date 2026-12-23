@@ -60,6 +60,15 @@ with sync_playwright() as p:
     ev('F.ropes.settle(300)'); to(ev(mid)); pg.keyboard.press('t'); draw(); pg.keyboard.press('t'); draw(); check(ev('F.doc.cables[0].clips.length') > 1, 'T: elrendezve'); ev('F.ropes.settle(300)'); draw(); pg.screenshot(path=out + '/fal_rendezve.png')
     # forgatás, törlés
     click(ev('(n) => scr(it(n).x + 30, it(n).y + 22, 30)', s)); pg.keyboard.press('r'); draw(); check(ev('(n) => it(n).rot', s) == 3, 'R: forgatás'); pg.keyboard.press('Control+z'); draw()
+    # másolás: a kijelölt elem a beállításaival a kézbe kerül, többször is; üresen csak szól
+    ev("(n) => { it(n).p.color = 'red'; F.sel = { k: 'elem', id: it(n).id }; F.render(); }", s); pg.keyboard.press('Control+c'); m = ev('F.doc.items.length')
+    for k in (0, 1): pg.keyboard.press('Control+v'); draw(); click(ev('([x, y]) => scr(x, y)', [500 + k * 120, 1150]))
+    check(ev("F.doc.items.slice(-2).every((i) => i.type === 'gomb' && i.p.color === 'red')") and ev('F.doc.items.length') == m + 2 and ev("new Set(F.doc.items.map((i) => i.name)).size") == m + 2, 'Ctrl+C / Ctrl+V: két másolat a beállításokkal, saját névvel'); pg.keyboard.press('Control+z'); pg.keyboard.press('Control+z'); draw(); check(ev('F.doc.items.length') == m, 'visszavonva')
+    to(ev("(n) => prt(n, '22')", s)); check('nyitó (NC)' in pg.inner_text('#stage'), 'a célkereszt kiírja az érintkező fajtáját')
+    # a fekete vezeték feszültség alatt világos, feszültség nélkül fekete marad
+    keep = ev('JSON.stringify(F.doc)'); ev("() => { const e = F.examples.find((x) => x.id === 'reles').make(); F.load(e); go(0.5); }")
+    dark = "() => { const c = F.doc.cables.find((c) => c.a[0] === it('S2').id && c.a[1] === '22' && c.b[0] === it('S1').id); const m = F.view.cables.get(c.id).mat; return m.color.r + m.emissive.r * m.emissiveIntensity; }"
+    on = ev(dark); pg.screenshot(path=out + '/fal_feszultseg.png'); ev("() => { it('G1').sw.be = false; go(0.2); }"); off = ev(dark); check(on > 0.9 and off < 0.1, f'fekete vezeték: 24 V-on világít ({on:.2f}), táp nélkül fekete ({off:.2f})'); ev('(j) => { F.load(F.model.normalizeDoc(JSON.parse(j))); go(0.1); }', keep)
     # séta: a billentyűk mozgatnak, az egér a nézetet forgatja
     pg.evaluate('() => { F.mouse = false; TaltosGyar.freeze(false); }'); m0 = ev('Object.assign({}, F.me)'); pg.mouse.move(700, 450); pg.click('#walk'); pg.wait_for_timeout(400); lock = ev('document.pointerLockElement && F.walk'); check(bool(lock), 'Séta: az egér a nézetet irányítja')
     pg.keyboard.down('w'); pg.wait_for_timeout(600); pg.keyboard.up('w'); m1 = ev('Object.assign({}, F.me)'); pg.keyboard.down('d'); pg.wait_for_timeout(600); pg.keyboard.up('d'); m2 = ev('Object.assign({}, F.me)'); check(m1['z'] < m0['z'] - 0.15 and m2['x'] > m1['x'] + 0.15, f"W előre ({m0['z']:.2f} → {m1['z']:.2f}), D jobbra ({m1['x']:.2f} → {m2['x']:.2f})")
