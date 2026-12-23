@@ -868,6 +868,7 @@ three.js, Rapier, esbuild – rögzített verziók), build: `dist/TaltosGyar.htm
 | `src/scene.js` | `.tgyar` adatmodell (`normalizeScene`), I/O-címek (`bitAddr`, `freeAddr`, `ioProblems`), Studio-projekt készítése (`exportProject`) |
 | `src/sim.js` | fizika és működés (`Sim`, 10 ms-os rögzített lépés, `makeInst` elemenként `pre`/`post`/`sense`) – megjelenítés nélkül, Node-ban is |
 | `src/plc.js` | beépített PLC: a `core.js` fordítója és VM-je szimulált órával (`SoftPlc`) |
+| `src/sound.js` | számolt hangok (`createSound`, `HallEar`), a csarnok és a gyakorlófal közösen használja |
 | `src/view.js` / `src/ui.js` | Three.js megjelenítés / felület (`window.TaltosGyar` a tesztekhez) |
 Új elem: `ELEMENTS` tétel + `makeInst` ág (+ ha mozog/világít: `View.update`). Szalag: a kinematikus test sebessége a súrlódásba számít, a helyét
 lépésenként visszaállítjuk. A `h` munkamagasság közös szint: minden elem ehhez igazodik. Elemforgatás `rot` = 0..3 × 90°. Vezérlés: `mode`
@@ -923,6 +924,11 @@ helyre teszi, ha a szomszédjába lógna. Koppintásra a gomb legalább `HOLD` (
 Gyár 0.5.4 (a felhasználó kérésére, 2026-12-23): az **aktív vezeték megtartja a saját színét**, világos csíkok jelzik (`wireMat`, `along` attribútum, `uLive`): áramnál vándorolnak a technikai irányban, puszta
 24 V-nál halványak és állnak. Az áramutat a `WallSim.flow()` adja (kábel → ±1): a tápegységtől a működő fogyasztókig és vissza az M-ig a legrövidebb utakon, így a kék vezeték is csak áram alatt csíkos.
 Gyár 0.5.5 (a felhasználó kérésére, 2026-12-23): az áramjelzés ki-/bekapcsolható (`F.amps`, `#fal-amps`, V billentyű séta közben is; `localStorage` `taltosgyar.fal.aram.v1`), a csövek nyomásszínétől (`F.show`) külön.
+Gyár 0.6.0 (a felhasználó kérésére, 2026-12-23; a szelepnevek és rajzjelek az általa küldött PDF szerint): a közelítés a **Q** billentyű nyomva tartása (a jobb gomb csak mégse / kihúzás). Elnevezés: az elektromos és a pneumatikus
+vezérlésű szelepek **monostabil / bistabil** névvel (`valve()`). Új elemek: 3/2-es bistabil (`sz32ket`, `sz32lev`) és pneumatikus monostabil (`sz32levr`), `vissza` (sima / rugós, 0,3 bar), `ido` = pneumatikus időzítő (meghúzásra / elengedésre, zárt / nyitott),
+`diff` = differenciáló szelep (tartós jelből egy impulzus), `latjelzo`. **Löketjelző**: hengerhez közelített végálláskapcsoló / érzékelő mellett zöld mező (`strokeHint`, `strokeRange` a sim.js-ben, `FalView.stroke`). **Élesség**: az előlapok kézzel rajzolt
+kicsinyített szintekkel (`plate`/`face` a view.js-ben, kis szinten vastagabb vonal), a kép a képernyőnél 1,5× finomabban indul (`Q.base`), lassú gépen visszalép; videokártya nélkül (`soft`) nem. Bilincs: nagyobb, `CLIP` = a megfogható sugár.
+**Hangok** (`src/sound.js`): közös `createSound()` a két világnak (`env.snd`), a csarnokban a `HallEar.listen` a szimuláció változásaiból (Node-ban is ellenőrizhető); ki-/bekapcsolás a Jelenet lapon (`#sc-sound`) és a falon (`#fal-sound`), közös beállítás.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)
@@ -1009,4 +1015,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

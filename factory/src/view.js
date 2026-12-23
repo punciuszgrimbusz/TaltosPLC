@@ -6,7 +6,7 @@ import { Vox, meshVox, V } from './voxel.js';
 
 export const canvasTex = (w, h, draw, repeat) => {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter; t.anisotropy = 4;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 16;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
   return t;
 };
@@ -42,6 +42,8 @@ export class View {
   home() { this.setCam({ pos: [6.5, 8, 10.5], target: [0.4, 0.8, -0.2] }); }
   setCam(c) { this.cam.position.fromArray(c.pos); this.ctl.target.fromArray(c.target); this.ctl.update(); }
   getCam() { const f = (v) => v.toArray().map((x) => Math.round(x * 100) / 100); return { pos: f(this.cam.position), target: f(this.ctl.target) }; }
+  // hangerő a kamerától mért távolság szerint (0..1)
+  hears = (x, y, z) => { const c = this.cam.position, d = Math.hypot(c.x - x, c.y - y, c.z - z); return 1 / (1 + (d / 11) ** 2); };
   // az összes elem a képbe
   fit() {
     const b = new THREE.Box3(); for (const o of this.elems.values()) b.expandByObject(o.group);

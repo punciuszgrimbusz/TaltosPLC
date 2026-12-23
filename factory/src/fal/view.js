@@ -6,10 +6,10 @@ import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M } from './parts.js';
 import { W, H, cableColor, toWall, turn } from './model.js';
 
 // elempaletta a fal jobb oldalán, a néző felé fordítva (mm; x0: a fal felőli éle)
-export const PAL = { x0: 1700, w: 1180, h: 1700, a: 0.5, cols: 6 };
+export const PAL = { x0: 1700, w: 1340, h: 1700, a: 0.5, cols: 7 };
 export const BASE = 0.6;                        // a fal alsó éle (m)
 const S = 16 * VX;                              // voxelmodell → mm
-const INK = '#1c2226', PAPER = '#f1efe6', PX = 4, DASH = 44;
+const INK = '#1c2226', PAPER = '#f1efe6', PX = 6, DASH = 44;
 const NY = new THREE.Vector3(0, 1, 0);
 const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
 
@@ -25,6 +25,10 @@ const wireMat = () => {
   return m;
 };
 
+// előlap: a kép színe és átlátszósága külön él, így a félig fedett képpontoknak nincs sötét szegélye
+const plateMat = (map) => { const m = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false }); m.onBeforeCompile = unmix; return m; };
+const unmix = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', 'vec4 tx = texture2D(map, vMapUv); vec3 tc = tx.rgb / max(tx.a, 0.004); diffuseColor *= vec4(mix(pow(tc * 0.9478672986 + 0.0521327014, vec3(2.4)), tc * 0.0773993808, vec3(lessThanEqual(tc, vec3(0.04045)))), tx.a);'); };
+
 export class FalView {
   constructor(renderer, host) {
     this.r = renderer; this.host = host; this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0xaab6bd);
@@ -33,10 +37,10 @@ export class FalView {
     this.ghostMat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.6, emissive: 0xf0a30a, emissiveIntensity: 0.18 });
     this.geo = new Map(); this.items = new Map(); this.cables = new Map(); this.plates = new Map();
     this.root = new THREE.Group(); this.root.scale.setScalar(0.001); this.root.position.y = BASE; this.scene.add(this.root);
-    this.plugGeo = new THREE.BoxGeometry(9, 9, 14); this.clipGeo = new THREE.BoxGeometry(20, 10, 6); this.clipMat = new THREE.MeshStandardMaterial({ color: 0x20262b, roughness: 0.6 });
+    this.plugGeo = new THREE.BoxGeometry(9, 9, 14); this.clipGeo = new THREE.BoxGeometry(34, 20, 9); this.clipMat = new THREE.MeshStandardMaterial({ color: 0x20262b, roughness: 0.6 });
     const many = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.castShadow = true; m.frustumCulled = false; this.root.add(m); return m; };
     this.plugs = many(this.plugGeo, new THREE.MeshLambertMaterial(), 1024); this.clips = many(this.clipGeo, this.clipMat, 2048);
-    this.room(); this.puffs(); this.palette();
+    this.room(); this.puffs(); this.sample = true; this.palette(); this.sample = false;   // a minták bekapcsolt jelzéssel látszanak
     const mk = (c) => { const m = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true })); m.renderOrder = 5; m.visible = false; this.root.add(m); return m; };
     this.selBox = mk(0xffb01f); this.ring = new THREE.Mesh(new THREE.TorusGeometry(13, 1.6, 6, 24), new THREE.MeshBasicMaterial({ color: 0xffb01f, depthTest: false, transparent: true })); this.ring.renderOrder = 6; this.ring.visible = false; this.root.add(this.ring);
     this.free = new THREE.InstancedMesh(new THREE.TorusGeometry(12, 1.1, 5, 18), new THREE.MeshBasicMaterial({ color: 0x5fe08a, depthTest: false, transparent: true, opacity: 0.85 }), 400); this.free.count = 0; this.free.renderOrder = 5; this.free.frustumCulled = false; this.root.add(this.free);
@@ -67,7 +71,7 @@ export class FalView {
   }
   // ---- elempaletta ----
   palette() {
-    const g = this.pal = new THREE.Group(), PW = PAL.w, PH = PAL.h, k = 1.6, c = document.createElement('canvas'), q = c.getContext('2d'); g.position.set(PAL.x0, 0, 0); g.rotation.y = -PAL.a; this.root.add(g); this.tiles = [];
+    const g = this.pal = new THREE.Group(), PW = PAL.w, PH = PAL.h, k = 2.6, c = document.createElement('canvas'), q = c.getContext('2d'); g.position.set(PAL.x0, 0, 0); g.rotation.y = -PAL.a; this.root.add(g); this.tiles = [];
     c.width = PW * k; c.height = PH * k; q.scale(k, k); q.fillStyle = '#2b343a'; q.fillRect(0, 0, PW, PH); q.fillStyle = '#e0ae24'; q.fillRect(0, 0, PW, 8); q.textBaseline = 'middle';
     // csoportonként folyamatosan, egy sorban több kis csoport is elfér
     const cw = (PW - 40) / PAL.cols, ch = 196, hh = 34; let col = 0, row = 0;
@@ -81,11 +85,11 @@ export class FalView {
         this.tiles.push({ type: t, x0: x + 5, x1: x + cw - 5, y1: PH - (y + hh + 4), y0: PH - (y + hh + ch - 10) }); col++;
       });
     }
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 16;
     const side = new THREE.MeshStandardMaterial({ color: 0x3a444b, roughness: 0.6 }), m = new THREE.Mesh(new THREE.BoxGeometry(PW, PH, 30), [0, 1, 2, 3, 4, 5].map((i) => (i === 4 ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }) : side))); m.position.set(PW / 2, PH / 2, -15); m.castShadow = m.receiveShadow = true; g.add(m);
     for (const x of [60, PW - 60]) { const l = new THREE.Mesh(new THREE.BoxGeometry(50, BASE * 1000 + 100, 40), side); l.position.set(x, -BASE * 500 + 50, -50); l.castShadow = true; g.add(l); const f = new THREE.Mesh(new THREE.BoxGeometry(60, 40, 420), side); f.position.set(x, -BASE * 1000 + 20, 0); f.castShadow = f.receiveShadow = true; g.add(f); }
     for (const t of this.tiles) {
-      const d = PARTS[t.type], o = this.make({ type: t.type, name: d.prefix, p: Object.assign(defaults(t.type), d.cyl ? { stroke: 80 } : {}), rot: 0, x: 0, y: 0, sw: {} }), w = o.s.w + (d.cyl ? 60 : 30), s = Math.min(1, (t.x1 - t.x0 - 16) / w, 98 / (o.s.h + 24)); o.g.scale.setScalar(s); o.g.position.set((t.x0 + t.x1) / 2 - (d.cyl ? 24 * s : 0), t.y1 - 60, 0); g.add(o.g);
+      const d = PARTS[t.type], o = this.make({ type: t.type, name: d.prefix, p: Object.assign(defaults(t.type), d.cyl ? { stroke: 80 } : {}), rot: 0, x: 0, y: 0, sw: {} }), w = o.s.w + (d.cyl ? 60 : 30), s = Math.min(1, (t.x1 - t.x0 - 16) / w, 88 / (o.s.h + 24)); o.g.scale.setScalar(s); o.g.position.set((t.x0 + t.x1) / 2 - (d.cyl ? 24 * s : 0), t.y1 - 52, 0); g.add(o.g);
     }
     this.fuse(g);
     const hi = this.palHi = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffb01f })); hi.visible = false; g.add(hi);
@@ -115,8 +119,16 @@ export class FalView {
   // előlap: név, rajzjel, csatlakozószámok
   plate(it) {
     const key = it.type + JSON.stringify(it.p) + '|' + it.name; let t = this.plates.get(key); if (t) return t;
-    const d = PARTS[it.type], s = sizeOf(it.type, it.p), c = document.createElement('canvas'), L = d.look; c.width = s.w * PX; c.height = s.h * PX;
-    const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.scale(PX, -PX); const ink = L.dark ? PAPER : INK; g.fillStyle = g.strokeStyle = ink; g.lineWidth = 1.1; g.lineCap = g.lineJoin = 'round';
+    // minden kicsinyítési szintet külön rajzolunk: távolról a vonalak vastagabbak, így a jel nem mosódik el
+    const s = sizeOf(it.type, it.p), W = Math.round(s.w * PX), H0 = Math.round(s.h * PX), mips = [];
+    for (let l = 0, n = Math.floor(Math.log2(Math.max(W, H0))); l <= n; l++) mips.push(this.face(it, s, Math.max(1, W >> l), Math.max(1, H0 >> l), PX / 2 ** l));
+    t = new THREE.CanvasTexture(mips[0]); t.mipmaps = mips; t.generateMipmaps = false; t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 16; this.plates.set(key, t); return t;
+  }
+  // px: képpont milliméterenként
+  face(it, s, cw, ch, px) {
+    const d = PARTS[it.type], c = document.createElement('canvas'), L = d.look; c.width = cw; c.height = ch;
+    const g = c.getContext('2d'); g.translate(cw / 2, ch / 2); g.scale(cw / s.w, -ch / s.h); const ink = L.dark ? PAPER : INK, bold = Math.min(1.1, Math.max(0, 0.9 / px - 0.45)); g.fillStyle = g.strokeStyle = ink; g.lineWidth = Math.min(2.4, Math.max(1.25, 1.3 / px)); g.lineCap = g.lineJoin = 'round';
+    if (bold) { const fill = g.fillText.bind(g); g.fillText = (q, x, y) => { fill(q, x, y); g.save(); g.lineWidth = bold; g.strokeStyle = g.fillStyle; g.strokeText(q, x, y); g.restore(); }; }
     const ports = d.ports(it.p);
     if (!d.own && !L.bare) for (const p of ports) {
       g.fillStyle = L.cyl ? PAPER : ink;
@@ -128,12 +140,12 @@ export class FalView {
     g.fillStyle = ink; if (L.sym) { g.save(); g.translate(L.sym[0], L.sym[1]); g.scale(L.sym[2], L.sym[2]); d.sym(g, it.p, null); g.restore(); }
     if (d.plate) d.plate(g, it.p, it);
     g.fillStyle = L.cyl ? INK : ink; if (L.cyl) txt(g, it.name, 0, 0, 13); else if (L.name) txt(g, it.name, L.name[0], L.name[1], it.name.length > 4 ? L.name[2] * 4 / it.name.length + 1.5 : L.name[2]);
-    t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; this.plates.set(key, t); return t;
+    return c;
   }
   make(it, ghost) {
     const d = PARTS[it.type], s = sizeOf(it.type, it.p), o = { key: it.type + JSON.stringify(it.p) + it.name, g: new THREE.Group(), own: [], parts: [], s }, vm = ghost ? this.ghostMat : this.mat;
     const m = new THREE.Mesh(this.buf(it.type + JSON.stringify(it.p), () => modelOf(it.type, it.p)), vm); m.scale.setScalar(S); m.position.set(-s.w / 2 - M * VX, -s.h / 2 - M * VX, 0); m.castShadow = m.receiveShadow = !ghost; o.g.add(m);
-    const pm = new THREE.MeshBasicMaterial({ map: this.plate(it), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false }), pg = new THREE.PlaneGeometry(s.w, s.h), pl = new THREE.Mesh(pg, pm); pl.position.z = s.d + 0.4; if (ghost) pm.opacity = 0.7; o.own.push(pm, pg); o.g.add(pl); pl.renderOrder = 1;
+    const pm = plateMat(this.plate(it)), pg = new THREE.PlaneGeometry(s.w, s.h), pl = new THREE.Mesh(pg, pm); pl.position.z = s.d + 0.4; if (ghost) pm.opacity = 0.7; o.own.push(pm, pg); o.g.add(pl); pl.renderOrder = 1;
     for (const p of d.parts(it.p)) {
       let geo, mat = vm; const z = p.z === undefined ? s.d : p.z;
       if (p.needle) { geo = new THREE.BoxGeometry(2, p.needle, 1.5); geo.translate(0, p.needle / 2 - 3, 0); mat = new THREE.MeshStandardMaterial({ color: p.color }); o.own.push(geo, mat); } else {
@@ -142,7 +154,7 @@ export class FalView {
         if (!geo.userData.c) { geo.translate(-n[0] / 32, -n[1] / 32, 0); geo.computeBoundingSphere(); geo.userData.c = 1; }
         if (p.glow && !ghost) { mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: p.color, emissiveIntensity: 0 }); o.own.push(mat); }
       }
-      const q = new THREE.Mesh(geo, mat); if (!p.needle) q.scale.setScalar(S); q.position.set(p.x, p.y, z); q.castShadow = !ghost && !p.glow; q.receiveShadow = !ghost; o.parts.push([p, q, p.x, p.y, z]); o.g.add(q);
+      const q = new THREE.Mesh(geo, mat); if (!p.needle) q.scale.setScalar(S); q.position.set(p.x, p.y, z); q.castShadow = !ghost && !p.glow; q.receiveShadow = !ghost; o.parts.push([p, q, p.x, p.y, z]); if (p.show) q.visible = this.sample === true; o.g.add(q);
     }
     return o;
   }
@@ -152,7 +164,7 @@ export class FalView {
     const seen = new Set();
     for (const it of doc.items) { seen.add(it.id); let o = this.items.get(it.id); if (o && o.key !== it.type + JSON.stringify(it.p) + it.name) { this.drop(o); o = null; } if (!o) { o = this.make(it); this.items.set(it.id, o); this.root.add(o.g); this.dirty = true; } this.place(o, it); }
     for (const [id, o] of this.items) if (!seen.has(id)) { this.drop(o); this.items.delete(id); }
-    if (this.plates.size > 300) { const used = new Set(); this.root.traverse((x) => { if (x.material && x.material.map) used.add(x.material.map); }); for (const [k, t] of this.plates) if (!used.has(t)) { t.dispose(); this.plates.delete(k); } }
+    if (this.plates.size > 160) { const used = new Set(); this.root.traverse((x) => { if (x.material && x.material.map) used.add(x.material.map); }); for (const [k, t] of this.plates) if (!used.has(t)) { t.dispose(); this.plates.delete(k); } }
   }
   setGhost(it, bad) {
     const key = it && it.type + JSON.stringify(it.p) + it.name;
@@ -167,7 +179,7 @@ export class FalView {
       for (const [p, m, x, y, z] of o.parts) {
         const a = m.position.x, b = m.position.y, c = m.position.z, r = m.rotation.z;
         if (p.glow) { const on = !!p.on(st); m.material.emissiveIntensity = on ? 1.4 : p.dim || 0; m.material.color.setScalar(on ? 1 : p.dim ? 0.45 : 0.3); }
-        if (p.push) m.position.z = z - (p.push(st) ? Math.min(8, p.len * 0.5) : 0); if (p.turn) m.rotation.z = p.turn(st, st.io); if (p.slide) m.position.x = x + st.x; if (p.slideY) m.position.y = y + p.slideY(st); if (p.down) m.position.y = y - (p.down(st) ? 5 : 0); if (p.slotTurn !== undefined) m.rotation.z = p.slotTurn / 100 * 3;
+        if (p.show) m.visible = !!p.show(st); if (p.push) m.position.z = z - (p.push(st) ? Math.min(8, p.len * 0.5) : 0); if (p.turn) m.rotation.z = p.turn(st, st.io); if (p.slide) m.position.x = x + st.x; if (p.slideY) m.position.y = y + p.slideY(st); if (p.down) m.position.y = y - (p.down(st) ? 5 : 0); if (p.slotTurn !== undefined) m.rotation.z = p.slotTurn / 100 * 3;
         if (m.castShadow && (a !== m.position.x || b !== m.position.y || c !== m.position.z || r !== m.rotation.z)) this.dirty = true;
       }
     }
@@ -207,7 +219,7 @@ export class FalView {
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
       const p = rope.pos;
       if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of [0, (rope.n - 1) * 3]) if (np < 1024) { this.plugs.setMatrixAt(np, M4.makeTranslation(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
-      let q = 0; for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.62; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1)); }
+      let q = 0; for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.8; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1)); }
     }
     this.plugs.count = np; this.clips.count = nc; this.plugs.instanceMatrix.needsUpdate = this.clips.instanceMatrix.needsUpdate = true; if (this.plugs.instanceColor) this.plugs.instanceColor.needsUpdate = true;
     for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; this.root.remove(o.g); if (o.mesh) o.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
@@ -217,6 +229,16 @@ export class FalView {
   blow(doc, sim, dt) {
     for (const l of sim.leaks) if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; this.cloud.push({ x, y, z: l.port.z, vx: dx * 420 + r() * 160, vy: dy * 420 + r() * 160, vz: 60 + r() * 120, t: 0 }); }
     const M4 = new THREE.Matrix4(); this.cloud = this.cloud.filter((c) => (c.t += dt) < 0.45); this.cloud.forEach((c, i) => { const k = Math.exp(-4 * c.t), s = 4 + c.t * 26; c.x += c.vx * k * dt; c.y += c.vy * k * dt; c.z += c.vz * k * dt; M4.makeScale(s, s, s).setPosition(c.x, c.y, c.z); this.puff.setMatrixAt(i, M4); }); this.puff.count = this.cloud.length; this.puff.instanceMatrix.needsUpdate = true;
+  }
+  // a henger lökete a kézben lévő végálláskapcsolóhoz: { c, x0, x1, hh, on: [a, b] } a henger saját koordinátáiban
+  stroke(h) {
+    let o = this.strk; if (!h) { if (o) o.g.visible = false; return; }
+    if (!o) {
+      const g = new THREE.Group(), flat = (op) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x35d873, transparent: true, opacity: op, depthWrite: false, toneMapped: false })); m.renderOrder = 4; g.add(m); return m; };
+      o = this.strk = { g, area: flat(0.38), on: flat(0.6), edge: new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x1fae55 })) }; o.edge.renderOrder = 5; g.add(o.edge); this.root.add(g);
+    }
+    o.g.visible = true; o.g.position.set(h.c.x, h.c.y, 48); o.g.rotation.z = h.c.rot * Math.PI / 2; const put = (m, a, b, z) => { m.position.set((a + b) / 2, 0, z); m.scale.set(Math.max(1, b - a), 2 * h.hh, 1); };
+    put(o.area, h.x0, h.x1, 0); put(o.edge, h.x0, h.x1, 0.3); o.on.visible = !!h.on; if (h.on) put(o.on, h.on[0], h.on[1], 0.2);
   }
   // kijelölés, célzott csatlakozó, szabad csatlakozók kábelhúzáskor
   marks(it, port, free, bad) {
@@ -245,7 +267,7 @@ export class FalView {
   thumbs(list) {
     const pr = this.r.getPixelRatio(), out = {}, bg = this.r.getClearColor(new THREE.Color()); this.r.setPixelRatio(1); this.r.setSize(150, 120); this.r.setClearColor(0, 0);
     for (const it of list) {
-      const s = new THREE.Scene(), o = this.make(it); s.add(o.g, new THREE.HemisphereLight(0xeaf2f8, 0x8b7f70, 2)); const l = new THREE.DirectionalLight(0xffffff, 2.6); l.position.set(-1, 2, 3); s.add(l);
+      this.sample = true; const s = new THREE.Scene(), o = this.make(it); this.sample = false; s.add(o.g, new THREE.HemisphereLight(0xeaf2f8, 0x8b7f70, 2)); const l = new THREE.DirectionalLight(0xffffff, 2.6); l.position.set(-1, 2, 3); s.add(l);
       const c = new THREE.PerspectiveCamera(20, 1.25, 1, 9000), R = Math.max(o.s.w * 0.8 + 30, o.s.h * 1.05 + 30) * (PARTS[it.type].cyl ? 1.15 : 1), x0 = PARTS[it.type].cyl ? 30 : 0; c.position.set(x0 + R * 0.7, R * 0.75, R * 2.7); c.up.copy(NY); c.lookAt(x0, 0, 10); this.r.render(s, c); out[it.type] = this.r.domElement.toDataURL('image/png'); o.own.forEach((q) => q.dispose());
     }
     this.r.setClearColor(bg, 1); this.r.setPixelRatio(pr); return out;

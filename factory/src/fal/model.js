@@ -174,7 +174,7 @@ export function wallIo(doc) {
     let name = '', comment = '';
     if (e) {
       const [i, t] = e, d = PARTS[i.type], multi = d.coils === 2 || (i.type === 'gomb' && ends.length > 1);
-      name = i.name + (d.coils === 2 ? (t.k.startsWith('Y1') ? '_14' : '_12') : ''); if (i.host) { const h = itemOf(doc, i.host); comment = `${d.name} a(z) ${h.name} hengeren, ${i.u < 0 ? 'behúzva' : 'kitolva'}`; } else comment = d.name + (multi || d.contacts ? ' ' + t.label : '');
+      name = i.name + (d.coils === 2 ? '_' + d.pilots[t.k.startsWith('Y1') ? 0 : 1] : ''); if (i.host) { const h = itemOf(doc, i.host); comment = `${d.name} a(z) ${h.name} hengeren, ${i.u < 0 ? 'behúzva' : 'kitolva'}`; } else comment = d.name + (multi || d.contacts ? ' ' + t.label : '');
       const base = name; for (let n = 2; used.has(name.toLowerCase()); n++) name = base + '_' + n; used.add(name.toLowerCase());
     }
     out.push({ k: p.k, dir: p.k[0], addr: '%' + p.k, wired, ends: ends.map(([i, t]) => ({ id: i.id, name: i.name, term: t.label })), name, comment });

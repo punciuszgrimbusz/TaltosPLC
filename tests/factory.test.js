@@ -266,5 +266,13 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     await settle(); await go(0.1); ok(link.online && host.linkOf(plc.id), 'magától visszakapcsolódik'); link.end(); await settle(); ok(!host.linkOf(plc.id), 'leválás');
     sim.free(); link.close(); host.close();
   }
+  // hangok: induláskor csend, a szalag motorja szól, a gomb, a szelep, a megérkező henger és a ládába eső darab egyszer
+  {
+    const { HallEar } = await src('sound.js'), s = S.normalizeScene(EXAMPLES[0].make()), plc = new SoftPlc().load(s.plc.sol, s.plc.plcId), sim = new Sim(RAPIER, s, plc), ear = new HallEar(), c = {}, by = (nm) => s.elems.find((e) => e.name === nm); let motor = 0, x;
+    const go = (sec, near = () => 1) => { for (let i = 0; i < sec * 50; i++) { sim.step(); sim.step(); x = ear.listen(sim, near); for (const [k, v] of x.hits) { c[k] = (c[k] || 0) + 1; ok(v >= 0 && Number.isFinite(v), k); } motor = Math.max(motor, x.lv.motor); } };
+    plc.run(0); go(1); ok(!Object.keys(c).length && !motor, 'álló csarnok: csend ' + JSON.stringify(c)); sim.press(by('Start').id, true); go(0.1); sim.press(by('Start').id, false); go(30);
+    const boxes = sim.insts.filter((i) => i.e.type === 'lada').reduce((a, i) => a + i.count, 0); ok(c.katt >= 2 && motor > 0 && c.ad >= 8 && c.valt >= 2 && c.pukk === c.valt && c.koppan > c.valt / 2 && c.koppan <= c.valt + 1, 'hangok: ' + JSON.stringify(c)); ok(boxes > 3 && c.lada <= boxes && c.lada >= boxes - 2, `láda: ${c.lada} / ${boxes}`);
+    motor = 0; go(0.5, () => 0); ok(!motor && x.hits.every((h) => h[1] === 0), 'távolról nem hallatszik'); sim.free();
+  }
   console.log(`Táltos Gyár: ${n} ellenőrzés rendben`);
 })().catch((e) => { console.error(e); process.exit(1); });
