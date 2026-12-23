@@ -11,6 +11,7 @@ export const BASE = 0.6;                        // a fal alsó éle (m)
 const S = 16 * VX;                              // voxelmodell → mm
 const INK = '#1c2226', PAPER = '#f1efe6', PX = 4;
 const NY = new THREE.Vector3(0, 1, 0);
+const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
 
 export class FalView {
   constructor(renderer, host) {
@@ -21,15 +22,17 @@ export class FalView {
     this.geo = new Map(); this.items = new Map(); this.cables = new Map(); this.plates = new Map();
     this.root = new THREE.Group(); this.root.scale.setScalar(0.001); this.root.position.y = BASE; this.scene.add(this.root);
     this.plugGeo = new THREE.BoxGeometry(9, 9, 14); this.clipGeo = new THREE.BoxGeometry(20, 10, 6); this.clipMat = new THREE.MeshStandardMaterial({ color: 0x20262b, roughness: 0.6 });
+    const many = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.castShadow = true; m.frustumCulled = false; this.root.add(m); return m; };
+    this.plugs = many(this.plugGeo, new THREE.MeshLambertMaterial(), 1024); this.clips = many(this.clipGeo, this.clipMat, 2048);
     this.room(); this.puffs(); this.palette();
     const mk = (c) => { const m = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true })); m.renderOrder = 5; m.visible = false; this.root.add(m); return m; };
     this.selBox = mk(0xffb01f); this.ring = new THREE.Mesh(new THREE.TorusGeometry(13, 1.6, 6, 24), new THREE.MeshBasicMaterial({ color: 0xffb01f, depthTest: false, transparent: true })); this.ring.renderOrder = 6; this.ring.visible = false; this.root.add(this.ring);
     this.free = new THREE.InstancedMesh(new THREE.TorusGeometry(12, 1.1, 5, 18), new THREE.MeshBasicMaterial({ color: 0x5fe08a, depthTest: false, transparent: true, opacity: 0.85 }), 400); this.free.count = 0; this.free.renderOrder = 5; this.free.frustumCulled = false; this.root.add(this.free);
   }
   room() {
-    const sc = this.scene, std = (o) => new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.92 }, o)), box = (w, h, d, x, y, z, mat, shadow = true) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = shadow; sc.add(m); return m; };
+    const sc = this.scene, std = (o) => new THREE.MeshLambertMaterial(o), box = (w, h, d, x, y, z, mat, shadow = true) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = shadow; sc.add(m); return m; };
     sc.add(new THREE.HemisphereLight(0xeaf2f8, 0x8b7f70, 1.55));
-    const s = new THREE.DirectionalLight(0xfff0d8, 2.5); s.position.set(-1.6, 4.4, 4.2); s.target.position.set(0, 1.4, 0); s.castShadow = true; s.shadow.mapSize.set(4096, 4096); s.shadow.bias = -0.0003; s.shadow.normalBias = 0.003; s.shadow.camera.near = 1; s.shadow.camera.far = 12; sc.add(s, s.target); this.sun = s;
+    const s = new THREE.DirectionalLight(0xfff0d8, 2.5); s.position.set(-1.6, 4.4, 4.2); s.target.position.set(0, 1.4, 0); s.castShadow = true; s.shadow.mapSize.set(4096, 4096); s.shadow.bias = -0.0003; s.shadow.normalBias = 0.003; s.shadow.camera.near = 1; s.shadow.camera.far = 12; s.shadow.autoUpdate = false; sc.add(s, s.target); this.sun = s; this.dirty = true; this.shadowAt = -1e9;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(9, 7), std({ map: canvasTex(64, 64, (g) => { speckle(g, 64, 64, [126, 131, 130], 0.08); g.fillStyle = 'rgba(40,46,48,.4)'; g.fillRect(0, 0, 64, 1); g.fillRect(0, 0, 1, 64); }, [9, 7]) })); floor.rotation.x = -Math.PI / 2; floor.position.z = 3.2; floor.receiveShadow = true; sc.add(floor);
     const wallTex = canvasTex(64, 64, (g) => { speckle(g, 64, 64, [214, 212, 201], 0.03); for (let y = 44; y < 64; y++) for (let x = 0; x < 64; x++) { const k = 0.95 + ((x * 7 + y * 13) % 9) / 90; g.fillStyle = `rgb(${72 * k | 0},${104 * k | 0},${116 * k | 0})`; g.fillRect(x, y, 1, 1); } g.fillStyle = '#e0ae24'; g.fillRect(0, 43, 64, 1); }), wm = (n) => { const t = wallTex.clone(); t.wrapS = THREE.RepeatWrapping; t.repeat.set(n, 1); return std({ map: t }); };
     for (const [w, x, z, a] of [[9, 0, -0.12, 0], [9, 0, 6.7, Math.PI], [7, -4.5, 3.2, Math.PI / 2], [7, 4.5, 3.2, -Math.PI / 2]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 3.2), wm(w / 3)); m.position.set(x, 1.6, z); m.rotation.y = a; m.receiveShadow = true; sc.add(m); }
@@ -37,8 +40,8 @@ export class FalView {
     for (const x of [-1.6, 1.6]) { const l = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.04, 0.2), new THREE.MeshBasicMaterial({ color: 0xfffdf4 })); l.position.set(x, 3.17, 2); sc.add(l); }
     // a profilfal: 40 mm-es hornyok, alumíniumkeret, lábak
     const groove = canvasTex(8, 32, (g) => { speckle(g, 8, 32, [178, 186, 190], 0.035); for (let y = 0; y < 32; y += 16) { g.fillStyle = '#9aa4a9'; g.fillRect(0, y + 6, 8, 4); g.fillStyle = '#6d777d'; g.fillRect(0, y + 7, 8, 2); g.fillStyle = '#d2d9dc'; g.fillRect(0, y + 10, 8, 1); } }, [W / 40, H / 80]);
-    const board = box(W / 1000, H / 1000, 0.04, 0, BASE + H / 2000, -0.02, [0, 1, 2, 3, 4, 5].map((i) => std(i === 4 ? { map: groove, roughness: 0.55, metalness: 0.15 } : { color: 0x9aa4a9 }))); board.castShadow = true;
-    const fr = std({ color: 0x3a444b, roughness: 0.6 }), w2 = W / 2000 + 0.03, hh = H / 1000;
+    const board = box(W / 1000, H / 1000, 0.04, 0, BASE + H / 2000, -0.02, [0, 1, 2, 3, 4, 5].map((i) => std(i === 4 ? { map: groove } : { color: 0x9aa4a9 }))); board.castShadow = true;
+    const fr = std({ color: 0x3a444b }), w2 = W / 2000 + 0.03, hh = H / 1000;
     box(W / 1000 + 0.12, 0.06, 0.09, 0, BASE + hh + 0.03, -0.015, fr); box(W / 1000 + 0.12, 0.06, 0.09, 0, BASE - 0.03, -0.015, fr);
     for (const k of [-1, 1]) { box(0.06, hh + BASE + 0.06, 0.09, k * w2, (hh + BASE + 0.06) / 2, -0.015, fr); box(0.08, 0.05, 0.6, k * w2, 0.025, 0.14, fr); }
     // munkapad a fal alatt fiókokkal
@@ -70,8 +73,9 @@ export class FalView {
     const side = new THREE.MeshStandardMaterial({ color: 0x3a444b, roughness: 0.6 }), m = new THREE.Mesh(new THREE.BoxGeometry(PW, PH, 30), [0, 1, 2, 3, 4, 5].map((i) => (i === 4 ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }) : side))); m.position.set(PW / 2, PH / 2, -15); m.castShadow = m.receiveShadow = true; g.add(m);
     for (const x of [60, PW - 60]) { const l = new THREE.Mesh(new THREE.BoxGeometry(50, BASE * 1000 + 100, 40), side); l.position.set(x, -BASE * 500 + 50, -50); l.castShadow = true; g.add(l); const f = new THREE.Mesh(new THREE.BoxGeometry(60, 40, 420), side); f.position.set(x, -BASE * 1000 + 20, 0); f.castShadow = f.receiveShadow = true; g.add(f); }
     for (const t of this.tiles) {
-      const d = PARTS[t.type], o = this.make({ type: t.type, name: d.prefix, p: Object.assign(defaults(t.type), d.cyl ? { stroke: 80 } : {}), rot: 0, x: 0, y: 0, sw: {} }), w = o.s.w + (d.cyl ? 60 : 30), s = Math.min(1, (t.x1 - t.x0 - 16) / w, 98 / (o.s.h + 24)); o.g.scale.setScalar(s); o.g.position.set((t.x0 + t.x1) / 2 - (d.cyl ? 24 * s : 0), t.y1 - 60, 0); t.g = o.g; t.s = s; g.add(o.g);
+      const d = PARTS[t.type], o = this.make({ type: t.type, name: d.prefix, p: Object.assign(defaults(t.type), d.cyl ? { stroke: 80 } : {}), rot: 0, x: 0, y: 0, sw: {} }), w = o.s.w + (d.cyl ? 60 : 30), s = Math.min(1, (t.x1 - t.x0 - 16) / w, 98 / (o.s.h + 24)); o.g.scale.setScalar(s); o.g.position.set((t.x0 + t.x1) / 2 - (d.cyl ? 24 * s : 0), t.y1 - 60, 0); g.add(o.g);
     }
+    this.fuse(g);
     const hi = this.palHi = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffb01f })); hi.visible = false; g.add(hi);
   }
   // melyik palettaelemre mutat a sugár (mm, a fal koordinátáiban); null: a sugár elkerüli a palettát
@@ -80,7 +84,18 @@ export class FalView {
     const t = (12 - p[2]) / q[2], x = p[0] + q[0] * t, y = p[1] + q[1] * t; if (t <= 0 || x < 0 || x > PAL.w || y < 0 || y > PAL.h) return null;
     const e = this.tiles.find((v) => x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1); return { k: 'paletta', type: e ? e.type : null, t };
   }
-  hotPal(type) { const h = this.palHi; for (const t of this.tiles) { const on = t.type === type; t.g.scale.setScalar(t.s * (on ? 1.1 : 1)); if (on) { h.position.set((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, 4); h.scale.set(t.x1 - t.x0 + 4, t.y1 - t.y0 + 4, 8); } } h.visible = !!type; }
+  hotPal(type) { const h = this.palHi, t = type && this.tiles.find((x) => x.type === type); h.visible = !!t; if (t) { h.position.set((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, 4); h.scale.set(t.x1 - t.x0 + 4, t.y1 - t.y0 + 4, 8); } }
+  // a paletta mintadarabjai nem mozognak: egyetlen hálóba olvadnak, az előlapok külön maradnak (saját képük van)
+  fuse(g) {
+    const pos = [], nor = [], col = [], ix = [], gone = [], inv = new THREE.Matrix4(), v = new THREE.Vector3(), c = new THREE.Color(); this.scene.updateMatrixWorld(true); inv.copy(g.matrixWorld).invert();
+    for (const top of g.children) if (top.isGroup) top.traverse((m) => {
+      if (!m.isMesh || m.material.map) return; const A = m.geometry.attributes, mx = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld), nm = new THREE.Matrix3().getNormalMatrix(mx), n0 = pos.length / 3, dim = m.material.emissiveIntensity === 0 ? 0.35 : 1; gone.push(m);
+      for (let i = 0; i < A.position.count; i++) { v.fromBufferAttribute(A.position, i).applyMatrix4(mx); pos.push(v.x, v.y, v.z); v.fromBufferAttribute(A.normal, i).applyMatrix3(nm).normalize(); nor.push(v.x, v.y, v.z); if (A.color) c.fromBufferAttribute(A.color, i).multiplyScalar(dim); else c.copy(m.material.color); col.push(c.r, c.g, c.b); }
+      for (const i of m.geometry.index.array) ix.push(n0 + i);
+    });
+    for (const m of gone) m.removeFromParent();
+    const b = new THREE.BufferGeometry(); b.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); b.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); b.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); b.setIndex(ix); const m = new THREE.Mesh(b, this.mat); m.castShadow = m.receiveShadow = true; g.add(m);
+  }
   buf(key, make) {
     let g = this.geo.get(key); if (g) return g;
     const d = meshVox(make()); g = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'color']) g.setAttribute(k, new THREE.BufferAttribute(d[k], 3)); g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere(); this.geo.set(key, g); return g;
@@ -119,11 +134,11 @@ export class FalView {
     }
     return o;
   }
-  drop(o) { this.root.remove(o.g); o.own.forEach((x) => x.dispose()); }
-  place(o, it) { o.g.position.set(it.x, it.y, 0); o.g.rotation.z = it.rot * Math.PI / 2; }
+  drop(o) { this.dirty = true; this.root.remove(o.g); o.own.forEach((x) => x.dispose()); }
+  place(o, it) { if (o !== this.ghost && (o.g.position.x !== it.x || o.g.position.y !== it.y || o.g.rotation.z !== it.rot * Math.PI / 2)) this.dirty = true; o.g.position.set(it.x, it.y, 0); o.g.rotation.z = it.rot * Math.PI / 2; }
   sync(doc) {
     const seen = new Set();
-    for (const it of doc.items) { seen.add(it.id); let o = this.items.get(it.id); if (o && o.key !== it.type + JSON.stringify(it.p) + it.name) { this.drop(o); o = null; } if (!o) { o = this.make(it); this.items.set(it.id, o); this.root.add(o.g); } this.place(o, it); }
+    for (const it of doc.items) { seen.add(it.id); let o = this.items.get(it.id); if (o && o.key !== it.type + JSON.stringify(it.p) + it.name) { this.drop(o); o = null; } if (!o) { o = this.make(it); this.items.set(it.id, o); this.root.add(o.g); this.dirty = true; } this.place(o, it); }
     for (const [id, o] of this.items) if (!seen.has(id)) { this.drop(o); this.items.delete(id); }
     if (this.plates.size > 300) { const used = new Set(); this.root.traverse((x) => { if (x.material && x.material.map) used.add(x.material.map); }); for (const [k, t] of this.plates) if (!used.has(t)) { t.dispose(); this.plates.delete(k); } }
   }
@@ -138,8 +153,10 @@ export class FalView {
     for (const [id, o] of this.items) {
       const st = sim.st.get(id); if (!st) continue;
       for (const [p, m, x, y, z] of o.parts) {
+        const a = m.position.x, b = m.position.y, c = m.position.z, r = m.rotation.z;
         if (p.glow) { const on = !!p.on(st); m.material.emissiveIntensity = on ? 1.4 : p.dim || 0; m.material.color.setScalar(on ? 1 : p.dim ? 0.45 : 0.3); }
         if (p.push) m.position.z = z - (p.push(st) ? Math.min(8, p.len * 0.5) : 0); if (p.turn) m.rotation.z = p.turn(st, st.io); if (p.slide) m.position.x = x + st.x; if (p.slideY) m.position.y = y + p.slideY(st); if (p.down) m.position.y = y - (p.down(st) ? 5 : 0); if (p.slotTurn !== undefined) m.rotation.z = p.slotTurn / 100 * 3;
+        if (m.castShadow && (a !== m.position.x || b !== m.position.y || c !== m.position.z || r !== m.rotation.z)) this.dirty = true;
       }
     }
   }
@@ -151,30 +168,37 @@ export class FalView {
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage));
       for (let i = 0; i + 1 < o.cap; i++) for (let j = 0; j < R; j++) { const a = i * R + j, b = i * R + (j + 1) % R; ix.push(a, b, a + R, b, b + R, a + R); } g.setIndex(ix); o.mesh = new THREE.Mesh(g, o.mat); o.mesh.castShadow = o.mesh.receiveShadow = true; o.mesh.frustumCulled = false; o.g.add(o.mesh);
     }
-    const g = o.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, p = rope.pos, c = (i, k) => p[Math.max(0, Math.min(n - 1, i)) * 3 + k]; g.setDrawRange(0, (rows - 1) * R * 6);
-    const at = (r, k) => { const i = Math.min(n - 2, Math.floor(r / sub)), t = r / sub - i, a = c(i - 1, k), b = c(i, k), d = c(i + 1, k), e = c(i + 2, k); return 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); };
-    const T = new THREE.Vector3(), U = new THREE.Vector3(), B = new THREE.Vector3(); let cur = [at(0, 0), at(0, 1), at(0, 2)];
+    const g = o.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, p = rope.pos, rad = rope.r, C = this.path && this.path.length >= rows * 3 ? this.path : (this.path = new Float64Array(rows * 3 + 300)); g.setDrawRange(0, (rows - 1) * R * 6);
+    // középvonal: simított görbe a pontokon át; a gyűrűk iránya pontról pontra fordul tovább, így a cső nem csavarodik
     for (let r = 0; r < rows; r++) {
-      const nx = r + 1 < rows ? [at(r + 1, 0), at(r + 1, 1), at(r + 1, 2)] : null; if (nx) T.set(nx[0] - cur[0], nx[1] - cur[1], nx[2] - cur[2]).normalize();
-      if (!r) U.set(Math.abs(T.x) < 0.8 ? 1 : 0, 0, Math.abs(T.x) < 0.8 ? 0 : 1); U.addScaledVector(T, -U.dot(T)).normalize(); B.crossVectors(T, U);
-      for (let j = 0; j < R; j++) { const a = j / R * Math.PI * 2, x = Math.cos(a), y = Math.sin(a), k = (r * R + j) * 3; for (const [q, i] of [['x', 0], ['y', 1], ['z', 2]]) { const v = U[q] * x + B[q] * y; N[k + i] = v; P[k + i] = cur[i] + v * rope.r; } } if (nx) cur = nx;
+      const i = Math.min(n - 2, (r / sub) | 0), t = r / sub - i, i0 = Math.max(0, i - 1) * 3, i1 = i * 3, i2 = i1 + 3, i3 = Math.min(n - 1, i + 2) * 3;
+      for (let k = 0; k < 3; k++) { const a = p[i0 + k], b = p[i1 + k], d = p[i2 + k], e = p[i3 + k]; C[r * 3 + k] = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); }
+    }
+    let tx = 0, ty = 0, tz = 0, ux = 0, uy = 0, uz = 0;
+    for (let r = 0, k = 0; r < rows; r++) {
+      const q = r * 3, x = C[q], y = C[q + 1], z = C[q + 2]; if (r + 1 < rows) { tx = C[q + 3] - x; ty = C[q + 4] - y; tz = C[q + 5] - z; const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l; }
+      if (!r) { ux = Math.abs(tx) < 0.8 ? 1 : 0; uy = 0; uz = 1 - ux; } const h = ux * tx + uy * ty + uz * tz; ux -= tx * h; uy -= ty * h; uz -= tz * h; const l = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1; ux /= l; uy /= l; uz /= l;
+      const bx = ty * uz - tz * uy, by = tz * ux - tx * uz, bz = tx * uy - ty * ux, ring = RING[R];
+      for (let j = 0; j < R; j++, k += 3) { const c = ring[j * 2], s = ring[j * 2 + 1], nx = ux * c + bx * s, ny = uy * c + by * s, nz = uz * c + bz * s; N[k] = nx; N[k + 1] = ny; N[k + 2] = nz; P[k] = x + nx * rad; P[k + 1] = y + ny * rad; P[k + 2] = z + nz * rad; }
     }
     g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
   }
   syncCables(doc, ropes, sim, o2) {
-    const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8); if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
+    const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(); let np = 0, nc = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
     for (const c of list) {
       const rope = ropes.map.get(c.id); if (!rope) continue; seen.add(c.id); let o = this.cables.get(c.id); const air = rope.air;
-      if (!o) { o = { g: new THREE.Group(), air, ver: -1, clips: [], plugs: [], mat: new THREE.MeshStandardMaterial({ roughness: air ? 0.35 : 0.55 }) }; this.cables.set(c.id, o); this.root.add(o.g); if (!air) for (let i = 0; i < 2; i++) { const m = new THREE.Mesh(this.plugGeo, o.mat); m.castShadow = true; o.plugs.push(m); o.g.add(m); } }
-      if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); if (!air) { const n = rope.n - 1; o.plugs[0].position.set(rope.pos[0], rope.pos[1], rope.pos[2] - 9); o.plugs[1].position.set(rope.pos[n * 3], rope.pos[n * 3 + 1], rope.pos[n * 3 + 2] - 9); } }
+      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: new THREE.MeshStandardMaterial({ roughness: air ? 0.35 : 0.55 }) }; this.cables.set(c.id, o); this.root.add(o.g); }
+      if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); this.dirty = true; }
       C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
       if (o2.show) { if (air) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); else if (sim.volt(key) === 1) glow = 0.55; }
       if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
-      while (o.clips.length > c.clips.length) o.g.remove(o.clips.pop()); while (o.clips.length < c.clips.length) { const m = new THREE.Mesh(this.clipGeo, this.clipMat); m.castShadow = true; o.clips.push(m); o.g.add(m); }
-      let q = 0; for (let i = 2; i < rope.n - 2 && q < o.clips.length; i++) if (rope.pin[i]) { const k = i * 3, m = o.clips[q++]; m.scale.setScalar(air ? 1 : 0.62); m.position.set(rope.pos[k], rope.pos[k + 1], rope.pos[k + 2] - rope.r + 1); m.rotation.z = Math.atan2(rope.pos[k + 4] - rope.pos[k - 2], rope.pos[k + 3] - rope.pos[k - 3]) + Math.PI / 2; }
+      const p = rope.pos;
+      if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of [0, (rope.n - 1) * 3]) if (np < 1024) { this.plugs.setMatrixAt(np, M4.makeTranslation(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
+      let q = 0; for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.62; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1)); }
     }
-    for (const [id, o] of this.cables) if (!seen.has(id)) { this.root.remove(o.g); if (o.mesh) o.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
+    this.plugs.count = np; this.clips.count = nc; this.plugs.instanceMatrix.needsUpdate = this.clips.instanceMatrix.needsUpdate = true; if (this.plugs.instanceColor) this.plugs.instanceColor.needsUpdate = true;
+    for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; this.root.remove(o.g); if (o.mesh) o.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
   }
   puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 160); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
   // kiáramló levegő: apró kockák a nyitott csatlakozónál
@@ -189,18 +213,22 @@ export class FalView {
     const m = new THREE.Matrix4(); free.forEach((p, i) => { if (i < 400) { m.makeTranslation(p.x, p.y, p.z + 2); this.free.setMatrixAt(i, m); } }); this.free.count = Math.min(400, free.length); this.free.instanceMatrix.needsUpdate = true;
   }
   camera(pl) { this.cam.position.set(pl.x, pl.y, pl.z); this.cam.rotation.set(pl.pitch, pl.yaw, 0); if (this.cam.fov !== pl.fov) { this.cam.fov = pl.fov; this.cam.updateProjectionMatrix(); } this.cam.updateMatrixWorld(); }
-  // Az árnyéktérkép a látott falrészt fedi: közelről finomabb. A méret fokozatos, a közép a térkép képpontjaira igazodik, így nem remeg.
+  // Az árnyéktérkép a látott falrészt fedi: közelről finomabb. A lefedett rész tartalékkal nagyobb a látottnál, és csak akkor
+  // lép tovább, ha a néző kisétál belőle: így mozgás közben sem kell minden képkockához újraszámolni.
   focus(pl) {
-    const t = Math.tan(pl.fov * Math.PI / 360), far = pl.z / Math.max(0.15, Math.cos(pl.yaw) * Math.cos(pl.pitch)), need = Math.abs(pl.yaw) % (Math.PI * 2) > 0.9 ? 9 : far * t * Math.max(1, this.cam.aspect) * 1.25 + 0.25, e = [0.6, 0.9, 1.35, 2, 3].find((x) => x >= need) || 3, s = this.sun, full = e === 3;
+    const t = Math.tan(pl.fov * Math.PI / 360), far = pl.z / Math.max(0.15, Math.cos(pl.yaw) * Math.cos(pl.pitch)), need = Math.abs(pl.yaw) % (Math.PI * 2) > 0.9 ? 9 : (far * t * Math.max(1, this.cam.aspect) * 1.25 + 0.25) / 0.82, fit = [0.6, 0.9, 1.35, 2, 3].find((x) => x >= need) || 3, s = this.sun, e = this.sunE >= fit && this.sunE < fit * 1.6 ? this.sunE : fit, full = e === 3;
     const D = this.sunDir || (this.sunDir = new THREE.Vector3(-1.6, 3, 4.2).normalize()), X = this.sunX || (this.sunX = new THREE.Vector3().crossVectors(NY, D).normalize()), Y = this.sunY || (this.sunY = new THREE.Vector3().crossVectors(D, X));
-    const c = new THREE.Vector3(full ? 0.5 : Math.max(-2, Math.min(3, pl.x - Math.tan(pl.yaw) * pl.z)), full ? 1.3 : Math.max(0.2, Math.min(2.6, pl.y + Math.tan(pl.pitch) * pl.z / Math.cos(pl.yaw))), 0), px = e * 2 / 4096 * 64, a = Math.round(c.dot(X) / px) * px, b = Math.round(c.dot(Y) / px) * px;
-    s.target.position.set(0, 0, 0).addScaledVector(X, a).addScaledVector(Y, b).addScaledVector(D, c.dot(D)); s.position.copy(s.target.position).addScaledVector(D, 6);
+    const x = full ? 0.5 : Math.max(-2, Math.min(3, pl.x - Math.tan(pl.yaw) * pl.z)), y = full ? 1.3 : Math.max(0.2, Math.min(2.6, pl.y + Math.tan(pl.pitch) * pl.z / Math.cos(pl.yaw))), c = this.sunC;
+    if (c && this.sunE === e && Math.abs(c.x - x) < e * 0.18 && Math.abs(c.y - y) < e * 0.18) return;
+    const n = this.sunC = new THREE.Vector3(x, y, 0), px = e * 2 / 4096 * 64, a = Math.round(n.dot(X) / px) * px, b = Math.round(n.dot(Y) / px) * px; this.dirty = true;
+    s.target.position.set(0, 0, 0).addScaledVector(X, a).addScaledVector(Y, b).addScaledVector(D, n.dot(D)); s.position.copy(s.target.position).addScaledVector(D, 6);
     if (this.sunE !== e) { this.sunE = e; Object.assign(s.shadow.camera, { left: -e, right: e, top: e, bottom: -e }); s.shadow.camera.updateProjectionMatrix(); s.shadow.radius = Math.max(1.6, 2.4 / e); }
   }
   // sugár a képernyőpontból (-1..1), mm-ben a fal koordinátáiban
   rayAt(nx, ny) { const v = new THREE.Vector3(nx, ny, 0.5).unproject(this.cam).sub(this.cam.position).normalize(), p = this.cam.position; return { o: [p.x * 1000, (p.y - BASE) * 1000, p.z * 1000], d: v.toArray() }; }
   screenOf(x, y, z) { const v = new THREE.Vector3(x / 1000, y / 1000 + BASE, z / 1000).project(this.cam); return [(v.x + 1) / 2, (1 - v.y) / 2]; }
-  render() { this.r.render(this.scene, this.cam); }
+  // az árnyék csak akkor készül újra, ha valami elmozdult, és akkor is legfeljebb 30-szor másodpercenként
+  render() { const now = performance.now(); if (this.dirty && now - this.shadowAt > 30) { this.sun.shadow.needsUpdate = true; this.dirty = false; this.shadowAt = now; } this.r.render(this.scene, this.cam); }
   resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   thumbs(list) {
     const pr = this.r.getPixelRatio(), out = {}, bg = this.r.getClearColor(new THREE.Color()); this.r.setPixelRatio(1); this.r.setSize(150, 120); this.r.setClearColor(0, 0);

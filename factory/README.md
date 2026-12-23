@@ -33,6 +33,7 @@ csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 2. Elem: a fal jobb oldalán álló palettáról kattintással veszed kézbe, majd kattints a helyére a falon (R vagy görgő: forgatás). A hengerérzékelő a hengerre pattan.
 3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket a jobb gomb rövid megnyomásával húzol ki.
 4. Rendezés: a kábelt megfogva bilincset teszel rá, felette a görgő a hosszát állítja, a T magától elrendezi vagy újra lazára engedi.
+   Beállítások (nyomás, fojtás, idő, löket, szín…): séta közben kattints az elemre, kis ablakban nyílnak meg.
 5. Az elzárócsapot, a tápegységet, a gombokat és karokat kattintással működteted. Alul az **Ellenőrzés** sorolja a bekötési hibákat.
 6. A falon lévő PLC-t a **Studio (élő)** vagy a **Beépített PLC** futtatja, ha az L+ és az M be van kötve.
 

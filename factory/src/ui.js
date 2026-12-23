@@ -10,7 +10,7 @@ import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
 
-const VERSION = '0.5.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.5.2', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -531,11 +531,14 @@ function pump(t) {
   if (A.world === 'fal') { F.pump(dt); return; }
   if (A.sim && A.playing) { A.acc += dt * A.speed; const n = Math.floor(A.acc / DT + 1e-9); if (n > 0) { const t0 = performance.now(); let k = 0; for (; k < n; k++) { advance(DT); if (performance.now() - t0 > 40) break; } A.acc = k < n ? 0 : A.acc - n * DT; } }
 }
+let lastT = 0;
 function frame(t) {
   if (!manualClock) requestAnimationFrame(frame); else return;
+  // a mozgás a képernyő óráját követi, nem a rajzolás indulásának pillanatát: így egyenletes
+  const ms = t - lastT; lastT = t;
   pump(performance.now());
   if (t - liveAt > 80) { liveAt = t; refreshLive(); }
-  draw();
+  if (A.world === 'fal') { F.tune(ms); draw(Math.max(0, Math.min(0.05, ms / 1000))); } else draw();
 }
 
 async function main() {

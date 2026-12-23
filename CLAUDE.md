@@ -911,6 +911,11 @@ Gyár 0.5.1 (a felhasználó első visszajelzése, 2026-12-23): a képre kattint
 tartalék: érintőképernyő, tiltott befogás, tesztek); **elempaletta** a fal jobb oldalán a 3D-térben (`PAL`, `FalView.palette/pickPal`); ráközelítés a jobb gomb nyomva
 tartásával (röviden: mégse / kihúzás), a görgő csak a kábel hosszát és a kézben lévő elemet állítja; az árnyéktérkép a látott falrészt követi (`focus`).
 Árnyéktípus: `PCFShadowMap` – a three r182 `PCFSoftShadowMap`-je simítatlan árnyékra esik vissza. A `koppan` hang csak megérkezéskor szól (`s.free`).
+Gyár 0.5.2 (a felhasználó kérésére, 2026-12-23): séta közben kattintás (húzás nélkül) egy `params`-szal rendelkező elemre → **beállítóablak** (`#pop`, `openPop`/`closePop`; az egér
+felszabadul, de `F.walk` marad; Enter / kattintás a képre = vissza, Esc = a félbehagyott érték elvetve). **Képkockasebesség**: az árnyéktérkép csak változáskor készül (`FalView.dirty`; ami
+árnyékot vet és elmozdul, annak be kell állítania), a lefedett terület tartalékkal lép; dugók és bilincsek `InstancedMesh`-ben, a paletta mintái egy hálóban (`fuse`); elem mozgatásakor csak a
+közeli kábelek ébrednek; a mozgás ideje a `requestAnimationFrame` órájából jön; tartósan késő képkockáknál kisebb felbontás (`tune`, `LEVELS`), ha nem segít, visszaáll. Séta közben a panelek
+nem rajzolódnak újra. Mérés: Tulajdonságok → „Képkockaszám mutatása a képen”.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)
