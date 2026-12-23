@@ -28,7 +28,7 @@ with sync_playwright() as p:
     def io(tag): return pg.locator(f'#io tr[data-io="{tag}"]')
 
     # 1. példa PLC-vel: a Start gombot a 3D-képen nyomjuk meg
-    check(pg.locator('#cat .card').count() == 20 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
+    check(pg.locator('#cat .card').count() == 22 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
     pg.click('#play'); adv(0.1)
     x, y = at('Start', 1.15, 0, 0.2); pg.mouse.move(x, y); pg.mouse.down(); adv(0.1); pg.mouse.up(); adv(25)
     n = ev('''() => { const A = TaltosGyar.A, k = (n) => A.sim.byId.get(A.scene.elems.find((e) => e.name === n).id).kinds; return [A.plc.state, k('Lada_magas'), k('Lada_alacsony'), A.sim.spawned]; }''')
@@ -110,6 +110,24 @@ with sync_playwright() as p:
     f1 = pg.locator('.part').nth(1).locator('[data-k=name]'); f1.fill(d[0]['name']); f1.press('Tab'); check(el('Adagolo_1')['p']['items'][1]['name'] == 'Kis hordó', 'azonos név elutasítva')
     pg.select_option('#part-base', 'fem'); check(pg.locator('.part').count() == 3, 'alapdarab hozzáadása'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_4_darabok.png'); pg.keyboard.press('Escape')
     ev("() => { const G = TaltosGyar; G.A.scene.elems[0].p.mode = 'auto'; G.A.scene.elems[0].p.order = 'sor'; G.A.scene.elems[0].p.ival = 0.5; G.touched(); }"); pg.click('#play'); adv(2.5); check(ev('TaltosGyar.A.sim.parts.map((q) => q.spec.name).slice(0, 2)') == [d[0]['name'], 'Kis hordó'], 'a saját darab kijön az adagolóból'); pg.click('#stop')
+    # 6/b2 döntött pálya és színérzékelő: a kimenetek beállítása a tulajdonságlapon, élő látott szín
+    sc = {'format': 'taltos-gyar', 'version': 1, 'name': 'Lejtős', 'mode': 'kezi', 'elems': [dict(id=i, type=t, name=i, x=x, z=z, rot=r, p=p, io={}) for i, t, x, z, r, p in [
+        ('Ad', 'adagolo', -3.5, 0, 0, {'mode': 'auto', 'order': 'sor', 'ival': 2}), ('Be', 'szalag', -3, 0, 0, {'len': 2}), ('Fel', 'lejto', 0, 0, 0, {'len': 4, 'rise': 22, 'rail': 'ket'}), ('Teto', 'gorgos', 3, 0, 0, {'len': 2, 'h': 38, 'legs': 'bak'}),
+        ('Le', 'lejto', 6, 0, 0, {'kind': 'gorgos', 'h': 38, 'rise': -12, 'legs': 'bak'}), ('Szin_A', 'szin', 3, 0.75, 1, {'h': 38}), ('Szin_B', 'szin', -2.25, 0, 0, {'view': 'felul', 'top': 24})]]}
+    ev("(s) => { const G = TaltosGyar; G.A.dirty = false; G.loadScene(s); G.view.setCam({ pos: [2.5, 6, 12], target: [1, 1, 0] }); G.select(['Fel']); G.draw(); }", sc)
+    check('19°' in pg.inner_text('#el-info') and '38 voxel' in pg.inner_text('#el-info'), 'döntött pálya: dőlésszög és a csatlakozó szint')
+    f1 = pg.locator('#side input[data-p=rise]'); f1.fill('70'); f1.press('Tab'); check(el('Fel')['p']['rise'] == 22, 'túl meredek pálya nem állítható be')
+    pg.screenshot(path=f'{out}/gyar_8_lejto.png')
+    ev("TaltosGyar.select(['Szin_A'])"); check(pg.locator('.part[data-color]').count() == 3 and pg.locator('.part[data-color="1"] [data-k=name]').input_value() == 'Kék', 'színérzékelő: három kimenet')
+    pg.click('#color-add'); pg.locator('.part[data-color="4"] [data-k=color]').evaluate("(e) => { e.value = '#d0342c'; e.dispatchEvent(new Event('change')); }")
+    d = el('Szin_A'); check(d['p']['colors'][3] == {'n': 4, 'name': 'Piros', 'color': '#d0342c', 'tol': 12} and d['io'].get('Szin4', '').startswith('%I'), 'új kimenet színnel, névvel, szabad címmel: ' + json.dumps(d['io']))
+    pg.locator('.part[data-color="2"] .del').click(); d2 = el('Szin_A'); check('Szin2' not in d2['io'] and d2['io']['Szin4'] == d['io']['Szin4'], 'kimenet törlése a többi címét nem mozdítja')
+    pg.locator('.part[data-color="4"] [data-k=from]').select_option('#e5761c'); check(el('Szin_A')['p']['colors'][2]['name'] == 'Narancs', 'szín átvétele az adagoló darabjáról')
+    pg.click('#play'); ev("() => { const A = TaltosGyar.A; for (const n of ['Be', 'Fel', 'Teto', 'Le']) A.sim.manual.set(n + '.Fut', 1); }"); got = set()
+    for i in range(110):
+        adv(0.1); v = ev("() => { const s = TaltosGyar.A.sim; return ['Szin1', 'Szin3', 'Szin4'].filter((k) => s.input('Szin_A.' + k)).join(); }")
+        if v and v not in got: got.add(v); txt = pg.inner_text('.part[data-color="1"]'); pg.screenshot(path=f'{out}/gyar_9_szin_{len(got)}.png')
+    check(got == {'Szin1', 'Szin3', 'Szin4'} and 'eltérése' in txt, 'a lejtőn feljutó darabok színét külön kimenet jelzi: ' + str(got)); pg.click('#stop')
     # 6/c a kétszintes példa: emelő, ív, fordítóasztal
     ev("TaltosGyar.A.dirty = false"); pg.click('#ex-btn'); pg.click('[data-ex=ketszint]'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_5_ketszint.png'); pg.click('#play'); adv(0.2); ev("() => { const A = TaltosGyar.A, s = A.scene.elems.find((e) => e.name === 'Start'); A.sim.press(s.id, true); }"); adv(0.1); ev("() => { const A = TaltosGyar.A, s = A.scene.elems.find((e) => e.name === 'Start'); A.sim.press(s.id, false); }")
     seen = {'emel': 0, 'fordul': 0}
