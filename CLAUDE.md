@@ -922,6 +922,7 @@ helyre teszi, ha a szomszédjába lógna. Koppintásra a gomb legalább `HOLD` (
 (Ellenőrzés). A kézi / görgős 3/2 szelep `alap` paramétere: zárt / nyitott. Ctrl+C / Ctrl+V (`F.clip`): a másolat a kézbe kerül. Új példa: „Öntartás levegővel”.
 Gyár 0.5.4 (a felhasználó kérésére, 2026-12-23): az **aktív vezeték megtartja a saját színét**, világos csíkok jelzik (`wireMat`, `along` attribútum, `uLive`): áramnál vándorolnak a technikai irányban, puszta
 24 V-nál halványak és állnak. Az áramutat a `WallSim.flow()` adja (kábel → ±1): a tápegységtől a működő fogyasztókig és vissza az M-ig a legrövidebb utakon, így a kék vezeték is csak áram alatt csíkos.
+Gyár 0.5.5 (a felhasználó kérésére, 2026-12-23): az áramjelzés ki-/bekapcsolható (`F.amps`, `#fal-amps`, V billentyű séta közben is; `localStorage` `taltosgyar.fal.aram.v1`), a csövek nyomásszínétől (`F.show`) külön.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)

@@ -10,7 +10,7 @@ import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
 
-const VERSION = '0.5.4', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.5.5', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);

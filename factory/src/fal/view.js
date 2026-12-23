@@ -202,7 +202,7 @@ export class FalView {
       if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; this.cables.set(c.id, o); this.root.add(o.g); }
       if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); this.dirty = true; }
       C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
-      if (o2.show) { if (air) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); else { const dir = flow.get(c.id) || 0, v = dir ? 1 : sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; } } else if (!air) o.mat.userData.live.value.x = 0;   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
+      if (air) { if (o2.show) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); } else { const dir = o2.amps && flow.get(c.id) || 0, v = dir ? 1 : o2.amps && sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; }   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
       if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
       const p = rope.pos;
