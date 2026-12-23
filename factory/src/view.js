@@ -1,0 +1,233 @@
+// Voxeles 3D megjelenítés (Three.js): csarnok, elemek, darabok, kijelölés, kamera
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ELEMENTS, PARTS, partModel } from './elements.js';
+import { meshVox, V } from './voxel.js';
+
+const canvasTex = (w, h, draw, repeat) => {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter; t.anisotropy = 4;
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+  return t;
+};
+let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const speckle = (g, w, h, base, amp) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = 1 + (rnd() - 0.5) * amp; g.fillStyle = `rgb(${base.map((c) => Math.round(Math.min(255, c * k))).join(',')})`; g.fillRect(x, y, 1, 1); } };
+const DIGITS = [[7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7]];   // 3 × 5-ös képpontos számjegyek
+
+export class View {
+  constructor(host) {
+    this.host = host;
+    const r = this.r = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    host.append(r.domElement);
+    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x9fb0ba); this.scene.fog = new THREE.Fog(0x9fb0ba, 30, 85);
+    this.cam = new THREE.PerspectiveCamera(38, 1, 0.1, 160);
+    this.ray = new THREE.Raycaster(); this.tmpQ = new THREE.Quaternion();
+    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
+    this.ghostMat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.55, emissive: 0xf0a30a, emissiveIntensity: 0.15 });
+    this.geo = new Map(); this.elems = new Map(); this.parts = new Map(); this.sel = new Map(); this.ghost = null;
+    this.root = new THREE.Group(); this.scene.add(this.root);
+    this.lights(); this.hall();
+    this.beltTex = canvasTex(16, 16, (g) => { speckle(g, 16, 16, [44, 49, 54], 0.12); g.fillStyle = '#4a525a'; g.fillRect(0, 0, 1, 16); g.fillRect(8, 0, 1, 16); });
+  }
+  // a kamera kezelője külön indul, hogy a felület egérkezelői előbb kapják meg az eseményt
+  startControls() {
+    const c = this.ctl = new OrbitControls(this.cam, this.r.domElement);
+    c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+    c.enableDamping = true; c.dampingFactor = 0.12; c.maxPolarAngle = Math.PI / 2 - 0.03; c.minDistance = 1.5; c.maxDistance = 38; c.screenSpacePanning = false;
+    this.home();
+  }
+  home() { this.setCam({ pos: [6.5, 8, 10.5], target: [0.4, 0.8, -0.2] }); }
+  setCam(c) { this.cam.position.fromArray(c.pos); this.ctl.target.fromArray(c.target); this.ctl.update(); }
+  getCam() { const f = (v) => v.toArray().map((x) => Math.round(x * 100) / 100); return { pos: f(this.cam.position), target: f(this.ctl.target) }; }
+  // az összes elem a képbe
+  fit() {
+    const b = new THREE.Box3(); for (const o of this.elems.values()) b.expandByObject(o.group);
+    if (b.isEmpty()) return this.home();
+    const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()).length();
+    const dir = this.cam.position.clone().sub(this.ctl.target).normalize();
+    this.setCam({ pos: c.clone().addScaledVector(dir, Math.min(36, Math.max(5, s * 1.05))).toArray(), target: c.toArray() });
+  }
+  lights() {
+    this.scene.add(new THREE.HemisphereLight(0xdce8f2, 0x7a6c5c, 1.5));
+    const s = this.sun = new THREE.DirectionalLight(0xffe9c8, 3.1);
+    s.castShadow = true; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.02; s.shadow.radius = 3;
+    Object.assign(s.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 60 });
+    this.scene.add(s, s.target);
+  }
+  hall() {
+    const N = 40, H = 9;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(N, N), new THREE.MeshStandardMaterial({ roughness: 0.95, map: canvasTex(64, 64, (g) => {
+      speckle(g, 64, 64, [139, 140, 136], 0.09);
+      g.fillStyle = 'rgba(60,62,62,.35)'; g.fillRect(0, 0, 64, 1); g.fillRect(0, 0, 1, 64);
+      g.fillStyle = 'rgba(70,72,72,.12)'; for (let i = 0; i < 26; i++) g.fillRect(rnd() * 64 | 0, rnd() * 64 | 0, 1 + rnd() * 3 | 0, 1);
+    }, [N / 4, N / 4]) }));
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.scene.add(floor);
+    // sárga közlekedési sáv a csarnok szélén
+    const stripe = new THREE.MeshStandardMaterial({ color: 0xd9ab1c, roughness: 0.9 });
+    for (const k of [-1, 1]) for (const ax of [0, 1]) { const m = new THREE.Mesh(new THREE.BoxGeometry(ax ? 0.19 : 32, 0.012, ax ? 32 : 0.19), stripe); m.position.set(ax ? k * 16 : 0, 0.004, ax ? 0 : k * 16); m.receiveShadow = true; this.scene.add(m); }
+    // falak: csak belülről látszanak, így a kamera kívülről is belát
+    const wall = canvasTex(64, 72, (g) => {
+      speckle(g, 64, 72, [196, 199, 194], 0.04); g.fillStyle = 'rgba(80,90,96,.22)'; for (let x = 0; x < 64; x += 8) g.fillRect(x, 0, 1, 56);
+      for (let y = 56; y < 72; y++) for (let x = 0; x < 64; x++) { const k = 0.94 + rnd() * 0.1; g.fillStyle = `rgb(${66 * k | 0},${88 * k | 0},${104 * k | 0})`; g.fillRect(x, y, 1, 1); }
+      g.fillStyle = '#e9b91d'; g.fillRect(0, 55, 64, 1);
+      g.fillStyle = '#eef6fb'; g.fillRect(8, 12, 48, 18); g.fillStyle = '#76858f'; for (const x of [8, 24, 40, 55]) g.fillRect(x, 12, 1, 18); g.fillRect(8, 20, 48, 1); g.fillRect(7, 30, 50, 2);
+    }, [N / 8, 1]);
+    const wm = new THREE.MeshStandardMaterial({ map: wall, roughness: 1, emissive: 0xffffff, emissiveMap: wall, emissiveIntensity: 0.18 });
+    for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(N, H), wm); const a = i * Math.PI / 2; m.position.set(-Math.sin(a) * N / 2, H / 2, -Math.cos(a) * N / 2); m.rotation.y = a; this.scene.add(m); }
+    this.grid = new THREE.GridHelper(32, 32, 0x2b3a44, 0x55636c); this.grid.position.y = 0.012; this.grid.material.transparent = true; this.grid.material.opacity = 0.35; this.scene.add(this.grid);
+  }
+  bufGeo(key, make) {
+    let g = this.geo.get(key);
+    if (!g) {
+      const d = meshVox(make()); g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(d.position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3)); g.setAttribute('color', new THREE.BufferAttribute(d.color, 3));
+      g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere(); this.geo.set(key, g);
+    }
+    return g;
+  }
+  makeElem(e, ghost) {
+    const def = ELEMENTS[e.type], key = e.type + JSON.stringify(e.p), o = { key, nodes: {}, group: new THREE.Group(), own: [] };
+    for (const g of def.build(e.p)) {
+      let mat = ghost ? this.ghostMat : this.mat;
+      if (g.glow !== undefined && !ghost) { mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: g.glow, emissiveIntensity: 0 }); o.own.push(mat); }
+      const m = new THREE.Mesh(this.bufGeo(key + '|' + g.name, () => g.vox), mat);
+      m.castShadow = !ghost; m.receiveShadow = !ghost;
+      if (g.tilt) { m.position.set(g.tilt.x * V, g.tilt.y * V, g.pos[2] * V); m.rotation.z = g.tilt.angle; } else m.position.set(g.pos[0] * V, g.pos[1] * V, g.pos[2] * V);
+      m.userData = { base: m.position.clone(), move: g.move, glow: g.glow !== undefined, dim: g.dim || 0 };
+      o.nodes[g.name] = m; o.group.add(m);
+    }
+    if (def.belt) {
+      const b = def.belt(e.p), t = this.beltTex.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(b.len, 1);
+      const mat = ghost ? this.ghostMat.clone() : new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }), geo = new THREE.PlaneGeometry(b.len, 1);
+      if (ghost) mat.vertexColors = false;
+      const m = new THREE.Mesh(geo, mat); m.rotation.x = -Math.PI / 2; m.position.y = b.y * V + 0.003; m.receiveShadow = true;
+      o.belt = t; o.own.push(mat, geo, t); o.group.add(m);
+    }
+    if (def.sign && !ghost) {
+      const s = def.sign(e.p), c = document.createElement('canvas'); c.width = 20; c.height = 9;
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+      const mat = new THREE.MeshBasicMaterial({ map: t }), sh = Math.min(0.4, s.y * 1.5), geo = new THREE.PlaneGeometry(sh * 20 / 9, sh); o.own.push(mat, geo, t); o.sign = { c, t, n: null };
+      for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(geo, mat), a = i * Math.PI / 2; m.position.set(Math.sin(a) * s.x, s.y, Math.cos(a) * s.x); m.rotation.y = a; o.group.add(m); }
+      this.drawSign(o, 0);
+    }
+    if (def.ray) {
+      const mat = new THREE.MeshBasicMaterial({ color: def.ray.color, transparent: true, opacity: 0.4, depthWrite: false }), geo = new THREE.BoxGeometry(1, 0.025, 0.025); geo.translate(0.5, 0, 0);
+      const m = new THREE.Mesh(geo, mat); m.position.set(2 * V, (e.p.h + e.p.off) * V, 0); m.scale.x = e.p.range; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
+    }
+    this.place(o, e);
+    return o;
+  }
+  drawSign(o, n) {
+    if (o.sign.n === n) return; o.sign.n = n;
+    const g = o.sign.c.getContext('2d'), s = String(Math.max(0, n)); g.fillStyle = '#14181a'; g.fillRect(0, 0, 20, 9); g.fillStyle = '#ffb52b';
+    let x = Math.floor((20 - (s.length * 4 - 1)) / 2);
+    for (const ch of s) { DIGITS[+ch].forEach((row, y) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) g.fillRect(x + b, y + 2, 1, 1); }); x += 4; }
+    o.sign.t.needsUpdate = true;
+  }
+  place(o, e) { o.group.position.set(e.x, 0, e.z); o.group.rotation.y = e.rot * Math.PI / 2; }
+  drop(o) { this.root.remove(o.group); o.own.forEach((x) => x.dispose()); }
+  // a modell és a jelenet összehangolása; csak a megváltozott elem épül újra
+  sync(elems) {
+    const seen = new Set();
+    for (const e of elems) {
+      seen.add(e.id);
+      let o = this.elems.get(e.id);
+      if (o && o.key !== e.type + JSON.stringify(e.p)) { this.drop(o); o = null; }
+      if (!o) { o = this.makeElem(e); o.group.userData.id = e.id; this.elems.set(e.id, o); this.root.add(o.group); }
+      this.place(o, e);
+    }
+    for (const [id, o] of this.elems) if (!seen.has(id)) { this.drop(o); this.elems.delete(id); }
+    if (this.geo.size > 600) this.pruneGeo();
+    this.select([...this.sel.keys()].filter((id) => seen.has(id)));
+  }
+  pruneGeo() { const used = new Set(); this.scene.traverse((x) => x.geometry && used.add(x.geometry)); for (const [k, g] of this.geo) if (!used.has(g)) { g.dispose(); this.geo.delete(k); } }
+  select(ids) {
+    for (const h of this.sel.values()) { this.scene.remove(h); h.geometry.dispose(); }
+    this.sel.clear();
+    for (const id of ids) {
+      const o = this.elems.get(id); if (!o) continue;
+      o.group.updateMatrixWorld(true);
+      const b = new THREE.Box3(); o.group.traverse((m) => { if (m.isMesh && m !== o.beam) b.expandByObject(m); }); b.expandByScalar(0.04);
+      const h = new THREE.Box3Helper(b, 0xffb01f); h.material.depthTest = false; h.material.transparent = true; h.renderOrder = 5; this.sel.set(id, h); this.scene.add(h);
+    }
+  }
+  setGhost(e) {
+    if (this.ghost && (!e || this.ghost.key !== e.type + JSON.stringify(e.p))) { this.drop(this.ghost); this.ghost = null; }
+    if (!e) return;
+    if (!this.ghost) { this.ghost = this.makeElem(e, true); this.root.add(this.ghost.group); }
+    this.place(this.ghost, e); this.ghost.group.visible = e.visible !== false;
+  }
+  // futás közbeni állapot; sim = null: alaphelyzet
+  update(sim, alpha, plcState) {
+    const mix = (a, b) => a + (b - a) * alpha;
+    for (const [id, o] of this.elems) {
+      const i = sim && sim.byId.get(id), n = o.nodes, mv = i ? mix(i.prevMove, i.move) : 0;
+      const glow = (k, on) => { const m = n[k]; if (m) { m.material.emissiveIntensity = on ? 0.95 : m.userData.dim; m.material.color.setScalar(on || m.userData.dim ? 1 : 0.35); } };
+      if (o.belt) o.belt.offset.x = -Math.floor((((mv % 1) + 1) % 1) * 16) / 16;
+      if (o.beam) { const p = i ? i.hit : null, len = i ? i.e.p.range : o.beam.scale.x; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); }
+      if (o.sign) this.drawSign(o, i ? i.count : 0);
+      if (n.lap) for (const k of ['lap', 'rud']) { const m = n[k]; if (!m) continue; const u = m.userData; if (u.move === 'x') m.position.x = u.base.x + mv; else m.position.y = u.base.y - mv; }
+      if (n.ledSzelep) { glow('ledSzelep', i && i.on); glow('ledHatul', !i || i.move <= 0.02 * i.e.p.stroke); glow('ledElol', i && i.move >= 0.98 * i.e.p.stroke); }
+      else if (n.led && !o.beam) glow('led', i && i.on);
+      if (n.sapka) { n.sapka.position.x = n.sapka.userData.base.x - (i && i.on ? V : 0); glow('sapka', i && i.on); }
+      if (n.kar) n.kar.position.z = n.kar.userData.base.z + (i && i.on ? 4 * V : 0);
+      if (n.Zold) for (const k of ['Zold', 'Sarga', 'Piros']) glow(k, sim && sim.output(id + '.' + k));
+      if (n.hiba) { glow('run', sim && plcState === 'RUN'); glow('stop', plcState === 'STOP'); glow('hiba', plcState === 'HIBA'); }
+    }
+    const live = new Set();
+    if (sim) for (const q of sim.parts) {
+      live.add(q.id);
+      let m = this.parts.get(q.id);
+      if (!m) { const d = PARTS[q.kind], g = this.bufGeo('part|' + q.kind, () => partModel(q.kind)); if (!g.userData.c) { g.translate(-d.w * V / 2, -d.h * V / 2, -d.d * V / 2); g.userData.c = true; } m = new THREE.Mesh(g, this.mat); m.castShadow = m.receiveShadow = true; m.userData.part = q; this.parts.set(q.id, m); this.root.add(m); }
+      m.position.set(mix(q.pPos.x, q.pos.x), mix(q.pPos.y, q.pos.y), mix(q.pPos.z, q.pos.z));
+      m.quaternion.copy(q.pRot).slerp(this.tmpQ.copy(q.rot), alpha);
+    }
+    for (const [id, m] of this.parts) if (!live.has(id)) { this.root.remove(m); this.parts.delete(id); }
+  }
+  render() {
+    this.ctl.update();
+    const t = this.ctl.target; t.x = Math.max(-18, Math.min(18, t.x)); t.z = Math.max(-18, Math.min(18, t.z)); t.y = Math.max(0, Math.min(6, t.y));
+    this.sun.target.position.set(Math.round(t.x), 0, Math.round(t.z)); this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(9, 19, 11));
+    this.r.render(this.scene, this.cam);
+  }
+  resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.r.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+  // egér: { id } elem, { part } darab, vagy a padló pontja
+  setRay(ev) { const b = this.r.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((ev.clientX - b.left) / b.width * 2 - 1, 1 - (ev.clientY - b.top) / b.height * 2), this.cam); }
+  pick(ev) {
+    this.setRay(ev);
+    const g = this.ghost && this.ghost.group; if (g) this.root.remove(g);
+    const h = this.ray.intersectObjects(this.root.children, true)[0]; if (g) this.root.add(g);
+    if (!h) return null;
+    let o = h.object; while (o && !o.userData.id && !o.userData.part) o = o.parent;
+    return o ? { id: o.userData.id, part: o.userData.part, point: h.point } : null;
+  }
+  onPlane(ev, y) { this.setRay(ev); return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3()); }
+  onFacing(ev, p) { this.setRay(ev); const n = this.cam.getWorldDirection(new THREE.Vector3()); return this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(p.x, p.y, p.z)), new THREE.Vector3()); }
+  // képernyőpont az elem fölött (feliratokhoz)
+  labelPos(id) {
+    const o = this.elems.get(id); if (!o) return null;
+    if (!o.top) { const b = new THREE.Box3(); o.group.traverse((m) => { if (m.isMesh && m !== o.beam) b.expandByObject(m); }); o.top = b.max.y + 0.12; }
+    const v = new THREE.Vector3(o.group.position.x, o.top, o.group.position.z).project(this.cam);
+    return v.z > 1 ? null : { x: (v.x + 1) / 2 * this.host.clientWidth, y: (1 - v.y) / 2 * this.host.clientHeight };
+  }
+  // katalóguskép egy elemről
+  thumb(type, p) {
+    const s = new THREE.Scene(), o = this.makeElem({ type, p, x: 0, z: 0, rot: 0 }); s.add(o.group);
+    if (o.beam) o.beam.scale.x = 0.4;
+    s.add(new THREE.HemisphereLight(0xdce8f2, 0x7a6c5c, 1.7)); const d = new THREE.DirectionalLight(0xffe9c8, 3); d.position.set(4, 7, 5); s.add(d);
+    const b = new THREE.Box3().setFromObject(o.group), c = b.getCenter(new THREE.Vector3()), sp = b.getBoundingSphere(new THREE.Sphere()), cam = new THREE.PerspectiveCamera(24, 1.25, 0.1, 100);
+    cam.position.copy(c).add(new THREE.Vector3(1, 0.75, 1.25).normalize().multiplyScalar(sp.radius / Math.sin(12 * Math.PI / 180) * 0.95)); cam.lookAt(c);
+    this.r.setClearColor(0, 0); this.r.render(s, cam); const url = this.r.domElement.toDataURL('image/png');
+    this.drop(o); s.remove(o.group); return url;
+  }
+  thumbs(list) {
+    const pr = this.r.getPixelRatio(); this.r.setPixelRatio(1); this.r.setSize(150, 120);
+    const bg = this.r.getClearColor(new THREE.Color()); const out = {};
+    for (const [t, p] of list) out[t] = this.thumb(t, p);
+    this.r.setClearColor(bg, 1); this.r.setPixelRatio(pr); this.resize();
+    return out;
+  }
+}

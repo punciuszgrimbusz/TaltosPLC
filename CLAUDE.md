@@ -856,8 +856,28 @@ feltöltés kell.
    húzás/kattintás. Új élő frissítés is ezt használja.
 4. A projektfájl (`.taltos`) visszafelé kompatibilis maradjon; új mezőknek legyen alapértelmezése.
 
+### Táltos Gyár – önálló folyamatszimulátor (Gyár 0.1.0 – a felhasználó kérésére, 2026-12-23)
+A felhasználó döntései (2026-12-23): **teljesen önálló program**, amelyben szabadon építhetők kis automatizált rendszerek; **voxeles
+(„pixel”) 3D**, egyszerű grafika; az elején **webes** (Pages: `/gyar/`), az exe később. Mappa: `factory/` (ES-modulok, saját `package.json`:
+three.js, Rapier, esbuild – rögzített verziók), build: `dist/TaltosGyar.html` (egy fájl, internet nélkül is fut).
+| Fájl | Szerep |
+|---|---|
+| `src/voxel.js` | voxelmodell (`Vox`) + hálókészítő sarokárnyékolással; 1 cella = 16 voxel = 1 világegység |
+| `src/elements.js` | **elemkatalógus**: paraméterek, jelek (`signals`: dir I/Q, `opt` = nem kap magától címet), modell (`build`), munkadarabok |
+| `src/scene.js` | `.tgyar` adatmodell (`normalizeScene`), I/O-címek (`bitAddr`, `freeAddr`, `ioProblems`), Studio-projekt készítése (`exportProject`) |
+| `src/sim.js` | fizika és működés (`Sim`, 10 ms-os rögzített lépés, `makeInst` elemenként `pre`/`post`/`sense`) – megjelenítés nélkül, Node-ban is |
+| `src/plc.js` | beépített PLC: a `core.js` fordítója és VM-je szimulált órával (`SoftPlc`) |
+| `src/view.js` / `src/ui.js` | Three.js megjelenítés / felület (`window.TaltosGyar` a tesztekhez) |
+Új elem: `ELEMENTS` tétel + `makeInst` ág (+ ha mozog/világít: `View.update`). Szalag: a kinematikus test sebessége a súrlódásba számít, a helyét
+lépésenként visszaállítjuk. A `h` munkamagasság közös szint: minden elem ehhez igazodik. Elemforgatás `rot` = 0..3 × 90°. Vezérlés: `mode`
+'kezi' (kimenetek az I/O-táblából) vagy 'plc'. A `.taltos` a jelenetbe ágyazva mentődik; Chrome/Edge alatt a megnyitott fájlt figyeli, és a
+Studióban mentett program magától frissül (`watchPlc`). Kényszer (`sim.force`) = hibaszimulálás. Egy jelenetet egy PLC vezérel; a PLC-k közti
+kommunikáció, a HMI és az analóg jelek még nincsenek benne. Idegen gyárszimulátor neve a felületre nem kerülhet.
+Teszt: `tests/factory.test.js` (CI-ben is), `tests/ui_factory.py`.
+
 ## Tesztek (minden változtatás után)
 ```
+(cd factory && npm ci && npm run build) && node tests/factory.test.js && python3 tests/ui_factory.py /tmp/shots     # Táltos Gyár
 node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
@@ -937,4 +957,5 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    közösen használva; saját build (`dist/TaltosGyar.html`, Pages alútvonal) és saját Electron-exe. Javasolt első lépés (MVP):
    2D jelenetszerkesztő (szalag, henger + szelep, érzékelők, darabforrás/-nyelő) + futtatás beágyazott VM-mel (a `.taltos`
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
-   Nyitott: modellfájl-formátum (saját JSON, `.tgyar`), a Studio ↔ Gyár kapcsolat módja (BroadcastChannel / helyi WebSocket).
+   ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
+   válogatószalag. Következő: élő kapcsolat a Studióval (online megfigyelés), analóg elemek, több elem, exe, fizikai PLC USB-n.

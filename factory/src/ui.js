@@ -1,0 +1,413 @@
+// Táltos Gyár – felület: építés, futtatás, I/O-tábla, PLC-kapcsolat
+import RAPIER from '@dimforge/rapier3d-compat';
+import { ELEMENTS, CATEGORIES, PARTS, defaultParams, signalsOf } from './elements.js';
+import * as Sc from './scene.js';
+import { Sim, DT } from './sim.js';
+import { SoftPlc } from './plc.js';
+import { View } from './view.js';
+import { EXAMPLES } from './examples.js';
+
+const VERSION = '0.1.0', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const $ = (s) => document.querySelector(s);
+function h(tag, a, ...ch) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(a || {})) { if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v === true) e.setAttribute(k, ''); else if (v !== false && v !== null && v !== undefined) e.setAttribute(k, v); }
+  for (const c of ch.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
+  return e;
+}
+const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0 };
+let view, thumbs = {};
+
+function toast(msg, cls, ms) { const t = h('div', { class: cls || '', role: 'status' }, msg); $('#toasts').append(t); setTimeout(() => t.remove(), ms || 3800); }
+function modal(title, body, buttons) {
+  return new Promise((res) => {
+    const prev = document.activeElement;
+    const close = (v) => { m.remove(); document.removeEventListener('keydown', key, true); if (prev && prev.focus) prev.focus(); res(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } };
+    const m = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, onpointerdown: (e) => { if (e.target === m) close(null); } },
+      h('div', {}, h('h2', {}, title), body, h('div', { class: 'row' }, buttons.map((b) => h('button', { class: b.cls || '', onclick: () => close(b.value) }, b.label)))));
+    document.body.append(m); document.addEventListener('keydown', key, true); m.querySelector('.row button:last-child').focus();
+  });
+}
+
+// ---------------- Jelenet, visszavonás ----------------
+const elem = (id) => A.scene.elems.find((e) => e.id === id);
+const snap = () => JSON.stringify({ name: A.scene.name, elems: A.scene.elems });
+function change(fn) { const s = snap(); fn(); if (snap() === s) return; A.undo.push(s); if (A.undo.length > 100) A.undo.shift(); A.redo = []; touched(); }
+function touched() { A.dirty = true; view.sync(A.scene.elems); render(); autosave(); }
+function step(from, to) { if (A.sim || !from.length) return; to.push(snap()); Object.assign(A.scene, JSON.parse(from.pop())); A.sel = A.sel.filter(elem); touched(); view.select(A.sel); }
+let saveT = 0;
+function autosave() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(AUTOSAVE, JSON.stringify(fileData())); } catch (e) { void e; } }, 400); }
+function fileData() { return Object.assign({}, A.scene, { cam: view.getCam(), saved: new Date().toISOString() }); }
+function loadScene(s, file) {
+  stopSim();
+  A.scene = Sc.normalizeScene(s); A.undo = []; A.redo = []; A.sel = []; A.place = null; view.setGhost(null); A.dirty = false; A.file = file || null; A.plc = null; A.plcFile = null;
+  if (A.scene.plc) loadPlc(A.scene.plc.sol, A.scene.plc.plcId, A.scene.plc.file, true);
+  view.sync(A.scene.elems); view.select([]);
+  if (A.scene.cam) view.setCam(A.scene.cam); else view.home();
+  if (A.scene.elems.length && !A.scene.cam) view.fit();
+  render(); autosave();
+}
+async function confirmLose() { return !A.dirty || await modal('Nem mentett változások', h('p', {}, 'A jelenet módosításai elvesznek. Folytatod?'), [{ label: 'Eldobom a változásokat', value: true }, { label: 'Mégse', value: false, cls: 'pri' }]); }
+
+// ---------------- Fájlok ----------------
+const PICK = typeof window.showOpenFilePicker === 'function';
+async function openFile(ext, desc) {
+  if (PICK) { try { const [f] = await window.showOpenFilePicker({ types: [{ description: desc, accept: { 'application/json': [ext] } }] }); const file = await f.getFile(); return { name: file.name, text: await file.text(), handle: f, at: file.lastModified }; } catch (e) { if (e.name === 'AbortError') return null; } }
+  return new Promise((res) => { const i = h('input', { type: 'file', accept: ext, onchange: async () => { const f = i.files[0]; res(f ? { name: f.name, text: await f.text(), handle: null } : null); }, oncancel: () => res(null) }); i.click(); });
+}
+async function saveFile(name, text, ext, desc, handle) {
+  if (PICK) {
+    try { const f = handle || await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { 'application/json': [ext] } }] }); const w = await f.createWritable(); await w.write(text); await w.close(); return f; }
+    catch (e) { if (e.name === 'AbortError') return null; }
+  }
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return true;
+}
+const safe = (s) => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'jelenet';
+const parse = (t) => { try { return JSON.parse(t); } catch (e) { throw new Error('A fájl sérült vagy nem a várt formátumú.'); } };
+async function openScene() {
+  if (!await confirmLose()) return;
+  const f = await openFile('.tgyar', 'Táltos Gyár jelenet'); if (!f) return;
+  try { loadScene(parse(f.text), f.handle); toast('Megnyitva: ' + f.name); } catch (e) { toast(e.message, 'err', 6000); }
+}
+async function saveScene(as) {
+  const r = await saveFile(safe(A.scene.name) + '.tgyar', JSON.stringify(fileData(), null, 1), '.tgyar', 'Táltos Gyár jelenet', as ? null : A.file);
+  if (r) { if (r !== true) A.file = r; A.dirty = false; renderTop(); toast('A jelenet elmentve.'); }
+}
+
+// ---------------- PLC ----------------
+function loadPlc(sol, plcId, file, quiet) {
+  let p;
+  try { p = new SoftPlc().load(sol, plcId); } catch (e) { toast('A PLC-projekt nem tölthető be: ' + e.message, 'err', 7000); return false; }
+  A.plc = p; A.scene.plc = { sol, plcId: p.plc.id, file: file || '' };
+  if (A.sim) { A.sim.plc = p; if (A.scene.mode === 'plc') p.run(A.sim.ms); }
+  if (p.errors.length) toast(`A PLC-programban ${p.errors.length} hiba van, így nem futtatható. Részletek a PLC lapon.`, 'err', 6000);
+  else if (!quiet) toast(`${p.plc.device.name} betöltve` + (file ? ` (${file})` : '') + '.');
+  return true;
+}
+async function openPlc() {
+  const f = await openFile('.taltos', 'TaltosPLC-projekt'); if (!f) return;
+  let sol; try { sol = parse(f.text); } catch (e) { toast(e.message, 'err', 6000); return; }
+  if (!loadPlc(sol, null, f.name)) return;
+  A.plcFile = f.handle ? { h: f.handle, at: f.at } : null; A.scene.mode = 'plc'; if (A.sim) A.plc.run(A.sim.ms);
+  const n = Sc.assignByName(A.scene, A.plc.plc.tags); if (n) toast(`${n} jel a változó neve alapján címet kapott.`);
+  if (A.sim) A.sim.rewire();
+  A.tab = 'plc'; touched();
+}
+// a megnyitott .taltos fájl figyelése: a Studióban mentett program magától frissül
+let watching = false;
+async function watchPlc() {
+  const w = A.plcFile; if (!w || watching) return; watching = true;
+  try {
+    const f = await w.h.getFile();
+    if (f.lastModified !== w.at) {
+      const sol = parse(await f.text()); w.at = f.lastModified;
+      if (A.plcFile === w && loadPlc(sol, A.scene.plc.plcId, f.name, true)) { if (!A.plc.errors.length) toast('A PLC-program frissült a mentett fájlból' + (A.sim ? ', és újraindult.' : '.')); touched(); }
+    }
+  } catch (e) { void e; /* éppen íródik: a következő körben újra */ }
+  watching = false;
+}
+async function exportPlc() {
+  const x = Sc.exportProject(A.scene);
+  if (!x.plc.tags.length) { toast('Még egyik jelnek sincs címe: előbb ossz ki címeket az I/O-táblában.', 'warn'); return; }
+  const r = await saveFile(safe(A.scene.name) + '.taltos', JSON.stringify(x.sol, null, 1), '.taltos', 'TaltosPLC-projekt');
+  if (!r) return;
+  loadPlc(x.sol, x.plc.id, safe(A.scene.name) + '.taltos', true);
+  A.plcFile = r !== true && r.getFile ? { h: r, at: (await r.getFile()).lastModified } : null;
+  toast(`PLC-projekt elmentve (${x.added} új változó). Nyisd meg a TaltosPLC Studióban, és írd meg hozzá a programot.`, '', 7000); touched();
+}
+function setMode(m) {
+  if (m === 'plc' && !A.plc) { A.tab = 'plc'; render(); toast('Előbb nyiss meg egy PLC-projektet (.taltos), vagy tölts be egy kész példát.', 'warn'); return; }
+  A.scene.mode = m; if (A.sim) { A.sim.manual.clear(); if (m === 'plc') A.plc.run(A.sim.ms); else if (A.plc) A.plc.stop(); }
+  A.dirty = true; render(); autosave();
+}
+
+// ---------------- Futtatás ----------------
+function play() {
+  if (!A.sim) {
+    cancelPlace(); A.sim = new Sim(RAPIER, A.scene, A.plc, (Math.random() * 1e9) | 0); A.acc = 0;
+    if (A.scene.mode === 'plc') { if (!A.plc || !A.plc.run(0)) toast('A PLC-program hibás, ezért a gép PLC nélkül indul. Részletek a PLC lapon.', 'err', 6000); }
+  }
+  A.playing = true; render();
+}
+function pause() { A.playing = false; render(); }
+function stopSim() { if (A.sim) { A.sim.free(); A.sim = null; } if (A.plc) A.plc.stop(); A.playing = false; if (view) { view.update(null, 1); render(); } }
+function advance(sec) { if (!A.sim) return; const st = A.plc && A.plc.state; for (let i = Math.round(sec / DT); i > 0; i--) A.sim.step(); if (A.plc && A.plc.state !== st) { if (A.plc.state === 'HIBA') toast('A PLC HIBA állapotba lépett: ' + A.plc.fault, 'err', 7000); render(); } }
+
+// ---------------- Építés ----------------
+function startPlace(type, src) {
+  if (A.sim) { toast('Építeni álló gépnél lehet: előbb nyomd meg a Leállítás gombot.', 'warn'); return; }
+  A.place = src ? { type: src.type, p: structuredClone(src.p), rot: src.rot, io: {}, x: 0, z: 0, visible: false } : { type, p: defaultParams(type), rot: 0, x: 0, z: 0, visible: false };
+  // új elem a kijelölt (vagy utoljára lerakott) elem munkamagasságán
+  const ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && 'h' in e.p); if (!src && ref && 'h' in A.place.p) A.place.p.h = ref.p.h;
+  A.sel = []; view.select([]); render();
+}
+function cancelPlace() { if (!A.place) return; A.place = null; view.setGhost(null); render(); }
+const lim = (v) => Math.max(-Sc.LIMIT, Math.min(Sc.LIMIT, v)), grid = (v, s) => lim(Math.round(v / s) * s);
+function movePlace(ev) {
+  const p = view.onPlane(ev, 0); if (!p || !A.place) return;
+  Object.assign(A.place, { x: grid(p.x, SNAP), z: grid(p.z, SNAP), visible: true }); view.setGhost(A.place);
+}
+function putPlace(keep) {
+  const g = A.place; if (!g || !g.visible) return;
+  change(() => { const e = Sc.createElem(A.scene, g.type, g.x, g.z, g.rot, g.p); A.scene.elems.push(e); Sc.assignFree(A.scene, [e], A.plc && A.plc.pinList); A.sel = [e.id]; });
+  A.tab = 'elem'; if (!keep) { A.place = null; view.setGhost(null); } view.select(A.sel); render();
+}
+function select(ids) { A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
+function rotate() {
+  if (A.place) { A.place.rot = (A.place.rot + 3) % 4; view.setGhost(A.place); return; }
+  if (A.sim || !A.sel.length) return;
+  const es = A.sel.map(elem), cx = grid(es.reduce((s, e) => s + e.x, 0) / es.length, SNAP), cz = grid(es.reduce((s, e) => s + e.z, 0) / es.length, SNAP);
+  change(() => es.forEach((e) => { const dx = e.x - cx, dz = e.z - cz; if (es.length > 1) { e.x = lim(cx - dz); e.z = lim(cz + dx); } e.rot = (e.rot + 3) % 4; }));
+}
+function remove() { if (A.sim || !A.sel.length) return; change(() => { A.scene.elems = A.scene.elems.filter((e) => !A.sel.includes(e.id)); A.sel = []; }); view.select([]); render(); }
+function paste(list) {
+  if (A.sim || !list || !list.length) return;
+  change(() => { A.sel = list.map((s) => { const e = Sc.createElem(A.scene, s.type, lim(s.x + 1), lim(s.z + 1), s.rot, structuredClone(s.p)); A.scene.elems.push(e); Sc.assignFree(A.scene, [e], A.plc && A.plc.pinList); return e.id; }); });
+  view.select(A.sel); render();
+}
+function nudge(dx, dz) { change(() => A.sel.map(elem).forEach((e) => { e.x = lim(e.x + dx); e.z = lim(e.z + dz); })); }
+
+// ---------------- Egér ----------------
+function bindMouse() {
+  const c = view.r.domElement; let act = null;
+  c.addEventListener('pointerdown', (ev) => {
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (ev.button !== 0 || act) return;
+    const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
+    if (A.place) { movePlace(ev); act = { k: 'place', x: ev.clientX, y: ev.clientY }; return; }
+    const hit = view.pick(ev);
+    if (A.sim) {
+      if (hit && hit.part) { take(); act = { k: 'grab', q: hit.part }; A.sim.grab = { q: hit.part, to: Object.assign({}, hit.part.pos) }; return; }
+      if (hit && ELEMENTS[elem(hit.id).type].press) { take(); act = { k: 'press', id: hit.id }; A.sim.press(hit.id, true); return; }
+      act = { k: 'click', hit, x: ev.clientX, y: ev.clientY }; return;
+    }
+    if (hit) {
+      const multi = ev.ctrlKey || ev.shiftKey;
+      if (multi) select(A.sel.includes(hit.id) ? A.sel.filter((i) => i !== hit.id) : A.sel.concat(hit.id)); else if (!A.sel.includes(hit.id)) select([hit.id]);
+      take(); act = { k: 'drag', y0: hit.point.y, from: hit.point.clone(), x: ev.clientX, y: ev.clientY, org: A.sel.map((id) => ({ e: elem(id), x: elem(id).x, z: elem(id).z })), moved: false, before: snap() };
+    } else act = { k: 'click', hit: null, x: ev.clientX, y: ev.clientY };
+  });
+  c.addEventListener('pointermove', (ev) => {
+    if (A.place) { movePlace(ev); return; }
+    if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && ELEMENTS[elem(hit.id).type].press ? 'press' : ''; } return; }
+    if (act.k === 'grab' && A.sim) { const p = view.onFacing(ev, act.q.pos); if (p) A.sim.grab = { q: act.q, to: { x: lim(p.x), y: Math.max(0.3, Math.min(6, p.y)), z: lim(p.z) } }; }
+    if (act.k === 'drag') {
+      if (!act.moved && Math.hypot(ev.clientX - act.x, ev.clientY - act.y) < 5) return;
+      const p = view.onPlane(ev, act.y0); if (!p) return; act.moved = true;
+      const dx = Math.round((p.x - act.from.x) / SNAP) * SNAP, dz = Math.round((p.z - act.from.z) / SNAP) * SNAP;
+      for (const o of act.org) { o.e.x = lim(o.x + dx); o.e.z = lim(o.z + dz); }
+      view.sync(A.scene.elems);
+    }
+  });
+  const end = (ev) => {
+    if (!act) return; const a = act; act = null; view.ctl.enabled = true;
+    const still = Math.hypot(ev.clientX - (a.x || 0), ev.clientY - (a.y || 0)) < 5;
+    if (a.k === 'place' && still && ev.type === 'pointerup') putPlace(ev.shiftKey);
+    if (a.k === 'grab' && A.sim) A.sim.grab = null;
+    if (a.k === 'press' && A.sim) A.sim.press(a.id, false);
+    if (a.k === 'click' && still) select(a.hit ? [a.hit.id] : []);
+    if (a.k === 'drag' && a.moved && snap() !== a.before) { A.undo.push(a.before); A.redo = []; touched(); }
+  };
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (A.place) cancelPlace(); });
+}
+// elem behúzása a katalógusból: kattintásra a kurzorra kerül, húzásnál az elengedés helyére
+function catDown(ev, type) {
+  if (ev.button !== 0) return;
+  const x = ev.clientX, y = ev.clientY; let drag = false;
+  const mv = (e) => { if (!drag && Math.hypot(e.clientX - x, e.clientY - y) > 6) { drag = true; startPlace(type); } if (drag) movePlace(e); };
+  const up = (e) => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (!drag) return; suppress = true; setTimeout(() => { suppress = false; }, 0); const b = $('#stage').getBoundingClientRect(); if (e.clientX > b.left && e.clientX < b.right && e.clientY > b.top && e.clientY < b.bottom) { movePlace(e); putPlace(); } else cancelPlace(); };
+  window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+}
+let suppress = false;
+
+function bindKeys() {
+  window.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || $('.modal'), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && k === 's') { e.preventDefault(); saveScene(e.shiftKey); return; }
+    if (typing) return;
+    const go = (fn) => { e.preventDefault(); fn(); };
+    if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) A.clip = structuredClone(A.sel.map(elem)); } else if (k === 'v') go(() => paste(A.clip)); else if (k === 'd') go(() => paste(A.sel.map(elem))); else if (k === 'a' && !A.sim) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
+    if (k === 'escape') { if (A.place) cancelPlace(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
+    else if (k === 'f5') go(() => (A.playing ? pause() : play()));
+    else if (k.startsWith('arrow') && A.sel.length && !A.sim) go(() => { const s = e.shiftKey ? 1 / 16 : SNAP; nudge(k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0); });
+  });
+}
+
+// ---------------- Rajzolás: felső sáv ----------------
+const LOGO = '<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#f2a81d" d="M1 5h2V4h1V3h1v2h1V4h1V3h1v2h1V1h2v10H1z"/><path fill="#1b1f23" d="M3 7h2v2H3zM7 7h2v2H7z"/></svg>';
+function renderTop() {
+  const t = $('#top'), run = !!A.sim, logo = h('span', { class: 'logo' }); logo.innerHTML = LOGO; logo.append('Táltos Gyár');
+  const ex = h('div', { class: 'menu' }, h('button', { id: 'ex-btn', 'aria-haspopup': 'true', onclick: (e) => { e.stopPropagation(); const o = ex.querySelector('div'); if (o) { o.remove(); return; }
+    ex.append(h('div', {}, EXAMPLES.map((x) => h('button', { 'data-ex': x.id, onclick: async () => { ex.querySelector('div').remove(); if (await confirmLose()) loadScene(x.make()); } }, x.name, h('small', {}, x.desc))))); } }, 'Példák ▾'));
+  t.replaceChildren(...[logo,
+    h('button', { onclick: async () => { if (await confirmLose()) loadScene(Sc.createScene()); } }, 'Új'), h('button', { onclick: openScene }, 'Megnyitás'), h('button', { id: 'save', onclick: () => saveScene(), title: 'Ctrl+S' }, 'Mentés' + (A.dirty ? ' *' : '')), ex,
+    h('span', { class: 'sep' }), h('button', { title: 'Visszavonás (Ctrl+Z)', 'aria-label': 'Visszavonás', disabled: run || !A.undo.length, onclick: () => step(A.undo, A.redo) }, '↶'), h('button', { title: 'Újra (Ctrl+Y)', 'aria-label': 'Újra', disabled: run || !A.redo.length, onclick: () => step(A.redo, A.undo) }, '↷'),
+    h('span', { class: 'sp' }),
+    !A.playing ? h('button', { id: 'play', class: 'go', title: 'F5', onclick: play }, run ? '▶ Folytatás' : '▶ Indítás') : h('button', { id: 'pause', title: 'F5', onclick: pause }, '❚❚ Szünet'),
+    h('button', { id: 'stop', disabled: !run, onclick: stopSim }, '■ Leállítás'),
+    h('select', { title: 'Szimuláció sebessége', 'aria-label': 'Szimuláció sebessége', onchange: (e) => { A.speed = +e.target.value; } }, [0.25, 0.5, 1, 2, 4].map((v) => h('option', { value: v, selected: v === A.speed }, String(v).replace('.', ',') + '×'))),
+    h('span', { class: 'sep' }),
+    h('span', { class: 'seg', role: 'group', 'aria-label': 'Vezérlés' }, h('button', { id: 'm-kezi', class: A.scene.mode === 'kezi' ? 'on' : '', title: 'A kimeneteket te kapcsolod az I/O-táblában', onclick: () => setMode('kezi') }, 'Kézi'), h('button', { id: 'm-plc', class: A.scene.mode === 'plc' ? 'on' : '', title: 'A kimeneteket a PLC-program vezérli', onclick: () => setMode('plc') }, 'PLC')),
+    A.scene.mode === 'plc' && A.plc ? h('span', { class: 'st ' + A.plc.state, id: 'plc-st' }, A.plc.state) : null,
+    h('span', { class: 'sp' }),
+    h('button', { class: A.labels ? 'on' : '', 'aria-pressed': String(A.labels), onclick: () => { A.labels = !A.labels; renderTop(); } }, 'Feliratok'), h('button', { class: 'wide-only', title: 'F', onclick: () => view.fit() }, 'Teljes nézet'), h('button', { onclick: help }, 'Súgó')].filter(Boolean));
+}
+function help() {
+  const r = (a, b) => h('tr', {}, h('td', {}, a), h('td', {}, b));
+  modal('Kezelés', h('div', {}, h('table', {}, h('tbody', {},
+    r('Elem lerakása', 'Kattints a katalógusban, majd a padlóra (Shift: több egymás után), vagy húzd be.'), r('R', 'Forgatás 90°-kal'), r('Húzás, nyilak', 'Mozgatás negyed cellánként; Shift + nyíl: egy voxel'),
+    r('Ctrl/Shift + kattintás', 'Több elem kijelölése'), r('Ctrl+C, V, D, Z, Y, S', 'Másolás, beillesztés, kettőzés, visszavonás, újra, mentés'), r('Delete', 'Törlés'),
+    r('Húzás üres helyen', 'Kamera forgatása; jobb gombbal eltolás, görgővel közelítés; F: minden a képbe'), r('F5', 'Indítás és szünet'),
+    r('Futás közben', 'A gombokat kattintva kezeled, a darabokat az egérrel megfoghatod és áthelyezheted.'), r('Kényszer', 'Az I/O-táblában egy jel 0-ra vagy 1-re rögzíthető: így próbálható ki egy beragadt érzékelő.'))),
+    h('p', {}, `Táltos Gyár ${VERSION}. Felhasznált nyílt forráskódú könyvtárak: three.js (MIT), Rapier (Apache 2.0).`)), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
+}
+function renderCat() {
+  $('#cat').replaceChildren(...CATEGORIES.map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(ELEMENTS).filter(([, d]) => d.cat === c).map(([t, d]) =>
+    h('button', { class: 'card' + (A.place && A.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Szállító|Darab|Munka|Gyűjtő|Nyomó|Vész|Jelző|Védő)(?=[a-zé])/, '$1\u00AD')))))));
+}
+
+// ---------------- Rajzolás: jobb oldal ----------------
+let live = [];           // futás közben frissülő mezők: fn()
+function renderSide() {
+  const tab = (k, l) => h('button', { class: A.tab === k ? 'on' : '', 'data-tab': k, onclick: () => { A.tab = k; renderSide(); } }, l);
+  const keep = $('#side .pane') ? $('#side .pane').scrollTop : 0;
+  live = [];
+  const p = h('div', { class: 'pane' }); (A.tab === 'plc' ? panePlc : paneElem)(p);
+  $('#side').replaceChildren(h('div', { class: 'tabs' }, tab('elem', 'Tulajdonságok'), tab('plc', 'PLC')), p); p.scrollTop = keep;
+}
+function paneElem(p) {
+  const e = A.sel.length === 1 && elem(A.sel[0]), run = !!A.sim;
+  if (A.sel.length > 1) { p.append(h('h2', {}, `${A.sel.length} elem kijelölve`), h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste(A.sel.map(elem)) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés'))); return; }
+  if (!e) {
+    p.append(h('h2', {}, 'Jelenet'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'sc-name', value: A.scene.name, disabled: run, onchange: (ev) => change(() => { A.scene.name = ev.target.value.trim() || 'Jelenet'; }) })));
+    const st = h('div', { class: 'stat' }); p.append(st);
+    const f = () => { const s = A.sim, rows = [['Elemek', A.scene.elems.length]]; if (s) rows.push(['Idő', (s.ms / 1000).toFixed(1).replace('.', ',') + ' s'], ['Kiadott darab', s.spawned], ['Darab a pályán', s.parts.length]); st.replaceChildren(...rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))])); };
+    f(); live.push(f);
+    if (!A.scene.elems.length) p.append(h('p', {}, 'Válassz elemet a bal oldali katalógusból, és tedd le a csarnokban. Kész gépet a Példák menüben találsz.'));
+    return;
+  }
+  const d = ELEMENTS[e.type];
+  p.append(h('h2', {}, d.name), h('p', {}, d.desc),
+    h('label', { class: 'f wide' }, 'Név', h('input', { id: 'el-name', value: e.name, disabled: run, onchange: (ev) => { const v = ev.target.value.trim(); if (!v || A.scene.elems.some((x) => x !== e && x.name.toLowerCase() === v.toLowerCase())) { toast(v ? 'Ilyen nevű elem már van.' : 'A név nem lehet üres.', 'err'); ev.target.value = e.name; return; } change(() => { e.name = v; }); } })));
+  for (const q of d.params) {
+    const set = (v) => change(() => { e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [q.key]: v })); });
+    if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
+    else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => set(ev.target.value) }, Object.entries(q.options).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
+  }
+  p.append(h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste([e]) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
+  const sg = signalsOf(e);
+  if (sg.length) {
+    p.append(h('h4', {}, 'Jelek'));
+    const st = h('div', { class: 'stat' }); p.append(st);
+    for (const s of sg) { const v = h('span', { class: 'val' }); st.append(h('span', {}, s.label), h('span', {}, v, ' ', e.io[s.key] || 'nincs címe')); const f = () => paint(v, e.id + '.' + s.key); f(); live.push(f); }
+  }
+  if (e.type === 'lada') {
+    const st = h('div', { class: 'stat' }); p.append(h('h4', {}, 'Beérkezett darabok'), st);
+    const f = () => { const i = A.sim && A.sim.byId.get(e.id); st.replaceChildren(...Object.entries(PARTS).flatMap(([k, q]) => [h('span', {}, q.name), h('span', {}, String(i ? i.kinds[k] || 0 : 0))])); }; f(); live.push(f);
+  }
+}
+function panePlc(p) {
+  const c = A.plc;
+  p.append(h('h2', {}, 'PLC-program'));
+  if (!c) p.append(h('p', {}, 'A gépet a TaltosPLC Studióban írt program vezérelheti, a beépített szimulált PLC futtatja. A Studio nélkül kézi vezérléssel is kipróbálhatod.'));
+  else {
+    const plcs = c.sol.devices.filter((x) => x.type === 'plc');
+    p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, A.scene.plc.file || c.sol.name), h('span', {}, 'PLC'), plcs.length > 1 ? h('select', { onchange: (e) => { loadPlc(A.scene.plc.sol, e.target.value, A.scene.plc.file); touched(); } }, plcs.map((x) => h('option', { value: x.id, selected: x.id === c.plc.id }, x.device.name))) : h('span', {}, c.plc.device.name), h('span', {}, 'Állapot'), h('span', { class: 'st ' + c.state }, c.state)));
+    if (c.fault) p.append(h('ul', { class: 'errs' }, h('li', {}, c.fault)));
+    if (c.errors.length) p.append(h('h4', {}, 'Fordítási hibák'), h('ul', { class: 'errs' }, c.errors.slice(0, 30).map((m) => h('li', {}, m))));
+    p.append(h('p', {}, A.plcFile ? 'A fájlt figyelem: amikor a Studióban mented, a program itt magától frissül.' : 'A program a jelenettel együtt mentődik.'));
+    if (A.sim && A.scene.mode === 'plc') p.append(h('div', { class: 'row' }, c.state === 'RUN' ? h('button', { onclick: () => { c.stop(); render(); } }, 'STOP') : h('button', { class: 'go', disabled: !c.vm, onclick: () => { c.run(A.sim.ms); render(); } }, 'RUN')));
+  }
+  p.append(h('div', { class: 'row' }, h('button', { id: 'plc-open', class: c ? '' : 'pri', onclick: openPlc }, 'PLC-projekt megnyitása (.taltos)…'), h('button', { id: 'plc-export', onclick: exportPlc }, 'PLC-projekt mentése a Studióhoz…'),
+    c ? h('button', { onclick: () => { stopSim(); A.plc = null; A.plcFile = null; A.scene.plc = null; A.scene.mode = 'kezi'; touched(); } }, 'PLC leválasztása') : null));
+  p.append(h('p', {}, 'A mentett projektben a gép jelei kész PLC-változóként szerepelnek a kiosztott címekkel. Meglévő program mellé csak a hiányzó változók kerülnek be.'));
+}
+
+// ---------------- Rajzolás: I/O-tábla ----------------
+let ioRefs = [];
+function paint(el, key) { const v = A.sim ? A.sim.value(key) : 0; el.className = 'val' + (v ? ' v1' : '') + (A.sim && A.sim.force.has(key) ? ' force' : ''); if (el.textContent !== String(v)) el.textContent = String(v); }
+function renderIo() {
+  const list = Sc.ioList(A.scene), bad = Sc.ioProblems(A.scene, A.plc && A.plc.pins), keep = $('#io .tbl') ? $('#io .tbl').scrollTop : 0, run = !!A.sim, kezi = A.scene.mode === 'kezi';
+  ioRefs = [];
+  const rows = list.map((r) => {
+    const a = r.addr && Sc.bitAddr(r.addr, r.sig.dir), tag = a && A.plc && A.plc.tagAt.get(a.text), Qk = r.sig.dir === 'Q' && kezi && run;
+    const val = h(Qk ? 'button' : 'span', { class: 'val', 'data-val': r.key, title: Qk ? 'Kattintásra vált' : '', onclick: Qk ? () => { A.sim.manual.set(r.key, A.sim.manual.get(r.key) ? 0 : 1); paint(val, r.key); } : () => {} });
+    paint(val, r.key); ioRefs.push([val, r.key]);
+    const f = A.sim && A.sim.force.has(r.key) ? String(A.sim.force.get(r.key)) : '';
+    return h('tr', { class: A.sel.includes(r.elem.id) ? 'sel' : '', 'data-io': r.tag, onclick: (e) => { if (!/INPUT|SELECT|BUTTON/.test(e.target.tagName)) select([r.elem.id]); } },
+      h('td', {}, r.elem.name), h('td', { title: r.sig.hint || '' }, r.sig.label), h('td', {}, r.sig.dir === 'I' ? 'Bemenet' : 'Kimenet'),
+      h('td', {}, h('input', { class: 'addr' + (bad.has(r.key) ? ' bad' : ''), 'aria-label': `${r.elem.name} ${r.sig.label} címe`, value: r.addr, list: 'dl-' + r.sig.dir, placeholder: '—', onchange: (e) => { const v = e.target.value.trim(), n = v && Sc.bitAddr(v, r.sig.dir); change(() => { if (v) r.elem.io[r.sig.key] = n ? n.text : v; else delete r.elem.io[r.sig.key]; }); if (A.sim) A.sim.rewire(); } })),
+      h('td', {}, tag || (a && A.plc ? '(nincs változója)' : '')), h('td', {}, val),
+      h('td', {}, h('select', { 'aria-label': 'Kényszer', disabled: !run, onchange: (e) => { if (e.target.value === '') A.sim.force.delete(r.key); else A.sim.force.set(r.key, +e.target.value); } }, [['', '–'], ['0', '0'], ['1', '1']].map(([v, l]) => h('option', { value: v, selected: v === f }, l)))),
+      h('td', { class: 'msg' }, bad.get(r.key) || ''));
+  });
+  const dl = (dir) => { const o = new Map(); if (A.plc) for (const t of A.plc.pinList) if (t[1] === dir) o.set(t, ''); if (A.plc) for (const [t, n] of A.plc.tagAt) if (new RegExp(`^%${dir}\\d+\\.\\d$`).test(t)) o.set(t, n); return h('datalist', { id: 'dl-' + dir }, [...o].map(([t, n]) => h('option', { value: t }, n))); };
+  $('#io').className = A.ioOpen ? '' : 'closed';
+  $('#io').replaceChildren(h('div', { class: 'bar' }, h('button', { 'aria-expanded': String(A.ioOpen), onclick: () => { A.ioOpen = !A.ioOpen; renderIo(); view.resize(); } }, A.ioOpen ? '▾' : '▸', ' ', h('b', {}, 'I/O-tábla')), h('span', { class: 'dim' }, `${list.filter((r) => r.sig.dir === 'I' && r.addr).length} bemenet, ${list.filter((r) => r.sig.dir === 'Q' && r.addr).length} kimenet címezve` + (bad.size ? `, ${bad.size} hiba` : '')), h('span', { class: 'sp' }),
+    run && kezi ? h('span', { class: 'dim' }, 'Kézi vezérlés: a kimenetek értékére kattintva kapcsolsz.') : null,
+    h('button', { id: 'io-free', title: 'A cím nélküli fő jelek az első szabad címet kapják; a meglévők nem változnak', onclick: () => { let n = 0; change(() => { n = Sc.assignFree(A.scene, A.scene.elems, A.plc && A.plc.pinList); }); if (A.sim) A.sim.rewire(); toast(n ? `${n} jel kapott címet.` : 'Minden fő jelnek van címe.'); } }, 'Szabad címek kiosztása')),
+    h('div', { class: 'tbl' }, list.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Elem', 'Jel', 'Irány', 'Cím', 'PLC-változó', 'Érték', 'Kényszer', ''].map((x) => h('th', {}, x)))), h('tbody', {}, rows)) : h('p', { style: 'padding:0 12px;color:var(--dim)' }, 'Még nincs jeladó vagy beavatkozó a jelenetben.')), dl('I'), dl('Q'));
+  const t = $('#io .tbl'); if (t) t.scrollTop = keep;
+}
+function render() {
+  if (!view) return;
+  renderTop(); renderCat(); renderSide(); renderIo();
+  view.grid.visible = !A.sim; $('#stage').className = A.place ? 'place' : '';
+  $('#hint').textContent = A.place ? `${ELEMENTS[A.place.type].name}: kattints a helyére. R: forgatás, Shift + kattintás: több egymás után, Esc: mégse` : '';
+  document.title = (A.dirty ? '* ' : '') + A.scene.name + ' – Táltos Gyár';
+}
+
+// ---------------- Feliratok ----------------
+const labelEls = new Map();
+function updateLabels() {
+  const host = $('#labels'), seen = new Set(), pos = [];
+  if (A.labels) for (const e of A.scene.elems) {
+    const sg = signalsOf(e); if (!sg.length && !A.sel.includes(e.id)) continue;
+    const p = view.labelPos(e.id); if (!p) continue; seen.add(e.id);
+    let l = labelEls.get(e.id);
+    const html = e.name + '|' + sg.map((s) => (e.io[s.key] || '') + ':' + (A.sim ? A.sim.value(e.id + '.' + s.key) : 0)).join('|');
+    if (!l) { l = { el: h('div'), html: '' }; labelEls.set(e.id, l); host.append(l.el); }
+    if (l.html !== html) { l.html = html; l.el.replaceChildren(e.name, ...sg.filter((s) => e.io[s.key]).map((s) => h('i', { class: A.sim && A.sim.value(e.id + '.' + s.key) ? 'v1' : '' }, e.io[s.key])));
+      l.w = l.el.offsetWidth; }
+    pos.push({ l, x: p.x, y: p.y });
+  }
+  // egymást takaró feliratok: a hátrébb lévő feljebb csúszik
+  pos.sort((a, b) => b.y - a.y);
+  pos.forEach((a, i) => {
+    for (let k = 0, again = true; again && k < 12; k++) { again = false; for (let j = 0; j < i; j++) { const b = pos[j]; if (Math.abs(a.x - b.x) < (a.l.w + b.l.w) / 2 + 3 && Math.abs(a.y - b.y) < 22) { a.y = b.y - 22; again = true; } } }
+    a.l.el.style.left = a.x.toFixed(1) + 'px'; a.l.el.style.top = a.y.toFixed(1) + 'px';
+  });
+  for (const [id, l] of labelEls) if (!seen.has(id)) { l.el.remove(); labelEls.delete(id); }
+}
+let last = 0, liveAt = 0, manualClock = false;
+function draw() {
+  view.update(A.sim, A.playing ? Math.min(1, A.acc / DT) : 1, A.plc && A.scene.mode === 'plc' ? A.plc.state : '');
+  view.render(); updateLabels();
+}
+function refreshLive() { for (const [el, k] of ioRefs) paint(el, k); for (const f of live) f(); const s = $('#plc-st'); if (s && A.plc && s.textContent !== A.plc.state) render(); }
+function frame(t) {
+  if (!manualClock) requestAnimationFrame(frame); else return;
+  const dt = Math.min(0.1, (t - last) / 1000); last = t;
+  if (A.sim && A.playing) { A.acc += dt * A.speed; const n = Math.floor(A.acc / DT + 1e-9); if (n > 0) { const t0 = performance.now(); let k = 0; for (; k < n; k++) { advance(DT); if (performance.now() - t0 > 40) break; } A.acc = k < n ? 0 : A.acc - n * DT; } }
+  if (t - liveAt > 80) { liveAt = t; refreshLive(); }
+  draw();
+}
+
+async function main() {
+  try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
+  await RAPIER.init();
+  bindMouse(); view.startControls();
+  thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' ? { len: 2 } : {})]));
+  bindKeys();
+  new ResizeObserver(() => { view.resize(); draw(); }).observe($('#stage'));
+  let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
+  try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
+  document.addEventListener('click', () => { const m = $('.menu > div'); if (m) m.remove(); });
+  window.addEventListener('beforeunload', (e) => { if (A.dirty) e.preventDefault(); });
+  setInterval(watchPlc, 1500);
+  window.TaltosGyar = { A, view, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  requestAnimationFrame((t) => { last = t; frame(t); });
+}
+main();

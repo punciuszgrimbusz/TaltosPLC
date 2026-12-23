@@ -69,6 +69,7 @@ firmware/TaltosPLC_Runtime/
   tplc_vm.h          a virtuális gép C++-ban (bitre azonos a szimulátorral)
   TaltosPLC_Runtime.ino  ESP32 runtime: lábak, soros protokoll, tárolás
 desktop/             Electron asztali alkalmazás
+factory/             Táltos Gyár: önálló voxeles 3D folyamatszimulátor (webes: …/TaltosPLC/gyar/)
 launcher/            Windows indító a webes változathoz
 tests/               egységtesztek, JS<->C++ keresztellenőrzés, firmware protokollteszt, felület-tesztek
 tools/build.js       egyfájlos változat: dist/TaltosPLC.html

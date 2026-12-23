@@ -1,0 +1,130 @@
+// A jelenet adatmodellje (.tgyar): elemek, I/O-címek, csatolt PLC-projekt
+import T from '../../app/src/core.js';
+import { ELEMENTS, defaultParams, signalsOf } from './elements.js';
+
+export const FORMAT = 'taltos-gyar';
+let seq = 0;
+export const newId = () => 'e' + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
+
+export const createScene = (name) => ({ format: FORMAT, version: 1, name: name || 'Új jelenet', elems: [], plc: null, mode: 'kezi', cam: null });
+
+export function uniqueName(scene, prefix) {
+  const used = new Set(scene.elems.map((e) => e.name.toLowerCase()));
+  for (let i = 1; ; i++) if (!used.has((prefix + '_' + i).toLowerCase())) return prefix + '_' + i;
+}
+export function createElem(scene, type, x, z, rot, p) {
+  const e = { id: newId(), type, name: uniqueName(scene, ELEMENTS[type].prefix), x: x || 0, z: z || 0, rot: rot || 0, p: Object.assign(defaultParams(type), p || {}), io: {} };
+  return e;
+}
+
+const clampNum = (v, d) => { v = +v; if (!Number.isFinite(v)) v = d.def; return Math.min(d.max, Math.max(d.min, v)); };
+export function normalizeParams(type, p) {
+  const out = {};
+  for (const d of ELEMENTS[type].params) {
+    const v = p && p[d.key];
+    if (d.kind === 'num') out[d.key] = clampNum(v === undefined || v === '' ? d.def : v, d);
+    else out[d.key] = v in d.options ? v : d.def;
+  }
+  return out;
+}
+export const LIMIT = 19;          // a csarnok fele, cella
+export function normalizeScene(s) {
+  if (!s || s.format !== FORMAT || !Array.isArray(s.elems)) throw new Error('Ez nem Táltos Gyár jelenetfájl (.tgyar).');
+  if (+s.version > 1) throw new Error('Ezt a jelenetet a Táltos Gyár újabb változata mentette – frissítsd a programot.');
+  const out = createScene(String(s.name || 'Jelenet'));
+  const ids = new Set();
+  for (const e of s.elems) {
+    if (!e || !Object.hasOwn(ELEMENTS, e.type)) continue;
+    const id = e.id && !ids.has(e.id) ? String(e.id) : newId();
+    ids.add(id);
+    const pos = (v) => Math.max(-LIMIT, Math.min(LIMIT, +v || 0));
+    const io = {};
+    for (const [k, v] of Object.entries(e.io || {})) if (typeof v === 'string' && v) io[k] = v;
+    out.elems.push({ id, type: e.type, name: String(e.name || ELEMENTS[e.type].prefix), x: pos(e.x), z: pos(e.z), rot: ((Math.round(+e.rot) || 0) % 4 + 4) % 4, p: normalizeParams(e.type, e.p), io });
+  }
+  if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
+  out.mode = s.mode === 'plc' && out.plc ? 'plc' : 'kezi';
+  out.cam = s.cam && Array.isArray(s.cam.pos) && Array.isArray(s.cam.target) ? s.cam : null;
+  return out;
+}
+
+// ---- I/O-címek ----
+// bitcím ellenőrzése: { text, area, offset, bit } vagy null
+export function bitAddr(text, dir) {
+  const a = T.parseAddress(String(text || '').trim());
+  if (!a || a.db !== undefined || a.width !== 0) return null;
+  if (a.area !== (dir === 'I' ? T.AREA.I : T.AREA.Q) || a.offset >= 64) return null;
+  return a;
+}
+export function ioList(scene) {
+  const out = [];
+  for (const e of scene.elems) for (const s of signalsOf(e)) out.push({ elem: e, sig: s, addr: e.io[s.key] || '', key: e.id + '.' + s.key, tag: e.name + '_' + s.key });
+  return out;
+}
+// hibák: kulcs → szöveg. Kimenetet több elem is olvashat, bemenetre csak egy érzékelő köthető.
+export function ioProblems(scene, pins) {
+  const out = new Map(), seen = new Map();
+  for (const r of ioList(scene)) {
+    if (!r.addr) continue;
+    const a = bitAddr(r.addr, r.sig.dir);
+    if (!a) { out.set(r.key, `Hibás cím: ${r.sig.dir === 'I' ? '%I0.0' : '%Q0.0'} formájú bitcím kell.`); continue; }
+    if (r.sig.dir === 'I') {
+      if (seen.has(a.text)) { out.set(r.key, `${a.text} már foglalt: ${seen.get(a.text)}`); continue; }
+      seen.set(a.text, r.tag);
+    }
+    if (pins && !pins.has(a.text)) out.set(r.key, `${a.text}: ennek a PLC-nek nincs ilyen ${r.sig.dir === 'I' ? 'bemenete' : 'kimenete'}.`);
+  }
+  return out;
+}
+// szabad cím ajánlása: előbb a PLC valódi lábai, utána a folytatás bájtonként
+export function freeAddr(scene, dir, pinList) {
+  const used = new Set(ioList(scene).filter((r) => r.sig.dir === dir && r.addr).map((r) => { const a = bitAddr(r.addr, dir); return a ? a.text : ''; }));
+  for (const p of pinList || []) if (p.startsWith('%' + dir) && !used.has(p)) return p;
+  for (let b = 0; b < 64; b++) for (let i = 0; i < 8; i++) { const t = `%${dir}${b}.${i}`; if (!used.has(t) && !(pinList && pinList.includes(t))) return t; }
+  return '';
+}
+export function assignFree(scene, elems, pinList, all) {
+  let n = 0;
+  for (const e of elems) for (const s of signalsOf(e)) {
+    if (e.io[s.key] || (s.opt && !all)) continue;
+    const a = freeAddr(scene, s.dir, pinList);
+    if (a) { e.io[s.key] = a; n++; }
+  }
+  return n;
+}
+
+// ---- Átadás a Studiónak: a jelenet jelei PLC-változóként ----
+export function exportProject(scene, plcId) {
+  const io = ioList(scene).map((r) => ({ r, a: r.addr ? bitAddr(r.addr, r.sig.dir) : null })).filter((x) => x.a);
+  let sol, plc, added = 0;
+  if (scene.plc) {
+    sol = T.normalizeSolution(structuredClone(scene.plc.sol));
+    plc = sol.devices.find((d) => d.type === 'plc' && d.id === (plcId || scene.plc.plcId)) || T.plcsOf(sol)[0];
+  }
+  if (!plc) {
+    sol = T.createSolution(scene.name);
+    const ins = new Set(io.filter((x) => x.r.sig.dir === 'I').map((x) => x.a.text)).size, outs = new Set(io.filter((x) => x.r.sig.dir === 'Q').map((x) => x.a.text)).size;
+    plc = T.createPlc(ins > 9 || outs > 6 ? 'taltos-s3' : 'esp32c6-supermini', 'PLC_1');
+    sol.devices.push(plc);
+  }
+  const names = new Set(plc.tags.map((t) => t.name.toLowerCase())), addrs = new Set(plc.tags.map((t) => { const a = T.parseAddress(t.addr); return a ? a.text : ''; }));
+  for (const { r, a } of io) {
+    if (addrs.has(a.text)) continue;
+    let nm = r.tag.replace(/[".]/g, '_'), k = 1;
+    while (names.has(nm.toLowerCase())) nm = r.tag + '_' + (++k);
+    plc.tags.push({ name: nm, type: 'Bool', addr: a.text, comment: `${r.elem.name}: ${r.sig.label}` });
+    names.add(nm.toLowerCase()); addrs.add(a.text); added++;
+  }
+  return { sol, plc, added };
+}
+// címek átvétele a PLC-változók nevéből (Elem_Jel): csak az üres sorokat tölti
+export function assignByName(scene, tags) {
+  const by = new Map(tags.map((t) => [t.name.toLowerCase(), t]));
+  let n = 0;
+  for (const r of ioList(scene)) {
+    const t = by.get(r.tag.toLowerCase());
+    const a = t && t.type === 'Bool' ? bitAddr(t.addr, r.sig.dir) : null;
+    if (a && !r.addr) { r.elem.io[r.sig.key] = a.text; n++; }
+  }
+  return n;
+}
