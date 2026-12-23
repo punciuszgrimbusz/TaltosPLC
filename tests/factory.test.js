@@ -33,6 +33,44 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     sim.manual.set(b.id + '.Vissza', 1); const x1 = q.pos.x; run(sim, 1); ok(q.pos.x < x1 - 0.5, 'hátramenet');
     sim.free();
   }
+  // döntött pálya: sík pályáról fel, majd le (lefelé laposabban: a magas darab a meredek lejtő élén felborul); megállítva a lejtőn nem csúszik vissza; minden kivitelben és irányban
+  for (const kind of ['szalag', 'gorgos']) for (const rot of [0, 1]) for (const up of [1, -1]) {
+    const rise = kind === 'gorgos' ? up * 12 : up > 0 ? 22 : -14, h0 = up > 0 ? 16 : 16 - rise, s = S.createScene(), d = rot ? [0, -1] : [1, 0];
+    const a = S.createElem(s, 'szalag', -3 * d[0], -3 * d[1], rot, { len: 2, h: h0 }), k = S.createElem(s, 'lejto', 0, 0, rot, { kind, len: 4, h: h0, rise, rail: 'ket' }), b = S.createElem(s, 'szalag', 3 * d[0], 3 * d[1], rot, { len: 2, h: h0 + rise });
+    s.elems.push(a, k, b); const id = `döntött ${kind} ${rot} ${rise}: `;
+    ok(k.p.rise === rise && !C.pairs(s.elems, s.elems.map((e) => e.id)).size, id + 'a csatlakozó pályákkal nem ütközik');
+    for (const part of ['kicsi', 'magas']) {
+      const sim = new Sim(RAPIER, s, null), q = sim.addPart(part, -3 * d[0], h0 / 16 + 0.45, -3 * d[1]), at = () => q.pos.x * d[0] + q.pos.z * d[1];
+      for (const e of s.elems) sim.manual.set(e.id + '.Fut', 1);
+      let t = 0; while (at() < 0 && t++ < 600) sim.step();
+      ok(Math.abs(at()) < 0.05 && Math.abs(q.pos.y - (h0 + rise / 2) / 16 - PARTS[part].h / 32) < 0.08, id + part + ' a pálya közepén: ' + JSON.stringify(q.pos));
+      sim.manual.set(k.id + '.Fut', 0); run(sim, 1); const p0 = at(); run(sim, 2); ok(Math.abs(at() - p0) < 0.03, id + part + ' megállítva a helyén marad: ' + (at() - p0));
+      sim.manual.set(k.id + '.Fut', 1); t = 0; while (at() < 3 && t++ < 600) sim.step();
+      const up1 = 1 - 2 * (q.rot.x ** 2 + q.rot.z ** 2);
+      ok(at() >= 3 && up1 > 0.98 && Math.abs(q.pos.y - (h0 + rise) / 16 - PARTS[part].h / 32) < 0.05, id + part + ' állva átér a másik szintre: ' + JSON.stringify([q.pos, up1]));
+      sim.free();
+    }
+  }
+  {
+    const f = (o) => S.normalizeParams('lejto', Object.assign({ len: 4, h: 16 }, o)).rise;
+    ok(f({ rise: 60 }) === 22 && f({ rise: 60, kind: 'gorgos' }) === 12 && f({ rise: -60 }) === -10 && f({ rise: 22, h: 70 }) === 10, 'az emelkedés a dőlésszöghöz és a szintekhez igazodik');
+  }
+  // színérzékelő: kimenetenként egy szín, tűréssel; oldalról és felülről
+  for (const view of ['oldal', 'felul']) for (let rot = 0; rot < 4; rot++) {
+    const s = S.createScene(), z = view === 'oldal' ? 0.75 : 0, w = [[-1, 0], [0, 1], [1, 0], [0, -1]][rot];      // rot 1: −z felé néz
+    const belt = S.createElem(s, 'szalag', 0, 0, view === 'oldal' ? (rot + 1) % 4 : rot, { len: 2 });
+    const e = S.createElem(s, 'szin', w[0] * z, w[1] * z, rot, { view, colors: [{ n: 1, color: '#2f74d6' }, { n: 4, color: '#e5761c', tol: 5 }, { n: 2, color: '#3a80e0', tol: 10 }] });
+    e.p = S.normalizeParams('szin', e.p); s.elems.push(belt, e); ok(!C.overlaps(belt, e), 'színérzékelő elfér a pálya mellett');
+    ok(E2.signalsOf(e).map((q) => q.key).join() === 'Szin1,Szin2,Szin4,Targy' && e.p.colors[0].name === 'Kék' && e.p.colors[2].name === 'Narancs', 'kimenetek és színnevek');
+    const see = (part) => { const sim = new Sim(RAPIER, s, null); if (part) sim.addPart(part, 0, 1.35, 0); run(sim, 0.6); const r = ['Szin1', 'Szin2', 'Szin4', 'Targy'].map((k) => sim.input(e.id + '.' + k)).join(''); sim.free(); return r; };
+    const id = `színérzékelő ${view} ${rot}: `;
+    ok(see(null) === '0000', id + 'üres pálya'); ok(see('kicsi') === '1101', id + 'kék: két átfedő tartomány ' + see('kicsi')); ok(see('magas') === '0011', id + 'narancs'); ok(see('fem') === '0001', id + 'ismeretlen szín: csak a tárgyjel');
+    ok(see(Object.assign({}, PARTS.magas, { color: '#f0962c' })) === '0001', id + 'más árnyalat a szűk tűrésen kívül');
+  }
+  {
+    const c = S.normalizeParams('szin', { colors: [{ n: 3, color: 'x' }, { n: 3, color: '#ffffff', tol: 999 }, null] }).colors;
+    ok(new Set(c.map((q) => q.n)).size === 3 && c.every((q) => q.tol <= 60 && /^#/.test(q.color)), 'hibás színlista rendbe hozva');
+  }
   // forgatott elemek: minden irányba a nyíl felé visz
   for (let r = 0; r < 4; r++) {
     const s = S.createScene(), a = S.createElem(s, 'szalag', 2, -1, r, { len: 4 }); s.elems.push(a);

@@ -1,6 +1,6 @@
 // Táltos Gyár – felület: építés, futtatás, I/O-tábla, PLC-kapcsolat
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, MAX_LEVEL, defaultParams, normalizePart, signalsOf } from './elements.js';
+import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, COLOR_LIMITS, MAX_LEVEL, colorDiff, colorName, defaultParams, normalizePart, signalsOf } from './elements.js';
 import * as Sc from './scene.js';
 import { Sim, DT } from './sim.js';
 import { SoftPlc } from './plc.js';
@@ -344,6 +344,7 @@ function paneElem(p) {
   for (const q of d.params) {
     if (q.show && !q.show(e.p)) continue;
     if (q.kind === 'parts') { paneParts(p, e, run); continue; }
+    if (q.kind === 'colors') { paneColors(p, e, run); continue; }
     const set = (v) => tryChange([e.id], () => { e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [q.key]: v })); });
     if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
     else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }, Object.entries(q.options).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
@@ -384,6 +385,26 @@ function paneParts(p, e, run) {
   const full = run || e.p.items.length >= L.count;
   p.append(h('div', { class: 'row' }, h('button', { id: 'part-add', disabled: full, onclick: () => add() }, '+ Új darab'), h('select', { id: 'part-base', 'aria-label': 'Alapdarab hozzáadása', disabled: full, onchange: (ev) => add(PARTS[ev.target.value]) }, h('option', { value: '' }, '+ Alapdarab…'), Object.entries(PARTS).map(([k, q]) => h('option', { value: k }, q.name)))),
     h('p', {}, `Méretek voxelben (16 voxel = 1 cella). Legfeljebb ${L.count} féle darab, ${L.size} × ${L.size} × ${L.h} voxelig.`));
+}
+// a színérzékelő kimenetei: betanított szín és tűrés
+function paneColors(p, e, run) {
+  const L = COLOR_LIMITS, set = (fn, added) => { tryChange([e.id], () => { const l = structuredClone(e.p.colors); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { colors: l })); const has = new Set(signalsOf(e).map((s) => s.key)); for (const k of Object.keys(e.io)) if (!has.has(k)) delete e.io[k]; if (added) Sc.assignFree(A.scene, [e], pinList()); }); renderSide(); };
+  // a névnek a színt kell követnie, amíg a felhasználó nem írta át
+  const recolor = (c, v) => { if (c.name === colorName(c.color)) c.name = ''; c.color = v; };
+  const known = [...new Map(A.scene.elems.flatMap((x) => (x.type === 'adagolo' ? x.p.items : [])).map((q) => [q.color, q.name]))];
+  p.append(h('h4', {}, 'Kimenetek és színek'));
+  e.p.colors.forEach((c, i) => {
+    const diff = h('span', { class: 'dim', 'data-diff': c.n });
+    p.append(h('div', { class: 'part', 'data-color': c.n }, h('div', { class: 'ph' }, h('b', {}, c.n + '.'), h('input', { 'data-k': 'name', 'aria-label': `${c.n}. kimenet neve`, value: c.name, maxlength: 24, disabled: run, onchange: (ev) => set((l) => { l[i].name = ev.target.value; }) }),
+      h('button', { class: 'del', title: 'Kimenet törlése', 'aria-label': `${c.name} törlése`, disabled: run || e.p.colors.length < 2, onclick: () => set((l) => l.splice(i, 1)) }, '✕')),
+      h('div', { class: 'pg' }, h('label', {}, 'Szín', h('input', { type: 'color', 'data-k': 'color', value: c.color, disabled: run, onchange: (ev) => set((l) => recolor(l[i], ev.target.value)) })),
+        h('label', {}, 'Tűrés (%)', h('input', { type: 'number', 'data-k': 'tol', min: 1, max: L.tol, step: 1, value: c.tol, disabled: run, onchange: (ev) => set((l) => { l[i].tol = ev.target.value; }) })),
+        known.length ? h('label', {}, 'Darab színe', h('select', { 'data-k': 'from', disabled: run, onchange: (ev) => set((l) => recolor(l[i], ev.target.value)) }, h('option', { value: '' }, 'Átvétel…'), known.map(([v, t]) => h('option', { value: v }, t)))) : null), diff));
+    const f = () => { const s = A.sim && A.sim.byId.get(e.id); diff.textContent = s && s.color ? `Most látott szín eltérése: ${Math.round(colorDiff(s.color, c.color))}%` : ''; }; f(); live.push(f);
+  });
+  const full = run || e.p.colors.length >= L.count;
+  p.append(h('div', { class: 'row' }, h('button', { id: 'color-add', disabled: full, onclick: () => set((l) => { const used = new Set(l.map((c) => c.n)); let n = 1; while (used.has(n)) n++; const free = known.find(([v]) => !l.some((c) => c.color === v)); l.push({ n, color: free ? free[0] : ['#35a853', '#d0342c', '#f2c200', '#7d5bd0', '#2f74d6', '#e9e7df'][n - 1], tol: 12 }); }, true) }, '+ Új kimenet')),
+    h('p', {}, `Legfeljebb ${L.count} kimenet. Nagyobb tűrésnél a hasonló árnyalat is elég; ha két szín tartománya összeér, egyszerre több kimenet is jelezhet.`));
 }
 // a Studio címe: a webes változatnál (gyar/ alatt) és az asztali alkalmazásban ismert, különálló fájlnál nem
 const studioUrl = () => (/\/gyar\/(index\.html)?$/.test(location.pathname) ? '../' : /\/gyar\.html$/.test(location.pathname) ? 'index.html' : null);
@@ -504,7 +525,7 @@ async function main() {
   try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
   await RAPIER.init();
   bindMouse(); view.startControls();
-  thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
+  thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
   new ResizeObserver(() => { view.resize(); draw(); }).observe($('#stage'));
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }

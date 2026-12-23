@@ -1,6 +1,6 @@
 // Folyamatmodell: merevtest-fizika (Rapier) + az elemek működése. Three.js nélkül, Node-ban is fut (tesztek).
 // Rögzített lépés: 10 ms. Egy lépés: bemenetek → PLC-ciklusok → kimenetek → mozgás → érzékelés.
-import { ELEMENTS, PARTS, partMass, rails, legXs, curve, rayOf, signalsOf } from './elements.js';
+import { ELEMENTS, PARTS, partMass, rails, legXs, curve, rayOf, colorDiff, signalsOf } from './elements.js';
 import { bitAddr } from './scene.js';
 
 export const DT = 0.01, STEP_MS = 10;
@@ -73,7 +73,7 @@ export class Sim {
   drive(at, rot) { return this.world.createRigidBody(this.R.RigidBodyDesc.kinematicVelocityBased().setTranslation(at.x, at.y, at.z).setRotation(rot)); }
   surface(desc, body) { return this.world.createCollider(desc.setFriction(1).setFrictionCombineRule(this.R.CoefficientCombineRule.Max).setDensity(0).setCollisionGroups(FIX), body); }
   // a hajtás sebessége felfutással; Fut + Vissza jelek
-  ramp(i, e) { const o = (k) => this.output(e.id + '.' + k), t = o('Fut') ? (o('Vissza') ? -1 : 1) * e.p.speed : 0, dv = 6 * DT; i.v += Math.max(-dv, Math.min(dv, t - i.v)); if (Math.abs(i.v) < 1e-9) i.v = 0; i.on = Math.abs(i.v) > 0.01; return i.v; }
+  ramp(i, e, acc = 6) { const o = (k) => this.output(e.id + '.' + k), t = o('Fut') ? (o('Vissza') ? -1 : 1) * e.p.speed : 0, dv = acc * DT; i.v += Math.max(-dv, Math.min(dv, t - i.v)); if (Math.abs(i.v) < 1e-9) i.v = 0; i.on = Math.abs(i.v) > 0.01; return i.v; }
   // van-e darab az adott világbeli pontban
   covers(w) {
     return this.parts.some((q) => {
@@ -90,6 +90,8 @@ export class Sim {
     if (p.legs === 'lab') { if (h > 0.4) this.fixed(e, 0, (h - 0.3) / 2, 0, p.len / 2 - 0.1, (h - 0.3) / 2, 0.45); }
     else if (p.legs === 'bak') for (const x of legXs(p.len)) for (const z of [-10, 10]) this.fixed(e, x * V + V - p.len / 2, h / 2 - 2 * V, z * V, V, h / 2 - 2 * V, V);
   }
+  // ferde hasáb: x0..x1 között az alja a0 → a1, a teteje b0 → b1 (helyi koordináták az o ponthoz képest)
+  wedge(x0, x1, a0, a1, b0, b1, z0, z1) { return this.R.ColliderDesc.convexHull(new Float32Array([z0, z1].flatMap((z) => [x0, a0, z, x0, b0, z, x1, a1, z, x1, b1, z]))); }
   makeInst(e) {
     const p = e.p, h = (p.h || 0) * V, i = { e, def: ELEMENTS[e.type], move: 0, prevMove: 0, pos: 0, prevPos: 0, v: 0, on: false };
     const [w, d] = i.def.size(p);
@@ -99,6 +101,19 @@ export class Sim {
         const c = this.toWorld(e, 0, h - 0.125, 0), dir = this.toWorld({ x: 0, z: 0, rot: e.rot }, 1, 0, 0), b = this.drive(c, this.quat(e));
         this.surface(this.R.ColliderDesc.cuboid(p.len / 2, 0.125, 0.5), b); this.straight(e);
         i.pre = () => { const v = this.ramp(i, e); b.setLinvel({ x: dir.x * v, y: 0, z: dir.z * v }, true); };
+        i.post = () => { b.setTranslation(c, false); i.move += i.v * DT; };
+        break;
+      }
+      case 'lejto': {
+        // a felület a lejtő mentén fut; a darabot a súrlódás tartja, ezért álló pályán sem csúszik vissza
+        const L = p.len / 2, rise = p.rise * V, k = rise / p.len, cs = 1 / Math.hypot(1, k), c = this.toWorld(e, 0, h, 0), dir = this.toWorld({ x: 0, z: 0, rot: e.rot }, 1, 0, 0), b = this.drive(c, this.quat(e));
+        this.surface(this.wedge(-L, L, -0.25, rise - 0.25, 0, rise, -0.5, 0.5), b);
+        const still = (d, mu) => { const w = this.toWorld(e, 0, 0, 0); d.setTranslation(w.x, w.y, w.z).setRotation(this.quat(e)).setCollisionGroups(FIX); if (mu) d.setFriction(mu).setFrictionCombineRule(this.R.CoefficientCombineRule.Min); this.world.createCollider(d); };
+        rails(p).forEach((on, j) => { if (on) still(this.wedge(-L, L, h, h + rise, h + 3 * V, h + rise + 3 * V, (j ? 7 : -8) * V, (j ? 8 : -7) * V), 0.03); });
+        if (p.legs === 'lab') { const t = (y) => Math.max(0.02, y - 0.3); still(this.wedge(0.1 - L, L - 0.1, 0, 0, t(h), t(h + rise), -0.45, 0.45)); }
+        else if (p.legs === 'bak') for (const x of legXs(p.len)) { const y = h + k * (x * V + V) - 4 * V; if (y > 0) for (const z of [-10, 10]) this.fixed(e, x * V + V - L, y / 2, z * V, V, y / 2, V); }
+        i.pre = () => { const v = this.ramp(i, e, 2.5) * cs;      // lágy indítás és megállás: a lejtőn a magas darab különben felborulna
+          b.setLinvel({ x: dir.x * v, y: k * v, z: dir.z * v }, true); };
         i.post = () => { b.setTranslation(c, false); i.move += i.v * DT; };
         break;
       }
@@ -219,7 +234,7 @@ export class Sim {
         i.sense = () => set('Zarva', i.move >= top * 0.98);
         break;
       }
-      case 'optikai': case 'induktiv': case 'felso': {
+      case 'optikai': case 'induktiv': case 'felso': case 'szin': {
         const r = rayOf(e), y = r.y * V, metal = r.metal; i.range = r.len;
         if (r.down) { this.fixed(e, 0, y / 2 + 2 * V, (p.arm + 1) * V, V, y / 2 + 2 * V, V); this.fixed(e, 0, y + 2 * V, 0, 2 * V, 2 * V, 2 * V); } else this.fixed(e, 0, y / 2 + V, 0, 2 * V, y / 2 + V, 2 * V);
         const o = this.toWorld(e, r.x * V, y, 0), f = this.toWorld({ x: 0, z: 0, rot: e.rot }, 1, 0, 0), ray = new this.R.Ray(o, r.down ? { x: 0, y: -1, z: 0 } : { x: f.x, y: 0, z: f.z });
@@ -227,7 +242,11 @@ export class Sim {
           const hit = this.world.castRay(ray, r.len, true, undefined, groups(0xFFFF, G_PART | G_MOVE), undefined, undefined,
             metal ? (c) => { const q = this.partOf.get(c.parent() && c.parent().handle); return !!q && q.spec.metal; } : undefined);
           i.hit = hit ? hit.timeOfImpact : null; i.on = !!hit;
-          set('Jel', p.contact === 'NC' ? !hit : hit);
+          if (e.type === 'szin') {
+            const q = hit && this.partOf.get(hit.collider.parent() && hit.collider.parent().handle); i.color = q ? q.spec.color : null;      // csak a munkadarabnak van színe (a tolólap ismeretlen szín)
+            for (const c of p.colors) set('Szin' + c.n, i.color && colorDiff(i.color, c.color) <= c.tol);
+            set('Targy', hit);
+          } else set('Jel', p.contact === 'NC' ? !hit : hit);
         };
         break;
       }

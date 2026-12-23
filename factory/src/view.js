@@ -91,6 +91,9 @@ export class View {
   makeElem(e, ghost) {
     const def = ELEMENTS[e.type], key = e.type + JSON.stringify(e.p), o = { key, nodes: {}, group: new THREE.Group(), own: [] };
     if (def.carrier) { o.carrier = new THREE.Group(); o.turns = def.carrier === 'fordul'; o.group.add(o.carrier); }      // az elemmel együtt forduló / emelkedő rész
+    // döntött pálya: a pályatest a hossza mentén magasságban eltolva
+    let deck = o.group;
+    if (def.shear) { const k = def.shear(e.p); deck = new THREE.Group(); deck.matrixAutoUpdate = false; deck.matrix.makeShear(k, 0, 0, 0, 0, 0).setPosition(0, e.p.rise / 2 * V, 0); o.group.add(deck); }
     for (const g of def.build(e.p)) {
       let mat = ghost ? this.ghostMat : this.mat;
       if (g.glow !== undefined && !ghost) { mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: g.glow, emissiveIntensity: 0 }); o.own.push(mat); }
@@ -98,15 +101,16 @@ export class View {
       m.castShadow = !ghost; m.receiveShadow = !ghost;
       if (g.tilt) { m.position.set(g.tilt.x * V, g.tilt.y * V, g.pos[2] * V); m.rotation.z = g.tilt.angle; } else m.position.set(g.pos[0] * V, g.pos[1] * V, g.pos[2] * V);
       m.userData = { base: m.position.clone(), move: g.move, glow: g.glow !== undefined, dim: g.dim || 0 };
-      o.nodes[g.name] = m; (g.carry ? o.carrier : o.group).add(m);
+      o.nodes[g.name] = m; (g.carry ? o.carrier : g.shear ? deck : o.group).add(m); if (g.shear) m.frustumCulled = false;
     }
-    if (def.rollers) this.makeRollers(o, def.rollers(e.p), e.p.h, ghost);
-    if (def.belt) {
-      const b = def.belt(e.p), t = this.beltTex.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(b.len, 1);
+    const rollers = def.rollers && def.rollers(e.p), b = def.belt && def.belt(e.p);
+    if (rollers) this.makeRollers(o, rollers, e.p.h, ghost);
+    if (b) {
+      const t = this.beltTex.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(b.len, 1);
       const mat = ghost ? this.ghostMat.clone() : new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }), geo = new THREE.PlaneGeometry(b.len, 1);
       if (ghost) mat.vertexColors = false;
       const m = new THREE.Mesh(geo, mat); m.rotation.x = -Math.PI / 2; m.position.y = b.y * V + 0.003; m.receiveShadow = true;
-      o.belt = t; o.own.push(mat, geo, t); o.group.add(m);
+      o.belt = t; o.own.push(mat, geo, t); deck.add(m);
     }
     if (def.sign && !ghost) {
       const s = def.sign(e.p), c = document.createElement('canvas'); c.width = 20; c.height = 9;
@@ -137,7 +141,7 @@ export class View {
   rollTo(o, dist) {
     const a = Math.round(dist / (2 * V) * 8) / 8; if (o.rollA === a) return; o.rollA = a;
     const M = new THREE.Matrix4(), R = new THREE.Matrix4();
-    for (const { m, rs, y } of o.rollers) { rs.forEach((r, i) => { M.makeRotationY(r.yaw).multiply(R.makeRotationZ(-a)).setPosition(r.x * V, y, r.z * V); m.setMatrixAt(i, M); }); m.instanceMatrix.needsUpdate = true; if (!m.boundingSphere) m.computeBoundingSphere(); }
+    for (const { m, rs, y } of o.rollers) { rs.forEach((r, i) => { M.makeRotationY(r.yaw).multiply(R.makeRotationZ(-a)).setPosition(r.x * V, y + (r.y || 0) * V, r.z * V); m.setMatrixAt(i, M); }); m.instanceMatrix.needsUpdate = true; if (!m.boundingSphere) m.computeBoundingSphere(); }
   }
   drawSign(o, n) {
     if (o.sign.n === n) return; o.sign.n = n;
@@ -194,7 +198,7 @@ export class View {
       if (o.rollers) this.rollTo(o, mv);
       if (o.carrier) { const q = i ? mix(i.prevPos, i.pos) : 0; if (o.turns) o.carrier.rotation.y = q; else o.carrier.position.y = q; }
       if (o.belt) o.belt.offset.x = -Math.floor((((mv % 1) + 1) % 1) * 16) / 16;
-      if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); }
+      if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); if (i && i.e.type === 'szin') { const c = i.color || '#ffffff'; n.led.material.emissive.set(c); n.led.material.color.set(i.on ? c : '#595959'); o.beam.material.color.set(c); } }
       if (o.sign) this.drawSign(o, i ? i.count : 0);
       if (n.lap) for (const k of ['lap', 'rud']) { const m = n[k]; if (!m) continue; const u = m.userData; if (u.move === 'x') m.position.x = u.base.x + mv; else m.position.y = u.base.y - mv; }
       if (n.ledSzelep) { glow('ledSzelep', i && i.on); glow('ledHatul', !i || i.move <= 0.02 * i.e.p.stroke); glow('ledElol', i && i.move >= 0.98 * i.e.p.stroke); }

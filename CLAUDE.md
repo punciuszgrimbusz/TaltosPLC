@@ -874,6 +874,11 @@ lépésenként visszaállítjuk. A `h` munkamagasság közös szint: minden elem
 'kezi' (kimenetek az I/O-táblából) vagy 'plc'. A `.taltos` a jelenetbe ágyazva mentődik; Chrome/Edge alatt a megnyitott fájlt figyeli, és a
 Studióban mentett program magától frissül (`watchPlc`). Kényszer (`sim.force`) = hibaszimulálás. Egy jelenetet egy PLC vezérel; a PLC-k közti
 kommunikáció, a HMI és az analóg jelek még nincsenek benne. Idegen gyárszimulátor neve a felületre nem kerülhet.
+**Döntött pálya** (Gyár 0.4.0, a felhasználó kérésére, 2026-12-23): `lejto`, `kind` szalag / gorgos, `h` a pálya elején, `rise` előjeles emelkedés a végéig
+(a `fix` korlátozza: `SLOPE_MAX`, kb. 19° / 11°; az indítás / megállás itt lágyabb, különben a magas darab felborul, a vége 6..80 voxel). A pályatest a vízszintes szalag / görgősor modellje, nyírva (`def.shear`, csoportonként
+`shear: true`; a nézetben `deck` csoport, az ütközésvizsgálatban oszloponként eltolva), így a végei függőlegesek; a fizikában `wedge` hasáb.
+**Színérzékelő** (Gyár 0.4.0, a felhasználó kérésére, 2026-12-23): `szin`, `p.colors` = `{ n, name, color, tol }` (1–6, `normalizeColors`), kimenetenként
+egy `Szin<n>` bemenőjel (`n` állandó, törléskor a többi címe marad), 1, ha `colorDiff` ≤ `tol` %; `Targy` = bármilyen tárgy; `view` oldal / felul.
 **Élő kapcsolat a Studióval** (Gyár 0.2.0, Studio 0.17.0 – a felhasználó kérésére, 2026-12-23: „folyamatosan aktív kapcsolat … a PLC-szimulációt a
 Studió végzi”): `mode` 'studio' a fő út ('plc' = Beépített PLC, Studio nélkül). Két lap közti `BroadcastChannel` (`taltos.gyar.v1`, azonos eredet; `file://`
 alatt is megy), Gyár: `factory/src/studio.js` (`StudioLink`, ugyanaz a felület a `Sim` felé, mint a `SoftPlc`), Studio: `gyarlink.js`. Szimulációs
@@ -978,4 +983,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

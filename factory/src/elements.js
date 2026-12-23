@@ -32,6 +32,27 @@ export function normalizeParts(list, mix) {
   return l.map((q, i) => { const r = normalizePart(q, i); for (let k = i + 1; ids.has(r.id); k++) r.id = 'd' + k; ids.add(r.id); return r; });
 }
 export const partMass = (q) => q.w * q.h * q.d * (q.shape === 'henger' ? 0.785 : 1) / 448 * (q.metal ? 3 : 1);
+// Színérzékelő: kimenetenként egy betanított szín és tűrés. n = a kimenet sorszáma, így egy másik szín törlésekor sem csúszik el a címe.
+export const COLOR_LIMITS = { count: 6, tol: 60 };
+export const colorName = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), mx = Math.max(r, g, b), mn = Math.min(r, g, b), c = mx - mn;
+  if (mx < 50) return 'Fekete';
+  if (c < 0.17 * mx) return mx > 215 ? 'Fehér' : 'Szürke';
+  const hue = ((mx === r ? (g - b) / c : mx === g ? 2 + (b - r) / c : 4 + (r - g) / c) * 60 + 360) % 360;
+  if (hue >= 15 && hue < 42 && mx < 170) return 'Barna';
+  return [[15, 'Piros'], [42, 'Narancs'], [68, 'Sárga'], [165, 'Zöld'], [195, 'Türkiz'], [250, 'Kék'], [290, 'Lila'], [340, 'Rózsaszín'], [361, 'Piros']].find(([m]) => hue < m)[1];
+};
+// két szín eltérése százalékban (0 = azonos, 100 = fekete–fehér)
+export const colorDiff = (a, b) => Math.sqrt([1, 3, 5].reduce((s, i) => s + (parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) ** 2, 0) / 3) / 2.55;
+export function normalizeColors(list) {
+  const src = Array.isArray(list) && list.length ? list.slice(0, COLOR_LIMITS.count) : partsOf('kicsi', 'magas', 'fem').map((q) => ({ color: q.color })), used = new Set();
+  return src.map((o) => {
+    o = o && typeof o === 'object' ? o : {};
+    let n = whole(o.n, 1, COLOR_LIMITS.count, 1); while (used.has(n)) n = n % COLOR_LIMITS.count + 1; used.add(n);
+    const color = /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.toLowerCase() : '#2f74d6';
+    return { n, name: String(o.name || '').trim().slice(0, 24) || colorName(color), color, tol: whole(o.tol, 1, COLOR_LIMITS.tol, 12) };
+  }).sort((a, b) => a.n - b.n);
+}
 const shade = (c, k) => [16, 8, 0].reduce((r, s) => r | (Math.min(255, Math.round(((c >> s) & 255) * k)) << s), 0);
 export const partKey = (q) => [q.shape, q.w, q.h, q.d, q.color, q.metal].join('|');
 export function partModel(q) {
@@ -53,6 +74,7 @@ export function partModel(q) {
 const num = (key, label, def, min, max, step, unit, show) => ({ key, label, kind: 'num', def, min, max, step, unit: unit || '', show });
 const sel = (key, label, def, options) => ({ key, label, kind: 'select', def, options });
 export const MAX_LEVEL = 80;
+export const SLOPE_MAX = { szalag: 0.35, gorgos: 0.2 };      // emelkedés / hossz: kb. 19° és 11°
 const LEVEL = num('h', 'Munkamagasság', 16, 6, MAX_LEVEL, 1, 'voxel');
 const RAIL = (def) => sel('rail', 'Terelősín', def, { nincs: 'Nincs', bal: 'Bal oldalon', jobb: 'Jobb oldalon', ket: 'Mindkét oldalon' });
 const LEGS = sel('legs', 'Alátámasztás', 'lab', { lab: 'Lábakon', bak: 'Bakokon (alatta elfér egy másik pálya)', nincs: 'Láb nélkül' });
@@ -67,12 +89,13 @@ const g = (name, vox, x, y, z, more) => Object.assign({ name, vox, pos: [x, y, z
 // egyenes pálya lábai külön csoportban: a bakok a pályánál szélesebbek. A lábhelyek x-koordinátái a pálya elejétől.
 export const legXs = (len) => { const L = len * 16, n = Math.max(2, Math.round(len / 2) + 1); return Array.from({ length: n }, (_, i) => Math.round(5 + i * (L - 12) / (n - 1))); };
 const beam = (m, x, z, y) => { m.box(x, 0, z, 2, y, 2, C.leg).box(x - 1, 0, z, 4, 1, 2, C.dark); };
-function straightLegs(p, y) {
+// y: a lábak magassága; döntött pályánál az x helyen yAt(x), és y a legmagasabb
+function straightLegs(p, y, yAt = () => y) {
   const L = p.len * 16;
   if (p.legs === 'nincs') return [];
-  if (p.legs === 'bak') { const m = new Vox(L, y + 2, 22); for (const x of legXs(p.len)) { beam(m, x, 0, y + 2); beam(m, x, 20, y + 2); m.box(x, y, 0, 2, 1, 22, C.leg); } return [g('labak', m, -L / 2, 0, -11)]; }
+  if (p.legs === 'bak') { const m = new Vox(L, y + 2, 22); for (const x of legXs(p.len)) { const t = yAt(x); beam(m, x, 0, t + 2); beam(m, x, 20, t + 2); m.box(x, t, 0, 2, 1, 22, C.leg); } return [g('labak', m, -L / 2, 0, -11)]; }
   const m = new Vox(L, y, 16);
-  for (const x of legXs(p.len)) { leg(m, x, 1, y); leg(m, x, 13, y); if (y > 4) m.box(x, 3, 3, 2, 1, 10, C.leg); }
+  for (const x of legXs(p.len)) { const t = yAt(x); leg(m, x, 1, t); leg(m, x, 13, t); if (t > 4) m.box(x, 3, 3, 2, 1, 10, C.leg); }
   return [g('labak', m, -L / 2, 0, -8)];
 }
 function straightRails(m, p) { const [b, j] = rails(p), L = p.len * 16; for (const [on, z] of [[b, 0], [j, 15]]) if (on) { m.box(0, p.h + 1, z, L, 2, 1, C.yellow, 0.03); for (let x = 2; x < L; x += 6) m.box(x, p.h - 1, z, 1, 2, 1, C.steel); } }
@@ -118,6 +141,24 @@ export const ELEMENTS = {
       return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 6));
     },
     rollers: (p) => ROLL(p.len),
+  },
+  lejto: {
+    name: 'Döntött pálya', cat: 'Anyagmozgatás', prefix: 'Dontott', desc: 'Emelkedő vagy lejtő hajtott pálya két különböző magasság között. A Fut jelre a nyíl irányába viszi a darabokat.',
+    params: [sel('kind', 'Kivitel', 'szalag', { szalag: 'Szállítószalag', gorgos: 'Görgős pálya' }), num('len', 'Vízszintes hossz', 4, 1, 12, 1, 'cella'), Object.assign({}, LEVEL, { label: 'Magasság a pálya elején' }),
+      num('rise', 'Emelkedés a végéig (negatív: lejt)', 16, -74, 74, 1, 'voxel'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), RAIL('nincs'), LEGS],
+    // a túl meredek pályán a darab felborulna vagy megcsúszna: a görgősor laposabb lehet csak, mint a szalag
+    fix: (p) => { const m = Math.floor(p.len * 16 * SLOPE_MAX[p.kind]); p.rise = Math.max(-m, 6 - p.h, Math.min(m, MAX_LEVEL - p.h, p.rise)); },
+    info: (p) => `Dőlésszög: ${Math.round(Math.atan(Math.abs(p.rise) / (p.len * 16)) * 180 / Math.PI)}°. A végéhez csatlakozó pálya munkamagassága: ${p.h + p.rise} voxel. Ezen a hosszon legfeljebb ${Math.floor(p.len * 16 * SLOPE_MAX[p.kind])} voxel szintkülönbség lehet. A magas, keskeny darab meredek vagy gyors pályán felborulhat.`,
+    signals: () => [Q('Fut', 'Pálya fut'), Q('Vissza', 'Haladási irány vissza', { opt: true, hint: 'A Fut jellel együtt a pálya visszafelé visz.' })],
+    size: (p) => [p.len, 1],
+    // a pályatest vízszintesen épül, és a hossza mentén magasságban eltolva kerül a helyére, így a két vége függőleges marad és hézag nélkül csatlakozik
+    shear: (p) => p.rise / (p.len * 16),
+    build: (p) => {
+      const under = p.h - (p.kind === 'szalag' ? 5 : 6), k = ELEMENTS.lejto.shear(p), yAt = (x) => Math.max(1, Math.ceil(under + k * (x + 1)));
+      return ELEMENTS[p.kind].build(Object.assign({}, p, { legs: 'nincs' })).map((q) => Object.assign(q, { shear: true })).concat(straightLegs(p, Math.max(1, under, under + p.rise), yAt));
+    },
+    belt: (p) => (p.kind === 'szalag' ? { len: p.len, y: p.h } : null),
+    rollers: (p) => (p.kind === 'gorgos' ? ROLL(p.len).map((r) => Object.assign(r, { y: p.rise / 2 + ELEMENTS.lejto.shear(p) * r.x })) : null),
   },
   iv: {
     name: 'Görgős ív', cat: 'Anyagmozgatás', prefix: 'Iv', desc: 'Hajtott, 90°-os íves görgőspálya. A darab a kanyarban a pályával együtt fordul.',
@@ -304,6 +345,15 @@ export const ELEMENTS = {
       return [g('fix', m, -2, 0, -2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 5, -1, { glow: C.yellow })];
     },
   },
+  szin: {
+    name: 'Színérzékelő', cat: 'Érzékelők', prefix: 'Szin', desc: 'Több digitális kimenetű színérzékelő: minden kimenethez egy színt tanítasz be. A kimenet akkor 1, ha a sugárban lévő darab színe a tűrésen belül van.',
+    params: [{ key: 'colors', label: 'Színek', kind: 'colors', def: normalizeColors() }, sel('view', 'Elhelyezés', 'oldal', { oldal: 'Oldalról néz a pályára', felul: 'Felülről, karon néz a pályára' }),
+      num('off', 'Sugár a munkamagasság fölött', 4, 1, 30, 1, 'voxel', (p) => p.view === 'oldal'), num('range', 'Hatótáv', 1, 0.25, 2, 0.25, 'cella', (p) => p.view === 'oldal'),
+      num('top', 'Fej a munkamagasság fölött', 20, 8, 40, 1, 'voxel', (p) => p.view === 'felul'), num('arm', 'Kar hossza az oszlopig', 10, 10, 32, 1, 'voxel', (p) => p.view === 'felul'), LEVEL],
+    signals: (p) => p.colors.map((c) => I('Szin' + c.n, `${c.n}. kimenet: ${c.name}`)).concat([I('Targy', 'Tárgy a sugárban', { opt: true, hint: 'Bármilyen színű tárgynál 1. Ezzel az ismeretlen szín is észrevehető.' })]),
+    size: () => [0.25, 0.25], ray: { color: 0xf4f6f0 },
+    build: (p) => (p.view === 'felul' ? ELEMENTS.felso.build({ h: p.h, off: p.top, arm: p.arm, kind: 'opt' }) : sensor(p, C.light, C.black)).map((q) => (q.name === 'led' ? Object.assign(q, { vox: cube(2, 1, 2, C.white, 0) }) : q)),
+  },
   gomb: {
     name: 'Nyomógomb', cat: 'Kezelés és jelzés', prefix: 'Gomb', desc: 'Addig jelez, amíg nyomva tartod. A leállító gomb az iparban nyitó (NC) érintkezős.',
     params: [sel('color', 'Szín', 'green', { green: 'Zöld', red: 'Piros', blue: 'Kék', yellow: 'Sárga', white: 'Fehér' }), sel('contact', 'Érintkező', 'NO', { NO: 'Záró (NO)', NC: 'Nyitó (NC)' })],
@@ -363,6 +413,7 @@ export const ELEMENTS = {
 // az érzékelő sugara: kiindulópont, hossz, irány, szín; metal = csak a fémet látja
 export function rayOf(e) {
   const r = ELEMENTS[e.type].ray, p = e.p;
+  if (p.view === 'felul') return { x: 0, y: p.h + p.top, len: (p.top - 1) / 16, down: true, color: r.color };
   if (r.down) return { x: 0, y: p.h + p.off, len: (p.off - p.min) / 16, down: true, metal: p.kind === 'ind', color: p.kind === 'ind' ? 0x39a0ff : 0xff3a2a };
   return { x: 2, y: p.h + p.off, len: p.range, down: false, metal: r.metal, color: r.color };
 }

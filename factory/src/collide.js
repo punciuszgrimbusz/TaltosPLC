@@ -19,11 +19,12 @@ function gridOf(e) {
     for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; }
     pts.push(p);
   };
-  for (const g of ELEMENTS[e.type].build(e.p)) {
+  const def = ELEMENTS[e.type], k = def.shear ? def.shear(e.p) : 0;
+  for (const g of def.build(e.p)) {
     const m = g.vox, [tx, ty] = travel(e, g), n = Math.max(Math.abs(tx), Math.abs(ty));
     for (let z = 0; z < m.d; z++) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       if (!m.solid(x, y, z)) continue;
-      const u = x + 0.5, v = y + 0.5, wz = g.pos[2] + z + 0.5;
+      const u = x + 0.5, v = y + 0.5 + (g.shear ? k * (x + 0.5) : 0), wz = g.pos[2] + z + 0.5;
       if (g.tilt) { const c = Math.cos(g.tilt.angle), s = Math.sin(g.tilt.angle); put(g.tilt.x + u * c - v * s, g.tilt.y + u * s + v * c, wz, SOLID); continue; }
       for (let t = 0; t <= n; t++) put(g.pos[0] + u + Math.sign(tx) * t, g.pos[1] + v + Math.sign(ty) * t, wz, n ? SWEEP : SOLID);
     }
