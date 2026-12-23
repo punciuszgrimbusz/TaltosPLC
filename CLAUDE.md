@@ -897,11 +897,21 @@ magasság). Hajtott felület: `drive`/`surface`/`ramp` a sim.js-ben; `inst.move`
 (`def.carrier` 'emel' | 'fordul', a modellben `carry: true`). Görgők: `def.rollers(p)` → InstancedMesh (`rollTo`). Pályákon `rail` (terelősín) és `legs`
 (lab / bak / nincs – emeletes pályához). Darabok: az adagoló `p.items` listája (`normalizePart`, `PART_LIMITS`: 6 féle, 3..12 × 3..12 × 3..15 voxel, doboz /
 henger, `share` arány), a darab a szimulációban `q.spec`; a régi `mix` betöltéskor alakul át. Láda: `kinds` (azonosító) és `names` (név szerint, ezt írja ki).
-Teszt: `tests/factory.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`.
+**Gyakorlófal** (Gyár 0.5.0, a felhasználó kérésére, 2026-12-23: 3D pneumatikai oktatófal, kézzel bekötött csövekkel és vezetékekkel, WASD-vel
+bejárható): a Gyár második világa (`A.world` 'gyar' | 'fal', `setWorld`, `#gyakorlofal` cím), saját dokumentum (`.tfal`, `taltos-fal`), kód: `factory/src/fal/`.
+`parts.js` = elemkatalógus (`PARTS`: `ports` levegő / villamos csatlakozók, `ops` kezelőszervek, `sym` jelkép, voxelmodell), `model.js` = dokumentum, illeszkedés,
+ütközés, dugaszolás szabályai, `tidy` (A* nyomvonal bilincsekkel), `wallIo`/`exportWall` (a PLC-hez bekötött jelek, projekt a Studióhoz), `sim.js` = `WallSim`
+(csomóponti nyomások, kamrák, dugattyú, fojtás; 24 V-os hálózat zárlatfigyeléssel), `plc.js` = a falon lévő PLC (csak bekötött L+/M mellett fut), `rope.js` =
+kábelek (Verlet; megnyugszik és leáll), `pick.js` = célzás, `view.js` / `ui.js` = tanműhely és kezelés, `examples.js`. Egység: mm a fal síkjában (x középről, y alulról,
+z a faltól), a világban m. A szimuláció mindig fut (élő fal, menet közben is szerelhető). A csatlakozónak csak saját fajtájú kábele lehet, levegőcsőből egy. Elővezérelt
+szelep 2 bar alatt nem vált; nyitott szelepkimenet fúj, az elosztó önzáró. A Studióval ugyanaz a `StudioLink` köti össze, mint a csarnokot: egyszerre csak a
+látható világ kapcsolódik, és csak a vezetékkel bekötött PLC-láb hajtott. Új elem: `PARTS` tétel + `sim.js` (szelepnél elég a táblázat). Új példa: a
+`gyakorlofal.test.js` minden példán ellenőrzi az ütközést, a bekötést és a kábelek megnyugvását.
+Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)
 ```
-(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots     # Táltos Gyár
+(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots     # Táltos Gyár
 node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
@@ -983,4 +993,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

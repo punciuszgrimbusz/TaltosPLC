@@ -99,25 +99,22 @@ export function assignFree(scene, elems, pinList, all) {
 }
 
 // ---- Átadás a Studiónak: a jelenet jelei PLC-változóként ----
-export function exportProject(scene, plcId) {
-  const io = ioList(scene).map((r) => ({ r, a: r.addr ? bitAddr(r.addr, r.sig.dir) : null })).filter((x) => x.a);
+export function exportProject(scene) {
+  const rows = ioList(scene).map((r) => ({ name: r.tag, a: r.addr ? bitAddr(r.addr, r.sig.dir) : null, comment: `${r.elem.name}: ${r.sig.label}` })).filter((x) => x.a);
+  const n = (area) => new Set(rows.filter((x) => x.a.area === area).map((x) => x.a.text)).size;
+  return buildProject(scene.name, scene.plc, rows, n(T.AREA.I) > 9 || n(T.AREA.Q) > 6 ? 'taltos-s3' : 'esp32c6-supermini');
+}
+// a csatolt projekt (vagy egy új) kiegészítve a hiányzó változókkal; rows: { name, a: cím, comment }
+export function buildProject(name, att, rows, cpu) {
   let sol, plc, added = 0;
-  if (scene.plc) {
-    sol = T.normalizeSolution(structuredClone(scene.plc.sol));
-    plc = sol.devices.find((d) => d.type === 'plc' && d.id === (plcId || scene.plc.plcId)) || T.plcsOf(sol)[0];
-  }
-  if (!plc) {
-    sol = T.createSolution(scene.name);
-    const ins = new Set(io.filter((x) => x.r.sig.dir === 'I').map((x) => x.a.text)).size, outs = new Set(io.filter((x) => x.r.sig.dir === 'Q').map((x) => x.a.text)).size;
-    plc = T.createPlc(ins > 9 || outs > 6 ? 'taltos-s3' : 'esp32c6-supermini', 'PLC_1');
-    sol.devices.push(plc);
-  }
+  if (att) { sol = T.normalizeSolution(structuredClone(att.sol)); plc = sol.devices.find((d) => d.type === 'plc' && d.id === att.plcId) || T.plcsOf(sol)[0]; }
+  if (!plc) { sol = T.createSolution(name); plc = T.createPlc(cpu, 'PLC_1'); sol.devices.push(plc); }
   const names = new Set(plc.tags.map((t) => t.name.toLowerCase())), addrs = new Set(plc.tags.map((t) => { const a = T.parseAddress(t.addr); return a ? a.text : ''; }));
-  for (const { r, a } of io) {
+  for (const { name: tag, a, comment } of rows) {
     if (addrs.has(a.text)) continue;
-    let nm = r.tag.replace(/[".]/g, '_'), k = 1;
-    while (names.has(nm.toLowerCase())) nm = r.tag + '_' + (++k);
-    plc.tags.push({ name: nm, type: 'Bool', addr: a.text, comment: `${r.elem.name}: ${r.sig.label}` });
+    const base = tag.replace(/[".]/g, '_'); let nm = base, k = 1;
+    while (names.has(nm.toLowerCase())) nm = base + '_' + (++k);
+    plc.tags.push({ name: nm, type: 'Bool', addr: a.text, comment });
     names.add(nm.toLowerCase()); addrs.add(a.text); added++;
   }
   return { sol, plc, added };

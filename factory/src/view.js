@@ -4,14 +4,14 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ELEMENTS, rayOf, partModel, partKey } from './elements.js';
 import { Vox, meshVox, V } from './voxel.js';
 
-const canvasTex = (w, h, draw, repeat) => {
+export const canvasTex = (w, h, draw, repeat) => {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestMipmapLinearFilter; t.anisotropy = 4;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
   return t;
 };
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-const speckle = (g, w, h, base, amp) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = 1 + (rnd() - 0.5) * amp; g.fillStyle = `rgb(${base.map((c) => Math.round(Math.min(255, c * k))).join(',')})`; g.fillRect(x, y, 1, 1); } };
+export const speckle = (g, w, h, base, amp) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = 1 + (rnd() - 0.5) * amp; g.fillStyle = `rgb(${base.map((c) => Math.round(Math.min(255, c * k))).join(',')})`; g.fillRect(x, y, 1, 1); } };
 const DIGITS = [[7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7]];   // 3 × 5-ös képpontos számjegyek
 
 export class View {

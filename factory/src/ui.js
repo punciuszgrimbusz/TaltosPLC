@@ -8,8 +8,9 @@ import { StudioLink } from './studio.js';
 import { hits, pairs, overlaps } from './collide.js';
 import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
+import { createFal } from './fal/ui.js';
 
-const VERSION = '0.3.0', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.5.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -17,9 +18,10 @@ function h(tag, a, ...ch) {
   for (const c of ch.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
   return e;
 }
-const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0 };
+const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0, world: 'gyar' };
+let F = null;      // a Gyakorlófal
 let view, thumbs = {};
-const link = A.link = new StudioLink({ changed: () => { if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
+const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
 // a vezérlő: a Studio (élő kapcsolat) vagy a beépített PLC
 const ctl = () => (A.scene.mode === 'studio' ? link : A.plc);
 // ahonnan a lábak és a változónevek jönnek
@@ -59,12 +61,13 @@ function loadScene(s, file) {
   stopSim();
   A.scene = Sc.normalizeScene(s); A.undo = []; A.redo = []; A.sel = []; A.place = null; view.setGhost(null); A.dirty = false; A.file = file || null; A.plc = null; A.plcFile = null;
   if (A.scene.plc) loadPlc(A.scene.plc.sol, A.scene.plc.plcId, A.scene.plc.file, true);
-  link.end(); link.want = A.scene.studio; link.scene = A.scene.name; if (A.scene.mode === 'studio') { A.speed = 1; link.start(); }
+  if (A.world === 'gyar') wireLink();
   view.sync(A.scene.elems); view.select([]);
   if (A.scene.cam) view.setCam(A.scene.cam); else view.home();
   if (A.scene.elems.length && !A.scene.cam) view.fit();
   render(); autosave();
 }
+function wireLink() { link.end(); link.want = A.scene.studio; link.scene = A.scene.name; if (A.scene.mode === 'studio') { A.speed = 1; link.start(); } }
 async function confirmLose() { return !A.dirty || await modal('Nem mentett változások', h('p', {}, 'A jelenet módosításai elvesznek. Folytatod?'), [{ label: 'Eldobom a változásokat', value: true }, { label: 'Mégse', value: false, cls: 'pri' }]); }
 
 // ---------------- Fájlok ----------------
@@ -114,7 +117,7 @@ async function openPlc() {
 // a megnyitott .taltos fájl figyelése: a Studióban mentett program magától frissül
 let watching = false;
 async function watchPlc() {
-  const w = A.plcFile; if (!w || watching) return; watching = true;
+  const w = A.world === 'gyar' && A.plcFile; if (!w || watching) return; watching = true;
   try {
     const f = await w.h.getFile();
     if (f.lastModified !== w.at) {
@@ -140,6 +143,15 @@ function setMode(m) {
   if (A.sim) { A.sim.manual.clear(); A.sim.plc = ctl(); if (m === 'plc') A.plc.run(A.sim.ms); else if (A.plc) A.plc.stop(); }
   A.dirty = true; render(); autosave();
 }
+
+// ---------------- Csarnok / Gyakorlófal ----------------
+function setWorld(w) {
+  if (A.world === w) return;
+  if (w === 'fal') { stopSim(); cancelPlace(); A.world = w; view.ctl.enabled = false; $('#labels').replaceChildren(); labelEls.clear(); F.enter(); } else { F.leave(); A.world = w; view.ctl.enabled = true; $('#stage').className = ''; wireLink(); render(); view.resize(); }
+  try { localStorage.setItem(WORLD, w); } catch (e) { void e; }
+}
+const worlds = (on) => h('span', { class: 'seg', role: 'group', 'aria-label': 'Nézet' }, [['gyar', 'Csarnok', 'Gépek építése a gyárcsarnokban'], ['fal', 'Gyakorlófal', 'Pneumatika és villamos bekötés a tanműhely falán']].map(([k, l, t]) => h('button', { id: 'w-' + k, class: on === k ? 'on' : '', title: t, onclick: () => setWorld(k) }, l)));
+const logo = () => { const e = h('span', { class: 'logo' }); e.innerHTML = LOGO; e.append(h('span', { class: 'wide-only' }, 'Táltos Gyár')); return e; };
 
 // ---------------- Futtatás ----------------
 function play() {
@@ -210,6 +222,7 @@ function nudge(dx, dz) { tryChange(A.sel, () => A.sel.map(elem).forEach((e) => {
 function bindMouse() {
   const c = view.r.domElement; let act = null;
   c.addEventListener('pointerdown', (ev) => {
+    if (A.world !== 'gyar') return;
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (ev.button !== 0 || act) return;
     const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
@@ -227,6 +240,7 @@ function bindMouse() {
     } else act = { k: 'click', hit: null, x: ev.clientX, y: ev.clientY };
   });
   c.addEventListener('pointermove', (ev) => {
+    if (A.world !== 'gyar') return;
     if (A.place) { movePlace(ev); return; }
     if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && ELEMENTS[elem(hit.id).type].press ? 'press' : ''; } return; }
     if (act.k === 'grab' && A.sim) { const p = view.onFacing(ev, act.q.pos); if (p) A.sim.grab = { q: act.q, to: { x: lim(p.x), y: Math.max(0.3, Math.min(6, p.y)), z: lim(p.z) } }; }
@@ -271,6 +285,7 @@ let suppress = false;
 function bindKeys() {
   window.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || $('.modal'), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    if (A.world === 'fal') { F.key(e, typing); return; }
     if (ctrl && k === 's') { e.preventDefault(); saveScene(e.shiftKey); return; }
     if (typing) return;
     const go = (fn) => { e.preventDefault(); fn(); };
@@ -284,10 +299,10 @@ function bindKeys() {
 // ---------------- Rajzolás: felső sáv ----------------
 const LOGO = '<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#f2a81d" d="M1 5h2V4h1V3h1v2h1V4h1V3h1v2h1V1h2v10H1z"/><path fill="#1b1f23" d="M3 7h2v2H3zM7 7h2v2H7z"/></svg>';
 function renderTop() {
-  const t = $('#top'), run = !!A.sim, logo = h('span', { class: 'logo' }); logo.innerHTML = LOGO; logo.append('Táltos Gyár');
+  const t = $('#top'), run = !!A.sim;
   const ex = h('div', { class: 'menu' }, h('button', { id: 'ex-btn', 'aria-haspopup': 'true', onclick: (e) => { e.stopPropagation(); const o = ex.querySelector('div'); if (o) { o.remove(); return; }
     ex.append(h('div', {}, EXAMPLES.map((x) => h('button', { 'data-ex': x.id, onclick: async () => { ex.querySelector('div').remove(); if (await confirmLose()) loadScene(x.make()); } }, x.name, h('small', {}, x.desc))))); } }, 'Példák ▾'));
-  t.replaceChildren(...[logo,
+  t.replaceChildren(...[logo(), worlds('gyar'),
     h('button', { onclick: async () => { if (await confirmLose()) loadScene(Sc.createScene()); } }, 'Új'), h('button', { onclick: openScene }, 'Megnyitás'), h('button', { id: 'save', onclick: () => saveScene(), title: 'Ctrl+S' }, 'Mentés' + (A.dirty ? ' *' : '')), ex,
     h('span', { class: 'sep' }), h('button', { title: 'Visszavonás (Ctrl+Z)', 'aria-label': 'Visszavonás', disabled: run || !A.undo.length, onclick: () => step(A.undo, A.redo) }, '↶'), h('button', { title: 'Újra (Ctrl+Y)', 'aria-label': 'Újra', disabled: run || !A.redo.length, onclick: () => step(A.redo, A.undo) }, '↷'),
     h('span', { class: 'sp' }),
@@ -474,7 +489,7 @@ function renderIo() {
   const t = $('#io .tbl'); if (t) t.scrollTop = keep;
 }
 function render() {
-  if (!view) return;
+  if (!view || A.world !== 'gyar') return;
   renderTop(); renderCat(); renderSide(); renderIo();
   view.grid.visible = !A.sim; $('#stage').className = A.place ? 'place' : '';
   $('#hint').textContent = A.place ? `${ELEMENTS[A.place.type].name}: kattints a helyére. R: forgatás, Shift + kattintás: több egymás után, Esc: mégse` : '';
@@ -504,14 +519,16 @@ function updateLabels() {
   for (const [id, l] of labelEls) if (!seen.has(id)) { l.el.remove(); labelEls.delete(id); }
 }
 let last = 0, liveAt = 0, manualClock = false;
-function draw() {
+function draw(dt) {
+  if (A.world === 'fal') { F.draw(dt); return; }
   view.update(A.sim, A.playing ? Math.min(1, A.acc / DT) : 1, A.scene.mode === 'studio' ? (link.online ? link.state : '') : A.plc && A.scene.mode === 'plc' ? A.plc.state : '');
   view.render(); updateLabels();
 }
-function refreshLive() { for (const [el, k] of ioRefs) paint(el, k); for (const f of live) f(); const s = $('#plc-st'); if (s && A.scene.mode === 'plc' && A.plc && s.textContent !== A.plc.state) render(); }
+function refreshLive() { if (A.world === 'fal') { F.refresh(); return; } for (const [el, k] of ioRefs) paint(el, k); for (const f of live) f(); const s = $('#plc-st'); if (s && A.scene.mode === 'plc' && A.plc && s.textContent !== A.plc.state) render(); }
 // a gép valós időben halad: látható lapon a képkocka, élő kapcsolatnál és a háttérben a külön szálon futó óra hajtja
 function pump(t) {
   const dt = Math.min(0.1, (t - last) / 1000); last = t;
+  if (A.world === 'fal') { F.pump(dt); return; }
   if (A.sim && A.playing) { A.acc += dt * A.speed; const n = Math.floor(A.acc / DT + 1e-9); if (n > 0) { const t0 = performance.now(); let k = 0; for (; k < n; k++) { advance(DT); if (performance.now() - t0 > 40) break; } A.acc = k < n ? 0 : A.acc - n * DT; } }
 }
 function frame(t) {
@@ -527,17 +544,19 @@ async function main() {
   bindMouse(); view.startControls();
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  new ResizeObserver(() => { view.resize(); draw(); }).observe($('#stage'));
+  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, logo, worlds, resize: () => { view.resize(); if (F) F.resize(); } });
+  new ResizeObserver(() => { view.resize(); F.resize(); draw(); }).observe($('#stage'));
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
+  let w = ''; try { w = localStorage.getItem(WORLD); } catch (e) { void e; } if (w === 'fal' || location.hash === '#gyakorlofal') setWorld('fal');
   document.addEventListener('click', () => { const m = $('.menu > div'); if (m) m.remove(); });
-  window.addEventListener('beforeunload', (e) => { if (A.dirty) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty) e.preventDefault(); });
   // a böngésző a háttérlapok időzítőit lelassítja, a munkaszálét nem
-  const tick = () => { if (manualClock) return; if (document.hidden || A.scene.mode === 'studio') pump(performance.now()); link.beat(!!A.sim); };
+  const tick = () => { if (manualClock) return; const fal = A.world === 'fal'; if (document.hidden || (fal ? F.doc : A.scene).mode === 'studio') pump(performance.now()); link.beat(fal ? F.live() : !!A.sim); };
   try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 10)'], { type: 'text/javascript' }))); w.onmessage = tick; } catch (e) { setInterval(tick, 10); }
   window.addEventListener('pagehide', () => link.send({ t: 'bye' }));
   setInterval(watchPlc, 1500);
-  window.TaltosGyar = { A, view, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  window.TaltosGyar = { A, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
   requestAnimationFrame((t) => { last = performance.now(); frame(t); });
 }
 main();
