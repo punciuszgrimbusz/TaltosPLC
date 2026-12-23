@@ -52,6 +52,9 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
   { const t = make([PWR, ['rele', 'K', 0, 600]], ['G:L1>K:A1', 'K:A2>G:M1']); ok(PARTS.rele.ports({}).length === 14 && PARTS.rele.contacts({}, { on: false }).length === 4, 'négy készlet'); t.run(0.1); ok(PARTS.rele.contacts({}, t.st('K')).every(([a, b], i) => a === `${i + 1}1` && b === `${i + 1}4`), 'meghúzva 1–4');
     ok(contactKind('gomb', '22') === 'nyitó (NC)' && contactKind('rele', '34') === 'záró (NO)' && contactKind('rele', 'A1') === '', 'érintkező fajtája');
     const o = M.createDoc('régi'); for (const [n, y, x] of [['rele', 600, 0], ['gomb', 600, 110], ['gomb', 600, -110]]) o.items.push(M.createItem(o, n, x, y)); const q = M.normalizeDoc(JSON.parse(JSON.stringify(o))); ok(q.items.length === 3 && q.items.every((i) => !M.clash(q, i)), 'régi fal: a relé szabad helyre került'); }
+  // áramút: csak az áramjárta vezetékek, a technikai irányban (+ felől az M felé)
+  { const t = make([PWR, ['gomb', 'S', 0, 600], ['lampa', 'H', 300, 600], ['lampa', 'H2', 300, 900], ['sorkapocs', 'X', -300, 900]], ['G:L1>S:13', 'H:X1>S:14', 'H:X2>X:M1', 'X:M2>G:M1', 'H2:X2>X:M3']), f = () => t.d.cables.map((c) => t.s.flow().get(c.id) || 0).join();
+    t.run(0.1); ok(f() === '0,0,0,0,0', 'nyitott gomb: nincs áram ' + f()); t.st('S').press.be = true; t.run(0.1); ok(f() === '1,-1,1,1,0', 'zárt áramkör: oda és vissza, a leágazás nem ' + f()); t.st('G').sw.be = false; t.run(0.1); ok(f() === '0,0,0,0,0', 'táp nélkül nincs áram'); }
   // relé, időrelé
   { const t = make([PWR, ['idorele', 'K', 0, 600, { t: 1 }], ['kapcsolo', 'S', 300, 300, {}, true]], ['G:L1>S:13', 'S:14>K:A1', 'K:A2>G:M1']); t.run(0.9); ok(!t.st('K').on, 'időrelé: vár'); t.run(0.3); ok(t.st('K').on, 'időrelé: meghúz'); t.d.items[2].sw.be = false; t.run(0.1); ok(!t.st('K').on, 'elenged'); }
 

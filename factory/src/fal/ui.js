@@ -258,7 +258,7 @@ export function createFal(env) {
       p.append(h('h2', {}, 'Gyakorlófal'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'fal-name', value: F.doc.name, onchange: (e) => change(() => { F.doc.name = e.target.value.trim() || 'Gyakorlófal'; }) })));
       if (!F.doc.items.length) p.append(h('p', {}, 'Válassz elemet balról, és tedd a falra. Levegőhöz levegő-előkészítő, áramhoz tápegység kell. Utána kattints egy csatlakozóra, majd a másikra: így kötsz csövet vagy vezetéket.'));
       p.append(h('h4', {}, 'Csövek és vezetékek'), h('div', { class: 'row' }, btn('tidy-all', 'Mindet elrendezi', () => change(() => { Mo.tidy(F.doc); }), { disabled: !F.doc.cables.length, title: 'Derékszögű nyomvonal az elemek között, bilincsekkel' }), btn('loose-all', 'Mind lógjon', () => loosen(), { disabled: !F.doc.cables.length })),
-        check('fal-show', 'Nyomás és feszültség mutatása színnel', F.show, (v) => { F.show = v; }), check('fal-sound', 'Hang', F.sound, (v) => { F.sound = v; audio(); }), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); })); return;
+        check('fal-show', 'Nyomás és áram mutatása', F.show, (v) => { F.show = v; }), check('fal-sound', 'Hang', F.sound, (v) => { F.sound = v; audio(); }), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); })); return;
     }
     if (s.k === 'kabel') return paneCable(p, cable(s.id));
     const it = item(s.id), d = PARTS[it.type], cv = h('canvas', { width: 520, height: 210, class: 'jel', role: 'img', 'aria-label': 'Rajzjel' });

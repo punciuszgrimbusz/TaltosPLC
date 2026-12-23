@@ -39,6 +39,10 @@ export class WallSim {
       if (!plugged.has(k) && !p.close) a.open.push({ k, exh: !!p.exh, id: it.id, port: p });
     }
     for (const a of this.air) if (a.n) a.p /= a.n;
+    // vezetékek kapocsról kapocsra, az áramút követéséhez
+    const ix = new Map(); for (const [it, p] of ports) if (p.kind === 'el') ix.set(it.id + '.' + p.k, ix.size);
+    this.tx = ix; this.links = doc.cables.filter((c) => ix.has(c.a.join('.')) && ix.has(c.b.join('.'))).map((c) => [ix.get(c.a.join('.')), ix.get(c.b.join('.')), c.id]); this.cur = null;
+    for (const it of doc.items) { const d = PARTS[it.type]; if (d.joins) for (const g of d.joins(it.p)) for (const k of g) if (k !== g[0] && ix.has(it.id + '.' + k)) this.links.push([ix.get(it.id + '.' + g[0]), ix.get(it.id + '.' + k), null]); }
     this.keep(); this.vl = new Int8Array(this.nEl).fill(-1); this.leaks = []; this.short = false;
   }
   keep() { this.p.clear(); for (const [k, n] of this.node) if (this.air[n] && this.isAir(k)) this.p.set(k, this.air[n].p); }
@@ -73,6 +77,25 @@ export class WallSim {
       }
     }
     for (const s of this.st.values()) if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) { const x = v[id(s, a)], y = v[id(s, b)], on = (x === 1 && y === 0) || (x === 0 && y === 1); if (on !== !!s.el[k] && /^[YK]/.test(k)) this.sounds.push(['katt', s.it.id]); s.el[k] = on; }
+  }
+  // áramjárta vezetékek: kábel → irány (1: a → b, -1: b → a), az L+-tól a működő fogyasztókig és onnan vissza az M-ig
+  flow() {
+    if (this.cur) return this.cur; const out = this.cur = new Map(), sup = [...this.st.values()].find((s) => s.d.supply), src = sup && sup.d.supply(sup.it.p, sup); if (!src || this.short) return out;
+    const N = this.tx.size, adj = Array.from({ length: N }, () => []), id = (s, k) => this.tx.get(s.it.id + '.' + k), both = (a, b, c) => { adj[a].push([b, c, 1]); adj[b].push([a, c, -1]); }, use = [[], []];
+    for (const [a, b, c] of this.links) both(a, b, c);
+    for (const s of this.st.values()) {
+      if (s.d.contacts) for (const [a, b] of s.d.contacts(s.it.p, s)) both(id(s, a), id(s, b), null);
+      if (s.d.drivers) { if (!s.ovl) for (const [a, b] of s.d.drivers(s.it.p, s)) if (s.v(a) === 1) adj[id(s, a)].push([id(s, b), null, 1]); const [a, b] = s.it.type === 'plc' ? ['L+', 'M'] : ['BN', 'BU']; if (s.v(a) === 1 && s.v(b) === 0) { use[0].push(id(s, a)); use[1].push(id(s, b)); } }
+      if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) if (s.el[k]) { const p = s.v(a) === 1; use[0].push(id(s, p ? a : b)); use[1].push(id(s, p ? b : a)); }
+      if (s.it.type === 'plc') for (const k in s.i) if (s.i[k] && s.v(k) === 1) use[0].push(id(s, k));
+    }
+    // a tápegység kapcsától szélességi bejárás, majd a fogyasztóktól visszafelé a legrövidebb utakon
+    [id(sup, src[0]), id(sup, src[1])].forEach((from, m) => {
+      const dist = new Int32Array(N).fill(-1), q = [from], back = Array.from({ length: N }, () => []); dist[from] = 0;
+      for (let i = 0; i < q.length; i++) for (const [n, c, dir] of adj[q[i]]) { if (dist[n] < 0) { dist[n] = dist[q[i]] + 1; q.push(n); } if (dist[n] === dist[q[i]] + 1) back[n].push([q[i], c, m ? -dir : dir]); }
+      const seen = new Uint8Array(N), w = use[m].filter((n) => dist[n] >= 0); while (w.length) { const n = w.pop(); if (seen[n]) continue; seen[n] = 1; for (const [p, c, dir] of back[n]) { if (c) out.set(c, dir); w.push(p); } }
+    });
+    return out;
   }
   control(s) {
     const c = this.plc; s.power = s.v('L+') === 1 && s.v('M') === 0;
@@ -117,7 +140,7 @@ export class WallSim {
   }
   step() {
     for (const s of this.st.values()) if (s.rel && this.ms >= s.rel) { s.press = {}; s.rel = 0; }
-    this.sense(); this.electric();
+    this.cur = null; this.sense(); this.electric();
     const plc = [...this.st.values()].find((s) => s.it.type === 'plc');
     if (plc) { this.control(plc); this.electric(); }
     for (const s of this.st.values()) if (s.d.tick) { const was = s.pos; s.d.tick(s.it.p, s, s.io, DT); if (was !== s.pos) this.sounds.push(['valt', s.it.id]); }
