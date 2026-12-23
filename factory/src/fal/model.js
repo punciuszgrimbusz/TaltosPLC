@@ -22,7 +22,8 @@ export function normalizeDoc(s) {
   if (!s || s.format !== FORMAT || !Array.isArray(s.items)) throw new Error('Ez nem gyakorlófal-fájl (.tfal).');
   if (+s.version > 1) throw new Error('Ezt a gyakorlófalat a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
   const out = createDoc(String(s.name || 'Gyakorlófal')), ids = new Set();
-  for (const i of s.items) {
+  for (const j of s.items) {
+    const i = j && j.type === 'idorele' && j.p && j.p.mode === 'ki' ? Object.assign({}, j, { type: 'idoreleki' }) : j;   // 0.6.0-ig egy elem volt, választható működéssel
     if (!i || !Object.hasOwn(PARTS, i.type) || (PARTS[i.type].max && out.items.filter((x) => x.type === i.type).length >= PARTS[i.type].max)) continue;
     const id = i.id && !ids.has(String(i.id)) ? String(i.id) : newId('i'); ids.add(id);
     const it = { id, type: i.type, name: String(i.name || uniqueName(out, PARTS[i.type].prefix)).slice(0, 24), x: num(i.x, 0), y: num(i.y, H / 2), rot: ((Math.round(num(i.rot, 0)) % 4) + 4) % 4, p: normParams(i.type, i.p), sw: {} };
@@ -32,8 +33,8 @@ export function normalizeDoc(s) {
   }
   out.items = out.items.filter((i) => !PARTS[i.type].host || out.items.some((h) => h.id === i.host && PARTS[h.type].cyl));
   settle(out);
-  // a négyérintkezős relé szélesebb a réginél: ha emiatt a szomszédjába lógna, a legközelebbi szabad helyre kerül
-  for (const i of out.items) if (i.type === 'rele' && clash(out, i)) { const { x, y } = i; let ok = false; for (let r = 1; r <= 30 && !ok; r++) for (const [a, b] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { i.x = x + a * SNAP; i.y = y + b * SNAP; if (!clash(out, i)) { ok = true; break; } } if (!ok) { i.x = x; i.y = y; } }
+  // a négyérintkezős relé és a késve kikapcsoló időrelé szélesebb a réginél: ha emiatt a szomszédjába lógna, a legközelebbi szabad helyre kerül
+  for (const i of out.items) if (/^(rele|idoreleki)$/.test(i.type) && clash(out, i)) { const { x, y } = i; let ok = false; for (let r = 1; r <= 30 && !ok; r++) for (const [a, b] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { i.x = x + a * SNAP; i.y = y + b * SNAP; if (!clash(out, i)) { ok = true; break; } } if (!ok) { i.x = x; i.y = y; } }
   for (const c of Array.isArray(s.cables) ? s.cables : []) {
     if (!c || !Array.isArray(c.a) || !Array.isArray(c.b)) continue;
     const e = canPlug(out, c.a, c.b); if (e) continue;

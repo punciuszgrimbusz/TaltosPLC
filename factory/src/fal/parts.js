@@ -129,7 +129,7 @@ const sensorSym = (g, p, st, mark) => { g.strokeRect(-14, -9, 28, 18); g.beginPa
 const relayW = (n) => (n > 2 ? 210 : 140), relayCol = (n) => Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * (n > 2 ? 50 : 70));
 const relayPorts = (n) => [el('A1', 25 - relayW(n) / 2, 50, 'A1', 'red', 40), el('A2', relayW(n) / 2 - 25, 50, 'A2', 'blue', 40), ...relayCol(n).flatMap((c, i) => [['1', -55], ['2', -25], ['4', 5]].map(([k, y]) => el(i + 1 + k, c - 10, y, i + 1 + k, 'black', 40)))];
 // a tekercs rajzjele; időrelénél a késleltetés fajtája és ideje is
-const coil = (g, x, y, p, w = 20) => { g.strokeRect(x - w, y - 7, 2 * w, 14); if (!p.mode) return; g.strokeRect(x - 20, y - 7, 9, 14); if (p.mode === 'be') line(g, x - 20, y - 7, x - 11, y + 7), line(g, x - 20, y + 7, x - 11, y - 7); else g.fillRect(x - 20, y - 7, 9, 14); txt(g, p.t.toLocaleString('hu') + ' s', x + 4.5, y, 7.5); };
+const coil = (g, x, y, p, mode, w = 20) => { g.strokeRect(x - w, y - 7, 2 * w, 14); if (!mode) return; g.strokeRect(x - 20, y - 7, 9, 14); if (mode === 'be') line(g, x - 20, y - 7, x - 11, y + 7), line(g, x - 20, y + 7, x - 11, y - 7); else g.fillRect(x - 20, y - 7, 9, 14); txt(g, p.t.toLocaleString('hu') + ' s', x + 4.5, y, 7.5); };
 const relayContacts = (n, on) => { const out = []; for (let i = 1; i <= n; i++) out.push([`${i}1`, on ? `${i}4` : `${i}2`]); return out; };
 const DI = (n) => Array.from({ length: n }, (_, i) => `I${i >> 3}.${i & 7}`), DQ = (n) => Array.from({ length: n }, (_, i) => `Q${i >> 3}.${i & 7}`);
 // a falra tehető PLC-k: [bemenetek, kimenetek, szélesség, magasság] és a hozzájuk tartozó CPU-típus a Studióban
@@ -143,6 +143,8 @@ const PLC_PORTS = Object.fromEntries(Object.entries(PLC_IO).map(([k, [i, o, w, h
 const CYL_H = 30;                              // a bütyök fele a rúdra merőlegesen
 
 export const CATS = ['Levegőellátás', 'Munkahengerek', 'Szelepek', 'Áramlás és logika', 'Villamos ellátás és PLC', 'Kapcsolók, relék, lámpák', 'Érzékelők'];
+// a működtetők rajzának szélessége a szelepnégyzet arányában (a rugó rálóghat a világos végre)
+const SIDE = { rugo: 0.25, tekercs: 0.75, retesz: 0.55, levego: 0.55, gomb: 0.77, kar: 0.63 };
 export const PARTS = {
   // ================= Levegőellátás =================
   tapegyseg: {
@@ -251,7 +253,7 @@ export const PARTS = {
     contacts: (p, st) => (is(st, 'be') ? [] : [['11', '12'], ['21', '22']]), body: (m) => m.soft(0, 0, 0, 80, 100, 40, YELLOW, 0.03), parts: () => [cap('be', 0, 25, 20, RED, { z: 40, len: 20, push: (st) => is(st, 'be') })], sym: (g, p, st) => { contact(g, -10, 0, 'NC', st && is(st, 'be')); contact(g, 14, 0, 'NC', st && is(st, 'be')); line(g, -30, 0, -12, 0); circ(g, -32, 0, 4); } },
   lampa: { name: 'Jelzőlámpa', cat: CATS[5], prefix: 'H', size: [60, 90, 40], desc: 'Világít, ha az egyik kapcsa 24 V-ra, a másik az M-re kerül.', params: [{ key: 'color', label: 'Szín', kind: 'sel', def: 'green', options: colorOpts('green', 'red', 'yellow', 'blue', 'white') }],
     ports: () => [el('X1', -15, -30, 'X1', 'black', 40), el('X2', 15, -30, 'X2', 'black', 40)], loads: () => [['X', 'X1', 'X2']], body: (m) => m.soft(0, 0, 0, 60, 90, 40, 0x4a545c, 0.03).cyl('z', 30, 65, 18, 35, 5, DARK), parts: (p) => [cap('izzo', 0, 20, 14, COLORS[p.color][1], { z: 40, len: 10, glow: true, dim: 0.06, on: (st) => st.el.X })], sym: (g) => { circ(g, 0, 0, 11); line(g, -8, -8, 8, 8); line(g, -8, 8, 8, -8); line(g, 0, 11, 0, 18); line(g, 0, -11, 0, -18); } },
-  rele: relay('Relé', 'K', false, 'Négy váltóérintkező: 11 a közös, 11–12 a nyitó (NC), 11–14 a záró (NO); a többi (21, 31, 41) ugyanígy.'), idorele: relay('Időrelé', 'KT', true, 'Két váltóérintkező (11–12 nyitó, 11–14 záró), beállítható késleltetéssel.'),
+  rele: relay('Relé', 'K', '', 'Négy váltóérintkező: 11 a közös, 11–12 a nyitó (NC), 11–14 a záró (NO); a többi (21, 31, 41) ugyanígy.'), idorele: relay('Időrelé, késve bekapcsoló', 'KT', 'be', 'Meghúzásra késleltetett: a tekercs feszültsége után a beállított idővel kapcsol be, kikapcsoláskor azonnal elenged. Két váltóérintkező (11–12 nyitó, 11–14 záró).'), idoreleki: relay('Időrelé, késve kikapcsoló', 'KT', 'ki', 'Elengedésre késleltetett: a tekercs feszültségére azonnal bekapcsol, és a feszültség megszűnése után még a beállított ideig húzva marad. Ehhez a tekercsen kívül állandó tápfeszültség is kell az L+ és M kapcsára. Két váltóérintkező (11–12 nyitó, 11–14 záró).'),
   // ================= Érzékelők =================
   reed: {
     name: 'Mágneses közelítés\u00ADkapcsoló', cat: CATS[6], prefix: 'B', size: [80, 30, 30], host: true, desc: 'A hengerre pattintható: a dugattyú mágnesét érzékeli. Vidd egy henger fölé, és húzd a végállás helyére. Barna L+, kék M, fekete a jel.', params: [], ports: () => PNP(-30, 0, 20, 30), drivers: sensorEl.drivers,
@@ -288,8 +290,10 @@ function valve(name, desc, kind, left, right) {
   if (left === 'gomb') { ops.push({ k: 'be', x: -e, y: 0, w: 40, h: 40, label: 'Nyomógomb' }); parts.push(cap('be', -e, 0, 14, GREEN, { z: 40, push: (st) => is(st, 'be') })); }
   if (left === 'kar') { ops.push({ k: 'be', x: -e, y: 0, w: 40, h: 50, label: 'Kar', latch: true }); parts.push({ k: 'be', x: -e, y: 0, z: 40, w: 10, h: 45, len: 10, color: RED, turn: (st) => (is(st, 'be') ? -0.7 : 0.7) }); }
   if (h1) parts.push(led(-w / 2 + 32.5, 0, 0xffb020, (st) => st.el.Y1, { z: 45 })); if (h2) parts.push(led(w / 2 - 32.5, 0, 0xffb020, (st) => st.el.Y2, { z: 45 }));
+  // a rajzjel kitölti a világos előlapot, de a sötét végekre nem lóg rá
+  const sq = kind === '53' ? 20 : 24, fit = Math.min(1.3, (mid - 3) / (sq * (kind === '53' ? 3 : 2) + sq * (SIDE[left] + SIDE[right])));
   return {
-    name, desc, cat: CATS[2], prefix: left === 'tekercs' || left === 'levego' ? 'V' : 'S', size: [w, 80, 45], params, ports: () => ports, ops: () => ops, parts: () => parts, coils, pilots: [pa, pb],
+    fit: [sq * (SIDE[left] - SIDE[right]) / 2 * fit, 0, fit], name, desc, cat: CATS[2], prefix: left === 'tekercs' || left === 'levego' ? 'V' : 'S', size: [w, 80, 45], params, ports: () => ports, ops: () => ops, parts: () => parts, coils, pilots: [pa, pb],
     loads: () => [...(left === 'tekercs' ? [['Y1', 'Y1+', 'Y1-']] : []), ...(right === 'tekercs' ? [['Y2', 'Y2+', 'Y2-']] : [])],
     air: (p, st) => (kind === '32' ? v32(open32(p) ? !st.pos : st.pos) : kind === '52' ? v52(st.pos) : st.pos === 2 ? [] : v52(st.pos)),
     init: (st) => { st.pos = kind === '53' ? 2 : 0; },
@@ -312,17 +316,18 @@ function button(name, prefix, latch, desc) {
     sym: (g, p, st) => { contact(g, -4, 0, 'NO', st && is(st, 'be')); contact(g, 20, 0, 'NC', st && is(st, 'be')); line(g, -20, 0, -7, 0); line(g, -20, -5, -20, 5); if (latch) line(g, -16, 0, -13, -4, -10, 0); } };
 }
 function relay(name, prefix, timed, desc) {
-  const n = timed ? 2 : 4;
-  return { name, prefix, desc, cat: CATS[5], size: [relayW(n), 150, 40], ports: () => relayPorts(n), own: true, loads: () => [['K', 'A1', 'A2']], contacts: (p, st) => relayContacts(n, st.on),
-    params: timed ? [{ key: 'mode', label: 'Működés', kind: 'sel', def: 'be', options: { be: 'Meghúzásra késleltetett', ki: 'Elengedésre késleltetett' } }, { key: 't', label: 'Idő', kind: 'num', min: 0.1, max: 60, step: 0.1, def: 2, unit: 's' }] : [],
-    tick: (p, st, io, dt) => { const k = st.el.K; if (!timed) { st.on = k; return; } if (p.mode === 'be') { st.t = k ? (st.t || 0) + dt : 0; st.on = st.t >= p.t; } else if (k) { st.t = p.t; st.on = true; } else { st.t = Math.max(0, (st.t || 0) - dt); st.on = st.t > 0; } },
-    body: (m) => m.soft(0, 0, 0, relayW(n), 150, 40, timed ? 0x4c6a8c : 0x4a545c, 0.03), parts: () => [led(37.5, 67.5, 0x40e060, (st) => st.el.K), led(52.5, 67.5, 0xffb020, (st) => st.on)].map((x) => Object.assign(x, { z: 40 })),
+  const n = timed ? 2 : 4, ki = timed === 'ki', w0 = ki ? 210 : relayW(n), ends = (k, l, x, y, c) => el(k, x, y, l, c, 40);   // ki: külön tápfeszültség, két szélső hüvellyel
+  const ports = ki ? [ends('A1', 'A1', -80, 50, 'red'), ends('A2', 'A2', 80, 50, 'blue'), ends('UB', 'L+', -80, -25, 'red'), ends('U0', 'M', 80, -25, 'blue'), ...relayPorts(n).slice(2)] : relayPorts(n);
+  return { name, prefix, desc, cat: CATS[5], size: [w0, 150, 40], ports: () => ports, own: true, loads: () => [['K', 'A1', 'A2'], ...(ki ? [['T', 'UB', 'U0']] : [])], contacts: (p, st) => relayContacts(n, st.on),
+    params: timed ? [{ key: 't', label: 'Idő', kind: 'num', min: 0.1, max: 60, step: 0.1, def: 2, unit: 's' }] : [],
+    tick: (p, st, io, dt) => { const k = st.el.K; if (!timed) { st.on = k; return; } if (ki && !st.el.T) { st.t = 0; st.on = false; return; } if (timed === 'be') { st.t = k ? (st.t || 0) + dt : 0; st.on = st.t >= p.t; } else if (k) { st.t = p.t; st.on = true; } else { st.t = Math.max(0, (st.t || 0) - dt); st.on = st.t > 0; } },
+    body: (m) => m.soft(0, 0, 0, w0, 150, 40, timed ? 0x4c6a8c : 0x4a545c, 0.03), parts: () => [...(ki ? [led(67.5, 67.5, 0x58b0ff, (st) => st.el.T)] : []), led(37.5, 67.5, 0x40e060, (st) => st.el.K), led(52.5, 67.5, 0xffb020, (st) => st.on)].map((x) => Object.assign(x, { z: 40 })),
     plate: (g, p) => {
-      const e = relayW(n) / 2 - 35; line(g, -e, 50, -20, 50); line(g, 20, 50, e, 50); coil(g, 0, 50, p); txt(g, 'A1', 5 - e, 55.5, 7); txt(g, 'A2', e - 5, 55.5, 7);
+      const e = w0 / 2 - 35; if (ki) for (const [d, t] of [[-1, 'L+'], [1, 'M']]) { line(g, 80 * d, -14, 80 * d, 30, 13 * d, 30, 13 * d, 43); txt(g, t, 91 * d, -8, 7); } line(g, -e, 50, -20, 50); line(g, 20, 50, e, 50); coil(g, 0, 50, p, timed); txt(g, 'A1', 5 - e, 55.5, 7); txt(g, 'A2', e - 5, 55.5, 7);
       relayCol(n).forEach((c, i) => { const x = c + 14, y = -49; line(g, c, -55, x, -55, x, y); change(g, x, y, false); line(g, c, -25, x - 6, -25, x - 6, y + CO_H); line(g, c, 5, x + 8, 5, x + 8, y + CO_H); txt(g, `${i + 1}1`, c + 6, -60.5, 7); txt(g, `${i + 1}2`, c + 5, -19.5, 7); txt(g, `${i + 1}4`, c + 6.5, 10.5, 7); });
       dash(g, 0, 43, 0, -42.5); dash(g, relayCol(n)[0] + 13, -42.5, relayCol(n)[n - 1] + 12, -42.5);
     },
-    sym: (g, p, st) => { const w = n > 2 ? 12 : 20, x0 = n > 2 ? -45 : -26, x = x0 + w + 11; coil(g, x0, 0, p, w); relayCol(n).forEach((c, i) => changeSym(g, x + i * 22, -6, st && st.on, [1, 2, 4].map((k) => `${i + 1}${k}`))); dash(g, x0 + w, 0, x - 1.5 + (n - 1) * 22, 0); } };
+    sym: (g, p, st) => { const w = n > 2 ? 12 : 20, x0 = n > 2 ? -45 : -26, x = x0 + w + 11; coil(g, x0, 0, p, timed, w); if (ki) for (const [d, t] of [[-10, 'L+'], [10, 'M']]) { line(g, x0 + d, -7, x0 + d, -13); txt(g, t, x0 + d, -17, 4.8); } relayCol(n).forEach((c, i) => changeSym(g, x + i * 22, -6, st && st.on, [1, 2, 4].map((k) => `${i + 1}${k}`))); dash(g, x0 + w, 0, x - 1.5 + (n - 1) * 22, 0); } };
 }
 function prox(name, desc, color, range, mark) {
   const params = range > 50 ? [{ key: 'r', label: 'Érzékelési távolság', kind: 'num', min: 10, max: 200, step: 10, def: range, unit: 'mm' }] : [];
@@ -340,10 +345,10 @@ const LOOK = {
   tapegyseg: { name: [12, -14, 9], dark: 1 }, eloszto: { name: [-80, -17, 8], sym: [0, -4, 0.8] }, tidom: { name: [0, -12, 7], sym: [0, 1, 0.7], dark: 1 }, mero: { name: [0, 11, 7] }, henger1: { cyl: 1 }, henger2: { cyl: 1 },
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
-  tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 },
+  tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
 };
-for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || (/^sz5/.test(k) ? { name: [0, 27, 9], sym: [0, 0, 1.12] } : { name: [-25, 27, 9], sym: [0, 0, 1.12] });
+for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || { name: [/^sz5/.test(k) ? 0 : -25, 28, 9], sym: d.fit };
 for (const d of Object.values(PARTS)) { d.ops = d.ops || (() => []); d.parts = d.parts || (() => []); d.params = d.params || []; }
 export const defaults = (type) => Object.fromEntries(PARTS[type].params.map((d) => [d.key, d.def]));
 export { CYL_H };

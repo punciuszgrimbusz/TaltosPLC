@@ -941,6 +941,10 @@ vezérlésű szelepek **monostabil / bistabil** névvel (`valve()`). Új elemek:
 `diff` = differenciáló szelep (tartós jelből egy impulzus), `latjelzo`. **Löketjelző**: hengerhez közelített végálláskapcsoló / érzékelő mellett zöld mező (`strokeHint`, `strokeRange` a sim.js-ben, `FalView.stroke`). **Élesség**: az előlapok kézzel rajzolt
 kicsinyített szintekkel (`plate`/`face` a view.js-ben, kis szinten vastagabb vonal), a kép a képernyőnél 1,5× finomabban indul (`Q.base`), lassú gépen visszalép; videokártya nélkül (`soft`) nem. Bilincs: nagyobb, `CLIP` = a megfogható sugár.
 **Hangok** (`src/sound.js`): közös `createSound()` a két világnak (`env.snd`), a csarnokban a `HallEar.listen` a szimuláció változásaiból (Node-ban is ellenőrizhető); ki-/bekapcsolás a Jelenet lapon (`#sc-sound`) és a falon (`#fal-sound`), közös beállítás.
+Gyár 0.7.1 (a felhasználó kérésére, 2026-12-23): **kézben lévő cső** a szimulációban is él: `WallSim.loose` = a bedugott vége (a UI `hang()`-ja állítja), az önzáró csatlakozót is nyitva tartja, és szivárgásként (`leaks[].loose`) fúj; a vége
+csapkod (`Rope.want`, `flail`), a részecskék a cső végéből jönnek (`FalView.jet`). **Rajzjelek**: a `plateMat` képpontonként négy mintát vesz finomabb szintről, nagyításkor élesít; a szelepek jele kitölti a világos előlapot (`fit`, `SIDE`). **Guggolás**: Ctrl nyomva
+vagy koppintva (`F.duck`), mert a böngésző a Ctrl+W-re bezárja a lapot (ezért van `beforeunload`-kérdés, és a „Teljes képernyő” gomb, amely `keyboard.lock`-kal letiltja); séta közben a Ctrl + W/A/S/D járás. **Ugrás** (`JUMP`): a fal alatti asztalra (`T`) fel lehet
+ugrani. **Időrelék**: `idorele` késve bekapcsoló, `idoreleki` késve kikapcsoló – ez az A1/A2 mellett állandó tápot kér (L+ / M, `UB`/`U0`), nélküle nem húz meg; a régi `mode: 'ki'` betöltéskor átalakul.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)

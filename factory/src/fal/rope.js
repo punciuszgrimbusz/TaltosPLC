@@ -4,7 +4,7 @@ import { bodyRect, portPos, plugNo, isAir } from './model.js';
 
 const STEP = 1 / 90, GRAV = 9000;
 export class Rope {
-  constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; }
+  constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; this.whip = 0; this.want = 0; this.time = 0; this.base = null; }
   // ends: [{x,y,z,dir}] kezdő- és végpont; clips: [[x,y]]; zAt(x,y): az ott lévő elem magassága
   shape(a, b, clips, slack, air, lane, zAt) {
     const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
@@ -26,10 +26,17 @@ export class Rope {
       k += m; pin[k] = 1;
     });
     if (keepShape && on > 3) for (let i = 1; i < n - 1; i++) if (!pin[i]) { const t = i / (n - 1) * (on - 1), j = Math.min(on - 2, Math.floor(t)), f = t - j; for (let c = 0; c < 3; c++) pos[i * 3 + c] = old[j * 3 + c] * (1 - f) + old[j * 3 + 3 + c] * f; }
-    this.n = n; this.pos = pos; this.old = pos.slice(); this.pin = pin; this.rest = rest; this.wake(); this.ver++;
+    this.base = b.free ? [b.x, b.y, b.z] : null; this.n = n; this.pos = pos; this.old = pos.slice(); this.pin = pin; this.rest = rest; this.wake(); this.ver++;
   }
   wake() { this.still = 0; this.age = 0; this.snap = null; }
+  // kifúvó cső: a szabad vég a kéz körül csapkod (want: 0..1), rendszertelen ívben, a cső többi része követi
+  flail() {
+    this.time += STEP; this.whip += (this.want - this.whip) * (this.want > this.whip ? 0.05 : 0.2); if (this.whip < 0.004 && !this.want) { if (this.whip) { this.whip = 0; this.put(0, 0, 0); this.wake(); } return; }
+    const t = this.time, a = 34 * this.whip * (0.75 + 0.25 * Math.sin(t * 5.3)), s = Math.sin; this.put(a * (0.7 * s(t * 31) + 0.45 * s(t * 47.3 + 1) + 0.25 * s(t * 13.7)), a * (0.6 * s(t * 37.1 + 2) + 0.45 * s(t * 23.9) + 0.25 * s(t * 11.3 + 4)), a * 0.6 * s(t * 29.3 + 3)); this.wake();
+  }
+  put(x, y, z) { const k = (this.n - 1) * 3, v = [this.base[0] + x, this.base[1] + y, Math.max(this.r + 6, this.base[2] + z)]; for (let c = 0; c < 3; c++) this.pos[k + c] = this.old[k + c] = v[c]; }
   step(boxes) {
+    if (this.base) this.flail();
     if (this.still > 40) return false;
     const { n, pos: p, old: o, pin, rest } = this, floor = this.r + 1 + (this.lane % 4) * this.r, damp = this.age < 270 ? 0.94 : this.age < 540 ? 0.8 : 0.4; let mv = 0; this.age++;
     for (let i = 0; i < n; i++) { if (pin[i]) continue; for (let c = 0; c < 3; c++) { const k = i * 3 + c, v = Math.max(-30, Math.min(30, (p[k] - o[k]) * damp)); o[k] = p[k]; p[k] += v; } p[i * 3 + 1] -= this.grav * STEP * STEP; }
