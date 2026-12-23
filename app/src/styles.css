@@ -228,6 +228,7 @@ body.dragging .net-svg .slot.hot { fill: rgba(227,169,43,.7); }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
 .sw.on { background: var(--ok); } .sw.on::after { left: 21px; }
 .sw:disabled { cursor: default; opacity: .8; }
+.gy-tag { padding: 2px 6px; border-radius: 3px; background: #f2a81d; color: #1b1f23; font-size: 10px; font-weight: 600; }
 .pb { padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); cursor: pointer; font-size: 11px; user-select: none; }
 .pb:active, .pb.on { background: var(--ok); color: #fff; }
 .led { width: 16px; height: 16px; border-radius: 50%; background: var(--led-off); border: 1px solid var(--led-line); flex: none; }

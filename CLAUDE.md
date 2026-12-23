@@ -50,6 +50,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `app/src/examples.js` | példaprojektek |
 | `app/src/hmi.js` | HMI-objektumok rajzolása és futtatása (tervező, előnézet és a PLC-n futó oldal közös kódja), SHA-256, kihívás–válasz (`window.TPLC_HMI`) |
 | `app/src/vargrid.js` | változótáblák táblázatszerű szerkesztése (navigáció, kitöltés, sorok másolása, címválasztó), `window.TPLC_GRID` |
+| `app/src/gyarlink.js` | élő kapcsolat a Táltos Gyárral, a Studio oldala (`window.TPLC_GYARLINK`, a UI-ban `GY`) |
 | `app/src/hmi_editor.js` | HMI-képernyőtervező, futtatási előnézet, HMI-letöltés, „Hálózat és felhasználók” ablak (`TPLC_HMIED(env)`) |
 | `app/src/hmi_runtime.html` | a PLC által kiszolgált webes HMI-oldal (bejelentkezés + képernyők); a build gzip-eli és a Studióba ágyazza |
 | `firmware/TaltosPLC_Runtime/tplc_net.h` | hálózati mag: felhasználók, munkamenetek, kihívás–válasz, HTTP API, írási fehérlista – PC-n is tesztelhető |
@@ -873,11 +874,22 @@ lépésenként visszaállítjuk. A `h` munkamagasság közös szint: minden elem
 'kezi' (kimenetek az I/O-táblából) vagy 'plc'. A `.taltos` a jelenetbe ágyazva mentődik; Chrome/Edge alatt a megnyitott fájlt figyeli, és a
 Studióban mentett program magától frissül (`watchPlc`). Kényszer (`sim.force`) = hibaszimulálás. Egy jelenetet egy PLC vezérel; a PLC-k közti
 kommunikáció, a HMI és az analóg jelek még nincsenek benne. Idegen gyárszimulátor neve a felületre nem kerülhet.
-Teszt: `tests/factory.test.js` (CI-ben is), `tests/ui_factory.py`.
+**Élő kapcsolat a Studióval** (Gyár 0.2.0, Studio 0.17.0 – a felhasználó kérésére, 2026-12-23: „folyamatosan aktív kapcsolat … a PLC-szimulációt a
+Studió végzi”): `mode` 'studio' a fő út ('plc' = Beépített PLC, Studio nélkül). Két lap közti `BroadcastChannel` (`taltos.gyar.v1`, azonos eredet; `file://`
+alatt is megy), Gyár: `factory/src/studio.js` (`StudioLink`, ugyanaz a felület a `Sim` felé, mint a `SoftPlc`), Studio: `gyarlink.js`. Szimulációs
+lépésenként `io` (64 bájt I + maszk: a hajtott bitek) → a Studio két ciklus között beírja, `simTick`, válasz `out` (állapot + 64 bájt Q). A maszkon kívüli
+bemenetek a Studióban kapcsolhatók. Bontás: `bye`, ill. 3 s (Studio) / 1,5 s (Gyár) csend → a hajtott bemenetek és a kimenetek 0-ra esnek, a Gyár
+magától visszakapcsolódik. PLC-nként egy Gyár (a második FOGLALT). A gép ilyenkor mindig 1×-es, valós időben fut. **Háttérlap**: a böngésző a rejtett lap
+időzítőit lassítja, ezért a Gyár óráját Worker adja (`pump`), a Studio ciklusait pedig a beérkező üzenet is hajtja (mérve: mindkét irányban 1,00×).
+Átadás: `project` (a jelenet projektje, a Studio megerősítést kér) és `tags` (hiányzó PLC-változók). Az exe-ben a Gyár külön ablak (`app/gyar.html`,
+`createGyar`). Csak a szimulátort hajtja, a valódi PLC-t nem.
+**Ütközésvizsgálat** (`collide.js`): a látható voxelek számítanak; a mozgó rész (lap, rúd) útja álló testtel nem, másik mozgó rész útjával fedhet át.
+Módosítás a `tryChange`-dzsel (új ütközésnél visszaáll, a régi jelenet meglévő átfedése nem akadály), húzásnál az utolsó szabad helyre ugrik vissza.
+Teszt: `tests/factory.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`.
 
 ## Tesztek (minden változtatás után)
 ```
-(cd factory && npm ci && npm run build) && node tests/factory.test.js && python3 tests/ui_factory.py /tmp/shots     # Táltos Gyár
+(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots     # Táltos Gyár
 node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
@@ -958,4 +970,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    2D jelenetszerkesztő (szalag, henger + szelep, érzékelők, darabforrás/-nyelő) + futtatás beágyazott VM-mel (a `.taltos`
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
-   válogatószalag. Következő: élő kapcsolat a Studióval (online megfigyelés), analóg elemek, több elem, exe, fizikai PLC USB-n.
+   válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

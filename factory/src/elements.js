@@ -51,17 +51,17 @@ export const ELEMENTS = {
     signals: () => [Q('Fut', 'Szalag fut'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a szalag visszafelé megy.' })],
     size: (p) => [p.len, 1],
     build: (p) => {
-      const L = p.len * 16, h = p.h, m = new Vox(L, h, 18);
-      m.box(2, h - 5, 0, L - 4, 4, 1, C.frame).box(2, h - 5, 17, L - 4, 4, 1, C.frame);
-      m.box(1, h - 4, 1, L - 2, 3, 16, C.belt, 0.04);
-      m.cyl('z', 2.5, h - 2.5, 2.5, 1, 16, C.belt, 0.04).cyl('z', L - 2.5, h - 2.5, 2.5, 1, 16, C.belt, 0.04);
-      for (const x of [2, L - 3]) for (const z of [0, 17]) m.set(x, h - 3, z, C.steel);
+      const L = p.len * 16, h = p.h, m = new Vox(L, h, 16);   // pontosan egy cella széles: két szalag hézag nélkül egymás mellé tehető
+      m.box(2, h - 5, 0, L - 4, 4, 1, C.frame).box(2, h - 5, 15, L - 4, 4, 1, C.frame);
+      m.box(1, h - 4, 1, L - 2, 3, 14, C.belt, 0.04);
+      m.cyl('z', 2.5, h - 2.5, 2.5, 1, 14, C.belt, 0.04).cyl('z', L - 2.5, h - 2.5, 2.5, 1, 14, C.belt, 0.04);
+      for (const x of [2, L - 3]) for (const z of [0, 15]) m.set(x, h - 3, z, C.steel);
       const n = Math.max(2, Math.round(p.len / 2) + 1);
-      for (let i = 0; i < n; i++) { const x = Math.round(5 + i * (L - 12) / (n - 1)); leg(m, x, 1, h - 5); leg(m, x, 15, h - 5); if (h > 9) m.box(x, 3, 3, 2, 1, 12, C.leg); }
+      for (let i = 0; i < n; i++) { const x = Math.round(5 + i * (L - 12) / (n - 1)); leg(m, x, 1, h - 5); leg(m, x, 13, h - 5); if (h > 9) m.box(x, 3, 3, 2, 1, 10, C.leg); }
       // iránynyilak a kereten
-      for (let x = 9; x < L - 8; x += 16) for (const z of [0, 17]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
-      m.box(L - 12, h - 7, 18 - 3, 7, 5, 3, C.blue);
-      return [g('fix', m, -L / 2, 0, -9)];
+      for (let x = 9; x < L - 8; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
+      m.box(L - 12, h - 7, 13, 7, 5, 3, C.blue);
+      return [g('fix', m, -L / 2, 0, -8)];
     },
     belt: (p) => ({ len: p.len, y: p.h }),
   },

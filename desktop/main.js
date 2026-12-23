@@ -1,11 +1,28 @@
 // TaltosPLC Studio – asztali alkalmazás (Electron)
 const { app, BrowserWindow, ipcMain, Menu, shell, dialog } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 // Gyakori USB-soros átalakítók gyártókódjai (hex és decimális alakban is)
 const KNOWN_VIDS = new Set(['303a', '10c4', '1a86', '0403', '2341', '12346', '4292', '6790', '1027', '9025']);
 let win = null;
 let pendingPort = null;
+
+const GYAR_URL = pathToFileURL(path.join(__dirname, 'app', 'gyar.html')).href;
+let gyar = null;
+function createGyar() {
+  gyar = new BrowserWindow({
+    width: 1400, height: 880, minWidth: 900, minHeight: 600, title: 'Táltos Gyár', icon: path.join(__dirname, 'icon.ico'), backgroundColor: '#1f2428',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  gyar.webContents.on('will-prevent-unload', (event) => {
+    const r = dialog.showMessageBoxSync(gyar, { type: 'question', buttons: ['Bezárás mentés nélkül', 'Mégse'], defaultId: 1, cancelId: 1, title: 'Táltos Gyár', message: 'A jelenetben nem mentett változások vannak. Biztosan bezárod?' });
+    if (r === 0) event.preventDefault();
+  });
+  gyar.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  gyar.on('closed', () => { gyar = null; });
+  gyar.loadFile(path.join(__dirname, 'app', 'gyar.html'));
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -13,7 +30,8 @@ function createWindow() {
     title: 'TaltosPLC Studio',
     icon: path.join(__dirname, 'icon.ico'),
     backgroundColor: '#e9edf2',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    // a szimulátor és a Táltos Gyár háttérben is teljes sebességgel fut
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   Menu.setApplicationMenu(null);
   const ses = win.webContents.session;
@@ -41,7 +59,12 @@ function createWindow() {
     });
     if (r === 0) event.preventDefault();
   });
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  // a Táltos Gyár saját ablakban nyílik (élő kapcsolat a szimulátorral), minden más hivatkozás a böngészőben
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === GYAR_URL && !(gyar && !gyar.isDestroyed())) createGyar(); else if (url === GYAR_URL) gyar.focus(); else shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.on('closed', () => { win = null; if (gyar && !gyar.isDestroyed()) gyar.close(); });
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
 }
 

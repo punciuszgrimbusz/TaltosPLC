@@ -144,6 +144,12 @@ export class View {
     this.select([...this.sel.keys()].filter((id) => seen.has(id)));
   }
   pruneGeo() { const used = new Set(); this.scene.traverse((x) => x.geometry && used.add(x.geometry)); for (const [k, g] of this.geo) if (!used.has(g)) { g.dispose(); this.geo.delete(k); } }
+  // ütközés jelzése: a kijelölés és a lerakandó elem piros
+  setBad(bad) {
+    if (this.bad === bad) return; this.bad = bad;
+    this.ghostMat.emissive.setHex(bad ? 0xff2a1a : 0xf0a30a); this.ghostMat.emissiveIntensity = bad ? 0.7 : 0.15;
+    for (const h of this.sel.values()) h.material.color.setHex(bad ? 0xff3b2a : 0xffb01f);
+  }
   select(ids) {
     for (const h of this.sel.values()) { this.scene.remove(h); h.geometry.dispose(); }
     this.sel.clear();
@@ -151,7 +157,7 @@ export class View {
       const o = this.elems.get(id); if (!o) continue;
       o.group.updateMatrixWorld(true);
       const b = new THREE.Box3(); o.group.traverse((m) => { if (m.isMesh && m !== o.beam) b.expandByObject(m); }); b.expandByScalar(0.04);
-      const h = new THREE.Box3Helper(b, 0xffb01f); h.material.depthTest = false; h.material.transparent = true; h.renderOrder = 5; this.sel.set(id, h); this.scene.add(h);
+      const h = new THREE.Box3Helper(b, this.bad ? 0xff3b2a : 0xffb01f); h.material.depthTest = false; h.material.transparent = true; h.renderOrder = 5; this.sel.set(id, h); this.scene.add(h);
     }
   }
   setGhost(e) {

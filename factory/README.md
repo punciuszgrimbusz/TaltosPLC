@@ -10,10 +10,14 @@
 1. A **Példák** menüben a *Válogatószalag* kész programmal indul: **Indítás**, majd a 3D-képen a zöld gomb.
 2. Saját gép: válassz elemet balról, tedd le a csarnokban (R: forgatás), a tulajdonságait jobb oldalon állítod.
 3. Az **I/O-táblában** minden jel címet kap (`%I0.0`, `%Q0.0` …). Kézi módban a kimeneteket itt kapcsolod.
-4. **PLC → PLC-projekt mentése a Studióhoz**: olyan `.taltos` projekt készül, amelyben a gép jelei már PLC-változók.
-   Írd meg a programot a TaltosPLC Studióban, mentsd, és nyisd meg itt. Chrome-ban és Edge-ben a mentett fájlt a Gyár
-   figyeli, így a program minden mentés után magától frissül.
+4. **Studio (élő)**: nyisd meg a TaltosPLC Studiót ugyanebben a böngészőben, egy másik ablakban, és válaszd fent ezt a módot.
+   A PLC-t a Studio szimulátora futtatja, a Gyár folyamatosan küldi az érzékelőket és fogadja a kimeneteket, közben a Studióban
+   megy a megfigyelés. *A gép projektjének megnyitása a Studióban* gombbal a jelek kész PLC-változóként kerülnek át.
+   A Studióból a Gyár a PLC menüből nyitható.
+   **Beépített PLC**: a jelenetbe mentett `.taltos` programot a Gyár maga futtatja, Studio nélkül.
 5. A **Kényszer** oszlop egy jelet 0-ra vagy 1-re rögzít: így próbálható ki egy beragadt érzékelő.
+
+Az elemek nem csúszhatnak egymásba: ütköző helyen a keret piros, elengedéskor az elem az utolsó szabad helyre ugrik vissza.
 
 ## Felhasznált könyvtárak
 

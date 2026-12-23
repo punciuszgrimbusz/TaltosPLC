@@ -209,6 +209,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force desktop/app | Out-Null
           Copy-Item dist/TaltosPLC.html desktop/app/index.html
+          Copy-Item web-site/gyar/index.html desktop/app/gyar.html
           Copy-Item -Recurse web-site/firmware desktop/app/firmware
           Copy-Item -Recurse firmware/TaltosPLC_Runtime desktop/firmware/TaltosPLC_Runtime
       - name: Electron csomagolás
@@ -224,6 +225,7 @@ jobs:
           Copy-Item -Path launcher/* -Destination $z -Recurse -Force
           New-Item -ItemType Directory -Force "$z/firmware" | Out-Null
           Copy-Item dist/TaltosPLC.html "$z/TaltosPLC_Studio.html"
+          Copy-Item web-site/gyar/index.html "$z/TaltosGyar.html"
           Copy-Item assets/icon.ico "$z/tools/icon.ico"
           Copy-Item -Recurse firmware/TaltosPLC_Runtime "$z/firmware/TaltosPLC_Runtime"
           Copy-Item -Recurse firmware/TaltosIO_Nano "$z/firmware/TaltosIO_Nano"

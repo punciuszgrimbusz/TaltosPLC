@@ -6,7 +6,7 @@ export const FORMAT = 'taltos-gyar';
 let seq = 0;
 export const newId = () => 'e' + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
 
-export const createScene = (name) => ({ format: FORMAT, version: 1, name: name || 'Új jelenet', elems: [], plc: null, mode: 'kezi', cam: null });
+export const createScene = (name) => ({ format: FORMAT, version: 1, name: name || 'Új jelenet', elems: [], plc: null, studio: null, mode: 'kezi', cam: null });
 
 export function uniqueName(scene, prefix) {
   const used = new Set(scene.elems.map((e) => e.name.toLowerCase()));
@@ -43,7 +43,9 @@ export function normalizeScene(s) {
     out.elems.push({ id, type: e.type, name: String(e.name || ELEMENTS[e.type].prefix), x: pos(e.x), z: pos(e.z), rot: ((Math.round(+e.rot) || 0) % 4 + 4) % 4, p: normalizeParams(e.type, e.p), io });
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
-  out.mode = s.mode === 'plc' && out.plc ? 'plc' : 'kezi';
+  // mode: 'kezi' | 'studio' (élő kapcsolat, a Studio szimulátora vezérel) | 'plc' (beépített PLC)
+  if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };
+  out.mode = s.mode === 'plc' && out.plc ? 'plc' : s.mode === 'studio' ? 'studio' : 'kezi';
   out.cam = s.cam && Array.isArray(s.cam.pos) && Array.isArray(s.cam.target) ? s.cam : null;
   return out;
 }

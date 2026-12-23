@@ -1,0 +1,60 @@
+// Ütközésvizsgálat építés közben: a látható voxelmodellek alapján, így pontosan az számít ütközésnek, ami egymásba lóg.
+// 1 = álló test, 2 = a mozgó rész (tolólap, kapulap) teljes útja. Álló test semmivel nem fedhet át; két mozgó rész útja
+// keresztezheti egymást (azt a program reteszeli).
+import { ELEMENTS } from './elements.js';
+import { VPC } from './voxel.js';
+
+const SOLID = 1, SWEEP = 2, cache = new Map();
+// a mozgó csoport útja voxelben, az elem saját tengelyén
+const travel = (e, g) => (g.name !== 'lap' && g.name !== 'rud' ? [0, 0] : g.move === 'x' ? [Math.round(e.p.stroke * VPC), 0] : g.move === 'y' ? [0, -15] : [0, 0]);
+
+// → { x, y, z: a rács sarka az elem közepéhez képest, w, h, d, c }
+function gridOf(e) {
+  const key = e.type + '|' + e.rot + JSON.stringify(e.p);
+  let r = cache.get(key); if (r) return r;
+  const co = Math.round(Math.cos(e.rot * Math.PI / 2)), si = Math.round(Math.sin(e.rot * Math.PI / 2)), pts = [];
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  const put = (x, y, z, v) => {
+    const p = [Math.floor(x * co + z * si), Math.floor(y), Math.floor(-x * si + z * co), v];
+    for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; }
+    pts.push(p);
+  };
+  for (const g of ELEMENTS[e.type].build(e.p)) {
+    const m = g.vox, [tx, ty] = travel(e, g), n = Math.max(Math.abs(tx), Math.abs(ty));
+    for (let z = 0; z < m.d; z++) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+      if (!m.solid(x, y, z)) continue;
+      const u = x + 0.5, v = y + 0.5, wz = g.pos[2] + z + 0.5;
+      if (g.tilt) { const c = Math.cos(g.tilt.angle), s = Math.sin(g.tilt.angle); put(g.tilt.x + u * c - v * s, g.tilt.y + u * s + v * c, wz, SOLID); continue; }
+      for (let t = 0; t <= n; t++) put(g.pos[0] + u + Math.sign(tx) * t, g.pos[1] + v + Math.sign(ty) * t, wz, n ? SWEEP : SOLID);
+    }
+  }
+  r = { x: lo[0], y: lo[1], z: lo[2], w: hi[0] - lo[0] + 1, h: hi[1] - lo[1] + 1, d: hi[2] - lo[2] + 1 };
+  r.c = new Uint8Array(r.w * r.h * r.d);
+  for (const [x, y, z, v] of pts) r.c[(x - r.x) + r.w * ((y - r.y) + r.h * (z - r.z))] |= v;
+  if (cache.size > 300) cache.clear();
+  cache.set(key, r);
+  return r;
+}
+export function overlaps(a, b) {
+  const A = gridOf(a), B = gridOf(b), V = VPC;
+  const ax = Math.round(a.x * V) + A.x, az = Math.round(a.z * V) + A.z, bx = Math.round(b.x * V) + B.x, bz = Math.round(b.z * V) + B.z;
+  const x0 = Math.max(ax, bx), x1 = Math.min(ax + A.w, bx + B.w), y0 = Math.max(A.y, B.y), y1 = Math.min(A.y + A.h, B.y + B.h), z0 = Math.max(az, bz), z1 = Math.min(az + A.d, bz + B.d);
+  if (x0 >= x1 || y0 >= y1 || z0 >= z1) return false;
+  for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const p = A.c[(x - ax) + A.w * ((y - A.y) + A.h * (z - az))]; if (!p) continue;
+    const q = B.c[(x - bx) + B.w * ((y - B.y) + B.h * (z - bz))];
+    if (q && ((p | q) & SOLID)) return true;
+  }
+  return false;
+}
+// azok az elemek, amelyekkel `e` ütközik
+export const hits = (e, elems) => elems.filter((o) => o !== e && o.id !== e.id && overlaps(e, o));
+// ütköző párok azok közül, amelyekben a megadott azonosítók valamelyike részt vesz: Map kulcs → [a, b]
+export function pairs(elems, ids) {
+  const out = new Map(), set = new Set(ids);
+  for (const a of elems) if (set.has(a.id)) for (const b of elems) {
+    if (a === b || (set.has(b.id) && b.id < a.id)) continue;
+    if (overlaps(a, b)) out.set([a.id, b.id].sort().join('|'), [a, b]);
+  }
+  return out;
+}
