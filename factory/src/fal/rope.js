@@ -60,12 +60,15 @@ export class Ropes {
   // drag: húzott kábel { ref, to:[x,y,z], air } – a szabad vége követi a célkeresztet
   sync(doc, drag) {
     this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], sizeOf(i.type, i.p).d]; });
-    const bk = JSON.stringify(this.boxes); if (bk !== this.bk) { this.bk = bk; for (const r of this.map.values()) r.wake(); }
+    // csak az a kábel ébred fel, amelynek a közelében elem mozdult, került fel vagy tűnt el
+    const now = new Map(this.boxes.map((b) => [b.join(), b])), was = this.bk || new Map(), diff = [...now].filter(([k]) => !was.has(k)).concat([...was].filter(([k]) => !now.has(k))).map((x) => x[1]); this.bk = now;
+    if (diff.length) for (const r of this.map.values()) { const p = r.pos; let hit = false; for (let i = 0; i < p.length && !hit; i += 3) for (const b of diff) if (p[i] > b[0] - 25 && p[i] < b[2] + 25 && p[i + 1] > b[1] - 25 && p[i + 1] < b[3] + 25) { hit = true; break; } if (hit) r.wake(); }
     const zAt = (x, y) => { let z = 0; for (const b of this.boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) z = Math.max(z, b[4]); return z; }, seen = new Set();
     doc.cables.forEach((c, i) => { const a = portPos(doc, c.a, plugNo(doc, c, 'a')), b = portPos(doc, c.b, plugNo(doc, c, 'b')); if (!a || !b) return; seen.add(c.id); let r = this.map.get(c.id); if (!r) this.map.set(c.id, r = new Rope(c.id)); r.shape(a, b, c.clips, c.slack, isAir(doc, c), i, zAt); });
-    if (drag) { const a = portPos(doc, drag.ref, doc.cables.filter((c) => c.a.join() === drag.ref.join() || c.b.join() === drag.ref.join()).length); if (a) { seen.add('*'); let r = this.map.get('*'); if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: drag.to[0], y: drag.to[1], z: drag.to[2], free: true, dir: [0, 0, 1] }, [], 12, drag.air, 0, zAt); } }
+    if (drag && this.drag(doc, drag)) seen.add('*');
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
   }
+  drag(doc, d) { const a = portPos(doc, d.ref, doc.cables.filter((c) => c.a.join() === d.ref.join() || c.b.join() === d.ref.join()).length); if (!a) return false; let r = this.map.get('*'); if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
   run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; for (const r of this.map.values()) r.step(this.boxes); } }
   settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
 }
