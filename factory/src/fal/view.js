@@ -25,9 +25,16 @@ const wireMat = () => {
   return m;
 };
 
-// előlap: a kép színe és átlátszósága külön él, így a félig fedett képpontoknak nincs sötét szegélye
+// előlap: a kép színe és átlátszósága külön él, így a félig fedett képpontoknak nincs sötét szegélye.
+// Képpontonként négy minta egy szinttel finomabb képből: a vékony vonal távolról és ferdén is éles; nagyításkor a vonal széle képpontnyi marad.
 const plateMat = (map) => { const m = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false }); m.onBeforeCompile = unmix; return m; };
-const unmix = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', 'vec4 tx = texture2D(map, vMapUv); vec3 tc = tx.rgb / max(tx.a, 0.004); diffuseColor *= vec4(mix(pow(tc * 0.9478672986 + 0.0521327014, vec3(2.4)), tc * 0.0773993808, vec3(lessThanEqual(tc, vec3(0.04045)))), tx.a);'); };
+const unmix = (sh) => {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+    vec2 du = dFdx(vMapUv), dv = dFdy(vMapUv), ts = vec2(textureSize(map, 0));
+    vec4 tx = 0.25 * (texture2D(map, vMapUv + 0.125 * du + 0.375 * dv, -1.2) + texture2D(map, vMapUv - 0.125 * du - 0.375 * dv, -1.2) + texture2D(map, vMapUv + 0.375 * du - 0.125 * dv, -1.2) + texture2D(map, vMapUv - 0.375 * du + 0.125 * dv, -1.2));
+    vec3 tc = tx.rgb / max(tx.a, 0.004); float big = 1.0 / max(max(length(du * ts), length(dv * ts)), 0.02), ta = clamp((tx.a - 0.5) * max(1.35, big) + 0.5, 0.0, 1.0);
+    diffuseColor *= vec4(mix(pow(tc * 0.9478672986 + 0.0521327014, vec3(2.4)), tc * 0.0773993808, vec3(lessThanEqual(tc, vec3(0.04045)))), ta);`);
+};
 
 export class FalView {
   constructor(renderer, host) {
@@ -127,7 +134,7 @@ export class FalView {
   // px: képpont milliméterenként
   face(it, s, cw, ch, px) {
     const d = PARTS[it.type], c = document.createElement('canvas'), L = d.look; c.width = cw; c.height = ch;
-    const g = c.getContext('2d'); g.translate(cw / 2, ch / 2); g.scale(cw / s.w, -ch / s.h); const ink = L.dark ? PAPER : INK, bold = Math.min(1.1, Math.max(0, 0.9 / px - 0.45)); g.fillStyle = g.strokeStyle = ink; g.lineWidth = Math.min(2.4, Math.max(1.25, 1.3 / px)); g.lineCap = g.lineJoin = 'round';
+    const g = c.getContext('2d'); g.translate(cw / 2, ch / 2); g.scale(cw / s.w, -ch / s.h); const ink = L.dark ? PAPER : INK, bold = Math.min(1.1, Math.max(0, 1.7 / px - 0.45)); g.fillStyle = g.strokeStyle = ink; g.lineWidth = Math.min(2.4, Math.max(1.3, 3.3 / px)); g.lineCap = g.lineJoin = 'round';
     if (bold) { const fill = g.fillText.bind(g); g.fillText = (q, x, y) => { fill(q, x, y); g.save(); g.lineWidth = bold; g.strokeStyle = g.fillStyle; g.strokeText(q, x, y); g.restore(); }; }
     const ports = d.ports(it.p);
     if (!d.own && !L.bare) for (const p of ports) {
@@ -224,11 +231,17 @@ export class FalView {
     this.plugs.count = np; this.clips.count = nc; this.plugs.instanceMatrix.needsUpdate = this.clips.instanceMatrix.needsUpdate = true; if (this.plugs.instanceColor) this.plugs.instanceColor.needsUpdate = true;
     for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; this.root.remove(o.g); if (o.mesh) o.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
   }
-  puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 160); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
+  puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 320); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
   // kiáramló levegő: apró kockák a nyitott csatlakozónál
-  blow(doc, sim, dt) {
-    for (const l of sim.leaks) if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; this.cloud.push({ x, y, z: l.port.z, vx: dx * 420 + r() * 160, vy: dy * 420 + r() * 160, vz: 60 + r() * 120, t: 0 }); }
-    const M4 = new THREE.Matrix4(); this.cloud = this.cloud.filter((c) => (c.t += dt) < 0.45); this.cloud.forEach((c, i) => { const k = Math.exp(-4 * c.t), s = 4 + c.t * 26; c.x += c.vx * k * dt; c.y += c.vy * k * dt; c.z += c.vz * k * dt; M4.makeScale(s, s, s).setPosition(c.x, c.y, c.z); this.puff.setMatrixAt(i, M4); }); this.puff.count = this.cloud.length; this.puff.instanceMatrix.needsUpdate = true;
+  blow(doc, sim, dt, ropes) {
+    const tip = ropes && ropes.map.get('*');
+    for (const l of sim.leaks) if (l.loose) this.jet(l, tip, dt); else if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; this.cloud.push({ x, y, z: l.port.z, vx: dx * 420 + r() * 160, vy: dy * 420 + r() * 160, vz: 60 + r() * 120, t: 0 }); }
+    const M4 = new THREE.Matrix4(); this.cloud = this.cloud.filter((c) => (c.t += dt) < 0.45); this.cloud.forEach((c, i) => { const k = Math.exp(-4 * c.t), s = (c.s || 4) + c.t * 26; c.x += c.vx * k * dt; c.y += c.vy * k * dt; c.z += c.vz * k * dt; M4.makeScale(s, s, s).setPosition(c.x, c.y, c.z); this.puff.setMatrixAt(i, M4); }); this.puff.count = this.cloud.length; this.puff.instanceMatrix.needsUpdate = true;
+  }
+  // a kézben lévő cső szabad végéből kiáramló levegő, a cső pillanatnyi irányában
+  jet(l, rope, dt) {
+    if (!rope || rope.n < 4) return; const p = rope.pos, k = (rope.n - 1) * 3, d = [0, 1, 2].map((c) => p[k + c] - p[k - 6 + c]), L = Math.hypot(...d) || 1, f = Math.min(1, l.q), r = () => Math.random() - 0.5, v = 350 + 450 * f;
+    for (let n = (0.4 + 2.6 * f) * dt * 60; n > 0 && this.cloud.length < 300; n--) if (Math.random() < n) this.cloud.push({ x: p[k], y: p[k + 1], z: p[k + 2], vx: d[0] / L * v + r() * 190, vy: d[1] / L * v + r() * 190, vz: d[2] / L * v + r() * 190, t: Math.random() * 0.05, s: 3 });
   }
   // a henger lökete a kézben lévő végálláskapcsolóhoz: { c, x0, x1, hh, on: [a, b] } a henger saját koordinátáiban
   stroke(h) {

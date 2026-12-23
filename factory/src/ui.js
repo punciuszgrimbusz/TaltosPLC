@@ -11,7 +11,7 @@ import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.6.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.7.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -568,7 +568,7 @@ async function main() {
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
   let w = ''; try { w = localStorage.getItem(WORLD); } catch (e) { void e; } if (w === 'fal' || location.hash === '#gyakorlofal') setWorld('fal');
   document.addEventListener('click', () => { const m = $('.menu > div'); if (m) m.remove(); });
-  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty || F.ctrl) e.preventDefault(); });
   // a böngésző a háttérlapok időzítőit lelassítja, a munkaszálét nem
   const tick = () => { if (manualClock) return; const fal = A.world === 'fal'; if (document.hidden || (fal ? F.doc : A.scene).mode === 'studio') pump(performance.now()); link.beat(fal ? F.live() : !!A.sim); };
   try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 10)'], { type: 'text/javascript' }))); w.onmessage = tick; } catch (e) { setInterval(tick, 10); }

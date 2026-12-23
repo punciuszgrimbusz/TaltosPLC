@@ -80,10 +80,30 @@ with sync_playwright() as p:
     pg.click('#fal-amps'); draw(); check(not v0 and mem == '0' and not box and ev(lit) and ev('F.show'), 'V: áramjelzés ki, a jelölővel vissza')
     ev("() => { it('G1').sw.be = false; go(0.2); }"); off = ev(wires); any_ = ev('[...F.view.cables.values()].some((o) => !o.air && o.mat.userData.live.value.x)')
     check(on['piros'] and on['kek'] and on['fekete'] > r0['fekete'] and on['szin'] and y0 != y1, f'áramjárta vezetékek csíkosak, a színük megmarad: {r0} → {on}'); check(not (off['piros'] or off['kek'] or off['fekete'] or any_), 'táp nélkül nincs csík'); ev('(j) => { F.load(F.model.normalizeDoc(JSON.parse(j))); go(0.1); }', keep)
+    # nyomás alatti cső kihúzása: a vége csapkod, levegő jön belőle, folyamatosan sziszeg; visszadugva abbamarad
+    keep = ev('JSON.stringify(F.doc)'); ev("() => { F.load(F.examples.find((e) => e.id === 'gorgos').make()); F.home(); go(1); }")
+    live = '(n) => { for (let i = 0; i < n; i++) { F.pump(0.05); TaltosGyar.draw(0.05); } }'
+    end = "(() => { const r = F.ropes.map.get('*'), k = (r.n - 1) * 3; return [...r.pos.slice(k, k + 3)]; })()"; c = ev("(() => { const c = F.doc.cables.find((c) => [c.a, c.b].some((r) => F.model.itemOf(F.doc, r[0]).type === 'eloszto' && r[1] !== 'P') && [c.a, c.b].some((r) => /^sz/.test(F.model.itemOf(F.doc, r[0]).type))), r = [c.a, c.b].find((r) => /^sz/.test(F.model.itemOf(F.doc, r[0]).type)); return [F.model.itemOf(F.doc, r[0]).name, r[1]]; })()")
+    q = ev('([n, k]) => prt(n, k)', c); click(q)
+    for dy in (130, 170, 210, 250, 90):
+        to([q[0] + 40, q[1] + dy])
+        if ev('F.aim.k') != 'port': break
+    ev(live, 40); pts = [ev('F.ropes.run(0.03), ' + end) for _ in range(12)]; far = max(max(p[0] for p in pts) - min(p[0] for p in pts), max(p[1] for p in pts) - min(p[1] for p in pts)); w = ev('F.wire.to'); lk = ev('F.sim.leaks.find((l) => l.loose)'); pg.screenshot(path=out + '/fal_kihuzott_cso.png')
+    check(lk and lk['q'] > 0.5 and ev('F.view.puff.count') > 20, f"az elosztóból jövő cső folyamatosan fúj: {lk and round(lk['q'], 2)}, {ev('F.view.puff.count')} részecske"); check(20 < far < 110 and all(abs(p[0] - w[0]) < 60 and abs(p[1] - w[1]) < 60 for p in pts), f'a vége csapkod a kéz körül ({far:.0f} mm)')
+    click(q); ev(live, 40); check(not ev('!!F.wire') and not ev('F.sim.leaks.some((l) => l.loose)') and ev('F.view.puff.count') == 0, 'visszadugva csend'); ev('(j) => { F.load(F.model.normalizeDoc(JSON.parse(j))); go(0.1); }', keep)
     # séta: a billentyűk mozgatnak, az egér a nézetet forgatja
     pg.evaluate('() => { F.mouse = false; TaltosGyar.freeze(false); }'); m0 = ev('Object.assign({}, F.me)'); pg.mouse.move(700, 450); pg.click('#walk'); pg.wait_for_timeout(400); lock = ev('document.pointerLockElement && F.walk'); check(bool(lock), 'Séta: az egér a nézetet irányítja')
     pg.keyboard.down('w'); pg.wait_for_timeout(600); pg.keyboard.up('w'); m1 = ev('Object.assign({}, F.me)'); pg.keyboard.down('d'); pg.wait_for_timeout(600); pg.keyboard.up('d'); m2 = ev('Object.assign({}, F.me)'); check(m1['z'] < m0['z'] - 0.15 and m2['x'] > m1['x'] + 0.15, f"W előre ({m0['z']:.2f} → {m1['z']:.2f}), D jobbra ({m1['x']:.2f} → {m2['x']:.2f})")
     pg.keyboard.down('w'); pg.keyboard.down('Shift'); pg.wait_for_timeout(2500); pg.keyboard.up('Shift'); pg.keyboard.up('w'); check(ev('F.me.z') >= 0.39, 'a falon nem lehet átmenni'); pg.keyboard.press('Space'); pg.wait_for_timeout(150); check(ev('F.me.y') > 1.63, 'ugrás'); pg.screenshot(path=out + '/fal_seta.png')
+    # guggolás Ctrl-lal: nyomva tartva, illetve röviden koppintva; Ctrl + S hátra lép, nem ment
+    def until(js):
+        try: pg.wait_for_function(js, timeout=15000); return True
+        except Exception: return False
+    LOW, UP = 'F.me.y < 1', 'F.me.y > 1.6'; ev('Object.assign(F.me, { x: 0, z: 2.5, yaw: 0, pitch: 0 })'); pg.keyboard.down('Control'); a = until(LOW); z1 = ev('F.me.z'); pg.keyboard.down('s'); a = a and until(f'F.me.z > {z1 + 0.1}'); pg.keyboard.up('s'); pg.keyboard.up('Control'); check(a and until(UP), 'Ctrl nyomva: guggolás, közben járás; elengedve feláll')
+    tap = "() => { for (const t of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(t, { key: 'Control', code: 'ControlLeft', ctrlKey: t === 'keydown', bubbles: true })); }"; ev(tap); a = until(LOW); ev(tap); check(a and until(UP), 'Ctrl röviden: lent marad, újra: feláll')
+    # fel az asztalra ugrással, majd le
+    ev('Object.assign(F.me, { x: 0, z: 0.75 })'); pg.keyboard.down('w'); until('F.me.z < 0.551'); z1 = ev('F.me.z'); pg.keyboard.press('Space'); a = until('F.me.z < 0.3 && F.me.vy === 0'); pg.keyboard.up('w'); y1 = ev('F.me.y'); pg.screenshot(path=out + '/fal_asztalon.png'); check(a and z1 > 0.549 and abs(y1 - 2.06) < 0.03, f'az asztalon áll: {y1:.2f}')
+    pg.keyboard.down('s'); a = until('F.me.y < 1.63 && F.me.z > 0.55'); pg.keyboard.up('s'); check(a, 'lelépve a padlón')
     # egér: nézelődés; Q: közelítés; görgő: nem közelít; paletta a fal mellett
     y0 = ev('F.me.yaw'); pg.mouse.move(700, 450); pg.wait_for_timeout(200); y0 = ev('F.me.yaw')
     for i in range(1, 6): pg.mouse.move(700 + i * 40, 450); pg.wait_for_timeout(120)

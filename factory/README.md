@@ -30,9 +30,13 @@ Fent a **Gyakorlófal** gombbal váltasz át. Pneumatikai oktatófal: szelepek, 
 csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 
 1. A **Példák** menüben a *Három henger, egy PLC* kész programmal indul. Kattints a képre: W A S D: járás, egér: nézelődés, Q nyomva tartva: ráközelítés, Tab: vissza a menükhöz.
+   Szóköz: ugrás (a fal alatti asztalra is), Ctrl nyomva tartva vagy röviden koppintva: guggolás. A böngésző a Ctrl+W-re bezárja a lapot,
+   ezt a **Teljes képernyő** gomb tiltja le (Chrome, Edge).
 2. Elem: a fal jobb oldalán álló palettáról kattintással veszed kézbe, majd kattints a helyére a falon (R vagy görgő: forgatás). A hengerérzékelő a hengerre pattan.
    Végálláskapcsolót vagy érzékelőt egy hengerhez közelítve zöld mező mutatja a löketet, és azt, hol kapcsolna.
 3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket a jobb gombbal húzol ki.
+   A nyomás alatt kihúzott cső vége csapkod és fúj, amíg vissza nem dugod.
+   A késve kikapcsoló időrelé a tekercsén (A1, A2) kívül állandó tápfeszültséget is kér (L+, M).
 4. Rendezés: a kábelt megfogva bilincset teszel rá, felette a görgő a hosszát állítja, a T magától elrendezi vagy újra lazára engedi.
    Beállítások (nyomás, fojtás, idő, löket, szín…): séta közben kattints az elemre, kis ablakban nyílnak meg.
 5. Az elzárócsapot, a tápegységet, a gombokat és karokat kattintással működteted. Alul az **Ellenőrzés** sorolja a bekötési hibákat.
