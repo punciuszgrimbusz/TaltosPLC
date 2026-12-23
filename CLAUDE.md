@@ -919,7 +919,9 @@ nem rajzolódnak újra. Mérés: Tulajdonságok → „Képkockaszám mutatása 
 Gyár 0.5.3 (a felhasználó kérésére, 2026-12-23): az érintkezős elemek **előlapján rajzjel** a hüvelyek között (`own: true` + `plate`: `pairPlate`, `changePlate`, a relén `change` oszloponként;
 mindig alaphelyzetben, a Tulajdonságok rajza élő), `contactKind` = nyitó (NC) / záró (NO) felirat a célkeresztnél. A relé **négy** váltóérintkezős és szélesebb (210 mm): régi falon a `normalizeDoc` a legközelebbi szabad
 helyre teszi, ha a szomszédjába lógna. Koppintásra a gomb legalább `HOLD` (150 ms) ideig nyomva marad (`pressOp`/`release`). `WallSim.dead()`: tekercs vagy lámpa, amely egyetlen érintkezőállásban sem kaphat feszültséget
-(Ellenőrzés). A kézi / görgős 3/2 szelep `alap` paramétere: zárt / nyitott. Ctrl+C / Ctrl+V (`F.clip`): a másolat a kézbe kerül. A sötét vezeték 24 V alatt borostyánsárgán világít (`LIVE`, view.js). Új példa: „Öntartás levegővel”.
+(Ellenőrzés). A kézi / görgős 3/2 szelep `alap` paramétere: zárt / nyitott. Ctrl+C / Ctrl+V (`F.clip`): a másolat a kézbe kerül. Új példa: „Öntartás levegővel”.
+Gyár 0.5.4 (a felhasználó kérésére, 2026-12-23): az **aktív vezeték megtartja a saját színét**, világos csíkok jelzik (`wireMat`, `along` attribútum, `uLive`): áramnál vándorolnak a technikai irányban, puszta
+24 V-nál halványak és állnak. Az áramutat a `WallSim.flow()` adja (kábel → ±1): a tápegységtől a működő fogyasztókig és vissza az M-ig a legrövidebb utakon, így a kék vezeték is csak áram alatt csíkos.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)

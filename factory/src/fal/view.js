@@ -9,9 +9,21 @@ import { W, H, cableColor, toWall, turn } from './model.js';
 export const PAL = { x0: 1700, w: 1180, h: 1700, a: 0.5, cols: 6 };
 export const BASE = 0.6;                        // a fal alsó éle (m)
 const S = 16 * VX;                              // voxelmodell → mm
-const LIVE = '#ffab1a', INK = '#1c2226', PAPER = '#f1efe6', PX = 4;
+const INK = '#1c2226', PAPER = '#f1efe6', PX = 4, DASH = 44;
 const NY = new THREE.Vector3(0, 1, 0);
 const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
+
+// aktív vezeték: a saját színe megmarad, rajta világos csíkok; uLive.x erősség, .y eltolás (mm)
+const wireMat = () => {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.55 }), u = m.userData.live = { value: new THREE.Vector2() };
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uLive = u; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float along; varying float vAlong;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlong = along;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uLive; varying float vAlong;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { float d = abs(fract((vAlong - uLive.y) / ${DASH}.0) - 0.5) * ${DASH}.0, w = fwidth(vAlong) + 0.5, k = uLive.x * (1.0 - smoothstep(4.5 - w, 4.5 + w, d));
+        diffuseColor.rgb *= 1.0 - k; totalEmissiveRadiance = mix(totalEmissiveRadiance, mix(diffuse, vec3(1.0, 0.97, 0.86), 0.85), k); }`);
+  };
+  return m;
+};
 
 export class FalView {
   constructor(renderer, host) {
@@ -165,7 +177,7 @@ export class FalView {
     const n = rope.n, sub = 2, rows = (n - 1) * sub + 1, R = o.air ? 8 : 6;
     if (!o.cap || o.cap < rows) {
       if (o.mesh) { o.g.remove(o.mesh); o.mesh.geometry.dispose(); } o.cap = rows + 12; const g = new THREE.BufferGeometry(), ix = [];
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); if (!o.air) g.setAttribute('along', new THREE.BufferAttribute(new Float32Array(o.cap * R), 1).setUsage(THREE.DynamicDrawUsage));
       for (let i = 0; i + 1 < o.cap; i++) for (let j = 0; j < R; j++) { const a = i * R + j, b = i * R + (j + 1) % R; ix.push(a, b, a + R, b, b + R, a + R); } g.setIndex(ix); o.mesh = new THREE.Mesh(g, o.mat); o.mesh.castShadow = o.mesh.receiveShadow = true; o.mesh.frustumCulled = false; o.g.add(o.mesh);
     }
     const g = o.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, p = rope.pos, rad = rope.r, C = this.path && this.path.length >= rows * 3 ? this.path : (this.path = new Float64Array(rows * 3 + 300)); g.setDrawRange(0, (rows - 1) * R * 6);
@@ -174,23 +186,23 @@ export class FalView {
       const i = Math.min(n - 2, (r / sub) | 0), t = r / sub - i, i0 = Math.max(0, i - 1) * 3, i1 = i * 3, i2 = i1 + 3, i3 = Math.min(n - 1, i + 2) * 3;
       for (let k = 0; k < 3; k++) { const a = p[i0 + k], b = p[i1 + k], d = p[i2 + k], e = p[i3 + k]; C[r * 3 + k] = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); }
     }
-    let tx = 0, ty = 0, tz = 0, ux = 0, uy = 0, uz = 0;
+    let tx = 0, ty = 0, tz = 0, ux = 0, uy = 0, uz = 0, len = 0; const A = o.air ? null : g.attributes.along.array;
     for (let r = 0, k = 0; r < rows; r++) {
-      const q = r * 3, x = C[q], y = C[q + 1], z = C[q + 2]; if (r + 1 < rows) { tx = C[q + 3] - x; ty = C[q + 4] - y; tz = C[q + 5] - z; const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l; }
+      const q = r * 3, x = C[q], y = C[q + 1], z = C[q + 2]; if (r + 1 < rows) { tx = C[q + 3] - x; ty = C[q + 4] - y; tz = C[q + 5] - z; const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l; if (A) { A.fill(len, r * R, r * R + R); len += l; } } else if (A) A.fill(len, r * R, r * R + R);
       if (!r) { ux = Math.abs(tx) < 0.8 ? 1 : 0; uy = 0; uz = 1 - ux; } const h = ux * tx + uy * ty + uz * tz; ux -= tx * h; uy -= ty * h; uz -= tz * h; const l = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1; ux /= l; uy /= l; uz /= l;
       const bx = ty * uz - tz * uy, by = tz * ux - tx * uz, bz = tx * uy - ty * ux, ring = RING[R];
       for (let j = 0; j < R; j++, k += 3) { const c = ring[j * 2], s = ring[j * 2 + 1], nx = ux * c + bx * s, ny = uy * c + by * s, nz = uz * c + bz * s; N[k] = nx; N[k + 1] = ny; N[k + 2] = nz; P[k] = x + nx * rad; P[k + 1] = y + ny * rad; P[k + 2] = z + nz * rad; }
     }
-    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
+    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true; if (A) g.attributes.along.needsUpdate = true;
   }
   syncCables(doc, ropes, sim, o2) {
-    const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(); let np = 0, nc = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
+    const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(), flow = sim.flow(); let np = 0, nc = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
     for (const c of list) {
       const rope = ropes.map.get(c.id); if (!rope) continue; seen.add(c.id); let o = this.cables.get(c.id); const air = rope.air;
-      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: new THREE.MeshStandardMaterial({ roughness: air ? 0.35 : 0.55 }) }; this.cables.set(c.id, o); this.root.add(o.g); }
+      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; this.cables.set(c.id, o); this.root.add(o.g); }
       if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); this.dirty = true; }
       C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
-      if (o2.show) { if (air) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); else if (sim.volt(key) === 1) { glow = 0.55; if (Math.max(C.r, C.g, C.b) < 0.12) { C.set(LIVE); glow = 0.6; } } }   // a sötét vezeték feszültség alatt borostyánsárgán világít
+      if (o2.show) { if (air) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); else { const dir = flow.get(c.id) || 0, v = dir ? 1 : sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; } } else if (!air) o.mat.userData.live.value.x = 0;   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
       if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
       const p = rope.pos;
