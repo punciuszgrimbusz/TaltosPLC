@@ -1,12 +1,12 @@
 // Ütközésvizsgálat építés közben: a látható voxelmodellek alapján, így pontosan az számít ütközésnek, ami egymásba lóg.
-// 1 = álló test, 2 = a mozgó rész (tolólap, kapulap) teljes útja. Álló test semmivel nem fedhet át; két mozgó rész útja
+// 1 = álló test, 2 = a mozgó rész (tolólap, kapulap, emelőkocsi) teljes útja. Álló test semmivel nem fedhet át; két mozgó rész útja
 // keresztezheti egymást (azt a program reteszeli).
 import { ELEMENTS } from './elements.js';
 import { VPC } from './voxel.js';
 
 const SOLID = 1, SWEEP = 2, cache = new Map();
 // a mozgó csoport útja voxelben, az elem saját tengelyén
-const travel = (e, g) => (g.name !== 'lap' && g.name !== 'rud' ? [0, 0] : g.move === 'x' ? [Math.round(e.p.stroke * VPC), 0] : g.move === 'y' ? [0, -15] : [0, 0]);
+const travel = (e, g) => (g.name === 'kocsi' ? [0, e.p.up] : g.name !== 'lap' && g.name !== 'rud' ? [0, 0] : g.move === 'x' ? [Math.round(e.p.stroke * VPC), 0] : g.move === 'y' ? [0, -15] : [0, 0]);
 
 // → { x, y, z: a rács sarka az elem közepéhez képest, w, h, d, c }
 function gridOf(e) {

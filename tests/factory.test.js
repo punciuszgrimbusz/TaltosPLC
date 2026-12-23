@@ -10,7 +10,7 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   const RAPIER = R.default && R.default.World ? R.default : R;
   await RAPIER.init();
   const { Sim } = await src('sim.js'), { SoftPlc, T } = await src('plc.js'), S = await src('scene.js'), { EXAMPLES } = await src('examples.js');
-  const { ELEMENTS, PARTS, partModel } = await src('elements.js'), { meshVox } = await src('voxel.js');
+  const { ELEMENTS, PARTS, partModel } = await src('elements.js'), { meshVox } = await src('voxel.js'), E2 = await src('elements.js'), C = await src('collide.js');
   const run = (sim, s) => { for (let i = 0; i < s * 100; i++) sim.step(); };
 
   // modellek: minden elem alap- és szélső paraméterekkel felépül
@@ -19,7 +19,7 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     const p = S.normalizeParams(t, raw), gs = ELEMENTS[t].build(p);
     ok(gs.length && gs.every((g) => meshVox(g.vox).index.length > 0), `${t} (${pick}): üres modell`);
   }
-  for (const k of Object.keys(PARTS)) ok(meshVox(partModel(k)).index.length > 0);
+  for (const k of Object.keys(PARTS)) ok(meshVox(partModel(PARTS[k])).index.length > 0);
 
   // szalag: csak a Fut jelre visz, a beállított sebességgel; hátramenet; két szalag között átmegy a darab
   {
@@ -42,6 +42,70 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     ok(l.x > 1 && Math.abs(l.z) < 0.05, `rot ${r}: ${JSON.stringify(l)}`); ok(Math.hypot(w.x - q.pos.x, w.z - q.pos.z) < 1e-6);
     sim.free();
   }
+  // görgős ív: minden állásban, mindkét irányban, minden sugárral a kimenet közepén adja ki a darabot, vele fordulva
+  for (let rot = 0; rot < 4; rot++) for (const turn of ['jobb', 'bal']) for (const r of ['1', '1.5', '2']) for (const rail of ['ket', 'nincs']) {
+    const s = S.createScene(), a = S.createElem(s, 'iv', 1, 2, rot, { turn, r, rail }), k = turn === 'bal' ? -1 : 1, R = +r, h = (R + 0.5) / 2; s.elems.push(a);
+    const sim = new Sim(RAPIER, s, null), w = sim.toWorld(a, -h + 0.05, 1.23, k * (h - R)), q = sim.addPart('kicsi', w.x, w.y, w.z, rot);
+    run(sim, 0.3); sim.manual.set(a.id + '.Fut', 1); run(sim, R * Math.PI / 2 - 0.2);
+    const l = sim.toLocal(a, q.pos), yaw = 2 * Math.atan2(q.rot.y, q.rot.w) - rot * Math.PI / 2, dy = Math.abs(Math.atan2(Math.sin(yaw + k * Math.PI / 2), Math.cos(yaw + k * Math.PI / 2)));
+    ok(Math.abs(l.x - (R - h)) < 0.08 && k * l.z > h - 0.6 && q.pos.y > 1.1, `ív rot ${rot} ${turn} r${r} ${rail}: ${JSON.stringify(l)}`); ok(dy < 0.45, 'a darab együtt fordul: ' + dy);
+    sim.manual.set(a.id + '.Vissza', 1); run(sim, 1); const b = sim.toLocal(a, q.pos); ok(k * b.z < k * l.z - 0.4, 'ív hátramenet'); sim.free();
+  }
+  // legnagyobb darab a legszűkebb, kétoldalt terelős íven, előtte-utána görgős pálya
+  {
+    const s = S.createScene(), a = S.createElem(s, 'gorgos', 0, 0, 0, { len: 2, rail: 'ket' }), b = S.createElem(s, 'iv', 1.75, 0.25, 0, {}), c = S.createElem(s, 'gorgos', 2, 2, 3, { len: 2, rail: 'ket' }); s.elems.push(a, b, c);
+    const sim = new Sim(RAPIER, s, null), big = E2.normalizePart({ w: 12, d: 12, h: 15 }, 0), hord = E2.normalizePart({ w: 8, h: 12, shape: 'henger' }, 1); for (const e of s.elems) sim.manual.set(e.id + '.Fut', 1);
+    for (const spec of [big, hord]) { const q = sim.addPart(spec, -0.6, 1.5, 0); let m = -9; for (let i = 0; i < 700 && !q.dead; i++) { sim.step(); if (q.pos.y > 1.1) m = Math.max(m, q.pos.z); } ok(m > 2.7, `${spec.shape} végigmegy a kanyaron: ${m}`); }
+    sim.free();
+  }
+  // fordítóasztal: egyenesen átadja, elfordulva oldalra, mindkét irányban
+  for (let rot = 0; rot < 4; rot++) for (const turn of ['jobb', 'bal']) {
+    const s = S.createScene(), a = S.createElem(s, 'fordito', 0, 0, rot, { turn }), k = turn === 'bal' ? -1 : 1; s.elems.push(a);
+    const sim = new Sim(RAPIER, s, null), v = (n) => sim.value(a.id + '.' + n), w = sim.toWorld(a, -0.6, 1.23, 0), q = sim.addPart('kicsi', w.x, w.y, w.z, rot);
+    run(sim, 0.2); ok(v('Alap') && !v('Elfordulva') && !v('Darab')); sim.manual.set(a.id + '.Fut', 1);
+    for (let i = 0; i < 200 && !v('Darab'); i++) sim.step(); ok(v('Darab'), 'a darab a közepén jelez'); sim.manual.set(a.id + '.Fut', 0); run(sim, 0.4);
+    let l = sim.toLocal(a, q.pos); ok(Math.hypot(l.x, l.z) < 0.08, 'középen áll meg: ' + JSON.stringify(l));
+    sim.manual.set(a.id + '.Fordul', 1); run(sim, 0.7); ok(!v('Alap') && !v('Elfordulva')); run(sim, 1); ok(v('Elfordulva') && v('Darab'));
+    sim.manual.set(a.id + '.Fut', 1); run(sim, 0.6); l = sim.toLocal(a, q.pos); ok(k * l.z > 0.4 && Math.abs(l.x) < 0.1, `oldalra adja (${turn}, ${rot}): ${JSON.stringify(l)}`);
+    sim.free();
+  }
+  // emelő: szintek, középső szinten pontosan megáll, a darabot viszi; a kocsi alatti darabra nem megy rá
+  for (const rot of [0, 1]) {
+    const s = S.createScene(), a = S.createElem(s, 'emelo', 0, 0, rot, { up: 32, mid: 14 }); s.elems.push(a);
+    const sim = new Sim(RAPIER, s, null), v = (n) => sim.value(a.id + '.' + n), set = (n, x) => sim.manual.set(a.id + '.' + n, x), q = sim.addPart('magas', 0, 1.45, 0), i = sim.byId.get(a.id);
+    run(sim, 0.3); ok(v('Lent') && v('Darab') && !v('Kozep') && !v('Fent')); set('Fel', 1); for (let n = 0; n < 300 && !v('Kozep'); n++) sim.step(); set('Fel', 0); run(sim, 0.6);
+    ok(v('Kozep') && Math.abs(i.pos - 14 / 16) < 0.002, 'középső szint: ' + i.pos); set('Fel', 1); run(sim, 2); ok(v('Fent') && !v('Lent') && Math.abs(q.pos.y - (1 + 2 + 13 / 32)) < 0.03 && v('Darab'), 'felső szint: ' + q.pos.y);
+    set('Le', 1); run(sim, 0.5); ok(v('Fent'), 'Fel és Le együtt: áll'); set('Fel', 0); run(sim, 3); ok(v('Lent') && Math.abs(q.pos.y - (1 + 13 / 32)) < 0.03, 'a darab együtt süllyed: ' + q.pos.y);
+    set('Le', 0); set('Fel', 1); run(sim, 3); const u = sim.addPart('magas', 0, 0.45, 0); set('Fel', 0); set('Le', 1); run(sim, 4); ok(!v('Lent') && i.pos >= 0 && u.pos.y < 0.5 && Math.hypot(u.pos.x, u.pos.z) < 0.1, 'a kocsi megáll az alatta lévő darab fölött: ' + i.pos); sim.free();
+  }
+  // 3 szintű szétosztás: középről fel és le, az emelő egyik oldaláról a másikra
+  for (const go of ['Fel', 'Le']) {
+    const s = S.createScene(), a = S.createElem(s, 'gorgos', -1.5, 0, 0, { len: 2, h: 28 }), e = S.createElem(s, 'emelo', 0, 0, 0, {}), up = S.createElem(s, 'gorgos', 1.5, 0, 0, { len: 2, h: 40, legs: 'bak' }), lo = S.createElem(s, 'gorgos', 1.5, 0, 0, { len: 2 }); s.elems.push(a, e, up, lo);
+    ok(C.pairs(s.elems, s.elems.map((x) => x.id)).size === 0, 'az emeletes pályák elférnek egymás fölött');
+    const sim = new Sim(RAPIER, s, null), v = (n) => sim.value(e.id + '.' + n), set = (x, n, y) => sim.manual.set(x.id + '.' + n, y);
+    set(e, 'Fel', 1); for (let n = 0; n < 300 && !v('Kozep'); n++) sim.step(); set(e, 'Fel', 0); run(sim, 0.5);
+    const q = sim.addPart('kicsi', -1.5, 28 / 16 + 0.25, 0); set(a, 'Fut', 1); set(e, 'Fut', 1); for (let n = 0; n < 400 && !v('Darab'); n++) sim.step(); set(a, 'Fut', 0); set(e, 'Fut', 0); run(sim, 0.4); ok(v('Darab') && Math.abs(q.pos.x) < 0.1, 'középen áll a kocsin: ' + q.pos.x);
+    set(e, go, 1); run(sim, 1.5); set(e, 'Fut', 1); set(up, 'Fut', 1); set(lo, 'Fut', 1); run(sim, 1.6); ok(q.pos.x > 1 && Math.abs(q.pos.y - ((go === 'Fel' ? 40 : 16) / 16 + 7 / 32)) < 0.05, `${go}: ${JSON.stringify(q.pos)}`); sim.free();
+  }
+  // terelősín: a ferdén érkező darabot a pályán tartja; anélkül leesik
+  for (const rail of ['ket', 'nincs']) {
+    const s = S.createScene(), a = S.createElem(s, 'szalag', 0, 0, 0, { len: 6, rail }); s.elems.push(a); const sim = new Sim(RAPIER, s, null), q = sim.addPart('kicsi', -2, 1.25, 0);
+    sim.manual.set(a.id + '.Fut', 1); for (let i = 0; i < 90; i++) { const w = q.body.linvel(); if (q.pos.y > 1.15) q.body.setLinvel({ x: w.x, y: w.y, z: 0.6 }, true); sim.step(); } run(sim, 1); ok((q.pos.y > 1.1) === (rail === 'ket'), 'terelősín: ' + rail); sim.free();
+  }
+  // saját darabok az adagolóban: méret, alak, anyag, arány, sorrend; a régi keverék-beállítás átalakul
+  {
+    ok(S.normalizeParams('adagolo', { mix: 'anyag' }).items.map((q) => q.id).join() === 'kicsi,fem' && S.normalizeParams('adagolo', {}).items.length === 3, 'régi jelenet');
+    const bad = S.normalizeParams('adagolo', { items: [{ w: 99, d: -4, h: 'x', color: 'red', share: 0, id: 'a' }, { id: 'a', shape: 'henger', w: 6, d: 9, name: ' <b> ' }, null] }).items;
+    ok(bad.length === 3 && bad[0].w === 12 && bad[0].d === 3 && bad[0].h === 8 && bad[0].color === '#2f74d6' && bad[0].share === 1 && bad[1].d === 6 && bad[1].name === '<b>' && new Set(bad.map((q) => q.id)).size === 3, 'hibás adat: ' + JSON.stringify(bad));
+    ok(S.normalizeParams('adagolo', { items: Array(20).fill({}) }).items.length === 6);
+    const items = [{ name: 'Nagy', w: 12, d: 12, h: 15, share: 2 }, { name: 'Hordó', shape: 'henger', w: 6, h: 10, metal: true }, { name: 'Lapka', w: 5, d: 9, h: 3 }];
+    const s = S.createScene(), a = S.createElem(s, 'adagolo', -2, 0, 0, S.normalizeParams('adagolo', { items, order: 'sor', mode: 'auto', ival: 1.5 })), b = S.createElem(s, 'szalag', 0, 0, 0, { len: 6 }), l = S.createElem(s, 'lada', 4.5, 0, 0, { empty: 2, size: 3, wall: 12 }), f = S.createElem(s, 'induktiv', 1, 0.75, 1, {}); s.elems.push(a, b, l, f);
+    ok(C.pairs(s.elems, s.elems.map((x) => x.id)).size === 0); const other = S.createElem(s, 'adagolo', 0, 5, 0); other.p.items[0].w = 3; ok(PARTS.kicsi.w === 8 && S.createElem(s, 'adagolo', 0, 5, 0).p.items[0].w === 8, 'az adagolók darabjai függetlenek');
+    const sim = new Sim(RAPIER, s, null), seen = []; let last = 0, metal = 0, m0 = 0; sim.manual.set(b.id + '.Fut', 1);
+    for (let i = 0; i < 1600; i++) { sim.step(); for (const q of sim.parts) if (q.id > last) { last = q.id; seen.push(q.spec.name); } const m = sim.value(f.id + '.Jel'); if (m && !m0) metal++; m0 = m; }
+    ok(seen.slice(0, 8).join() === 'Nagy,Nagy,Hordó,Lapka,Nagy,Nagy,Hordó,Lapka', 'sorban, arány szerint: ' + seen); ok(metal >= 1 && metal <= 3, 'a fém hordót látja az induktív: ' + metal);
+    const n = sim.byId.get(l.id).names; ok(n.Nagy >= 3 && n['Hordó'] >= 1 && n.Lapka >= 1 && sim.lost === 0, 'láda számlálója név szerint: ' + JSON.stringify(n)); sim.free();
+  }
   // érzékelők: magasság, fém, NC, kényszer
   {
     const s = S.createScene(); s.elems.push(S.createElem(s, 'asztal', 0, 0, 0, {}));
@@ -54,6 +118,13 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
       sim.force.set(lo.id + '.Jel', 0); ok(sim.value(lo.id + '.Jel') === 0, 'kényszer');
       sim.free();
     }
+  }
+  // lefelé néző érzékelő: magasság, fém, NC; a pályát magát nem látja, és szalagra, ívre is elfér
+  for (const rot of [0, 1, 2, 3]) {
+    const s = S.createScene(); s.elems.push(S.createElem(s, 'szalag', 0, 0, rot, {}));
+    const any = S.createElem(s, 'felso', 0, 0, rot, {}), hi = S.createElem(s, 'felso', 0, 0, rot, { min: 10 }), nc = S.createElem(s, 'felso', 0, 0, rot, { min: 10, contact: 'NC' }), fe = S.createElem(s, 'felso', 0, 0, rot, { kind: 'ind' }), es = [any, hi, nc, fe]; s.elems.push(...es);
+    ok(!C.overlaps(s.elems[0], any), 'elfér a szalag fölött'); ok(!C.overlaps(S.createElem(s, 'fordito', 0, 0, 0, {}), S.createElem(s, 'felso', 0, 0, 0, { arm: 14 })), 'a fordítóasztal fölött hosszabb karral');
+    for (const [kind, want] of [[null, [0, 0, 1, 0]], ['kicsi', [1, 0, 1, 0]], ['magas', [1, 1, 0, 0]], ['fem', [1, 0, 1, 1]]]) { const sim = new Sim(RAPIER, s, null); if (kind) sim.addPart(kind, 0, 1 + PARTS[kind].h / 32 + 0.01, 0); run(sim, 0.3); assert.deepStrictEqual(es.map((e) => sim.value(e.id + '.Jel')), want, 'felső ' + kind); n++; sim.free(); }
   }
   // henger: egy- és kétoldali működés, véghelyzetek
   {
@@ -107,9 +178,17 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     sim.press(by('Stop').id, true); run(sim, 0.1); sim.press(by('Stop').id, false); const c = sim.spawned; run(sim, 8); ok(sim.spawned === c && sim.value(by('Szalag').id + '.Fut') === 0, 'Stop');
     sim.free();
   }
+  // kétszintes válogató: az emelő fentre és lentre, a fordítóasztal oldalra válogat
+  {
+    const s = S.normalizeScene(EXAMPLES.find((x) => x.id === 'ketszint').make()), by = (nm) => s.elems.find((e) => e.name === nm), plc = new SoftPlc().load(s.plc.sol, s.plc.plcId), sim = new Sim(RAPIER, s, plc);
+    plc.run(0); run(sim, 1); sim.press(by('Start').id, true); run(sim, 0.1); sim.press(by('Start').id, false); run(sim, 240);
+    const N = (nm) => sim.byId.get(by(nm).id).names, a = N('Lada_magas'), b = N('Lada_muanyag'), c = N('Lada_fem'); console.log('  kétszintes, 240 s:', JSON.stringify([a, b, c]), 'adagolt:', sim.spawned, 'elveszett:', sim.lost, 'pályán:', sim.parts.length);
+    ok(plc.state === 'RUN' && Object.keys(a).join() === 'Narancs torony' && Object.keys(c).join() === 'Fémkocka' && Object.keys(b).sort().join() === 'Kék doboz,Zöld hordó' && a['Narancs torony'] >= 4 && c['Fémkocka'] >= 2, 'két szintre válogat');
+    ok(Object.values(a).concat(Object.values(b), Object.values(c)).reduce((x, y) => x + y, 0) >= sim.spawned - 3, 'nem marad el darab'); sim.free();
+  }
   // átadás a Studiónak
   {
-    const s = S.normalizeScene(EXAMPLES[1].make()), x = S.exportProject(s);
+    const s = S.normalizeScene(EXAMPLES.find((x) => x.id === 'fem').make()), x = S.exportProject(s);
     ok(x.added === 11 && x.plc.tags.some((t) => t.name === 'Fem_Jel' && t.addr === '%I0.2')); T.normalizeSolution(JSON.parse(JSON.stringify(x.sol)));
     for (const e of s.elems) e.io = {}; ok(S.assignByName(s, x.plc.tags) === 11 && s.elems.find((e) => e.name === 'Fem').io.Jel === '%I0.2', 'címek név szerint');
     const s2 = EXAMPLES[0].make(); ok(S.exportProject(s2).added === 0, 'a meglévő változókhoz nem nyúl');

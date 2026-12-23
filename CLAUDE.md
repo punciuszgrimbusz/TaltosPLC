@@ -885,6 +885,13 @@ időzítőit lassítja, ezért a Gyár óráját Worker adja (`pump`), a Studio 
 `createGyar`). Csak a szimulátort hajtja, a valódi PLC-t nem.
 **Ütközésvizsgálat** (`collide.js`): a látható voxelek számítanak; a mozgó rész (lap, rúd) útja álló testtel nem, másik mozgó rész útjával fedhet át.
 Módosítás a `tryChange`-dzsel (új ütközésnél visszaáll, a régi jelenet meglévő átfedése nem akadály), húzásnál az utolsó szabad helyre ugrik vissza.
+**Új elemek és saját darabok** (Gyár 0.3.0, a felhasználó kérésére, 2026-12-23): görgős pálya (`gorgos`), görgős ív (`iv`, 90°, a test a kanyar
+középpontja körüli szögsebességet kap), fordítóasztal (`fordito`: Fordul → 90°, Alap / Elfordulva), emelő (`emelo`: Fel / Le, Lent / Közép / Fent, `h` az alsó
+szint; a középsőn megállás után pontosan beáll), a kettőn együtt mozgó `Darab` érzékelő; felső érzékelő (`felso`, lefelé néz, `min` = legkisebb érzékelt
+magasság). Hajtott felület: `drive`/`surface`/`ramp` a sim.js-ben; `inst.move` = a felület útja (görgők, szalagminta), `inst.pos` = a kocsi / asztal helyzete
+(`def.carrier` 'emel' | 'fordul', a modellben `carry: true`). Görgők: `def.rollers(p)` → InstancedMesh (`rollTo`). Pályákon `rail` (terelősín) és `legs`
+(lab / bak / nincs – emeletes pályához). Darabok: az adagoló `p.items` listája (`normalizePart`, `PART_LIMITS`: 6 féle, 3..12 × 3..12 × 3..15 voxel, doboz /
+henger, `share` arány), a darab a szimulációban `q.spec`; a régi `mix` betöltéskor alakul át. Láda: `kinds` (azonosító) és `names` (név szerint, ezt írja ki).
 Teszt: `tests/factory.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`.
 
 ## Tesztek (minden változtatás után)
@@ -970,4 +977,5 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    2D jelenetszerkesztő (szalag, henger + szelep, érzékelők, darabforrás/-nyelő) + futtatás beágyazott VM-mel (a `.taltos`
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
-   válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
+   felső érzékelő, saját munkadarabok. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

@@ -1,6 +1,6 @@
 // A jelenet adatmodellje (.tgyar): elemek, I/O-címek, csatolt PLC-projekt
 import T from '../../app/src/core.js';
-import { ELEMENTS, defaultParams, signalsOf } from './elements.js';
+import { ELEMENTS, defaultParams, normalizeParts, signalsOf } from './elements.js';
 
 export const FORMAT = 'taltos-gyar';
 let seq = 0;
@@ -22,9 +22,11 @@ export function normalizeParams(type, p) {
   const out = {};
   for (const d of ELEMENTS[type].params) {
     const v = p && p[d.key];
-    if (d.kind === 'num') out[d.key] = clampNum(v === undefined || v === '' ? d.def : v, d);
-    else out[d.key] = v in d.options ? v : d.def;
+    if (d.kind === 'parts') out[d.key] = normalizeParts(v, p && p.mix);
+    else if (d.kind === 'num') out[d.key] = clampNum(v === undefined || v === '' ? d.def : v, d);
+    else out[d.key] = v !== undefined && Object.hasOwn(d.options, v) ? String(v) : d.def;
   }
+  if (ELEMENTS[type].fix) ELEMENTS[type].fix(out);
   return out;
 }
 export const LIMIT = 19;          // a csarnok fele, cella
