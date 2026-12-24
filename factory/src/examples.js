@@ -182,10 +182,32 @@ function hmisValogato() {
     ['lamp', 290, 330, 60, 60, { tag: '"Darab_hengernel"', on: '#2f8fe0' }], ['text', 365, 340, 170, 40, { text: 'Darab', size: 24 }], ['lamp', 540, 330, 60, 60, { tag: '"Magas_jon"', on: '#2f8fe0' }], ['text', 615, 340, 160, 40, { text: 'Magas jön', size: 24 }]]);
   return s;
 }
+// Sétapálya: lépcsők, hidak és pódiumok egy futó szalag fölött és körül. Program nem kell hozzá, a szalagot a két gomb kézi módban is mutatja.
+function setapalya() {
+  const s = createScene('Sétapálya');
+  add(s, 'szalag', 'Szalag', 0, 0, 0, { len: 10, speed: 1 }, { Fut: '%Q0.0' });
+  add(s, 'adagolo', 'Adagolo', -4.25, 0, 0, { items: partsOf('kicsi', 'magas', 'fem'), ival: 3 }, { Adagol: '%Q0.1' });
+  add(s, 'lada', 'Lada', 5.75, 0, 0, { size: 1.5, wall: 9, empty: 6 });
+  add(s, 'gomb', 'Start', -1.5, 2.25, 3, { color: 'green' }, { Jel: '%I0.0' });
+  add(s, 'gomb', 'Stop', -0.75, 2.25, 3, { color: 'red', contact: 'NC' }, { Jel: '%I0.1' });
+  add(s, 'oszlop', 'Jelzo', -2.25, 2.25, 0, { n: 4 }, { Zold: '%Q0.2', Piros: '%Q0.3' });
+  // fel a lépcsőn, át a szalag fölött, pihenő, másik híd vissza
+  add(s, 'lepcso', 'Lepcso_fel', 1, 4, 1, { top: 40 });
+  add(s, 'hid', 'Hid_1', 1, 0, 1, { len: 4, top: 40 });
+  add(s, 'podium', 'Pihenő', 1, -3, 0, { len: 2, wid: 2, top: 40, side: 'egy' });
+  add(s, 'hid', 'Hid_2', -1.5, -3, 0, { len: 3, top: 40, wid: 2 });
+  add(s, 'podium', 'Pihenő_2', -4, -3, 0, { len: 2, wid: 2, top: 40, side: 'egy' });
+  add(s, 'lepcso', 'Lepcso_le', -7, -3, 0, { top: 40 });
+  // ugrálható tömbök egyre magasabban, a végén kilátó
+  for (const [i, top] of [12, 24, 36, 48].entries()) add(s, 'podium', 'Tomb_' + (i + 1), 4 + i * 1.75, -3 - (i % 2) * 0.75, 0, { len: 1, wid: 1, top });
+  add(s, 'podium', 'Kilato', 12, -3.5, 0, { len: 3, wid: 3, top: 48, side: 'harom' });
+  return s;
+}
 export const EXAMPLES = [
   { id: 'valogato', name: 'Válogatószalag', desc: 'Kész programmal: a magas darabokat a henger lelöki, az alacsonyak továbbmennek.', make: valogato },
   { id: 'hmi', name: 'Válogatószalag HMI-panellel', desc: 'Kész programmal és HMI-képpel: a gépet a panelről is indíthatod, és ott látod a darabszámot.', make: hmisValogato },
   { id: 'ketszint', name: 'Kétszintes válogató', desc: 'Kész programmal: az emelő a magas darabot fentre, a többit lentre viszi, a fémet a fordítóasztal oldalra adja.', make: ketszint },
   { id: 'nyolcsor', name: 'Nyolcsoros válogatóüzem', desc: 'Kész programmal, sok jellel: nyolc sort egyetlen szimulált PLC (Táltos SIM) vezérel, soronként ugyanazzal a függvényblokkal.', make: nyolcsoros },
+  { id: 'setapalya', name: 'Sétapálya', desc: 'Lépcsők, hidak és ugrálható pódiumok egy szalag körül. Indítsd el a Séta gombbal, és járd végig.', make: setapalya },
   { id: 'fem', name: 'Fémválogató – feladat', desc: 'Kész gép, program nélkül: a fém darabokat kell a hengerrel kiválogatni. A programot a Studióban írd meg.', make: femValogato },
 ];

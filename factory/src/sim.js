@@ -1,6 +1,6 @@
 // Folyamatmodell: merevtest-fizika (Rapier) + az elemek működése. Three.js nélkül, Node-ban is fut (tesztek).
 // Rögzített lépés: 10 ms. Egy lépés: bemenetek → PLC-ciklusok → kimenetek → mozgás → érzékelés.
-import { ELEMENTS, PARTS, partMass, rails, legXs, curve, rayOf, colorDiff, signalsOf } from './elements.js';
+import { ELEMENTS, PARTS, STEP, partMass, rails, legXs, curve, rayOf, colorDiff, signalsOf, stairLen } from './elements.js';
 import { bitAddr } from './scene.js';
 
 export const DT = 0.01, STEP_MS = 10;
@@ -256,6 +256,9 @@ export class Sim {
         break;
       }
       case 'oszlop': this.fixed(e, 0, p.hgt * V / 2, 0, 0.12, p.hgt * V / 2, 0.12); break;
+      // a járószintről is lepattannak a darabok; a korlát és a lábak között átférnek
+      case 'lepcso': { const L = stairLen(p) * V, n = p.top / STEP.h, d = STEP.d * V; for (let j = 0; j < n; j++) { const x0 = j * d - L / 2, x1 = j === n - 1 ? L / 2 : x0 + d; this.fixed(e, (x0 + x1) / 2, (j + 1) * STEP.h * V - V / 2, 0, (x1 - x0) / 2, V / 2, p.wid / 2); } break; }
+      case 'hid': case 'podium': this.fixed(e, 0, p.top * V - 1.5 * V, 0, p.len / 2, 1.5 * V, p.wid / 2); break;
       case 'szekreny': this.fixed(e, 0, 1.06, 0, 0.25, 1.06, 0.5); break;
       case 'hmi': { const s = i.def.screen(p), t = (s.y + s.h / 2 + 2) * V; this.fixed(e, 0, t / 2, 0, 0.13, t / 2, (s.w / 2 + 2) * V); break; }
       case 'kerites': this.fixed(e, 0, 0.875, 0, p.len / 2, 0.875, 0.06); break;
