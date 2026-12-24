@@ -104,7 +104,7 @@ function klima() {
     ['value', 30, 95, 350, 110, { tag: '"B1_Homerseklet"', label: 'Hőmérséklet', unit: '°C', dec: 1, size: 56 }], ['value', 420, 95, 350, 110, { tag: '"B1_Paratartalom"', label: 'Páratartalom', unit: '%', dec: 1, size: 56 }],
     ['input', 30, 230, 350, 90, { tag: '"Kert_homerseklet"', label: 'Kért hőmérséklet', unit: '°C', dec: 1, size: 40, min: 10, max: 28 }], ['input', 420, 230, 350, 90, { tag: '"Kert_paratartalom"', label: 'Kért páratartalom', unit: '%', dec: 0, size: 40, min: 20, max: 70 }],
     ['lamp', 40, 335, 50, 50, { tag: '"Futes"', on: '#ff7a2a' }], ['text', 105, 340, 120, 40, { text: 'Fűtés', size: 26 }], ['lamp', 270, 335, 50, 50, { tag: '"Parasitas"', on: '#2f8fe0' }], ['text', 335, 340, 150, 40, { text: 'Párásítás', size: 26 }], ['lamp', 530, 335, 50, 50, { tag: '"Szelloztetes"', on: '#3fbf6a' }], ['text', 595, 340, 180, 40, { text: 'Szellőztetés', size: 26 }],
-    ['button', 30, 400, 350, 65, { size: 24, text: 'Szabályozás: KI', onText: 'Szabályozás: BE', mode: 'toggle', tag: '"Uzem"', color: '#56606b' }], ['button', 420, 400, 350, 65, { size: 24, text: 'Szellőztetés kézzel: KI', onText: 'Szellőztetés kézzel: BE', mode: 'toggle', tag: '"Szell_kezi"', color: '#56606b' }]]);
+    ['button', 30, 400, 350, 65, { text: 'Szabályozás: KI', onText: 'Szabályozás: BE', mode: 'toggle', tag: '"Uzem"', color: '#56606b' }], ['button', 420, 400, 350, 65, { text: 'Szellőztetés kézzel: KI', onText: 'Szellőztetés kézzel: BE', mode: 'toggle', tag: '"Szell_kezi"', color: '#56606b' }]]);
   return b.done(true);
 }
 export const EXAMPLES = [
