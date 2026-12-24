@@ -234,19 +234,18 @@ export function createFal(env) {
     V.marks(sel, a && a.k === 'port' ? { x: a.x, y: a.y, z: a.port.z + (a.port.kind === 'air' ? 12 : 2) } : null, free, F.held && F.held.bad);
     V.update(F.sim); V.showRoom(F.doc, F.sim); V.syncCables(F.doc, F.ropes, F.sim, { show: F.show, amps: F.amps, hot: a && !F.wire && (a.k === 'kabel' || a.k === 'bilincs') ? a.id : null, sel: F.sel && F.sel.k === 'kabel' ? F.sel.id : null, drag: F.wire && { ref: F.wire.ref, color: F.wire.o.color } }); V.blow(F.doc, F.sim, dt, F.ropes); V.render(); hud();
   }
-  // Igazodás a géphez: ha a képkockák tartósan késnek, kisebb felbontással rajzolunk; ha az sem segít, marad az élesebb kép.
-  // A képernyőnél finomabb rajzolással indul (éles távoli részletek); a natív felbontásig akkor is visszalép, ha egy lépcső önmagában nem hoz gyorsulást.
-  const LEVELS = [1, 0.83, 0.67, 0.55, 0.45], NAT = 2, Q = { base: 1, i: 0, sum: 0, n: 0, all: 0, was: 0, lock: false, good: 0, wait: 20, fps: 0 };
-  function quality(i) { Q.i = i; Q.sum = Q.n = Q.all = 0; const r = env.renderer, k = Q.base * LEVELS[i]; if (Math.abs(r.getPixelRatio() - k) > 1e-3) { r.setPixelRatio(k); env.resize(); } }
+  // A kép mindig a képernyő felbontásával készül, mint a csarnokban: kisebb felbontásnál minden él és felirat elmosódna. Más finomságot csak a felhasználó
+  // választhat (Képélesség). Ha a képkockák tartósan késnek, az árnyék lesz takarékosabb; ha az nem segít, visszaáll.
+  const FINE = 'taltosgyar.fal.kep.v1', FINES = { kepernyo: [1, 'A képernyő felbontása'], finom: [2, 'Extra finom (erős videokártyához)'], gyors: [0.7, 'Gyorsabb, de lágyabb'] }, ECO = 2, Q = { fine: 'kepernyo', i: 0, sum: 0, n: 0, all: 0, was: 0, lock: false };
+  try { const v = localStorage.getItem(FINE); if (FINES[v]) Q.fine = v; } catch (e) { void e; }
+  function setFine(v) { Q.fine = v; try { localStorage.setItem(FINE, v); } catch (e) { void e; } Q.lock = false; Q.was = 0; eco(0); if (F.on) { env.scale(FINES[v][0]); env.resize(); } }
+  function eco(i) { Q.i = i; Q.sum = Q.n = Q.all = 0; if (V) V.eco(i); }
   function tune(ms) {
     if (!F.on || document.hidden || ms > 250) { Q.sum = Q.n = Q.all = 0; return; }
     if (!++Q.all) Q.sum = Q.n = 0; if (ms < 100) { Q.sum += ms; Q.n++; } if (Q.all < 60 || !Q.n) return;
-    const avg = Q.sum / Q.n; Q.sum = Q.n = Q.all = 0; Q.fps = Math.round(1000 / avg); const e = $('#fps'); if (F.fps && e) e.textContent = `${Q.fps} kép/mp, felbontás ${Math.round(Q.base * LEVELS[Q.i] / Math.min(1.5, Q.home) * 100)} %`;
-    if (Q.was) { const w = Q.was; Q.was = 0; if (avg > w * 0.94 && Q.i > NAT) { Q.lock = true; quality(Q.i - 1); return; } }
-    if (Q.lock) return;
-    if (avg > 19) { if (Q.good < 0) Q.wait *= 3; Q.good = 0; if (Q.i < LEVELS.length - 1) { Q.was = avg; quality(Q.i + 1); } return; }
-    // tartósan jó: egy fokozattal élesebb próba, sikertelenség után egyre ritkábban
-    if (Q.i && (Q.good = Math.max(0, Q.good) + avg * 60 / 1000) > Q.wait) { Q.good = -1; quality(Q.i - 1); }
+    const avg = Q.sum / Q.n; Q.sum = Q.n = Q.all = 0; const e = $('#fps'), c = env.renderer.domElement; if (F.fps && e) e.textContent = `${Math.round(1000 / avg)} kép/mp, ${c.width} × ${c.height} képpont${Q.i ? ', takarékos árnyék' : ''}`;
+    if (Q.was) { const w = Q.was; Q.was = 0; if (avg > w * 0.94) { Q.lock = true; eco(Q.i - 1); return; } }
+    if (!Q.lock && avg > 19 && Q.i < ECO) { Q.was = avg; eco(Q.i + 1); }
   }
 
   const voltText = (v) => (v === 1 ? '24 V' : v === 0 ? '0 V (M)' : 'nincs feszültség');
@@ -295,7 +294,8 @@ export function createFal(env) {
       p.append(h('h2', {}, 'Gyakorlófal'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'fal-name', value: F.doc.name, onchange: (e) => change(() => { F.doc.name = e.target.value.trim() || 'Gyakorlófal'; }) })));
       if (!F.doc.items.length) p.append(h('p', {}, 'Válassz elemet balról, és tedd a falra. Levegőhöz levegő-előkészítő, áramhoz tápegység kell. Utána kattints egy csatlakozóra, majd a másikra: így kötsz csövet vagy vezetéket.'));
       p.append(h('h4', {}, 'Csövek és vezetékek'), h('div', { class: 'row' }, btn('tidy-all', 'Mindet elrendezi', () => change(() => { Mo.tidy(F.doc); }), { disabled: !F.doc.cables.length, title: 'Derékszögű nyomvonal az elemek között, bilincsekkel' }), btn('loose-all', 'Mind lógjon', () => loosen(), { disabled: !F.doc.cables.length })),
-        check('fal-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), check('fal-amps', 'Áram mutatása a vezetékeken (V)', F.amps, setAmps), check('fal-sound', 'Hang', snd.on, (v) => snd.set(v)), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); }));
+        check('fal-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), check('fal-amps', 'Áram mutatása a vezetékeken (V)', F.amps, setAmps), check('fal-sound', 'Hang', snd.on, (v) => snd.set(v)), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); }),
+        h('label', { class: 'f wide' }, 'Képélesség', h('select', { id: 'fal-fine', onchange: (e) => setFine(e.target.value) }, Object.entries(FINES).map(([k, [, n]]) => h('option', { value: k, selected: k === Q.fine }, n)))));
       p.append(h('h4', {}, 'A szoba levegője'), infoBox(() => { const R = F.sim.room; return [['Hőmérséklet', fmt(R.t) + ' °C'], ['Páratartalom', Math.round(R.rh) + ' %'], ['Fűtés', F.sim.heat ? Math.round(F.sim.heat) + ' W' : 'ki'], ['Párásítás', F.sim.mist ? Math.round(F.sim.mist) + ' g/h' : 'ki'], ['Szellőztetés', F.sim.vent ? Math.round(F.sim.vent) + ' m³/h' : 'ki']]; }));
       for (const q of ROOM) p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-room': q.key, min: q.min, max: q.max, step: q.step, value: F.doc.room[q.key], onchange: (e) => { change(() => { F.doc.room = roomParams(Object.assign({}, F.doc.room, { [q.key]: e.target.value })); }); renderSide(); } }), h('span', {}, q.unit)))); return;
     }
@@ -375,8 +375,8 @@ export function createFal(env) {
     let s = null; try { F.amps = localStorage.getItem(AMPS) !== '0'; s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; } try { load(s && s.items && s.items.length ? s : EXAMPLES[0].make()); } catch (e) { load(EXAMPLES[0].make()); }
   }
   return Object.assign(F, {
-    enter() { F.on = true; $('#app').classList.add('fal'); Q.home = env.renderer.getPixelRatio(); Q.base = soft && !F.fine ? Q.home : Math.min(2.25, Q.home * 1.5); Q.was = 0; quality(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
-    leave() { shutPop(); cancel(); if (document.pointerLockElement) document.exitPointerLock(); F.on = false; showFps(); if (Q.home) env.renderer.setPixelRatio(Q.home); F.keys.clear(); F.sel = null; $('#app').classList.remove('fal', 'walk'); $('#hud').className = 'hud'; snd.quiet(); link.end(); },
+    enter() { F.on = true; $('#app').classList.add('fal'); env.scale(FINES[Q.fine][0]); Q.was = 0; eco(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
+    leave() { shutPop(); cancel(); if (document.pointerLockElement) document.exitPointerLock(); F.on = false; showFps(); env.scale(1); F.keys.clear(); F.sel = null; $('#app').classList.remove('fal', 'walk'); $('#hud').className = 'hud'; snd.quiet(); link.end(); },
     pump, draw, tune, refresh, render, key, load, setMode, setWalk, cancel, resize: () => V && V.resize(), linkChanged: () => { if (F.on && V) render(); }, live: () => !!Mo.plcItem(F.doc), model: Mo, parts: PARTS, examples: EXAMPLES, touched, track, pick: () => F.aim, neat, home,
   });
 }

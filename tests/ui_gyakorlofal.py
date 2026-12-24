@@ -124,12 +124,14 @@ with sync_playwright() as p:
     aim(z); tap(); pg.keyboard.type('7'); pg.keyboard.press('Escape'); pg.wait_for_timeout(400); check(ev('(n) => it(n).p.p', z) == 3 and ev('F.walk') and pg.locator('#pop').count() == 0, 'Esc: a félbehagyott érték elvetve')
     aim(z); tap(); pg.locator('#pop [data-name]').fill('Levegő'); pg.mouse.click(200, 700); pg.wait_for_timeout(400); check(ev("!!it('Levegő')") and ev('F.walk && !!document.pointerLockElement') and pg.locator('#pop').count() == 0, 'képre kattintva bezárul, az új név megmarad'); pg.keyboard.press('Control+z'); pg.wait_for_timeout(100)
     aim(g); ev(look, ev('(n) => [it(n).x - 30, it(n).y + 45, 0]', g)); pg.wait_for_timeout(300); tap(); check(pg.locator('#pop').count() == 0 and ev('F.walk'), 'beállítás nélküli elemnél nincs ablak')
-    # sebesség: álló képnél az árnyék nem készül újra; késő képkockáknál kisebb felbontás, amely visszavonódik, ha nem segít
+    # sebesség: álló képnél az árnyék nem készül újra
     ev('TaltosGyar.freeze(true)'); ev('() => { F.ropes.settle(900); go(0.1); go(0.1); }'); pg.wait_for_timeout(50); ev('go(0.02)'); check(ev('() => { go(0.02); go(0.02); return !F.view.dirty && !F.view.sun.shadow.needsUpdate; }'), 'álló képnél nincs árnyékszámolás')
     calls = ev('() => { const i = F.view.r.info; i.autoReset = false; i.reset(); F.view.render(); const n = i.render.calls; i.autoReset = true; return n; }'); check(calls < 220, f'rajzolási hívások: {calls}')
-    pr = '(l) => { const r = F.view.r; const f = (ms) => { for (let i = 0; i < 160; i++) F.tune(typeof ms === "function" ? ms(r.getPixelRatio()) : ms); return r.getPixelRatio(); }; return l === "ok" ? f((k) => 30 * k * k) : f(33); }'
-    ev('() => { F.fine = true; F.leave(); F.enter(); TaltosGyar.freeze(true); }'); base = ev('F.view.r.getPixelRatio()'); k1 = ev(pr, 'ok'); check(k1 < base, f'késő képkockák: {base} → {k1:.2f} felbontás'); ev('() => { F.leave(); F.enter(); TaltosGyar.freeze(true); }'); k2 = ev(pr, 'cpu'); check(1 <= k2 < base, f'ha a kisebb felbontás nem segít, a képernyőé marad: {k2:.2f}'); check(base >= 1.4, f'a képernyőnél finomabb rajzolással indul: {base}')
-    ev('() => { F.fine = false; F.leave(); F.enter(); TaltosGyar.freeze(false); }'); pg.wait_for_timeout(200)
+    # a kép mindig a képernyő felbontásával készül, bármilyen lassú a gép; helyette az árnyék takarékosabb, és visszaáll, ha az nem segít
+    px = '() => { const c = F.view.r.domElement, b = c.getBoundingClientRect(), d = devicePixelRatio; return [c.width - Math.round(b.width * d), c.height - Math.round(b.height * d)]; }'; sh = 'F.view.sun.shadow.mapSize.x'; slow = '(f) => { F.leave(); F.enter(); const g = eval(f); for (let i = 0; i < 400; i++) F.tune(g()); return F.view.sun.shadow.mapSize.x; }'
+    check(ev(px) == [0, 0], 'a kép felbontása a képernyőé'); a = ev(slow, '() => 60'); check(a == 4096 and ev(px) == [0, 0], f'ha a takarékos árnyék nem segít, visszaáll ({a}), a felbontás marad'); ev("() => { F.sel = null; F.setWalk(false); F.render(); }"); pg.select_option('#fal-fine', 'finom')
+    check(ev('F.view.r.domElement.width / F.view.r.domElement.clientWidth') > 1.95, 'Képélesség: extra finom'); pg.select_option('#fal-fine', 'kepernyo'); a = ev(slow, '() => 0.01 * F.view.sun.shadow.mapSize.x + 12'); check(a == 1024 and ev(px) == [0, 0], f'késő képkockáknál takarékos árnyék ({a}), a felbontás marad')
+    ev('() => { TaltosGyar.freeze(false); }'); pg.wait_for_timeout(200)
     if not ev('F.walk'): pg.click('#walk'); pg.wait_for_timeout(400)
     pg.keyboard.press('Tab'); pg.wait_for_timeout(300); check(not ev('F.walk') and pg.locator('#cat').is_visible(), 'Tab: vissza a szereléshez')
     # mentés / visszatöltés, világváltás

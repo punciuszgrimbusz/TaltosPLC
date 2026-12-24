@@ -339,7 +339,9 @@ export class FalView {
   rayAt(nx, ny) { const v = new THREE.Vector3(nx, ny, 0.5).unproject(this.cam).sub(this.cam.position).normalize(), p = this.cam.position; return { o: [p.x * 1000, (p.y - BASE) * 1000, p.z * 1000], d: v.toArray() }; }
   screenOf(x, y, z) { const v = new THREE.Vector3(x / 1000, y / 1000 + BASE, z / 1000).project(this.cam); return [(v.x + 1) / 2, (1 - v.y) / 2]; }
   // az árnyék csak akkor készül újra, ha valami elmozdult, és akkor is legfeljebb 30-szor másodpercenként
-  render() { const now = performance.now(); if (this.dirty && now - this.shadowAt > 30) { this.sun.shadow.needsUpdate = true; this.dirty = false; this.shadowAt = now; } this.r.render(this.scene, this.cam); }
+  render() { const now = performance.now(); if (this.dirty && now - this.shadowAt > (this.slow || 30)) { this.sun.shadow.needsUpdate = true; this.dirty = false; this.shadowAt = now; } this.r.render(this.scene, this.cam); }
+  // takarékos árnyék lassú gépen: kisebb árnyéktérkép, ritkább frissítés
+  eco(i) { const s = this.sun.shadow, n = [4096, 2048, 1024][i]; this.slow = [30, 60, 120][i]; if (s.mapSize.x === n) return; s.mapSize.set(n, n); if (s.map) { s.map.dispose(); s.map = null; } this.dirty = true; this.shadowAt = -1e9; }
   resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   thumbs(list) {
     const pr = this.r.getPixelRatio(), out = {}, bg = this.r.getClearColor(new THREE.Color()); this.r.setPixelRatio(1); this.r.setSize(150, 120); this.r.setClearColor(0, 0);
