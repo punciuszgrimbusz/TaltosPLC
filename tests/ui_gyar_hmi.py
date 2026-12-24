@@ -72,6 +72,12 @@ with sync_playwright() as p:
     # paletta és a panel közelről
     gy.evaluate("() => { Object.assign(F.me, { x: 2.3, y: 1.62, z: 1.9, yaw: -0.5, pitch: -0.1 }); }"); gy.wait_for_timeout(700); gy.screenshot(path=out + '/gyar_hmi_paletta.png')
     gy.evaluate("() => { Object.assign(F.me, { x: 0.45, y: 1.62, z: 0.95, yaw: 0, pitch: 0 }); }"); gy.wait_for_timeout(700); gy.screenshot(path=out + '/gyar_hmi_kozel.png')
+    # RS485: csavart érpár a PLC és a panel közt, két kattintással
+    port = '''(n) => { const i = F.doc.items.find((q) => q.type === n), p = F.model.portPos(F.doc, [i.id, 'RS'], 0), r = document.querySelector('#stage canvas').getBoundingClientRect(), [u, v] = F.view.screenOf(p.x, p.y, p.z - 18); return [r.left + u * r.width, r.top + v * r.height]; }'''
+    for n in ('plc', 'hmi'): q = gy.evaluate(port, n); gy.mouse.move(*q); gy.wait_for_timeout(500); gy.mouse.down(); gy.wait_for_timeout(120); gy.mouse.up(); gy.wait_for_timeout(400)
+    check(gy.evaluate("(() => { const f = (t) => F.doc.items.find((i) => i.type === t); return F.sim.rtuWhy(f('hmi'), f('plc')) === '' && F.model.isBus(F.doc, F.doc.cables[F.doc.cables.length - 1]); })()"), 'RS485-kábel bekötve')
+    gy.wait_for_timeout(2500); gy.screenshot(path=out + '/gyar_hmi_rs485.png'); gy.click('[data-tab="elem"]'); gy.check('#c-swap'); gy.wait_for_timeout(300); check(gy.evaluate("(() => { const f = (t) => F.doc.items.find((i) => i.type === t); return /cserélve/.test(F.sim.rtuWhy(f('hmi'), f('plc'))); })()"), 'felcserélt erek'); gy.uncheck('#c-swap')
+    gy.evaluate("() => { const i = F.doc.items.find((q) => q.type === 'hmi'); Object.assign(F.me, { x: i.x / 1000 - 0.05, y: 0.6 + i.y / 1000 - 0.1, z: 0.42, yaw: 0, pitch: 0 }); }"); gy.wait_for_timeout(1200); gy.screenshot(path=out + '/gyar_hmi_rs485_kozel.png')
     b.close()
 srv.shutdown()
 print('HIBÁK: ' + str(errors) if errors else 'Minden rendben.')
