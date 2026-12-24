@@ -957,8 +957,11 @@ lekérdezés egyszerre egy kéréssel, íráslista, lenyomott gomb elengedése m
 (kezelhető tükör a Tulajdonságok lapon és nagyban). Elem `hmi` paramétere = a HMI azonosítója, üres = automatikus (`chooseHmi`). Kérés: `{ id, sig, seq, idx, w }` → `{ sig, model }` (eltérő aláírásnál) vagy `{ vals }`; kiszolgálja a
 `T.hmiServe` (`hmisOf`, `compileHmiOf`, `hmiRead`, `hmiWrite` – csak írható változó): a Studio a `gyarlink.js` `hmi` üzenetével, a beépített PLC helyben (`SoftPlc.hmi`). A Studio csak a letöltött programhoz tartozó HMI-t adja (`gyarHmi`: a program CRC-je
 szerint; változás után a letöltéskori kép marad, amíg újra le nem töltik), és csak a szimulátort írja. A panel állapotbájtját (%IB) a Gyár hajtja (`marks`: 0 rendben, 1 nem válaszol).
-Falon: L+ / M (`loads` 'P') és **hálózati kábel** – új csatlakozófajta, `kind: 'net'` (egy aljzatba egy kábel; a `kind !== 'air'` / `=== 'el'` vizsgálatoknál figyelj rá) – vagy RS485 (A–A, B–B), aszerint, hogy a panel a projektben hogyan csatlakozik
-(`WallSim.hmiWhy`: hiányzó, felcserélt vagy feszültség alatti vezeték is). A PLC-ken ezért van A, B és NET csatlakozó; `halozat` = hálózati kapcsoló, csak 24 V-tal továbbít. A kijelző `ops` tétele `screen: true` (`pick` → `uv`); ha nincs kapcsolat, a kijelzőnél fogva is mozgatható. Példa: `addPanel` (examples.js).
+Falon: L+ / M (`loads` 'P') és **hálózati kábel** – új csatlakozófajta, `kind: 'net'` (egy aljzatba egy kábel; a `kind !== 'air'` / `=== 'el'` vizsgálatoknál figyelj rá) – vagy RS485, aszerint, hogy a panel a projektben hogyan csatlakozik
+(`WallSim.hmiWhy`: hiányzó, felcserélt vagy feszültség alatti vezeték is). A PLC-ken ezért van RS és NET csatlakozó; `halozat` = hálózati kapcsoló, csak 24 V-tal továbbít. A kijelző `ops` tétele `screen: true` (`pick` → `uv`); ha nincs kapcsolat, a kijelzőnél fogva is mozgatható. Példa: `addPanel` (examples.js).
+**RS485-kábel** (Gyár 0.9.1, a felhasználó kérésére, 2026-12-24): `kind: 'bus'`, kulcs `RS` (`bus()` a parts.js-ben; lila keret, A zöld, B piros): egy kábel = csavart érpár lila köpenyben (`FalView.pair` rajzolja a kibújó ereket), egy
+csatlakozóba legfeljebb 2 (`MAX_BUS`), így a busz eszközről eszközre fűzhető. A szimulációban két csomópont (`RS.A`, `RS.B`), `cable.swap` = felcserélt erek (hibakeresés gyakorlásához); `WallSim.rtuWhy(elem, plc)` bármely RS485-ös elemre megmondja, eljut-e
+hozzá a busz. A 0.9.0-s két külön A/B vezetéket a `pairWires` betöltéskor egy kábellé alakítja. A hálózati csatlakozó és kábel sötétzöld.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.test.js` (CI-ben is), `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`, `tests/ui_gyar_hmi.py`.
 
 ## Tesztek (minden változtatás után)
