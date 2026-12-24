@@ -3,6 +3,7 @@ import { PARTS, CATS, sizeOf, defaults, contactKind } from './parts.js';
 import * as Mo from './model.js';
 import { WallSim, DT, strokeRange } from './sim.js';
 import { WallPlc } from './plc.js';
+import { ROOM, roomParams } from './room.js';
 import { Ropes } from './rope.js';
 import { pick } from './pick.js';
 import { FalView, BASE, PAL } from './view.js';
@@ -21,8 +22,8 @@ export function createFal(env) {
   const item = (id) => Mo.itemOf(F.doc, id), cable = (id) => F.doc.cables.find((c) => c.id === id);
 
   // ---------------- dokumentum, visszavonás ----------------
-  const snap = () => JSON.stringify({ name: F.doc.name, items: F.doc.items.map((i) => Object.assign({}, i, { sw: undefined })), cables: F.doc.cables });
-  function restore(s) { const o = JSON.parse(s), sw = new Map(F.doc.items.map((i) => [i.id, i.sw])); F.doc.name = o.name; F.doc.items = o.items.map((i) => Object.assign(i, { sw: sw.get(i.id) || {} })); F.doc.cables = o.cables; }
+  const snap = () => JSON.stringify({ name: F.doc.name, room: F.doc.room, items: F.doc.items.map((i) => Object.assign({}, i, { sw: undefined })), cables: F.doc.cables });
+  function restore(s) { const o = JSON.parse(s), sw = new Map(F.doc.items.map((i) => [i.id, i.sw])); F.doc.name = o.name; F.doc.room = o.room; F.doc.items = o.items.map((i) => Object.assign(i, { sw: sw.get(i.id) || {} })); F.doc.cables = o.cables; }
   function touched() { F.dirty = true; if (F.sel && !(F.sel.k === 'elem' ? item(F.sel.id) : cable(F.sel.id))) F.sel = null; F.sim.rebuild(); V.sync(F.doc); syncRopes(); link.scene = 'Gyakorlófal: ' + F.doc.name; render(); autosave(); }
   function push(before) { if (before === snap()) return false; F.undo.push(before); if (F.undo.length > 100) F.undo.shift(); F.redo = []; return true; }
   function change(fn) { const s = snap(); fn(); if (push(s)) touched(); }
@@ -211,7 +212,7 @@ export function createFal(env) {
     if (m.y !== lastY) { feet = Math.max(0, m.y - STAND); eye = m.y - feet; } const z0 = m.z;
     m.x += (s * Math.cos(m.yaw) - f * Math.sin(m.yaw)) * v; m.z += (-f * Math.cos(m.yaw) - s * Math.sin(m.yaw)) * v; m.x = clamp(m.x, -4.1, 4.1); 
     // az asztal magasságában a fal elé is be lehet lépni; onnan lelépve kisodródik, nem ugrik a kép
-    const up = feet > T.h - 0.12, near = up && Math.abs(m.x) < T.x + 0.05 ? 0.24 : m.x > 1.6 ? 0.55 + (m.x - 1.6) * Math.tan(PAL.a) : m.x > -1.75 ? 0.55 : m.x < -2.9 ? 0.9 : 0.4;
+    const up = feet > T.h - 0.12, near = up && Math.abs(m.x) < T.x + 0.05 ? 0.24 : m.x > 1.6 ? 0.55 + (m.x - 1.6) * Math.tan(PAL.a) : m.x > -1.75 ? 0.55 : m.x < -3.6 ? 1.5 : m.x < -1.8 ? 0.9 : 0.4;
     m.z = clamp(m.z, Math.abs(m.x) < 1.6 ? Math.min(near, z0) : near, 6.2); if (m.z < near) m.z = Math.min(near, m.z + 2.5 * dt);
     const fov = F.zoom ? 20 : 58; m.fov += (fov - m.fov) * Math.min(1, dt * 14); if (Math.abs(m.fov - fov) < 0.05) m.fov = fov;
     const floor = up && Math.abs(m.x) < T.x + 0.1 && m.z < T.z + 0.1 ? T.h : 0; if (m.vy > 0 || feet > floor + 1e-4) { m.vy -= 9.8 * dt; feet += m.vy * dt; ground = false; } if (m.vy <= 0 && feet <= floor + 1e-4) { feet = floor; m.vy = 0; ground = true; }
@@ -230,7 +231,7 @@ export function createFal(env) {
     if (F.wire) for (const it of F.doc.items) for (const p of PARTS[it.type].ports(it.p)) if (p.kind === F.wire.kind && !Mo.canPlug(F.doc, F.wire.ref, [it.id, p.k])) { const [x, y] = Mo.toWall(it, p.x + (p.dir ? p.dir[0] * 8 : 0), p.y + (p.dir ? p.dir[1] * 8 : 0)); free.push({ x, y, z: p.kind === 'air' ? p.z + 11 : p.z }); }
     V.stroke(F.hint = strokeHint());
     V.marks(sel, a && a.k === 'port' ? { x: a.x, y: a.y, z: a.port.z + (a.port.kind === 'air' ? 12 : 2) } : null, free, F.held && F.held.bad);
-    V.update(F.sim); V.syncCables(F.doc, F.ropes, F.sim, { show: F.show, amps: F.amps, hot: a && !F.wire && (a.k === 'kabel' || a.k === 'bilincs') ? a.id : null, sel: F.sel && F.sel.k === 'kabel' ? F.sel.id : null, drag: F.wire && { ref: F.wire.ref, color: F.wire.o.color } }); V.blow(F.doc, F.sim, dt, F.ropes); V.render(); hud();
+    V.update(F.sim); V.showRoom(F.doc, F.sim); V.syncCables(F.doc, F.ropes, F.sim, { show: F.show, amps: F.amps, hot: a && !F.wire && (a.k === 'kabel' || a.k === 'bilincs') ? a.id : null, sel: F.sel && F.sel.k === 'kabel' ? F.sel.id : null, drag: F.wire && { ref: F.wire.ref, color: F.wire.o.color } }); V.blow(F.doc, F.sim, dt, F.ropes); V.render(); hud();
   }
   // Igazodás a géphez: ha a képkockák tartósan késnek, kisebb felbontással rajzolunk; ha az sem segít, marad az élesebb kép.
   // A képernyőnél finomabb rajzolással indul (éles távoli részletek); a natív felbontásig akkor is visszalép, ha egy lépcső önmagában nem hoz gyorsulást.
@@ -284,13 +285,17 @@ export function createFal(env) {
   }
   const btn = (id, l, f, o) => h('button', Object.assign({ id, onclick: f }, o), l), check = (id, l, v, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', id, checked: v, onchange: (e) => f(e.target.checked) }), l);
   const opts = (q, it) => (q.kind === 'hmi' ? hmiOptions(ctl(), it.p[q.key]) : Object.entries(q.options));
+  // élő értékek kétoszlopos listája
+  const infoBox = (get) => { const e = h('div', { class: 'stat' }), f = () => { const l = get(), k = JSON.stringify(l); if (e.dataset.k !== k) { e.dataset.k = k; e.replaceChildren(...l.flatMap((r) => r.map((x) => h('span', {}, x)))); } }; f(); live.push(f); return e; };
   function paneSel(p) {
     const s = F.sel;
     if (!s) {
       p.append(h('h2', {}, 'Gyakorlófal'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'fal-name', value: F.doc.name, onchange: (e) => change(() => { F.doc.name = e.target.value.trim() || 'Gyakorlófal'; }) })));
       if (!F.doc.items.length) p.append(h('p', {}, 'Válassz elemet balról, és tedd a falra. Levegőhöz levegő-előkészítő, áramhoz tápegység kell. Utána kattints egy csatlakozóra, majd a másikra: így kötsz csövet vagy vezetéket.'));
       p.append(h('h4', {}, 'Csövek és vezetékek'), h('div', { class: 'row' }, btn('tidy-all', 'Mindet elrendezi', () => change(() => { Mo.tidy(F.doc); }), { disabled: !F.doc.cables.length, title: 'Derékszögű nyomvonal az elemek között, bilincsekkel' }), btn('loose-all', 'Mind lógjon', () => loosen(), { disabled: !F.doc.cables.length })),
-        check('fal-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), check('fal-amps', 'Áram mutatása a vezetékeken (V)', F.amps, setAmps), check('fal-sound', 'Hang', snd.on, (v) => snd.set(v)), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); })); return;
+        check('fal-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), check('fal-amps', 'Áram mutatása a vezetékeken (V)', F.amps, setAmps), check('fal-sound', 'Hang', snd.on, (v) => snd.set(v)), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); }));
+      p.append(h('h4', {}, 'A szoba levegője'), infoBox(() => { const R = F.sim.room; return [['Hőmérséklet', fmt(R.t) + ' °C'], ['Páratartalom', Math.round(R.rh) + ' %'], ['Fűtés', F.sim.heat ? F.sim.heat + ' W' : 'ki'], ['Párásítás', F.sim.mist ? F.sim.mist + ' g/h' : 'ki']]; }));
+      for (const q of ROOM) p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-room': q.key, min: q.min, max: q.max, step: q.step, value: F.doc.room[q.key], onchange: (e) => { change(() => { F.doc.room = roomParams(Object.assign({}, F.doc.room, { [q.key]: e.target.value })); }); renderSide(); } }), h('span', {}, q.unit)))); return;
     }
     if (s.k === 'kabel') return paneCable(p, cable(s.id));
     const it = item(s.id), d = PARTS[it.type], cv = h('canvas', { width: 520, height: 210, class: 'jel', role: 'img', 'aria-label': 'Rajzjel' });
@@ -298,6 +303,7 @@ export function createFal(env) {
     let was = ''; const sym = () => { const st = F.sim.st.get(it.id), k = JSON.stringify([st.pos, st.on, st.sw, st.press, Math.round(st.x / 3)]); if (k === was) return; was = k; const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 520, 210); g.translate(d.cyl ? 215 : 260, 105); g.scale(4.4, -4.4); g.strokeStyle = g.fillStyle = '#f1efe6'; g.lineWidth = 0.9; g.lineCap = g.lineJoin = 'round'; d.sym(g, it.p, st); }; sym(); live.push(sym);
     for (const q of d.params) { if (q.show && !q.show(it.p)) continue; const set = (v) => { tryChange([it.id], () => { it.p = Mo.normParams(it.type, Object.assign({}, it.p, { [q.key]: v })); Mo.pruneCables(F.doc); }); renderSide(); };
       p.append(q.kind === 'num' ? h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: it.p[q.key], onchange: (e) => set(e.target.value) }), h('span', {}, q.unit))) : h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, onchange: (e) => set(e.target.value) }, opts(q, it).map(([k, l]) => h('option', { value: k, selected: it.p[q.key] === k }, l))))); }
+    if (d.info) p.append(infoBox(() => d.info(F.sim.st.get(it.id), F.sim)));
     if (d.screen) env.paneHmi(p, F.hmi, it.id, it.name, live);
     if (d.probe) p.append(h('p', {}, 'A henger rúdja alá tedd úgy, hogy a felső vége a bütyök helyére nézzen.'));
     p.append(h('div', { class: 'row' }, d.host ? null : btn('it-rot', 'Forgatás', rotate), d.max ? null : btn('it-dup', 'Kettőzés', dup), btn('it-del', 'Törlés', () => del({ k: 'elem', id: it.id }))), h('h4', {}, 'Csatlakozók'));
@@ -332,7 +338,7 @@ export function createFal(env) {
   }
   function help() {
     const r = (a, b) => h('tr', {}, h('td', {}, a), h('td', {}, b));
-    modal('A gyakorlófal kezelése', h('table', {}, h('tbody', {}, r('Séta', 'Kattints a képre. W A S D: járás, egér: nézelődés, Shift: futás, Szóköz: ugrás (a fal alatti asztalra is), C nyomva tartva: guggolás, Q nyomva tartva: ráközelítés. Tab vagy Esc: vissza a menükhöz.'), r('Elempaletta', 'A fal jobb oldalán álló tábláról kattintással veszed kézbe az elemet, majd a falon a helyére kattintasz. Görgő vagy R: forgatás. A palettára visszakattintva visszateszed. F: vissza a fal elé.'), r('Cső, vezeték', 'Kattints egy csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket jobb gombbal húzol ki, ez a kézben lévő kábelt is elengedi.'), r('Végállás', 'A kapcsolót vagy érzékelőt egy henger közelébe víve zöld mező mutatja a löketet, világosabban azt a szakaszt, ahol kapcsolna.'), r('HMI-panel', 'Kösd be a 24 V-ot, majd a NET aljzatot (vagy RS485-nél az A és B kapcsot) a PLC-hez. A képernyőt a Studióban tervezed; itt kattintással kezeled. A beállításaihoz a keretére kattints.'), r('Áramjelzés', 'A csíkok vándorolnak, ha a vezetéken áram folyik, és állnak, ha csak feszültség van rajta. A V billentyű ki- és bekapcsolja, a Tulajdonságok lapon is ott van.'), r('Másolás', 'Ctrl+C: a megcélzott vagy kijelölt elem másolása a beállításaival, Ctrl+V: a másolat a kezedbe kerül. Annyiszor illeszted be, ahányszor kell.'), r('Rendezés', 'A kábelt megfogva bilincset teszel rá; felette a görgő a hosszát állítja, a T elrendezi vagy újra lazára engedi.'), r('Kezelés', 'A gombokat, karokat, az elzárócsapot és a tápegység kapcsolóját kattintással működteted. A fal folyamatosan él, menet közben is szerelheted. Séta közben a beállítható elemekre kattintva kis ablakban nyílnak meg a beállításaik.'), r('R, X, Ctrl+D', 'Forgatás, törlés, kettőzés'), r('Ctrl+Z, Y, S', 'Visszavonás, újra, mentés'))), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
+    modal('A gyakorlófal kezelése', h('table', {}, h('tbody', {}, r('Séta', 'Kattints a képre. W A S D: járás, egér: nézelődés, Shift: futás, Szóköz: ugrás (a fal alatti asztalra is), C nyomva tartva: guggolás, Q nyomva tartva: ráközelítés. Tab vagy Esc: vissza a menükhöz.'), r('Elempaletta', 'A fal jobb oldalán álló tábláról kattintással veszed kézbe az elemet, majd a falon a helyére kattintasz. Görgő vagy R: forgatás. A palettára visszakattintva visszateszed. F: vissza a fal elé.'), r('Cső, vezeték', 'Kattints egy csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket jobb gombbal húzol ki, ez a kézben lévő kábelt is elengedi.'), r('Végállás', 'A kapcsolót vagy érzékelőt egy henger közelébe víve zöld mező mutatja a löketet, világosabban azt a szakaszt, ahol kapcsolna.'), r('HMI-panel', 'Kösd be a 24 V-ot, majd a NET aljzatot (vagy RS485-nél az A és B kapcsot) a PLC-hez. A képernyőt a Studióban tervezed; itt kattintással kezeled. A beállításaihoz a keretére kattints.'), r('A szoba klímája', 'A faltól balra olajradiátor és párásító áll, a konnektoruk a paletta „A szoba klímája” részében van. A levegőt az XY-MD02 méri az RS485-buszon: a slave-címének és a sebességének egyeznie kell a Studióban beállítottal. Ha nincs semmi kijelölve, a Tulajdonságok lapon látod a szoba adatait és azt, hányszor gyorsabban telik ott az idő.'), r('Áramjelzés', 'A csíkok vándorolnak, ha a vezetéken áram folyik, és állnak, ha csak feszültség van rajta. A V billentyű ki- és bekapcsolja, a Tulajdonságok lapon is ott van.'), r('Másolás', 'Ctrl+C: a megcélzott vagy kijelölt elem másolása a beállításaival, Ctrl+V: a másolat a kezedbe kerül. Annyiszor illeszted be, ahányszor kell.'), r('Rendezés', 'A kábelt megfogva bilincset teszel rá; felette a görgő a hosszát állítja, a T elrendezi vagy újra lazára engedi.'), r('Kezelés', 'A gombokat, karokat, az elzárócsapot és a tápegység kapcsolóját kattintással működteted. A fal folyamatosan él, menet közben is szerelheted. Séta közben a beállítható elemekre kattintva kis ablakban nyílnak meg a beállításaik.'), r('R, X, Ctrl+D', 'Forgatás, törlés, kettőzés'), r('Ctrl+Z, Y, S', 'Visszavonás, újra, mentés'))), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
   }
   // ---------------- beállítóablak séta közben ----------------
   // Az egér felszabadul, de a nézet marad; bezárva a séta ott folytatódik, ahol abbamaradt.

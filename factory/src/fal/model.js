@@ -1,11 +1,13 @@
 // Gyakorlófal – adatmodell (.tfal): elemek a falon, csövek és vezetékek, elrendezés, PLC-jelek
+import T from '../../../app/src/core.js';
 import { PARTS, PLC_CPU, defaults, sizeOf, CYL_H, VX } from './parts.js';
 import { bitAddr, buildProject } from '../scene.js';
+import { roomParams } from './room.js';
 
 export const FORMAT = 'taltos-fal', W = 3200, H = 1700, SNAP = 10, MAX_WIRES = 4, TIP = 3 * VX;
 let seq = 0;
 const newId = (c) => c + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
-export const createDoc = (name) => ({ format: FORMAT, version: 1, name: name || 'Új gyakorlófal', items: [], cables: [], plc: null, studio: null, mode: 'studio', cam: null });
+export const createDoc = (name) => ({ format: FORMAT, version: 1, name: name || 'Új gyakorlófal', items: [], cables: [], plc: null, studio: null, mode: 'studio', cam: null, room: roomParams() });
 export const itemOf = (doc, id) => doc.items.find((i) => i.id === id);
 export function uniqueName(doc, prefix) { const used = new Set(doc.items.map((i) => i.name.toLowerCase())); if (prefix === 'PLC' && !used.has('plc')) return 'PLC'; for (let i = 1; ; i++) if (!used.has((prefix + i).toLowerCase())) return prefix + i; }
 export function createItem(doc, type, x, y, rot, p) { return { id: newId('i'), type, name: uniqueName(doc, PARTS[type].prefix), x: x || 0, y: y || 0, rot: rot || 0, p: normParams(type, p), sw: {} }; }
@@ -43,6 +45,7 @@ export function normalizeDoc(s) {
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
   if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };
   out.mode = s.mode === 'plc' && out.plc ? 'plc' : 'studio';
+  out.room = roomParams(s.room);
   if (s.cam && Array.isArray(s.cam) && s.cam.length === 5 && s.cam.every(Number.isFinite)) out.cam = s.cam;
   return out;
 }
@@ -186,5 +189,12 @@ export function wallIo(doc) {
 export function exportWall(doc) {
   const rows = wallIo(doc).filter((r) => r.wired && r.name).map((r) => ({ name: r.name, a: bitAddr(r.addr, r.dir), comment: r.comment })), plc = plcItem(doc);
   // a falon lévő PLC típusa dönt; a csatolt projekt valódi CPU-ja (pl. C6C) csak akkor változik, ha a falon szimulált PLC van
-  const cpu = PLC_CPU[plc ? plc.p.cpu : 'c6']; return buildProject(doc.name, doc.plc, rows, doc.plc && cpu !== PLC_CPU.sim32 ? null : cpu);
+  // az RS485-re kötött távadók terepi eszközként mennek át; új projektben ehhez a PLC RS485-ös változata kell
+  const devs = doc.items.filter((i) => PARTS[i.type].tdd && cablesAt(doc, [i.id, 'RS']).length), base = PLC_CPU[plc ? plc.p.cpu : 'c6'], cpu = !doc.plc && devs.length && T.COMM_PAIR[base] || base, x = buildProject(doc.name, doc.plc, rows, doc.plc && cpu !== PLC_CPU.sim32 ? null : cpu);
+  for (const i of devs) {
+    if (!T.hasRs485(x.plc.device) || T.fieldDevicesOf(x.sol, x.plc.id).some((d) => +d.slave === i.p.slave)) continue;
+    const nm = i.name.replace(/[^A-Za-z0-9_]/g, '_'), d = T.createFieldDevice(x.sol, T.findTdd(x.sol, PARTS[i.type].tdd), x.sol.devices.some((q) => String(q.type === 'plc' ? q.device.name : q.name).toLowerCase() === nm.toLowerCase()) ? T.uniqueDeviceName(x.sol, nm) : nm); d.master = x.plc.id; d.slave = i.p.slave; x.sol.devices.push(d); T.assignFieldAddrs(x.sol, x.plc, d);
+    x.plc.device.modbus = Object.assign(T.modbusDefaults(x.plc.device.profile), x.plc.device.modbus, { enabled: true }); const have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); for (const t of T.fieldDeviceTags(x.sol, d)) if (!have.has(t.name.toLowerCase())) { x.plc.tags.push(t); x.added++; }
+  }
+  return x;
 }

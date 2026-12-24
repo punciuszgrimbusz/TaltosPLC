@@ -959,11 +959,17 @@ lekérdezés egyszerre egy kéréssel, íráslista, lenyomott gomb elengedése m
 szerint; változás után a letöltéskori kép marad, amíg újra le nem töltik), és csak a szimulátort írja. A panel állapotbájtját (%IB) a Gyár hajtja (`marks`: 0 rendben, 1 nem válaszol).
 Falon: L+ / M (`loads` 'P') és **hálózati kábel** – új csatlakozófajta, `kind: 'net'` (egy aljzatba egy kábel; a `kind !== 'air'` / `=== 'el'` vizsgálatoknál figyelj rá) – vagy RS485 (A–A, B–B), aszerint, hogy a panel a projektben hogyan csatlakozik
 (`WallSim.hmiWhy`: hiányzó, felcserélt vagy feszültség alatti vezeték is). A PLC-ken ezért van A, B és NET csatlakozó; `halozat` = hálózati kapcsoló, csak 24 V-tal továbbít. A kijelző `ops` tétele `screen: true` (`pick` → `uv`); ha nincs kapcsolat, a kijelzőnél fogva is mozgatható. Példa: `addPanel` (examples.js).
-Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.test.js` (CI-ben is), `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`, `tests/ui_gyar_hmi.py`.
+**A szoba klímája** (a felhasználó kérésére, 2026-12-24: „a kis szobában egy párásító meg egy kis olaj radiátor … az XY-MD02 alapján”): `src/fal/room.js` = a tanműhely levegője
+(hőmérséklet, páratartalom, az olaj hőtárolása; `doc.room` = nyugalmi értékek és a szoba órájának gyorsítása, alap 20×). Falra tehető elemek: `xymd02` (24 V + RS485, `slave`, `baud`; `regs(fc, reg, qty, st)` = Modbus-regiszterek,
+hibánál a kivétel kódja; `tdd` = a Studio eszközleírója), `radiator` és `parasito` = kapcsolt konnektorok (`mains`, `room: 'heat' | 'mist'`), maguk a készülékek a faltól balra állnak (`FalView.climate`/`showRoom`). **Busz**: a letöltött programkép
+Modbus-tételeit a `T.busOf` adja (Studio: `info` üzenet `plcs[].bus`, beépített PLC: `SoftPlc.modbus`); a `WallSim.field` a tételenkénti időközzel felel rájuk, az adat és az állapotbájt (0 / 1 / 2 / 0x80 + kód) a PLC %I-területére kerül
+(`c.bus`), STOP-ban is. Amit a Studióban másik szimulált PLC szolgál ki, azt a Gyár nem írja. Hiba oka: `busWhy` (táp, `rtuWhy`, sebesség), az Ellenőrzés az azonos címet és a nem kérdezett címet is jelzi. Új terepi eszköz: `PARTS` tétel `regs`-szel és `tdd`-vel;
+az `exportWall` terepi eszközként viszi át a projektbe. Példa: „A szoba klímája”.
+Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.test.js` (CI-ben is), `tests/ui_gyar_klima.py`, `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`, `tests/ui_gyar_hmi.py`.
 
 ## Tesztek (minden változtatás után)
 ```
-(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tests/gyar_hmi.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots && python3 tests/ui_gyar_hmi.py /tmp/shots     # Táltos Gyár
+(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tests/gyar_hmi.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots && python3 tests/ui_gyar_hmi.py /tmp/shots && python3 tests/ui_gyar_klima.py /tmp/shots     # Táltos Gyár
 node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js

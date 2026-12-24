@@ -2,6 +2,7 @@
 import { PARTS, ATM, CYL_H, sizeOf } from './parts.js';
 import { itemOf, toWall, turn, wallIo } from './model.js';
 import { bitAddr } from '../scene.js';
+import { Room } from './room.js';
 
 export const DT = 0.01, HOLD = 150;
 const SUB = 5, P0 = 1.013;                              // részlépések, légköri nyomás (bar)
@@ -20,7 +21,7 @@ const magnet = (it, cyl, x) => Math.abs(it.u - (x - cyl.p.stroke / 2)) <= 6;
 // a löket mely szakaszán kapcsolna az érzékelő: [tól, ig] mm vagy null
 export function strokeRange(it, cyl) { let a = null, b = null; for (let x = 0; x <= cyl.p.stroke; x += 2) if (PARTS[it.type].host ? magnet(it, cyl, x) : sees(it, camAt(cyl, x))) { if (a === null) a = x; b = x; } return a === null ? null : [a, b]; }
 export class WallSim {
-  constructor(doc) { this.doc = doc; this.ms = 0; this.st = new Map(); this.p = new Map(); this.plc = null; this.sounds = []; this.loose = null; this.rebuild(); }
+  constructor(doc) { this.doc = doc; this.ms = 0; this.st = new Map(); this.p = new Map(); this.plc = null; this.sounds = []; this.loose = null; this.room = new Room(doc.room); this.bus = new Map(); this.busAt = []; this.rebuild(); }
   // a kapcsolás (elemek, kábelek) változása után; az állapotok és a nyomások megmaradnak
   rebuild() {
     const doc = this.doc, old = this.st; this.st = new Map();
@@ -116,6 +117,30 @@ export class WallSim {
     if (c) c.scanUntil(this.ms, this.ms + DT * 1000);
     s.state = c ? c.state : ''; for (const r of this.io) if (r.dir === 'Q') s.q[r.k] = !!(c && s.power && c.out(r.a));
   }
+  // RS485-busz: a letöltött program Modbus-tételeire a falon lévő, jól bekötött eszközök felelnek, a válasz a PLC %I-területére kerül.
+  // Állapotbájt, mint a valódi PLC-n: 0 rendben, 1 időtúllépés, 2 hibás keret (ketten felelnek), 0x80 | kivételkód
+  field(plc) {
+    const c = this.plc; if (!c) return; const m = c.modbus, devs = [...this.st.values()].filter((s) => s.d.regs);
+    // a falról levett eszköz nem felel (időtúllépés); ha soha nem volt rajta, a Studióban kézzel állítható az értéke
+    if (devs.length) this.busUsed = true; const live = m && (this.busUsed || c.sol);
+    if (this.busDef !== m || !live) { const g = m ? JSON.stringify(m) : ''; if (g !== this.busSig || !live) { this.bus = new Map(); this.busAt = []; } this.busDef = m; this.busSig = g; }
+    c.bus = this.bus;
+    if (live) m.items.forEach((q, i) => {
+      if (this.ms < (this.busAt[i] || 0)) return; this.busAt[i] = this.ms + Math.max(20, q.per || 1000);
+      const on = plc.power ? devs.filter((s) => s.it.p.slave === q.slave && !this.busWhy(s, plc, m)) : [], r = on.length === 1 ? on[0].d.regs(q.fc, q.reg, q.qty, on[0]) : null;
+      for (const s of on) { s.com = 0.15; s.rx = this.ms; }
+      if (q.st < 64) this.bus.set(q.st, r === null ? (on.length ? 2 : 1) : Array.isArray(r) ? 0 : 0x80 | r);
+      if (Array.isArray(r)) r.forEach((v, k) => { const o = q.off + 2 * k; if (o < 63) this.bus.set(o, v >> 8).set(o + 1, v & 255); });
+    });
+  }
+  // miért nem felel az eszköz a buszon ('' = felel)
+  busWhy(s, plc, m) { return !s.el.P ? 'nem kap 24 V-ot' : this.rtuWhy(s.it, plc.it) || (m && +s.it.p.baud !== m.baud ? `a sebessége ${s.it.p.baud} baud, a PLC buszáé ${m.baud} baud` : ''); }
+  // a szoba levegője: a bekapcsolt készülékek hatása, és amit a távadó ebből (kis késéssel) mér
+  climate() {
+    const p = this.doc.room, R = this.room; let heat = 0, mist = 0; for (const s of this.st.values()) if (s.d.room && s.el.K) { if (s.d.room === 'heat') heat += s.it.p.w; else mist += s.it.p.g; }
+    this.heat = heat; this.mist = mist; R.step(DT, p, heat, mist); const k = Math.min(1, DT * p.speed / 20);
+    for (const s of this.st.values()) if (s.d.regs) { if (s.mt === undefined) { s.mt = R.t; s.mh = R.rh; s.rx = -1e9; } s.mt += (R.t - s.mt) * k; s.mh += (R.rh - s.mh) * k; }
+  }
   // miért nem éri el a HMI-panel a PLC-t ('' = eléri); conn: 'rtu' = RS485, más = hálózati kábel, üres = bármelyik
   hmiWhy(it, conn) {
     const plc = [...this.st.values()].find((s) => s.it.type === 'plc'), n = (id, k) => this.node.get(id + '.' + k); if (!plc) return 'Nincs PLC a falon'; const P = plc.it.id;
@@ -166,13 +191,13 @@ export class WallSim {
     for (const s of this.st.values()) if (s.rel && this.ms >= s.rel) { s.press = {}; s.rel = 0; }
     this.cur = null; this.sense(); this.electric();
     const plc = [...this.st.values()].find((s) => s.it.type === 'plc');
-    if (plc) { this.control(plc); this.electric(); }
+    this.climate(); if (plc) { this.field(plc); this.control(plc); this.electric(); }
     for (const s of this.st.values()) if (s.d.tick) { const was = s.pos; s.d.tick(s.it.p, s, s.io, DT); if (was !== s.pos) this.sounds.push(['valt', s.it.id]); }
     this.pneumatic(); this.keep(); if (this.sounds.length > 40) this.sounds.splice(0, this.sounds.length - 40);
     this.ms += DT * 1000;
   }
   // alaphelyzet: minden nyomás elszáll, a hengerek és a szelepek a kiinduló állásba kerülnek
-  reset() { this.st.clear(); this.p.clear(); this.ms = 0; if (this.plc && this.plc.power) this.plc.power(false, 0); this.rebuild(); }
+  reset() { this.st.clear(); this.p.clear(); this.ms = 0; if (this.plc && this.plc.power) this.plc.power(false, 0); this.room.reset(this.doc.room); this.busAt = []; this.rebuild(); }
   // ---- hibakeresés: mi hiányzik vagy rossz a kapcsolásban ----
   problems() {
     const doc = this.doc, out = [], add = (id, text, err) => out.push({ id, text, err: !!err }), has = (id, k) => doc.cables.some((c) => (c.a[0] === id && c.a[1] === k) || (c.b[0] === id && c.b[1] === k)), nm = (id) => itemOf(doc, id).name;
@@ -190,6 +215,12 @@ export class WallSim {
       if (d.common) { const n = d.loads(it.p).filter(([, a]) => has(it.id, a)).length, c = has(it.id, d.common); if (n && !c) add(it.id, `${it.name}: a közös M kapocs nincs bekötve, így egyik lámpa sem világít.`); else if (c && !n) add(it.id, `${it.name}: egyik lámpa kapcsa sincs bekötve.`); }
       else if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: ${k === 'T' || k === 'P' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'P' ? 'L+ és M (tápfeszültség)' : k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
       if (it.type === 'hmi') { const net = has(it.id, 'NET'), rs = has(it.id, 'A') || has(it.id, 'B'), w = s.el.P && this.hmiConn && this.hmiWhy(it, this.hmiConn.get(it.id)); if (!net && !rs) miss.push('hálózati kábel (NET) vagy RS485 (A, B) a PLC-hez'); else if (w) add(it.id, `${it.name}: ${w[0].toLowerCase() + w.slice(1).replace('plc', 'PLC')}.`, true); }
+      if (d.regs) {
+        const plc = [...this.st.values()].find((x) => x.it.type === 'plc'), m = this.plc && this.plc.modbus, w = plc && s.el.P && this.busWhy(s, plc, m), two = doc.items.find((x) => x !== it && PARTS[x.type].regs && x.p.slave === it.p.slave);
+        if (!has(it.id, 'RS')) miss.push('RS485 a PLC-hez'); else if (w) add(it.id, `${it.name}: ${w[0].toLowerCase() + w.slice(1)}.`, true);
+        else if (two) add(it.id, `${it.name} és ${two.name}: ugyanaz a slave-címük (${it.p.slave}). Egy buszon minden eszköznek saját cím kell.`, true);
+        else if (plc && this.plc && s.el.P && plc.power && !(m && m.items.some((q) => q.slave === it.p.slave))) add(it.id, `${it.name}: a PLC-be töltött program nem kérdezi a(z) ${it.p.slave}. címet. Vedd fel az eszközt a Studióban (Eszközök és hálózatok), és töltsd le újra.`);
+      }
       if (d.drivers) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
       if (d.cat === 'Szelepek' && !has(it.id, '1') && !(/^sz32(gomb|kar|gorgo)$/.test(it.type) && has(it.id, '3'))) miss.push('1-es (táplevegő)');
       if (d.cyl) { if (!has(it.id, 'A')) miss.push('A'); if (d.dbl && !has(it.id, 'B')) miss.push('B'); }

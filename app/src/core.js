@@ -3468,6 +3468,14 @@
   }
   function hmiHasContent(p) { return !!(p.hmi && p.hmi.screens.some((sc) => sc.objects.length)); }
 
+  // ---- terepi eszközök a Táltos Gyárban (0.20.0): a letöltött program RS485-ös Modbus-tételei, a Gyár eszközei ezekre felelnek ----
+  // others: a projekt többi szimulált PLC-jének VM-je – amelyik cím közülük valakié, azt a Studio maga szolgálja ki (simComm)
+  function busOf(vm, others) {
+    const m = vm && vm.header && vm.header.modbus; if (!m) return null;
+    const own = new Set((others || []).map((v) => v && v.header && v.header.mbServer).filter((s) => s && (s.flags & 2)).map((s) => s.unit));
+    return { baud: m.baud, format: m.format, items: m.items.filter((it) => it.fc !== 80 && !own.has(it.slave)).map(({ slave, fc, reg, qty, off, st, per }) => ({ slave, fc, reg, qty, off, st, per })) };
+  }
+
   // ---- HMI a Táltos Gyárban (0.19.0): a szimulált PLC HMI-jeinek listája és kiszolgálása ----
   // a PLC-hez kötött panelek, utánuk a webes HMI: { id, name, kind 'panel' | 'web', conn, status, content }
   function hmisOf(sol, plc) {
@@ -6781,6 +6789,6 @@
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
-    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, hmisOf, compileHmiOf, hmiRead, hmiWrite, hmiServe, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
+    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, busOf, hmisOf, compileHmiOf, hmiRead, hmiWrite, hmiServe, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
 });
