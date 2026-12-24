@@ -80,32 +80,37 @@ function hmis() {
 // A szoba klímája: XY-MD02 távadó és HMI-panel egy RS485-buszon, kétállásos szabályozás
 function klima() {
   const b = new Build('A szoba klímája');
-  b.add('radiator', 'RAD1', -1340, 760).add('parasito', 'PAR1', -1180, 760).add('xymd02', 'B1', 860, 1180).add('tap', 'G1', -760, 440, 0, {}, true).add('sorkapocs', 'X1', -420, 440).add('plc', 'PLC', -420, 800).add('hmi', 'HMI', 260, 800);
-  b.link('G1:L1 > X1:L1', 'G1:M1 > X1:M1', 'X1:L3 > PLC:L+', 'X1:M3 > PLC:M', 'X1:L7 > HMI:L+', 'X1:M7 > HMI:M', 'HMI:L+ > B1:+', 'HMI:M > B1:-', 'PLC:Q0.0 > RAD1:A1', 'PLC:Q0.1 > PAR1:A1', 'RAD1:A2 > PAR1:A2', 'PAR1:A2 > X1:M2', 'PLC:RS > HMI:RS', 'HMI:RS > B1:RS');
+  b.add('radiator', 'RAD1', -1340, 760).add('parasito', 'PAR1', -1180, 760).add('szellozteto', 'SZ1', -1020, 760).add('xymd02', 'B1', 860, 1180).add('tap', 'G1', -760, 440, 0, {}, true).add('sorkapocs', 'X1', -420, 440).add('plc', 'PLC', -420, 800).add('hmi', 'HMI', 260, 800);
+  b.link('G1:L1 > X1:L1', 'G1:M1 > X1:M1', 'X1:L3 > PLC:L+', 'X1:M3 > PLC:M', 'X1:L7 > HMI:L+', 'X1:M7 > HMI:M', 'HMI:L+ > B1:+', 'HMI:M > B1:-', 'PLC:Q0.0 > RAD1:A1', 'PLC:Q0.1 > PAR1:A1', 'RAD1:A2 > PAR1:A2', 'PLC:Q0.2 > SZ1:A1', 'PAR1:A2 > SZ1:A2', 'SZ1:A2 > X1:M2', 'PLC:RS > HMI:RS', 'HMI:RS > B1:RS');
   const n = (x) => NO(Q(x)), c = (x) => NC(Q(x)), o = (k, x) => CO(k, Q(x)), box = (k, dt, pins) => ({ t: 'B', k, dt, dt2: '', pins }), cmp = (k, a, d) => box(k, 'Real', { IN1: Q(a), IN2: Q(d) });
-  attach(b.d, 'Szoba_klima', [['Futes', '%Q0.0', 'Olajradiátor konnektora'], ['Parasitas', '%Q0.1', 'Párásító konnektora'], ['Uzem', '%M0.0', 'Szabályozás be (HMI)'], ['Alap_kesz', '%M0.1', 'Az alapértékek beírva'], ['Mero_jo', '%M0.2', 'Az XY-MD02 válaszol'],
-    ['Kert_homerseklet', '%MD20', 'Kért hőmérséklet, °C (HMI)', 'Real'], ['Kert_paratartalom', '%MD24', 'Kért páratartalom, % (HMI)', 'Real'], ['Homerseklet_also', '%MD28', 'Fűtés bekapcsolási határa', 'Real'], ['Paratartalom_also', '%MD32', 'Párásítás bekapcsolási határa', 'Real']], [
+  attach(b.d, 'Szoba_klima', [['Futes', '%Q0.0', 'Olajradiátor konnektora'], ['Parasitas', '%Q0.1', 'Párásító konnektora'], ['Szelloztetes', '%Q0.2', 'Szellőztető konnektora'], ['Uzem', '%M0.0', 'Szabályozás be (HMI)'], ['Alap_kesz', '%M0.1', 'Az alapértékek beírva'], ['Mero_jo', '%M0.2', 'Az XY-MD02 válaszol'], ['Szell_kezi', '%M0.3', 'Szellőztetés kézzel (HMI)'], ['Szell_auto', '%M0.4', 'Túl meleg vagy túl párás: szellőztetni kell'],
+    ['Kert_homerseklet', '%MD20', 'Kért hőmérséklet, °C (HMI)', 'Real'], ['Kert_paratartalom', '%MD24', 'Kért páratartalom, % (HMI)', 'Real'], ['Homerseklet_also', '%MD28', 'Fűtés bekapcsolási határa', 'Real'], ['Paratartalom_also', '%MD32', 'Párásítás bekapcsolási határa', 'Real'],
+    ['Homerseklet_felso', '%MD36', 'E fölött szellőztet', 'Real'], ['Paratartalom_felso', '%MD40', 'E fölött szellőztet', 'Real']], [
     net('Alapértékek', 'Letöltés után 22 °C és 45 %, a HMI-panelen átírható.', [c('Alap_kesz'), box('MOVE', 'Real', { IN: '22.0', OUT1: '"Kert_homerseklet"' }), box('MOVE', 'Real', { IN: '45.0', OUT1: '"Kert_paratartalom"' }), o('S', 'Uzem'), o('S', 'Alap_kesz')]),
-    net('Az érzékelő válaszol', 'A Modbus-állapotbájt 0, ha az XY-MD02 rendben válaszol. Hiba esetén mindkét készülék kikapcsol.', [box('CMP_EQ', 'Byte', { IN1: '"B1_Allapot"', IN2: '16#00' }), o('=', 'Mero_jo')]),
+    net('Az érzékelő válaszol', 'A Modbus-állapotbájt 0, ha az XY-MD02 rendben válaszol. Hiba esetén a szabályozás minden készüléket kikapcsol.', [box('CMP_EQ', 'Byte', { IN1: '"B1_Allapot"', IN2: '16#00' }), o('=', 'Mero_jo')]),
     net('Fűtés bekapcsolási határa', 'Fél fokkal a kért érték alatt: ez a hiszterézis, így nem kapcsolgat folyton.', [box('SUB', 'Real', { IN1: '"Kert_homerseklet"', IN2: '0.5', OUT: '"Homerseklet_also"' })]),
     net('Fűtés be', '', [n('Uzem'), n('Mero_jo'), cmp('CMP_LT', 'B1_Homerseklet', 'Homerseklet_also'), o('S', 'Futes')]),
     net('Fűtés ki', 'A kért értéknél, kikapcsolt szabályozásnál vagy érzékelőhibánál. A forró olaj miatt még tovább melegszik a szoba.', [PAR([cmp('CMP_GE', 'B1_Homerseklet', 'Kert_homerseklet')], [c('Uzem')], [c('Mero_jo')]), o('R', 'Futes')]),
     net('Párásítás bekapcsolási határa', '', [box('SUB', 'Real', { IN1: '"Kert_paratartalom"', IN2: '2.0', OUT: '"Paratartalom_also"' })]),
-    net('Párásítás be', '', [n('Uzem'), n('Mero_jo'), cmp('CMP_LT', 'B1_Paratartalom', 'Paratartalom_also'), o('S', 'Parasitas')]),
-    net('Párásítás ki', '', [PAR([cmp('CMP_GE', 'B1_Paratartalom', 'Kert_paratartalom')], [c('Uzem')], [c('Mero_jo')]), o('R', 'Parasitas')])], 'taltos-c6c');
+    net('Szellőztetés bekapcsolási határai', 'Két fokkal, illetve 6 %-kal a kért érték fölött, hogy a fűtés túllendülésére még ne induljon.', [box('ADD', 'Real', { IN1: '"Kert_homerseklet"', IN2: '2.0', OUT: '"Homerseklet_felso"' }), box('ADD', 'Real', { IN1: '"Kert_paratartalom"', IN2: '6.0', OUT: '"Paratartalom_felso"' })]),
+    net('Szellőztetés kell', '', [n('Uzem'), n('Mero_jo'), PAR([cmp('CMP_GT', 'B1_Homerseklet', 'Homerseklet_felso')], [cmp('CMP_GT', 'B1_Paratartalom', 'Paratartalom_felso')]), o('S', 'Szell_auto')]),
+    net('Szellőztetés már nem kell', 'Ha a hőmérséklet és a páratartalom is visszaesett a kért értékre, vagy a szabályozás nem dolgozhat.', [PAR([cmp('CMP_LE', 'B1_Homerseklet', 'Kert_homerseklet'), cmp('CMP_LE', 'B1_Paratartalom', 'Kert_paratartalom')], [c('Uzem')], [c('Mero_jo')]), o('R', 'Szell_auto')]),
+    net('Szellőztető', 'Magától, vagy a HMI-panel gombjával bármikor.', [PAR([n('Szell_auto')], [n('Szell_kezi')]), o('=', 'Szelloztetes')]),
+    net('Párásítás be', 'Szellőztetés közben nem párásít: a pára úgyis kimenne.', [n('Uzem'), n('Mero_jo'), c('Szelloztetes'), cmp('CMP_LT', 'B1_Paratartalom', 'Paratartalom_also'), o('S', 'Parasitas')]),
+    net('Párásítás ki', '', [PAR([cmp('CMP_GE', 'B1_Paratartalom', 'Kert_paratartalom')], [c('Uzem')], [c('Mero_jo')], [n('Szelloztetes')]), o('R', 'Parasitas')])], 'taltos-c6c');
   const { sol, plcId } = b.d.plc, plc = sol.devices.find((d) => d.id === plcId); plc.device.modbus.enabled = true;
   const dev = T.createFieldDevice(sol, T.findTdd(sol, 'xy-md02'), 'B1'); dev.master = plcId; sol.devices.push(dev); T.assignFieldAddrs(sol, plc, dev); plc.tags.push(...T.fieldDeviceTags(sol, dev));
   addPanel(b.d, 'HMI_panel', 'rtu', [['rect', 0, 0, 800, 70, { fill: '#22313d', stroke: '#22313d', radius: 0 }], ['text', 24, 16, 500, 40, { text: 'A szoba klímája', size: 30, color: '#ffffff', bold: true }],
     ['value', 30, 95, 350, 110, { tag: '"B1_Homerseklet"', label: 'Hőmérséklet', unit: '°C', dec: 1, size: 56 }], ['value', 420, 95, 350, 110, { tag: '"B1_Paratartalom"', label: 'Páratartalom', unit: '%', dec: 1, size: 56 }],
     ['input', 30, 230, 350, 90, { tag: '"Kert_homerseklet"', label: 'Kért hőmérséklet', unit: '°C', dec: 1, size: 40, min: 10, max: 28 }], ['input', 420, 230, 350, 90, { tag: '"Kert_paratartalom"', label: 'Kért páratartalom', unit: '%', dec: 0, size: 40, min: 20, max: 70 }],
-    ['lamp', 40, 370, 60, 60, { tag: '"Futes"', on: '#ff7a2a' }], ['text', 115, 380, 120, 40, { text: 'Fűtés', size: 26 }], ['lamp', 250, 370, 60, 60, { tag: '"Parasitas"', on: '#2f8fe0' }], ['text', 325, 380, 140, 40, { text: 'Párásítás', size: 26 }],
-    ['button', 520, 355, 250, 90, { text: 'Szabályozás: KI', onText: 'Szabályozás: BE', mode: 'toggle', tag: '"Uzem"', color: '#56606b' }]]);
+    ['lamp', 40, 335, 50, 50, { tag: '"Futes"', on: '#ff7a2a' }], ['text', 105, 340, 120, 40, { text: 'Fűtés', size: 26 }], ['lamp', 270, 335, 50, 50, { tag: '"Parasitas"', on: '#2f8fe0' }], ['text', 335, 340, 150, 40, { text: 'Párásítás', size: 26 }], ['lamp', 530, 335, 50, 50, { tag: '"Szelloztetes"', on: '#3fbf6a' }], ['text', 595, 340, 180, 40, { text: 'Szellőztetés', size: 26 }],
+    ['button', 30, 400, 350, 65, { size: 24, text: 'Szabályozás: KI', onText: 'Szabályozás: BE', mode: 'toggle', tag: '"Uzem"', color: '#56606b' }], ['button', 420, 400, 350, 65, { size: 24, text: 'Szellőztetés kézzel: KI', onText: 'Szellőztetés kézzel: BE', mode: 'toggle', tag: '"Szell_kezi"', color: '#56606b' }]]);
   return b.done(true);
 }
 export const EXAMPLES = [
   { id: 'harom', name: 'Három henger, egy PLC', desc: 'Kész programmal: Start után egymás után tolnak ki, majd együtt húznak vissza.', make: harom },
   { id: 'hmi', name: 'Henger HMI-panelről', desc: 'Kész programmal és HMI-képpel: a panel 24 V-ot és hálózati kábelt kap, a hengert a képernyőről vezérled.', make: hmis },
-  { id: 'klima', name: 'A szoba klímája', desc: 'Kész programmal: XY-MD02 érzékelő az RS485-buszon, a PLC olajradiátort és párásítót kapcsol a kért értékek szerint.', make: klima },
+  { id: 'klima', name: 'A szoba klímája', desc: 'Kész programmal: XY-MD02 érzékelő az RS485-buszon, a PLC olajradiátort, párásítót és szellőztetőt kapcsol a kért értékek szerint.', make: klima },
   { id: 'kozvetlen', name: 'Közvetlen vezérlés', desc: 'Egyszeres működésű henger egy nyomógombos 3/2-es szeleppel.', make: kozvetlen },
   { id: 'gorgos', name: 'Folyamatos járatás levegővel', desc: 'Áram nélkül: görgős végállásszelepek váltják az impulzusszelepet, a karral indítod.', make: gorgos },
   { id: 'reles', name: 'Öntartás relével', desc: 'PLC nélkül, törlésre domináns: Start és Stop gomb, relés öntartás, tekercses szelep.', make: reles },

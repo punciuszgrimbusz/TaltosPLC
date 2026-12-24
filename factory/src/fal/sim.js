@@ -137,8 +137,8 @@ export class WallSim {
   busWhy(s, plc, m) { return !s.el.P ? 'nem kap 24 V-ot' : this.rtuWhy(s.it, plc.it) || (m && +s.it.p.baud !== m.baud ? `a sebessége ${s.it.p.baud} baud, a PLC buszáé ${m.baud} baud` : ''); }
   // a szoba levegője: a bekapcsolt készülékek hatása, és amit a távadó ebből (kis késéssel) mér
   climate() {
-    const p = this.doc.room, R = this.room; let heat = 0, mist = 0; for (const s of this.st.values()) if (s.d.room && s.el.K) { if (s.d.room === 'heat') heat += s.it.p.w; else mist += s.it.p.g; }
-    this.heat = heat; this.mist = mist; R.step(DT, p, heat, mist); const k = Math.min(1, DT * p.speed / 20);
+    const p = this.doc.room, R = this.room; let heat = 0, mist = 0, vent = 0; for (const s of this.st.values()) if (s.d.room && s.el.K) { if (s.d.room === 'heat') heat += s.it.p.w; else if (s.d.room === 'vent') vent += s.it.p.q; else mist += s.it.p.g; }
+    this.heat = heat; this.mist = mist; this.vent = vent; R.step(DT, p, heat, mist, vent); const k = Math.min(1, DT * p.speed / 20);
     for (const s of this.st.values()) if (s.d.regs) { if (s.mt === undefined) { s.mt = R.t; s.mh = R.rh; s.rx = -1e9; } s.mt += (R.t - s.mt) * k; s.mh += (R.rh - s.mh) * k; }
   }
   // eljut-e a TáltosBus (RS485) a PLC-től az elemig, más eszközökön átfűzve is: '' = igen, különben az ok. A tápfeszültséget nem nézi.

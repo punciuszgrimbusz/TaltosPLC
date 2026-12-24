@@ -81,7 +81,7 @@ export class FalView {
     // ablak
     const win = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.3), new THREE.MeshBasicMaterial({ map: canvasTex(48, 26, (g) => { const a = g.createLinearGradient(0, 0, 0, 26); a.addColorStop(0, '#a9d2ec'); a.addColorStop(1, '#eaf4f5'); g.fillStyle = a; g.fillRect(0, 0, 48, 26); g.fillStyle = '#6f8b79'; for (let x = 0; x < 48; x++) g.fillRect(x, 22 - (x * 5 % 7 > 3 ? 1 : 0), 1, 5); g.fillStyle = '#e8ecec'; for (const x of [0, 15, 31, 46]) g.fillRect(x, 0, 2, 26); g.fillRect(0, 0, 48, 1); g.fillRect(0, 25, 48, 1); }) })); win.position.set(-4.49, 1.9, 2.6); win.rotation.y = Math.PI / 2; sc.add(win);
   }
-  // ---- a szoba klímája: olajradiátor, párásító a kis asztalon, fölöttük szobai hőmérő ----
+  // ---- a szoba klímája: olajradiátor, párásító a kis asztalon, szellőztető a falban, szobai hőmérő ----
   climate() {
     const sc = this.scene, W0 = 0xe6e4da, vox = (key, make, k, x, y, z) => { const m = new THREE.Mesh(this.buf(key, make), this.mat); m.scale.setScalar(16 * k); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; sc.add(m); return m; };
     const lamp = (x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.012), new THREE.MeshBasicMaterial({ color: 0x3a1512 })); m.position.set(x, y, z); sc.add(m); return m; };
@@ -89,19 +89,22 @@ export class FalView {
     const std = new THREE.MeshLambertMaterial({ color: 0xb98a55 }), box = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), std); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; sc.add(m); };
     box(0.42, 0.03, 0.34, -2.03, 0.5, 0.22); for (const x of [-2.21, -1.85]) for (const z of [0.08, 0.36]) box(0.035, 0.49, 0.035, x, 0.245, z);
     vox('parasito', () => { const v = new Vox(16, 20, 16); v.cyl('y', 8, 8, 7, 0, 6, W0, 0.02).cyl('y', 8, 8, 6.4, 6, 9, 0x8fc4dc, 0.04).cyl('y', 8, 8, 7, 15, 2, W0, 0.02).cyl('y', 8, 8, 2.4, 17, 3, 0x3a444b); return v; }, 0.0155, -2.154, 0.515, 0.096);
-    this.led = { heat: lamp(-2.43, 0.38, 0.342), mist: lamp(-2.03, 0.56, 0.329) }; this.steam = { x: -2030, y: (0.83 - BASE) * 1000, z: 220 };
+    this.led = { heat: lamp(-2.43, 0.38, 0.342), mist: lamp(-2.03, 0.56, 0.329), vent: lamp(-3.35, 1.8, -0.017) };
+    // szellőztető ventilátor a falban: keret sötét nyílással, benne a forgó lapátok
+    vox('szellozteto', () => { const v = new Vox(26, 26, 5); v.box(0, 0, 0, 26, 26, 3, W0, 0.02).box(0, 0, 3, 26, 2, 2, W0, 0.02).box(0, 24, 3, 26, 2, 2, W0, 0.02).box(0, 2, 3, 2, 22, 2, W0, 0.02).box(24, 2, 3, 2, 22, 2, W0, 0.02).cyl('z', 13, 13, 10.5, 2, 1, 0x161c20); return v; }, 0.02, -3.81, 1.74, -0.12);
+    const fan = new THREE.Mesh(this.buf('lapatok', () => { const v = new Vox(20, 20, 2); for (let y = 0; y < 20; y++) for (let x = 0; x < 20; x++) { const dx = x - 9.5, dy = y - 9.5, r = Math.hypot(dx, dy), a = (Math.atan2(dy, dx) + r * 0.07 + 7) % (Math.PI / 2); if (r < 9.6 && a < 0.85) v.box(x, y, 0, 1, 1, 1, 0x8fa3ad, 0.03); } return v.cyl('z', 10, 10, 2.6, 0, 2, 0x3a444b); }), this.mat), hub = new THREE.Group(); fan.scale.setScalar(16 * 0.02); fan.position.set(-0.2, -0.2, 0); hub.add(fan); hub.position.set(-3.55, 2, -0.055); sc.add(hub); this.fan = { hub, v: 0 }; this.steam = { x: -2030, y: (0.83 - BASE) * 1000, z: 220 };
     const c = document.createElement('canvas'); c.width = 512; c.height = 320; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const side = new THREE.MeshLambertMaterial({ color: 0x2b343a }), m = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.4, 0.03), [0, 1, 2, 3, 4, 5].map((i) => (i === 4 ? new THREE.MeshBasicMaterial({ map: t }) : side))); m.position.set(-2.42, 1.62, -0.1); sc.add(m); this.dial = { c, t, was: '' };
   }
   showRoom(doc, sim) {
     const R = sim.room, f = (v, d) => v.toLocaleString('hu', { minimumFractionDigits: d, maximumFractionDigits: d }), rows = [[f(R.t, 1) + ' °C', '#ffb35c'], [f(R.rh, 0) + ' %', '#7cc8f0']], oil = 'Radiátor: ' + f(R.oil, 0) + ' °C', key = rows.map((r) => r[0]).join() + oil, D = this.dial;
-    this.led.heat.material.color.setHex(sim.heat ? 0xff5a30 : 0x3a1512); this.led.mist.material.color.setHex(sim.mist ? 0x50e070 : 0x12301a);
+    this.led.heat.material.color.setHex(sim.heat ? 0xff5a30 : 0x3a1512); this.led.mist.material.color.setHex(sim.mist ? 0x50e070 : 0x12301a); this.led.vent.material.color.setHex(sim.vent ? 0x50e070 : 0x12301a);
     if (key !== D.was) { D.was = key; const g = D.c.getContext('2d'); g.fillStyle = '#12181b'; g.fillRect(0, 0, 512, 320); g.textBaseline = 'middle'; g.font = '600 30px Inter, system-ui, sans-serif'; g.fillStyle = '#9fb0b8'; g.textAlign = 'left'; g.fillText('Szoba', 28, 36); g.font = '500 28px Inter, system-ui, sans-serif'; g.fillText(oil, 28, 288); g.font = '700 92px Inter, system-ui, sans-serif'; rows.forEach(([s, k], i) => { g.fillStyle = k; g.fillText(s, 28, 108 + i * 102); }); D.t.needsUpdate = true; }
     // a készülékek hálózati vezetéke: a konnektortól a fal alján, a munkapad fölött balra, le a készülékig
-    for (const [type, end] of [['radiator', [-2460, 40 - BASE * 1000, 120]], ['parasito', [-1930, 540 - BASE * 1000, 110]]]) {
+    for (const [type, end] of [['radiator', [-2460, 40 - BASE * 1000, 120]], ['parasito', [-1930, 540 - BASE * 1000, 110]], ['szellozteto', [-3550, 1150, -90]]]) {
       const it = doc.items.find((i) => i.type === type), k = it ? it.x + '|' + it.y + '|' + it.rot : '', o = (this.cords = this.cords || {})[type] || (this.cords[type] = { k: '', m: null }); if (o.k === k) continue; o.k = k; this.dirty = true;
       if (o.m) { this.root.remove(o.m); o.m.geometry.dispose(); o.m = null; } if (!it) continue;
-      const [x, y] = toWall(it, 0, 0), d = type === 'radiator' ? 0 : 14, low = -75 - d, V3 = (...p) => new THREE.Vector3(...p), pts = [V3(x, y, 20), V3(x, Math.max(low + 60, y - 120), 12), V3(x, low + 40, 14), V3(x - 40, low, 40), V3(-1500, low, 40), V3(-1700, low - 10, 50)];
-      if (x < -1450) pts.splice(4, 1); if (type === 'radiator') pts.push(V3(-1780, -540, 50), V3(-2100, -588, 60), V3(end[0] + 60, -588, 100)); pts.push(V3(...end));
+      const [x, y] = toWall(it, 0, 0), d = { radiator: 0, parasito: 14, szellozteto: 28 }[type], low = -75 - d, V3 = (...p) => new THREE.Vector3(...p), pts = [V3(x, y, 20), V3(x, Math.max(low + 60, y - 120), 12), V3(x, low + 40, 14), V3(x - 40, low, 40), V3(-1500, low, 40), V3(-1700, low - 10, 50)];
+      if (x < -1450) pts.splice(4, 1); if (type === 'radiator') pts.push(V3(-1780, -540, 50), V3(-2100, -588, 60), V3(end[0] + 60, -588, 100)); if (type === 'szellozteto') pts.push(V3(-1790, -560, 0), V3(-2100, -590, -90), V3(-3440, -590, -108), V3(-3550, -500, -110), V3(-3550, 200, -112)); pts.push(V3(...end));
       o.m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 120, 4, 6), this.cordMat = this.cordMat || new THREE.MeshLambertMaterial({ color: 0xd9d7cd })); o.m.castShadow = true; this.root.add(o.m);
     }
   }
@@ -290,6 +293,7 @@ export class FalView {
   puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 320); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
   // kiáramló levegő: apró kockák a nyitott csatlakozónál
   blow(doc, sim, dt, ropes) {
+    { const f = this.fan; f.v += ((sim.vent ? 6 + sim.vent / 60 : 0) - f.v) * Math.min(1, dt * 1.6); if (f.v > 0.02) f.hub.rotation.z -= f.v * dt; }
     if (sim.mist && Math.random() < dt * 22 * (0.4 + sim.mist / 500)) { const r = () => Math.random() - 0.5, s = this.steam; this.cloud.push({ x: s.x + r() * 20, y: s.y, z: s.z + r() * 20, vx: 18 + r() * 40, vy: 190 + r() * 60, vz: r() * 40, t: 0, s: 14, life: 1.7, k: 0.9, grow: 42 }); }
     const tip = ropes && ropes.map.get('*');
     for (const l of sim.leaks) if (l.loose) this.jet(l, tip, dt); else if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; this.cloud.push({ x, y, z: l.port.z, vx: dx * 420 + r() * 160, vy: dy * 420 + r() * 160, vz: 60 + r() * 120, t: 0 }); }
