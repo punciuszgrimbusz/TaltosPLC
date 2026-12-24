@@ -4,7 +4,7 @@
 import HM from '../../app/src/hmi.js';
 
 export const CW = 1000, CH = 600;                 // a kijelző képe (5:3), más képarányú terv köré fekete sáv kerül
-const LOST = 1500, EVERY = 100, HOLD = 100;       // megszakadás, lekérdezés, a nyomógomb impulzusának legkisebb hossza (ms)
+const LOST = 1500, EVERY = 100, HOLD = 100, STALL = 300;       // megszakadás, lekérdezés, a nyomógomb impulzusának legkisebb hossza, a saját megakadás tűrése (ms)
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', BLUE = '#2f6fde';
 const has = (o, x, y) => x >= o.x && y >= o.y && x < o.x + o.w && y < o.y + o.h;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -115,6 +115,7 @@ export class HmiClient {
   // x: { src (StudioLink / SoftPlc), entry (a mutatott HMI), power, why (miért nincs kapcsolat) }
   pump(t, x) {
     const on = this.online, key = x.src && x.entry ? x.src.hmiKey + '|' + x.entry.id : '';
+    const stall = Math.max(0, t - this.t - STALL); this.okAt += stall; if (this.wait) this.sentAt += stall;     // a Gyár saját megakadása nem a Studio hallgatása
     this.t = t;
     if (key !== this.key && key) { this.key = key; this.reset(); this.stuck.clear(); this.note = null; }
     if (this.power !== !!x.power || this.why !== (x.why || '')) { this.power = !!x.power; this.why = x.why || ''; this.dirty = true; }

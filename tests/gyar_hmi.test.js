@@ -56,6 +56,9 @@ globalThis.document = { createElement: () => ({ getContext: ctx, style: {} }) };
     link.start(); await spin(30); const q = hset.get(el.id); ok(q.note === 'program', 'nincs program: ' + q.note);
     const vm = new T.VM(); vm.load(T.compileProject(pl, T.plcContext(sol, pl)).image); sims[pl.id] = { vm, state: 'RUN' }; vm.scan(0, true); await spin(40); ok(q.online && q.model, 'kép a Studióból: ' + q.note);
     ok(vm.mem[0][+x.hmis[0].status.slice(3)] === 0, 'panel-állapotbájt a Studióban'); q.press(...at('button', 'Start')); await spin(15); ok(vm.getBit(2, 1, 0) === 1, 'a gomb a Studio szimulátorát írja'); q.release(); await spin(15); ok(vm.getBit(2, 1, 0) === 0, 'elengedve');
+    // a Gyár megakad (lassú gép) lenyomott gombbal: ez nem kapcsolatvesztés, a gombnyomás nem veszhet el; a Studio valódi hallgatása viszont az
+    q.press(...at('button', 'Start')); wall += 2500; await spin(15); ok(q.online && vm.getBit(2, 1, 0) === 1, 'megakadás után is él, a gomb átért'); q.release(); wall += 2500; await spin(15); ok(vm.getBit(2, 1, 0) === 0, 'és el is enged');
+    { const send = link.send; link.send = () => {}; await spin(100); ok(!link.online && !q.online, 'valódi hallgatás: megszakadt'); link.send = send; await spin(120); ok(link.online && q.online, 'magától visszakapcsolódik'); }
     mode = 'letoltes'; await spin(15); ok(q.note === 'letoltes' && !q.online && !q.press(0.5, 0.5), 'letöltetlen változás'); mode = null; await spin(20); ok(q.online, 'letöltés után újra él');
     link.end(); link.close(); host.close();
   }
