@@ -13,7 +13,7 @@ import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.12.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.12.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -600,8 +600,9 @@ async function main() {
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
-  new ResizeObserver(() => { view.resize(); F.resize(); draw(); }).observe($('#stage'));
+  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });
+  const seen = new ResizeObserver((e) => { const b = e[0].devicePixelContentBoxSize; view.box = b ? [b[0].inlineSize, b[0].blockSize] : null; view.resize(); F.resize(); draw(); });
+  try { seen.observe($('#stage'), { box: 'device-pixel-content-box' }); } catch (e) { seen.observe($('#stage')); }
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
   let w = ''; try { w = localStorage.getItem(WORLD); } catch (e) { void e; } if (w === 'fal' || location.hash === '#gyakorlofal') setWorld('fal');

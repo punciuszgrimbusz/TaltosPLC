@@ -241,7 +241,13 @@ export class View {
     this.sun.target.position.set(Math.round(t.x), 0, Math.round(t.z)); this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(9, 19, 11));
     this.r.render(this.scene, this.cam);
   }
-  resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.r.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+  // A vászon képpontjai pontosan a képernyő képpontjaira esnek (törtszámú Windows-nagyításnál is), különben a böngésző átméretezi és elmossa a képet.
+  // box: a színpad mérete fizikai képpontban (a ResizeObservertől); scale: ennél finomabb vagy durvább rajzolás (a gyakorlófal állítja)
+  resize() {
+    const dpr = window.devicePixelRatio || 1, W = Math.max(1, this.host.clientWidth), H = Math.max(1, this.host.clientHeight), b = this.box, ok = b && Math.abs(b[0] / dpr - W) < 1 && Math.abs(b[1] / dpr - H) < 1;
+    const w = ok ? b[0] / dpr : W, h = ok ? b[1] / dpr : H, pr = Math.min(2, dpr) * (this.scale || 1);
+    if (this.r.getPixelRatio() !== pr) this.r.setPixelRatio(pr); this.r.setSize(w + 1e-4, h + 1e-4); this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
+  }
   // egér: { id } elem, { part } darab, vagy a padló pontja; ev = null: a kép közepe (séta)
   setRay(ev) { if (!ev) { this.cam.updateMatrixWorld(); this.ray.setFromCamera(new THREE.Vector2(0, 0), this.cam); return; } const b = this.r.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((ev.clientX - b.left) / b.width * 2 - 1, 1 - (ev.clientY - b.top) / b.height * 2), this.cam); }
   pick(ev) {
