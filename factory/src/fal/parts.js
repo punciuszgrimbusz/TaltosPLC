@@ -1,6 +1,7 @@
 // Gyakorlófal – elemkatalógus: méretek, csatlakozók, működés, voxelmodell, rajzjel. Megjelenítés nélkül, Node-ban is fut.
 // Minden méret mm-ben, az elem közepétől; x jobbra, y felfelé, z a faltól kifelé. Egy voxel 5 mm.
 import { Vox } from '../voxel.js';
+import { lampParams, lampsOf } from '../lamps.js';
 
 export const VX = 5, M = 4;                    // voxelméret (mm), a modell margója voxelben (csatlakozók, gombok)
 export const ATM = '*';                        // a szabad levegő mint csomópont
@@ -109,6 +110,7 @@ function valveBody(m, s, left, right, mid) {
   end(left, 0, x0, false); end(right, s.w - x0, x0, true);
 }
 const timerBody = (m) => m.box(5, 5, 0, 150, 70, 45, ALU, 0.03).box(0, 15, 5, 5, 50, 35, 0x4c6a8c).box(155, 15, 5, 5, 50, 35, 0x4c6a8c).box(5, 70, 45, 45, 5, 5, 0x4c6a8c).box(110, 70, 45, 45, 5, 5, 0x4c6a8c);
+const TOWER = 75;                              // jelzőoszlop: a sorkapocsdoboz és a szár magassága
 const cap = (k, x, y, r, color, o) => Object.assign({ k, x, y, r, len: 15, color, shape: 'cyl' }, o);
 const led = (x, y, color, on, o) => Object.assign({ k: 'led' + x + '_' + y, x, y, w: 5, h: 5, len: 5, color, glow: true, on }, o);
 
@@ -253,6 +255,14 @@ export const PARTS = {
     contacts: (p, st) => (is(st, 'be') ? [] : [['11', '12'], ['21', '22']]), body: (m) => m.soft(0, 0, 0, 80, 100, 40, YELLOW, 0.03), parts: () => [cap('be', 0, 25, 20, RED, { z: 40, len: 20, push: (st) => is(st, 'be') })], sym: (g, p, st) => { contact(g, -10, 0, 'NC', st && is(st, 'be')); contact(g, 14, 0, 'NC', st && is(st, 'be')); line(g, -30, 0, -12, 0); circ(g, -32, 0, 4); } },
   lampa: { name: 'Jelzőlámpa', cat: CATS[5], prefix: 'H', size: [60, 90, 40], desc: 'Világít, ha az egyik kapcsa 24 V-ra, a másik az M-re kerül.', params: [{ key: 'color', label: 'Szín', kind: 'sel', def: 'green', options: colorOpts('green', 'red', 'yellow', 'blue', 'white') }],
     ports: () => [el('X1', -15, -30, 'X1', 'black', 40), el('X2', 15, -30, 'X2', 'black', 40)], loads: () => [['X', 'X1', 'X2']], body: (m) => m.soft(0, 0, 0, 60, 90, 40, 0x4a545c, 0.03).cyl('z', 30, 65, 18, 35, 5, DARK), parts: (p) => [cap('izzo', 0, 20, 14, COLORS[p.color][1], { z: 40, len: 10, glow: true, dim: 0.06, on: (st) => st.el.X })], sym: (g) => { circ(g, 0, 0, 11); line(g, -8, -8, 8, 8); line(g, -8, 8, 8, -8); line(g, 0, 11, 0, 18); line(g, 0, -11, 0, -18); } },
+  // lámpánként egy kapocs és egy közös; a lámpák száma szerint magasabb
+  jelzo: { name: 'Jelzőoszlop', cat: CATS[5], prefix: 'H', size: (p) => ({ w: p.n > 3 ? 160 : 110, h: TOWER + 5 + 40 * p.n, d: 45 }), desc: 'Egytől öt lámpáig, választott színekkel. Minden lámpának saját kapcsa van, a másik végük közös: az M kapcsot kösd a tápegység M-jére, a színes kapcsokat a PLC kimeneteire vagy érintkezőkre.', params: lampParams('sel'),
+    ports: (p) => { const L = lampsOf(p), s = sizeOf('jelzo', p), x = (i) => (i - L.length / 2) * 25, y = -s.h / 2 + 22.5; return L.map((l, i) => el('X' + (i + 1), x(i), y, l.label, 'black', 45)).concat(el('X0', x(L.length), y, 'M', 'blue', 45)); },
+    loads: (p) => lampsOf(p).map((l, i) => ['X' + (i + 1), 'X' + (i + 1), 'X0']), common: 'X0', tagOf: (p, k) => lampsOf(p)[k.slice(1) - 1]?.key, own: true,
+    body: (m, p, s) => { const c = s.w / 2; m.soft(0, 0, 0, s.w, 60, 45, 0x4a545c, 0.03).cyl('y', c, 22.5, 12, 60, 10, ALU, 0.03); for (let i = 0; i <= p.n; i++) m.cyl('y', c, 22.5, 22, TOWER + 40 * i, 5, DARK); },
+    parts: (p) => { const s = sizeOf('jelzo', p); return lampsOf(p).map((l, i) => ({ k: 'l' + i, x: 0, y: TOWER + 5 + 40 * i + 17.5 - s.h / 2, z: 2.5, r: 20, h: 35, shape: 'torony', color: COLORS[l.color][1], glow: true, dim: 0.06, on: (st) => st.el['X' + (i + 1)] })); },
+    plate: (g, p, it) => { g.fillStyle = '#f3f1e8'; txt(g, it.name, 0, 51 - sizeOf('jelzo', p).h / 2, 9); for (const q of PARTS.jelzo.ports(p)) { const i = +q.k[1] - 1; if (i < 0) { g.fillStyle = '#f3f1e8'; txt(g, 'M', q.x, q.y + 15, 7.5); continue; } g.fillStyle = '#' + COLORS[lampsOf(p)[i].color][1].toString(16).padStart(6, '0'); circ(g, q.x, q.y + 15, 4, true); } },
+    sym: (g, p) => { const L = lampsOf(p), w = 15; L.forEach((l, i) => { const x = (i - (L.length - 1) / 2) * w; circ(g, x, 0, 5.5); line(g, x - 3.9, -3.9, x + 3.9, 3.9); line(g, x - 3.9, 3.9, x + 3.9, -3.9); line(g, x, 5.5, x, 11); line(g, x, -5.5, x, -14); txt(g, { green: 'GN', yellow: 'YE', red: 'RD', blue: 'BU', white: 'WH' }[l.color], x, 15, 5); }); line(g, -(L.length - 1) / 2 * w, 11 - 25, (L.length - 1) / 2 * w + 8, -14); txt(g, 'M', (L.length - 1) / 2 * w + 13, -14, 6); } },
   rele: relay('Relé', 'K', '', 'Négy váltóérintkező: 11 a közös, 11–12 a nyitó (NC), 11–14 a záró (NO); a többi (21, 31, 41) ugyanígy.'), idorele: relay('Időrelé, késve bekapcsoló', 'KT', 'be', 'Meghúzásra késleltetett: a tekercs feszültsége után a beállított idővel kapcsol be, kikapcsoláskor azonnal elenged. Két váltóérintkező (11–12 nyitó, 11–14 záró).'), idoreleki: relay('Időrelé, késve kikapcsoló', 'KT', 'ki', 'Elengedésre késleltetett: a tekercs feszültségére azonnal bekapcsol, és a feszültség megszűnése után még a beállított ideig húzva marad. Ehhez a tekercsen kívül állandó tápfeszültség is kell az L+ és M kapcsára. Két váltóérintkező (11–12 nyitó, 11–14 záró).'),
   // ================= Érzékelők =================
   reed: {
@@ -345,7 +355,7 @@ const LOOK = {
   tapegyseg: { name: [12, -14, 9], dark: 1 }, eloszto: { name: [-80, -17, 8], sym: [0, -4, 0.8] }, tidom: { name: [0, -12, 7], sym: [0, 1, 0.7], dark: 1 }, mero: { name: [0, 11, 7] }, henger1: { cyl: 1 }, henger2: { cyl: 1 },
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
-  tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
+  tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, jelzo: { dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
 };
 for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || { name: [/^sz5/.test(k) ? 0 : -25, 28, 9], sym: d.fit };

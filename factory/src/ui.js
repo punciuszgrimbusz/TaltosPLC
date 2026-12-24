@@ -9,9 +9,10 @@ import { hits, pairs, overlaps } from './collide.js';
 import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
+import { createWalk } from './walk.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.7.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.8.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -21,6 +22,7 @@ function h(tag, a, ...ch) {
 }
 const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0, world: 'gyar' };
 let F = null;      // a Gyakorlófal
+let W = null;      // séta a csarnokban
 const snd = createSound(), ear = new HallEar();
 let view, thumbs = {};
 const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
@@ -67,6 +69,7 @@ function loadScene(s, file) {
   view.sync(A.scene.elems); view.select([]);
   if (A.scene.cam) view.setCam(A.scene.cam); else view.home();
   if (A.scene.elems.length && !A.scene.cam) view.fit();
+  if (W) W.forget();
   render(); autosave();
 }
 function wireLink() { link.end(); link.want = A.scene.studio; link.scene = A.scene.name; if (A.scene.mode === 'studio') { A.speed = 1; link.start(); } }
@@ -148,7 +151,7 @@ function setMode(m) {
 
 // ---------------- Csarnok / Gyakorlófal ----------------
 function setWorld(w) {
-  if (A.world === w) return; snd.quiet();
+  if (A.world === w) return; W.set(false); snd.quiet();
   if (w === 'fal') { stopSim(); cancelPlace(); A.world = w; view.ctl.enabled = false; $('#labels').replaceChildren(); labelEls.clear(); F.enter(); } else { F.leave(); A.world = w; view.ctl.enabled = true; $('#stage').className = ''; wireLink(); render(); view.resize(); }
   try { localStorage.setItem(WORLD, w); } catch (e) { void e; }
 }
@@ -183,13 +186,16 @@ function startPlace(type, src) {
   if (A.sim) { toast('Építeni álló gépnél lehet: előbb nyomd meg a Leállítás gombot.', 'warn'); return; }
   A.place = src ? { type: src.type, p: structuredClone(src.p), rot: src.rot, io: {}, x: 0, z: 0, visible: false } : { type, p: defaultParams(type), rot: 0, x: 0, z: 0, visible: false };
   // új elem a kijelölt (vagy utoljára lerakott) elem munkamagasságán
-  const ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && 'h' in e.p); if (!src && ref && 'h' in A.place.p) A.place.p.h = ref.p.h;
+  // (járószintnél a legutóbbi járószintén, így a lépcső, a híd és a pódium magától egy szintbe kerül)
+  for (const k of ['h', 'top']) if (!src && k in A.place.p) { const d = ELEMENTS[type], ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && k in e.p && (k === 'h' || ELEMENTS[e.type].cat === d.cat)); if (ref) A.place.p = Sc.normalizeParams(type, Object.assign({}, A.place.p, { [k]: ref.p[k] })); }
   A.sel = []; view.select([]); render();
 }
 function cancelPlace() { if (!A.place) return; A.place = null; view.setBad(false); view.setGhost(null); render(); }
 const lim = (v) => Math.max(-Sc.LIMIT, Math.min(Sc.LIMIT, v)), grid = (v, s) => lim(Math.round(v / s) * s);
 function movePlace(ev) {
-  const p = view.onPlane(ev, 0); if (!p || !A.place) return;
+  const p = view.onPlane(ev, 0); if (!A.place) return;
+  // séta közben csak a látogató közelébe, a padlóra tehető
+  if (!ev && (!p || p.distanceTo(view.cam.position) > 14)) { A.place.visible = false; A.place.hit = null; view.setGhost(A.place); return; } if (!p) return;
   Object.assign(A.place, { x: grid(p.x, SNAP), z: grid(p.z, SNAP), visible: true }); view.setGhost(A.place); checkPlace();
 }
 function checkPlace() { A.place.hit = hits(A.place, A.scene.elems)[0] || null; view.setBad(!!A.place.hit); }
@@ -225,7 +231,7 @@ function nudge(dx, dz) { tryChange(A.sel, () => A.sel.map(elem).forEach((e) => {
 function bindMouse() {
   const c = view.r.domElement; let act = null;
   c.addEventListener('pointerdown', (ev) => {
-    if (A.world !== 'gyar') return; snd.unlock();
+    if (A.world !== 'gyar' || W.on) return; snd.unlock();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (ev.button !== 0 || act) return;
     const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
@@ -243,7 +249,7 @@ function bindMouse() {
     } else act = { k: 'click', hit: null, x: ev.clientX, y: ev.clientY };
   });
   c.addEventListener('pointermove', (ev) => {
-    if (A.world !== 'gyar') return;
+    if (A.world !== 'gyar' || W.on) return;
     if (A.place) { movePlace(ev); return; }
     if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && ELEMENTS[elem(hit.id).type].press ? 'press' : ''; } return; }
     if (act.k === 'grab' && A.sim) { const p = view.onFacing(ev, act.q.pos); if (p) A.sim.grab = { q: act.q, to: { x: lim(p.x), y: Math.max(0.3, Math.min(6, p.y)), z: lim(p.z) } }; }
@@ -273,7 +279,7 @@ function bindMouse() {
     if (a.k === 'drag' && a.moved && snap() !== a.before) { A.undo.push(a.before); A.redo = []; touched(); }
   };
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
-  c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (A.place) cancelPlace(); });
+  c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (A.place && !W.on) cancelPlace(); });
 }
 // elem behúzása a katalógusból: kattintásra a kurzorra kerül, húzásnál az elengedés helyére
 function catDown(ev, type) {
@@ -289,10 +295,12 @@ function bindKeys() {
   window.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || $('.modal'), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
     if (A.world === 'fal') { F.key(e, typing); return; }
+    if (W.on && !$('.modal') && W.key(e)) return;
     if (ctrl && k === 's') { e.preventDefault(); saveScene(e.shiftKey); return; }
     if (typing) return;
     const go = (fn) => { e.preventDefault(); fn(); };
-    if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) A.clip = structuredClone(A.sel.map(elem)); } else if (k === 'v') go(() => paste(A.clip)); else if (k === 'd') go(() => paste(A.sel.map(elem))); else if (k === 'a' && !A.sim) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
+    if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
+    if (k === 'tab' && (W.on || document.activeElement === document.body)) { go(() => (W.on ? W.set(false) : W.lock())); return; }
     if (k === 'escape') { if (A.place) cancelPlace(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
     else if (k === 'f5') go(() => (A.playing ? pause() : play()));
     else if (k.startsWith('arrow') && A.sel.length && !A.sim) go(() => { const s = e.shiftKey ? 1 / 16 : SNAP; nudge(k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0); });
@@ -308,7 +316,7 @@ function renderTop() {
   t.replaceChildren(...[logo(), worlds('gyar'),
     h('button', { onclick: async () => { if (await confirmLose()) loadScene(Sc.createScene()); } }, 'Új'), h('button', { onclick: openScene }, 'Megnyitás'), h('button', { id: 'save', onclick: () => saveScene(), title: 'Ctrl+S' }, 'Mentés' + (A.dirty ? ' *' : '')), ex,
     h('span', { class: 'sep' }), h('button', { title: 'Visszavonás (Ctrl+Z)', 'aria-label': 'Visszavonás', disabled: run || !A.undo.length, onclick: () => step(A.undo, A.redo) }, '↶'), h('button', { title: 'Újra (Ctrl+Y)', 'aria-label': 'Újra', disabled: run || !A.redo.length, onclick: () => step(A.redo, A.undo) }, '↷'),
-    h('span', { class: 'sp' }),
+    h('span', { class: 'sp' }), h('button', { id: 'walk', class: 'go', title: 'Bejárod a csarnokot, mint egy látogató (Tab)', onclick: (e) => { e.target.blur(); snd.unlock(); W.lock(); } }, 'Séta (Tab)'),
     !A.playing ? h('button', { id: 'play', class: 'go', title: 'F5', onclick: play }, run ? '▶ Folytatás' : '▶ Indítás') : h('button', { id: 'pause', title: 'F5', onclick: pause }, '❚❚ Szünet'),
     h('button', { id: 'stop', disabled: !run, onclick: stopSim }, '■ Leállítás'),
     h('select', { disabled: A.scene.mode === 'studio', title: A.scene.mode === 'studio' ? 'Élő kapcsolatnál a gép valós időben fut, mint a PLC' : 'Szimuláció sebessége', 'aria-label': 'Szimuláció sebessége', onchange: (e) => { A.speed = +e.target.value; } }, [0.25, 0.5, 1, 2, 4].map((v) => h('option', { value: v, selected: v === A.speed }, String(v).replace('.', ',') + '×'))),
@@ -324,6 +332,9 @@ function help() {
     r('Elem lerakása', 'Kattints a katalógusban, majd a padlóra (Shift: több egymás után), vagy húzd be.'), r('R', 'Forgatás 90°-kal'), r('Húzás, nyilak', 'Mozgatás negyed cellánként; Shift + nyíl: egy voxel'),
     r('Ctrl/Shift + kattintás', 'Több elem kijelölése'), r('Ctrl+C, V, D, Z, Y, S', 'Másolás, beillesztés, kettőzés, visszavonás, újra, mentés'), r('Delete', 'Törlés'),
     r('Húzás üres helyen', 'Kamera forgatása; jobb gombbal eltolás, görgővel közelítés; F: minden a képbe'), r('F5', 'Indítás és szünet'),
+    r('Séta', 'A Séta gombbal vagy a Tab billentyűvel. W A S D: járás, egér: nézelődés, Shift: futás, Szóköz: ugrás, C nyomva tartva: guggolás, Q nyomva tartva: ráközelítés, F: vissza a kiindulóhelyre, Tab vagy Esc: kilépés.'),
+    r('Séta közben', 'Álló gépnél egy elemre kattintva a beállításai jelennek meg, R: forgatás, Ctrl+C és Ctrl+V: másolás, Delete: törlés. Futó gépnél (F5) a gombokat nyomod, a darabokat megfogod.'),
+    r('Sétapálya', 'A Járószintek csoport lépcsőiből, hídjaiból és pódiumaiból. Az azonos magasságúak pontosan egymáshoz illeszkednek. Egy lépcsőfoknyi szintre magától fellép a látogató, a magasabbra ugrani kell.'),
     r('Futás közben', 'A gombokat kattintva kezeled, a darabokat az egérrel megfoghatod és áthelyezheted.'), r('Studio (élő)', 'A PLC-t a másik ablakban nyitott Studio szimulátora futtatja, közben ott megy a megfigyelés.'), r('Kényszer', 'Az I/O-táblában egy jel 0-ra vagy 1-re rögzíthető: így próbálható ki egy beragadt érzékelő.'))),
     h('p', {}, `Táltos Gyár ${VERSION}. Felhasznált nyílt forráskódú könyvtárak: three.js (MIT), Rapier (Apache 2.0).`)), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
 }
@@ -335,11 +346,19 @@ function renderCat() {
 // ---------------- Rajzolás: jobb oldal ----------------
 let live = [];           // futás közben frissülő mezők: fn()
 function renderSide() {
+  if (W.on) { live = []; W.fill(); return; }
   const tab = (k, l) => h('button', { class: A.tab === k ? 'on' : '', 'data-tab': k, onclick: () => { A.tab = k; renderSide(); } }, l);
   const keep = $('#side .pane') ? $('#side .pane').scrollTop : 0;
   live = [];
   const p = h('div', { class: 'pane' }); (A.tab === 'plc' ? panePlc : paneElem)(p);
   $('#side').replaceChildren(h('div', { class: 'tabs' }, tab('elem', 'Tulajdonságok'), tab('plc', 'PLC')), p); p.scrollTop = keep;
+}
+// egy paraméter módosítása; a jelzőoszlop lámpái a helyük szerint tartják meg a címüket, ha a színük vagy a számuk változik
+function setParam(e, key, v) {
+  tryChange([e.id], () => {
+    const was = ELEMENTS[e.type].byPlace && signalsOf(e).map((s) => e.io[s.key]); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [key]: v })); if (!was) return;
+    const now = signalsOf(e); e.io = {}; now.forEach((s, i) => { if (was[i]) e.io[s.key] = was[i]; }); if (now.length > was.length) Sc.assignFree(A.scene, [e], pinList());
+  });
 }
 function paneElem(p) {
   const e = A.sel.length === 1 && elem(A.sel[0]), run = !!A.sim;
@@ -363,7 +382,7 @@ function paneElem(p) {
     if (q.show && !q.show(e.p)) continue;
     if (q.kind === 'parts') { paneParts(p, e, run); continue; }
     if (q.kind === 'colors') { paneColors(p, e, run); continue; }
-    const set = (v) => tryChange([e.id], () => { e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [q.key]: v })); });
+    const set = (v) => setParam(e, q.key, v);
     if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
     else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }, Object.entries(q.options).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
   }
@@ -505,6 +524,7 @@ function renderIo() {
 }
 function render() {
   if (!view || A.world !== 'gyar') return;
+  if (W.on) { view.grid.visible = !A.sim; renderSide(); return; }      // séta közben a panelek rejtve vannak, kilépéskor frissülnek
   renderTop(); renderCat(); renderSide(); renderIo();
   view.grid.visible = !A.sim; $('#stage').className = A.place ? 'place' : '';
   $('#hint').textContent = A.place ? `${ELEMENTS[A.place.type].name}: kattints a helyére. R: forgatás, Shift + kattintás: több egymás után, Esc: mégse` : '';
@@ -515,7 +535,7 @@ function render() {
 const labelEls = new Map();
 function updateLabels() {
   const host = $('#labels'), seen = new Set(), pos = [];
-  if (A.labels) for (const e of A.scene.elems) {
+  if (A.labels && !W.on) for (const e of A.scene.elems) {
     const sg = signalsOf(e); if (!sg.length && !A.sel.includes(e.id)) continue;
     const p = view.labelPos(e.id); if (!p) continue; seen.add(e.id);
     let l = labelEls.get(e.id);
@@ -536,6 +556,7 @@ function updateLabels() {
 let last = 0, liveAt = 0, manualClock = false;
 function draw(dt) {
   if (A.world === 'fal') { F.draw(dt); return; }
+  if (W.on) W.step(dt || 0);
   view.update(A.sim, A.playing ? Math.min(1, A.acc / DT) : 1, A.scene.mode === 'studio' ? (link.online ? link.state : '') : A.plc && A.scene.mode === 'plc' ? A.plc.state : '');
   view.render(); updateLabels(); ear.play(snd, A.sim, A.playing && !document.hidden, view.hears);
 }
@@ -553,13 +574,14 @@ function frame(t) {
   const ms = t - lastT; lastT = t;
   pump(performance.now());
   if (t - liveAt > 80) { liveAt = t; refreshLive(); }
-  if (A.world === 'fal') { F.tune(ms); draw(Math.max(0, Math.min(0.05, ms / 1000))); } else draw();
+  if (A.world === 'fal') F.tune(ms); draw(Math.max(0, Math.min(0.05, ms / 1000)));
 }
 
 async function main() {
   try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
   await RAPIER.init();
   bindMouse(); view.startControls();
+  W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
   F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
@@ -568,13 +590,13 @@ async function main() {
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
   let w = ''; try { w = localStorage.getItem(WORLD); } catch (e) { void e; } if (w === 'fal' || location.hash === '#gyakorlofal') setWorld('fal');
   document.addEventListener('click', () => { const m = $('.menu > div'); if (m) m.remove(); });
-  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty || F.ctrl) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty) e.preventDefault(); });
   // a böngésző a háttérlapok időzítőit lelassítja, a munkaszálét nem
   const tick = () => { if (manualClock) return; const fal = A.world === 'fal'; if (document.hidden || (fal ? F.doc : A.scene).mode === 'studio') pump(performance.now()); link.beat(fal ? F.live() : !!A.sim); };
   try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 10)'], { type: 'text/javascript' }))); w.onmessage = tick; } catch (e) { setInterval(tick, 10); }
   window.addEventListener('pagehide', () => link.send({ t: 'bye' }));
   setInterval(watchPlc, 1500);
-  window.TaltosGyar = { A, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  window.TaltosGyar = { A, walk: W, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
   requestAnimationFrame((t) => { last = performance.now(); frame(t); });
 }
 main();

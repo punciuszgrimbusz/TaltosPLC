@@ -40,8 +40,14 @@ export class View {
     this.home();
   }
   home() { this.setCam({ pos: [6.5, 8, 10.5], target: [0.4, 0.8, -0.2] }); }
+  // séta: a kamera a látogató szeme, a kerülő kamera (ctl) közben áll
+  walkCam(m) {
+    if (m && !this.walking) this.orbit = this.getCam();
+    if (!m) { if (this.walking) { this.walking = false; this.cam.fov = 38; this.cam.near = 0.1; this.cam.updateProjectionMatrix(); this.setCam(this.orbit); } return; }
+    this.walking = true; this.cam.position.set(m.x, m.y, m.z); this.cam.rotation.set(m.pitch, m.yaw, 0, 'YXZ'); if (this.cam.fov !== m.fov || this.cam.near !== 0.04) { this.cam.fov = m.fov; this.cam.near = 0.04; this.cam.updateProjectionMatrix(); }
+  }
   setCam(c) { this.cam.position.fromArray(c.pos); this.ctl.target.fromArray(c.target); this.ctl.update(); }
-  getCam() { const f = (v) => v.toArray().map((x) => Math.round(x * 100) / 100); return { pos: f(this.cam.position), target: f(this.ctl.target) }; }
+  getCam() { if (this.walking) return this.orbit; const f = (v) => v.toArray().map((x) => Math.round(x * 100) / 100); return { pos: f(this.cam.position), target: f(this.ctl.target) }; }
   // hangerő a kamerától mért távolság szerint (0..1)
   hears = (x, y, z) => { const c = this.cam.position, d = Math.hypot(c.x - x, c.y - y, c.z - z); return 1 / (1 + (d / 11) ** 2); };
   // az összes elem a képbe
@@ -103,7 +109,7 @@ export class View {
       m.castShadow = !ghost; m.receiveShadow = !ghost;
       if (g.tilt) { m.position.set(g.tilt.x * V, g.tilt.y * V, g.pos[2] * V); m.rotation.z = g.tilt.angle; } else m.position.set(g.pos[0] * V, g.pos[1] * V, g.pos[2] * V);
       m.userData = { base: m.position.clone(), move: g.move, glow: g.glow !== undefined, dim: g.dim || 0 };
-      o.nodes[g.name] = m; (g.carry ? o.carrier : g.shear ? deck : o.group).add(m); if (g.shear) m.frustumCulled = false;
+      o.nodes[g.name] = m; if (g.lamp) (o.lamps = o.lamps || []).push(g.name); (g.carry ? o.carrier : g.shear ? deck : o.group).add(m); if (g.shear) m.frustumCulled = false;
     }
     const rollers = def.rollers && def.rollers(e.p), b = def.belt && def.belt(e.p);
     if (rollers) this.makeRollers(o, rollers, e.p.h, ghost);
@@ -156,6 +162,7 @@ export class View {
   drop(o) { this.root.remove(o.group); o.own.forEach((x) => x.dispose()); }
   // a modell és a jelenet összehangolása; csak a megváltozott elem épül újra
   sync(elems) {
+    this.rev = (this.rev || 0) + 1;      // a séta ebből tudja, hogy változott a csarnok
     const seen = new Set();
     for (const e of elems) {
       seen.add(e.id);
@@ -207,7 +214,7 @@ export class View {
       else if (n.led && !o.beam) glow('led', i && i.on);
       if (n.sapka) { n.sapka.position.x = n.sapka.userData.base.x - (i && i.on ? V : 0); glow('sapka', i && i.on); }
       if (n.kar) n.kar.position.z = n.kar.userData.base.z + (i && i.on ? 4 * V : 0);
-      if (n.Zold) for (const k of ['Zold', 'Sarga', 'Piros']) glow(k, sim && sim.output(id + '.' + k));
+      if (o.lamps) for (const k of o.lamps) glow(k, sim && sim.output(id + '.' + k));
       if (n.hiba) { glow('run', sim && plcState === 'RUN'); glow('stop', plcState === 'STOP'); glow('hiba', plcState === 'HIBA'); }
     }
     const live = new Set();
@@ -221,21 +228,21 @@ export class View {
     for (const [id, m] of this.parts) if (!live.has(id)) { this.root.remove(m); this.parts.delete(id); }
   }
   render() {
-    this.ctl.update();
-    const t = this.ctl.target; t.x = Math.max(-18, Math.min(18, t.x)); t.z = Math.max(-18, Math.min(18, t.z)); t.y = Math.max(0, Math.min(6, t.y));
+    let t = this.cam.position;
+    if (!this.walking) { this.ctl.update(); t = this.ctl.target; t.x = Math.max(-18, Math.min(18, t.x)); t.z = Math.max(-18, Math.min(18, t.z)); t.y = Math.max(0, Math.min(6, t.y)); }
     this.sun.target.position.set(Math.round(t.x), 0, Math.round(t.z)); this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(9, 19, 11));
     this.r.render(this.scene, this.cam);
   }
   resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.r.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
-  // egér: { id } elem, { part } darab, vagy a padló pontja
-  setRay(ev) { const b = this.r.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((ev.clientX - b.left) / b.width * 2 - 1, 1 - (ev.clientY - b.top) / b.height * 2), this.cam); }
+  // egér: { id } elem, { part } darab, vagy a padló pontja; ev = null: a kép közepe (séta)
+  setRay(ev) { if (!ev) { this.cam.updateMatrixWorld(); this.ray.setFromCamera(new THREE.Vector2(0, 0), this.cam); return; } const b = this.r.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((ev.clientX - b.left) / b.width * 2 - 1, 1 - (ev.clientY - b.top) / b.height * 2), this.cam); }
   pick(ev) {
     this.setRay(ev);
     const g = this.ghost && this.ghost.group; if (g) this.root.remove(g);
     const h = this.ray.intersectObjects(this.root.children, true)[0]; if (g) this.root.add(g);
     if (!h) return null;
     let o = h.object; while (o && !o.userData.id && !o.userData.part) o = o.parent;
-    return o ? { id: o.userData.id, part: o.userData.part, point: h.point } : null;
+    return o ? { id: o.userData.id, part: o.userData.part, point: h.point, dist: h.distance } : null;
   }
   onPlane(ev, y) { this.setRay(ev); return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3()); }
   onFacing(ev, p) { this.setRay(ev); const n = this.cam.getWorldDirection(new THREE.Vector3()); return this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(p.x, p.y, p.z)), new THREE.Vector3()); }

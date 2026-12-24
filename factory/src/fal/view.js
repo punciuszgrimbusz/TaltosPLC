@@ -6,7 +6,7 @@ import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M } from './parts.js';
 import { W, H, cableColor, toWall, turn } from './model.js';
 
 // elempaletta a fal jobb oldalán, a néző felé fordítva (mm; x0: a fal felőli éle)
-export const PAL = { x0: 1700, w: 1340, h: 1700, a: 0.5, cols: 7 };
+export const PAL = { x0: 1700, w: 1340, h: 1700, a: 0.5, cols: 8 };
 export const BASE = 0.6;                        // a fal alsó éle (m)
 const S = 16 * VX;                              // voxelmodell → mm
 const INK = '#1c2226', PAPER = '#f1efe6', PX = 6, DASH = 44;
@@ -156,8 +156,8 @@ export class FalView {
     for (const p of d.parts(it.p)) {
       let geo, mat = vm; const z = p.z === undefined ? s.d : p.z;
       if (p.needle) { geo = new THREE.BoxGeometry(2, p.needle, 1.5); geo.translate(0, p.needle / 2 - 3, 0); mat = new THREE.MeshStandardMaterial({ color: p.color }); o.own.push(geo, mat); } else {
-        const R = Math.ceil((p.r || 0) / VX), n = p.shape === 'cyl' ? [2 * R, 2 * R] : [Math.round(p.w / VX), Math.round(p.h / VX)], l = Math.round(p.len / VX), col = p.color;
-        geo = this.buf(['resz', p.shape, p.r, ...n, l, col].join('|'), () => { const v = new Vox(n[0], n[1], l); if (p.shape === 'cyl') v.cyl('z', R, R, p.r / VX, 0, l, col, 0.03); else v.box(0, 0, 0, n[0], n[1], l, col, 0.03); return v; });
+        const R = Math.ceil((p.r || 0) / VX), up = p.shape === 'torony', n = p.shape === 'cyl' ? [2 * R, 2 * R] : [up ? 2 * R : Math.round(p.w / VX), Math.round(p.h / VX)], l = up ? 2 * R : Math.round(p.len / VX), col = p.color;      // torony: álló henger (jelzőoszlop)
+        geo = this.buf(['resz', p.shape, p.r, ...n, l, col].join('|'), () => { const v = new Vox(n[0], n[1], l); if (p.shape === 'cyl') v.cyl('z', R, R, p.r / VX, 0, l, col, 0.03); else if (up) v.cyl('y', R, R, p.r / VX, 0, n[1], col, 0.03); else v.box(0, 0, 0, n[0], n[1], l, col, 0.03); return v; });
         if (!geo.userData.c) { geo.translate(-n[0] / 32, -n[1] / 32, 0); geo.computeBoundingSphere(); geo.userData.c = 1; }
         if (p.glow && !ghost) { mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: p.color, emissiveIntensity: 0 }); o.own.push(mat); }
       }

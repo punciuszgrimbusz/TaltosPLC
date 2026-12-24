@@ -2,6 +2,7 @@
 // Helyi koordináták: az elem alapterületének közepe a padlón = (0,0,0), +x = az elem iránya (szállítás, kitolás, sugár).
 // A `h` (munkamagasság, voxel) a szalag síkja; minden, ami a szalaggal dolgozik, ugyanehhez a szinthez igazodik.
 import { Vox } from './voxel.js';
+import { lampParams, lampsOf } from './lamps.js';
 
 const C = {
   frame: 0x5b6670, dark: 0x2f353a, leg: 0x474f56, belt: 0x23272b, steel: 0xaab4bc, light: 0xd3d9dc, amber: 0xf0a30a, yellow: 0xf2c200,
@@ -107,6 +108,24 @@ export const curve = (p) => {
   return { R, s, k, cx: -s, cz: k * s, at: (r, fi) => ({ x: -s + r * Math.sin(fi), z: k * (s - r * Math.cos(fi)), yaw: -k * fi }) };
 };
 const cube = (w, h, d, col, noise) => new Vox(w, h, d).box(0, 0, 0, w, h, d, col, noise);
+
+// Járószintek: fokmagasság és -mélység voxelben (kb. 34°, mint egy ipari lépcsőnél), korlátmagasság
+export const STEP = { h: 4, d: 6 }, RAIL_H = 16;
+const DECK = (def, min) => num('top', 'Járószint magassága', def, min, 96, STEP.h, 'voxel'), WIDE = (def) => num('wid', 'Szélesség', def, 1, 4, 0.5, 'cella');
+const HAND = (def) => sel('hand', 'Korlát', def, { nincs: 'Nincs', bal: 'Bal oldalon', jobb: 'Jobb oldalon', ket: 'Mindkét oldalon' });
+const fixDeck = (p) => { p.top = Math.round(p.top / STEP.h) * STEP.h; p.wid = Math.round(p.wid * 2) / 2; };
+export const stairLen = (p) => Math.ceil(p.top / STEP.h * STEP.d / 8) * 8;      // 8 voxelre kerekítve: a teteje a rácson végződik
+// járórács: világos keret, sötét közök
+const tread = (m, x, y, z, w, d) => { m.box(x, y, z, w, 1, d, C.steel, 0.05); for (let i = x + 1; i < x + w - 1; i += 2) for (let k = z + 1; k < z + d - 1; k++) if (k % 4) m.set(i, y, k, C.frame); };
+// sík járólap szegéllyel; r: korlát a [−z, +z, −x, +x] oldalon
+function deck(L, W, top, r) {
+  const m = new Vox(L, top + (r.some(Boolean) ? RAIL_H : 0), W), y0 = Math.max(0, top - 3); tread(m, 0, top - 1, 0, L, W);
+  m.box(0, y0, 0, L, 2, 1, C.frame).box(0, y0, W - 1, L, 2, 1, C.frame).box(0, y0, 0, 1, 2, W, C.frame).box(L - 1, y0, 0, 1, 2, W, C.frame);
+  const rail = (n, bar) => { for (const [y, h] of [[RAIL_H - 2, 1], [7, 1], [0, 2]]) bar(0, top + y, n, h); for (let i = 0; i < n; i += 8) bar(i, top, 1, RAIL_H - 1); bar(n - 1, top, 1, RAIL_H - 1); };
+  for (const [on, z] of [[r[0], 0], [r[1], W - 1]]) if (on) rail(L, (i, y, n, h) => m.box(i, y, z, n, h, 1, C.yellow, 0.03));
+  for (const [on, x] of [[r[2], 0], [r[3], L - 1]]) if (on) rail(W, (i, y, n, h) => m.box(x, y, i, 1, h, n, C.yellow, 0.03));
+  return m;
+}
 
 export const ELEMENTS = {
   szalag: {
@@ -372,16 +391,15 @@ export const ELEMENTS = {
     build: () => [g('fix', post(C.yellow), -4, 0, -4), g('sapka', new Vox(3, 6, 6).cyl('x', 3, 3, 1.6, 0, 1, C.dark, 0).cyl('x', 3, 3, 3, 1, 2, C.red, 0.03), 3, 16, -3, { glow: C.red, move: 'x', dim: 0.1 })],
   },
   oszlop: {
-    name: 'Jelzőoszlop', cat: 'Kezelés és jelzés', prefix: 'Jelzo', desc: 'Háromszínű jelzőlámpa: piros, sárga, zöld.',
-    params: [num('hgt', 'Magasság', 24, 8, 64, 2, 'voxel')],
-    signals: () => [Q('Zold', 'Zöld lámpa'), Q('Sarga', 'Sárga lámpa', { opt: true }), Q('Piros', 'Piros lámpa')], size: () => [0.375, 0.375],
+    name: 'Jelzőoszlop', cat: 'Kezelés és jelzés', prefix: 'Jelzo', desc: 'Jelzőlámpa egytől öt lámpáig, szabadon választott színekkel. Minden lámpának saját jele van.',
+    params: [num('hgt', 'Magasság', 24, 8, 64, 2, 'voxel'), ...lampParams('select')],
+    // szín- vagy darabszámváltáskor a lámpák a helyük szerint tartják meg a címüket (ui.js, setParam)
+    signals: (p) => lampsOf(p).map((l) => Q(l.key, l.label.replace(/^\S+/, '$& lámpa'))), size: () => [0.375, 0.375], byPlace: true,
     build: (p) => {
-      const H = p.hgt, m = new Vox(6, H + 16, 6);
+      const H = p.hgt, L = lampsOf(p), m = new Vox(6, H + 5 * L.length + 1, 6);
       m.box(0, 0, 0, 6, 1, 6, C.dark).box(2, 1, 2, 2, H - 1, 2, C.steel);
-      for (const y of [H, H + 5, H + 10]) m.cyl('y', 3, 3, 3, y, 1, C.dark);
-      m.cyl('y', 3, 3, 3, H + 15, 1, C.dark);
-      const s = (col) => new Vox(6, 4, 6).cyl('y', 3, 3, 2.9, 0, 4, col, 0.02);
-      return [g('fix', m, -3, 0, -3), g('Zold', s(C.green), -3, H + 1, -3, { glow: C.green }), g('Sarga', s(C.yellow), -3, H + 6, -3, { glow: C.yellow }), g('Piros', s(C.red), -3, H + 11, -3, { glow: C.red })];
+      for (let i = 0; i <= L.length; i++) m.cyl('y', 3, 3, 3, H + 5 * i, 1, C.dark);
+      return [g('fix', m, -3, 0, -3)].concat(L.map((l, i) => g(l.key, new Vox(6, 4, 6).cyl('y', 3, 3, 2.9, 0, 4, C[l.color], 0.02), -3, H + 1 + 5 * i, -3, { glow: C[l.color], lamp: true })));
     },
   },
   szekreny: {
@@ -393,6 +411,42 @@ export const ELEMENTS = {
       m.box(7, 14, 13, 1, 5, 1, C.black).box(7, 23, 3, 1, 6, 10, C.dark);
       const l = (c) => cube(1, 2, 2, c, 0);
       return [g('fix', m, -4, 0, -8), g('run', l(C.green), 4, 25, 2, { glow: C.green }), g('stop', l(C.yellow), 4, 25, -1, { glow: C.yellow }), g('hiba', l(C.red), 4, 25, -4, { glow: C.red })];
+    },
+  },
+  // ---- Járószintek: séta közben ezekre fel lehet menni; a magasságuk 4 voxelenként állítható, így a lépcső teteje és a híd egy szintbe kerül ----
+  lepcso: {
+    name: 'Lépcső', cat: 'Járószintek', prefix: 'Lepcso', desc: 'Ipari járórácsos lépcső: a nyíl irányában visz fel a megadott szintre. A teteje egy ugyanolyan magas hídhoz vagy pódiumhoz illeszkedik.', passive: true,
+    params: [DECK(40, 4), WIDE(1.5), HAND('ket')], signals: () => [], size: (p) => [stairLen(p) / 16, p.wid], fix: fixDeck,
+    info: (p) => `${p.top / STEP.h} lépcsőfok, vízszintes hossza ${String(stairLen(p) / 16).replace('.', ',')} cella.`,
+    build: (p) => {
+      const L = stairLen(p), W = p.wid * 16, n = p.top / STEP.h, [b, j] = rails({ rail: p.hand }), m = new Vox(L, p.top + (b || j ? RAIL_H : 0), W);
+      for (let i = 0; i < n; i++) {
+        const x = i * STEP.d, w = i === n - 1 ? L - x : STEP.d, y = (i + 1) * STEP.h; tread(m, x, y - 1, 1, w, W - 2);
+        for (const z of [0, W - 1]) m.box(x, Math.max(0, y - 6), z, w, Math.min(6, y), 1, C.frame);      // tartógerenda a két oldalon
+        for (const [on, z] of [[b, 0], [j, W - 1]]) if (on) { m.box(x, y + RAIL_H - 2, z, w, 1, 1, C.yellow, 0.03).box(x, y + RAIL_H - 6, z, 1, 5, 1, C.yellow, 0.03); if (i % 2 === 0) m.box(x + 2, y, z, 1, RAIL_H - 2, 1, C.yellow, 0.03); }
+      }
+      if (p.top > 8) for (const z of [0, W - 1]) m.box(L - 3, 0, z, 2, p.top - 2, 1, C.leg);
+      return [g('fix', m, -L / 2, 0, -W / 2)];
+    },
+  },
+  hid: {
+    name: 'Híd', cat: 'Járószintek', prefix: 'Hid', desc: 'Átjáró a pályák fölött: csak a két végén van lába, alatta szabad az út. Lépcső vagy pódium csatlakozhat hozzá.', passive: true,
+    params: [num('len', 'Hossz', 3, 1, 10, 1, 'cella'), DECK(40, 8), WIDE(1.5), HAND('ket'), sel('ends', 'Lábak', 'ket', { ket: 'Mindkét végén', eleje: 'Csak az elején', vege: 'Csak a végén', nincs: 'Láb nélkül' })],
+    signals: () => [], size: (p) => [p.len, p.wid], fix: fixDeck, info: (p) => `Alatta ${p.top - 3} voxel a szabad magasság.`,
+    build: (p) => {
+      const L = p.len * 16, W = p.wid * 16, [b, j] = rails({ rail: p.hand }), m = deck(L, W, p.top, [b, j, false, false]);
+      for (const [on, x] of [[p.ends === 'ket' || p.ends === 'eleje', 1], [p.ends === 'ket' || p.ends === 'vege', L - 3]]) if (on) for (const z of [0, W - 2]) m.box(x, 0, z, 2, p.top - 3, 2, C.leg);
+      return [g('fix', m, -L / 2, 0, -W / 2)];
+    },
+  },
+  podium: {
+    name: 'Pódium', cat: 'Járószintek', prefix: 'Podium', desc: 'Járószint négy sarokláb fölött: pihenő a lépcsőfordulóhoz, kezelőállás vagy ugrálható tömb. A korlátot oldalanként választod ki, a többi oldalon át lehet lépni.', passive: true,
+    params: [num('len', 'Hossz', 2, 1, 8, 1, 'cella'), num('wid', 'Szélesség', 2, 1, 8, 0.5, 'cella'), DECK(40, 4), sel('side', 'Korlát', 'nincs', { nincs: 'Nincs', egy: 'Egy oldalon', sarok: 'Két szomszédos oldalon', ket: 'Két szemközti oldalon', harom: 'Három oldalon', mind: 'Körben' })],
+    signals: () => [], size: (p) => [p.len, p.wid], fix: fixDeck,
+    build: (p) => {
+      const L = p.len * 16, W = p.wid * 16, k = p.side, m = deck(L, W, p.top, [k !== 'nincs', /ket|harom|mind/.test(k), k === 'mind', /sarok|harom|mind/.test(k)]);
+      if (p.top > 4) for (const x of [1, L - 3]) for (const z of [1, W - 3]) m.box(x, 0, z, 2, p.top - 3, 2, C.leg).box(x - 1, 0, z - 1, 4, 1, 4, C.dark);
+      return [g('fix', m, -L / 2, 0, -W / 2)];
     },
   },
   kerites: {
@@ -429,7 +483,7 @@ function post(col) {
   return m;
 }
 
-export const CATEGORIES = ['Anyagmozgatás', 'Darabok', 'Beavatkozók', 'Érzékelők', 'Kezelés és jelzés', 'Környezet'];
+export const CATEGORIES = ['Anyagmozgatás', 'Darabok', 'Beavatkozók', 'Érzékelők', 'Kezelés és jelzés', 'Járószintek', 'Környezet'];
 export const defOf = (type) => ELEMENTS[type];
 export function defaultParams(type) { const o = {}; for (const p of ELEMENTS[type].params) o[p.key] = structuredClone(p.def); return o; }
 export const signalsOf = (e) => ELEMENTS[e.type].signals(e.p);
