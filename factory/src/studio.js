@@ -1,20 +1,23 @@
 // Élő kapcsolat a TaltosPLC Studióval: a PLC-t a Studio szimulátora futtatja (app/src/gyarlink.js a másik oldal).
 // Ugyanazt a felületet adja a szimulációnak, mint a beépített PLC (setIn, out, scanUntil, state).
 import T from '../../app/src/core.js';
-const CHANNEL = 'taltos.gyar.v1', N = 64, LOST = 1500;
+const CHANNEL = 'taltos.gyar.v1', N = 64, LOST = 1500, STALL = 300;     // STALL: ennél hosszabb megakadása a Gyárnak nem számít a Studio hallgatásának
 
 export class StudioLink {
   constructor(opts) {
     this.gid = 'g' + Math.random().toString(36).slice(2, 10); this.studios = new Map(); this.on = opts || {};
     this.now = this.on.now || (() => performance.now());
     this.want = null; this.cur = null; this.state = 'KERES'; this.active = false; this.scene = '';
-    this.in = new Uint8Array(N); this.mask = new Uint8Array(N); this.q = new Uint8Array(N); this.seq = 0; this.got = 0; this.outAt = -1e9; this.sentAt = -1e9; this.helloAt = -1e9;
+    this.in = new Uint8Array(N); this.mask = new Uint8Array(N); this.q = new Uint8Array(N); this.seq = 0; this.got = 0; this.outAt = -1e9; this.sentAt = -1e9; this.helloAt = -1e9; this.beatAt = null;
     this.tagAt = new Map(); this.pins = null; this.pinList = null; this.errors = [];
     const Ch = this.on.Channel || (typeof BroadcastChannel === 'function' ? BroadcastChannel : null);
+    this.hmiFn = new Map(); this.marks = new Map();   // HMI-elemek válaszfogadói; panel-állapotbájtok (%IB eltolása → érték)
     this.ch = Ch ? new Ch(CHANNEL) : null;
     if (this.ch) this.ch.onmessage = (e) => this.recv(e.data);
   }
-  get online() { return !!this.cur && this.now() - this.outAt < LOST; }
+  // a Gyár saját megakadása (lassú gép, alvó lap): közben a Studio válasza feldolgozatlanul várhat, ez nem kapcsolatvesztés
+  stall(t) { return this.beatAt === null ? 0 : Math.max(0, t - this.beatAt - STALL); }
+  get online() { const t = this.now(); return !!this.cur && t - this.outAt - this.stall(t) < LOST; }
   send(m) { if (this.ch) this.ch.postMessage(Object.assign({ v: 1, from: 'gyar', gid: this.gid }, m)); }
   hello() { this.helloAt = this.now(); this.send({ t: 'hello' }); }
   changed() { if (this.on.changed) this.on.changed(); }
@@ -29,6 +32,7 @@ export class StudioLink {
     else if (this.cur && m.sid === this.cur.sid && m.plc === this.cur.plc.id) {
       if (m.t === 'out' && this.active) { this.q = m.q; this.got = m.seq; this.outAt = this.now(); this.set(m.state); }
       else if (m.t === 'busy') this.set('FOGLALT');
+      else if (m.t === 'hmi' && this.hmiFn.has(m.cid)) this.hmiFn.get(m.cid)(m);
     }
   }
   set(s) { if (this.state !== s) { this.state = s; this.changed(); } }
@@ -47,15 +51,20 @@ export class StudioLink {
   end() { if (!this.active) return; this.active = false; this.send({ t: 'bye' }); this.lose(); }
   // a Studióban lévő PLC bővítése, hogy ezek a címek meglegyenek (Táltos SIM típusra vált, ha kell; a Studio megerősítést kér)
   grow(addrs) { if (this.cur) this.send({ t: 'grow', sid: this.cur.sid, plc: this.cur.plc.id, addrs }); }
+  // ---- HMI-elemek ----
+  get hmis() { return this.cur ? this.cur.plc.hmis || null : null; }      // null: a Studio régebbi, még nem ad HMI-listát
+  get hmiKey() { return this.cur ? this.cur.sid + '|' + this.cur.plc.id : ''; }
+  get ready() { return this.online && this.state !== 'FOGLALT'; }
+  hmi(cid, req, fn) { if (!this.cur) return; this.hmiFn.set(cid, fn); this.send(Object.assign({ t: 'hmi', sid: this.cur.sid, plc: this.cur.plc.id, cid }, req)); }
   // ---- a szimuláció felé ----
   begin() { this.in.fill(0); this.mask.fill(0); }
   setIn(a, v) { const b = 1 << a.bit; this.mask[a.offset] |= b; if (v) this.in[a.offset] |= b; else this.in[a.offset] &= ~b; }
   out(a) { return this.online ? this.q[a.offset] >> a.bit & 1 : 0; }
   scanUntil() { this.flush(); }
-  flush() { if (!this.active || !this.cur) return; this.sentAt = this.now(); this.send({ t: 'io', sid: this.cur.sid, plc: this.cur.plc.id, seq: ++this.seq, in: this.in, mask: this.mask, scene: this.scene }); }
+  flush() { if (!this.active || !this.cur) return; for (const [o, v] of this.marks) { this.in[o] = v; this.mask[o] = 255; } this.sentAt = this.now(); this.send({ t: 'io', sid: this.cur.sid, plc: this.cur.plc.id, seq: ++this.seq, in: this.in, mask: this.mask, scene: this.scene }); }
   // életjel szünetben és álló gépnél, a Studio keresése, megszakadás figyelése. A háttérben is futó óra hívja.
   beat(running) {
-    const t = this.now();
+    const t = this.now(); this.outAt += this.stall(t); this.beatAt = t;
     if (t - this.helloAt > 1500) this.hello();
     for (const [sid, s] of this.studios) if (t - s.at > 6000) { this.studios.delete(sid); if (this.cur && this.cur.sid === sid) this.lose(); this.pick(); this.changed(); }
     if (!this.active) return;

@@ -89,12 +89,13 @@ export function createWalk(env) {
   function look() {
     if (A.place) { env.movePlace(null); W.aim = null; hud(); return; }
     if (held && held.k === 'part') { const d = new (view.cam.position.constructor)(); view.cam.getWorldDirection(d); const c = view.cam.position; if (A.sim) A.sim.grab = { q: held.q, to: { x: clamp(c.x + d.x * held.d, -19, 19), y: clamp(c.y + d.y * held.d, 0.3, 7), z: clamp(c.z + d.z * held.d, -19, 19) } }; hud(); return; }
-    const now = performance.now(); if (now - aimAt > 40) { aimAt = now; const a = view.pick(null); W.aim = a && a.dist < REACH ? a : null; } hud();
+    const now = performance.now(); if (now - aimAt > 40) { aimAt = now; const a = view.pick(null); W.aim = a && a.dist < REACH ? a : null; if (held && held.k === 'touch' && W.aim && W.aim.uv && W.aim.id === held.id) held.c.move(...W.aim.uv); } hud();
   }
   function hud() {
     const e = $('#hud'), a = W.aim, el = a && a.id && elem(a.id), d = el && ELEMENTS[el.type]; let t = '', s = '', hit = false;
     if (W.pop) { /* a beállítóablak beszél */ } else if (A.place) { t = ELEMENTS[A.place.type].name; s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
     else if (held && held.k === 'part') { t = held.q.spec.name; s = 'Engedd el, ahová szánod'; hit = true; } else if (a && a.part) { t = a.part.spec.name; s = 'Tartsd nyomva a gombot: megfogod'; hit = true; }
+    else if (d && A.sim && a.uv) { t = el.name; s = 'Kattintás: a képernyő kezelése'; hit = true; }
     else if (d && A.sim) { const sg = signalsOf(el).filter((q) => q.dir === 'I' || d.byPlace); t = el.name; s = d.press ? (d.press === 'hold' ? 'Tartsd nyomva' : 'Kattintás: átváltás') : sg.map((q) => `${q.label}: ${A.sim.value(el.id + '.' + q.key)}`).join(', '); hit = !!d.press; }
     else if (d) { t = `${el.name}: ${d.name}`; s = 'Kattintás: beállítások'; hit = true; }
     const cls = 'hud walk' + (hit ? ' hit' : ''), q = t + '\n' + s; if (e.className !== cls) e.className = cls; if (e.dataset.t !== q) { e.dataset.t = q; e.querySelector('.t').textContent = t; e.querySelector('.s').textContent = s; }
@@ -103,10 +104,10 @@ export function createWalk(env) {
     if (A.place) { env.movePlace(null); env.putPlace(shift); return; }
     const a = view.pick(null); if (!a) return;
     if (a.part) { if (a.dist < REACH && A.sim) held = { k: 'part', q: a.part, d: Math.max(1.2, a.dist) }; return; }
-    const d = ELEMENTS[elem(a.id).type]; if (A.sim) { if (d.press && a.dist < REACH) { held = { k: 'press', id: a.id }; A.sim.press(a.id, true); } return; }
+    const d = ELEMENTS[elem(a.id).type]; if (A.sim) { const c = a.uv && a.dist < REACH && A.hmi.get(a.id); if (c) { if (c.press(...a.uv)) held = { k: 'touch', c, id: a.id }; return; } if (d.press && a.dist < REACH) { held = { k: 'press', id: a.id }; A.sim.press(a.id, true); } return; }
     if (a.dist < REACH) open(a.id);
   }
-  function release() { const g = held; held = null; if (!g || !A.sim) return; if (g.k === 'part') A.sim.grab = null; else A.sim.press(g.id, false); }
+  function release() { const g = held; held = null; if (g && g.k === 'touch') { g.c.release(); return; } if (!g || !A.sim) return; if (g.k === 'part') A.sim.grab = null; else A.sim.press(g.id, false); }
 
   // ---- beállítóablak: a Tulajdonságok lap ugyanazokkal a mezőkkel; az egér közben szabad, a nézet marad ----
   function open(id) {

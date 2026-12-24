@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { canvasTex, speckle } from '../view.js';
 import { Vox, meshVox } from '../voxel.js';
+import { demoCanvas } from '../hmi.js';
 import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M } from './parts.js';
 import { W, H, cableColor, toWall, turn } from './model.js';
 
@@ -153,6 +154,9 @@ export class FalView {
     const d = PARTS[it.type], s = sizeOf(it.type, it.p), o = { key: it.type + JSON.stringify(it.p) + it.name, g: new THREE.Group(), own: [], parts: [], s }, vm = ghost ? this.ghostMat : this.mat;
     const m = new THREE.Mesh(this.buf(it.type + JSON.stringify(it.p), () => modelOf(it.type, it.p)), vm); m.scale.setScalar(S); m.position.set(-s.w / 2 - M * VX, -s.h / 2 - M * VX, 0); m.castShadow = m.receiveShadow = !ghost; o.g.add(m);
     const pm = plateMat(this.plate(it)), pg = new THREE.PlaneGeometry(s.w, s.h), pl = new THREE.Mesh(pg, pm); pl.position.z = s.d + 0.4; if (ghost) pm.opacity = 0.7; o.own.push(pm, pg); o.g.add(pl); pl.renderOrder = 1;
+    if (d.screen) {      // HMI-panel kijelzője: élőben a panel vászna (update), a palettán és a kézben minta
+      const q = d.screen(it.p), t = this.screenTex(demoCanvas()), mt = new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), geo = new THREE.PlaneGeometry(q.w, q.h), n = new THREE.Mesh(geo, mt); if (ghost) { mt.transparent = true; mt.opacity = 0.7; } n.position.set(q.x, q.y, s.d + 1); n.renderOrder = 2; o.screen = { mt, src: null, ver: -1 }; o.own.push(mt, geo, { dispose: () => mt.map.dispose() }); o.g.add(n);
+    }
     for (const p of d.parts(it.p)) {
       let geo, mat = vm; const z = p.z === undefined ? s.d : p.z;
       if (p.needle) { geo = new THREE.BoxGeometry(2, p.needle, 1.5); geo.translate(0, p.needle / 2 - 3, 0); mat = new THREE.MeshStandardMaterial({ color: p.color }); o.own.push(geo, mat); } else {
@@ -165,6 +169,7 @@ export class FalView {
     }
     return o;
   }
+  screenTex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }
   drop(o) { this.dirty = true; this.root.remove(o.g); o.own.forEach((x) => x.dispose()); }
   place(o, it) { if (o !== this.ghost && (o.g.position.x !== it.x || o.g.position.y !== it.y || o.g.rotation.z !== it.rot * Math.PI / 2)) this.dirty = true; o.g.position.set(it.x, it.y, 0); o.g.rotation.z = it.rot * Math.PI / 2; }
   sync(doc) {
@@ -182,7 +187,7 @@ export class FalView {
   // élő állapotok: gombok, lámpák, mutatók, rudak
   update(sim) {
     for (const [id, o] of this.items) {
-      const st = sim.st.get(id); if (!st) continue;
+      const st = sim.st.get(id); if (!st) continue; const c = o.screen && this.hmi && this.hmi.get(id), q = o.screen; if (c && q.src !== c) { q.mt.map.dispose(); q.mt.map = this.screenTex(c.canvas); q.src = c; q.ver = c.ver; } if (c && q.ver !== c.ver) { q.ver = c.ver; q.mt.map.needsUpdate = true; }
       for (const [p, m, x, y, z] of o.parts) {
         const a = m.position.x, b = m.position.y, c = m.position.z, r = m.rotation.z;
         if (p.glow) { const on = !!p.on(st); m.material.emissiveIntensity = on ? 1.4 : p.dim || 0; m.material.color.setScalar(on ? 1 : p.dim ? 0.45 : 0.3); }
@@ -220,12 +225,12 @@ export class FalView {
       const rope = ropes.map.get(c.id); if (!rope) continue; seen.add(c.id); let o = this.cables.get(c.id); const air = rope.air;
       if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; this.cables.set(c.id, o); this.root.add(o.g); }
       if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); this.dirty = true; }
-      C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
+      C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? '#2fa36b' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
       if (air) { if (o2.show) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); } else { const dir = o2.amps && flow.get(c.id) || 0, v = dir ? 1 : o2.amps && sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; }   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
       if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
       const p = rope.pos;
-      if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of [0, (rope.n - 1) * 3]) if (np < 1024) { this.plugs.setMatrixAt(np, M4.makeTranslation(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
+      if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of [0, (rope.n - 1) * 3]) if (np < 1024) { this.plugs.setMatrixAt(np, (rope.r > 3 ? M4.makeScale(1.6, 1.6, 1.3) : M4.identity()).setPosition(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
       let q = 0; for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.8; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1)); }
     }
     this.plugs.count = np; this.clips.count = nc; this.plugs.instanceMatrix.needsUpdate = this.clips.instanceMatrix.needsUpdate = true; if (this.plugs.instanceColor) this.plugs.instanceColor.needsUpdate = true;

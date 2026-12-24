@@ -9,10 +9,11 @@ import { hits, pairs, overlaps } from './collide.js';
 import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
+import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.8.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.9.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -28,6 +29,16 @@ let view, thumbs = {};
 const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
 // a vezérlő: a Studio (élő kapcsolat) vagy a beépített PLC
 const ctl = () => (A.scene.mode === 'studio' ? link : A.plc);
+// a jelenet HMI-elemei; amíg a gép áll, a beépített PLC-nek nincs mit mutatnia
+A.hmi = new HmiSet();
+function hmiWhy() {
+  const m = A.scene.mode; if (m === 'kezi') return 'Kézi vezérlés: nincs PLC'; if (m === 'plc') return !A.plc ? NO_PLC.none : !A.sim || !A.playing ? NO_PLC.stop : '';
+  return !link.cur ? NO_PLC.studio : link.state === 'FOGLALT' ? NO_PLC.busy : link.online ? '' : 'Nincs kapcsolat a Studióval';
+}
+const pumpHmi = (t) => { const why = hmiWhy(); A.hmi.pump(t, A.scene.elems.filter((e) => e.type === 'hmi'), src(), () => ({ power: true, why })); };
+// a kijelző nagyban: távolról is kényelmesen kezelhető
+function hmiBig(c, name) { const e = hmiMirror(c); e.classList.add('nagy'); const f = () => { if (!e.isConnected) return; e.refresh(); requestAnimationFrame(f); }; modal(name, e, [{ label: 'Bezárás', value: true }]); requestAnimationFrame(f); }
+function paneHmi(p, set, id, name, live) { const c = set.get(id); if (!c) return; const e = hmiMirror(c); live.push(e.refresh); p.append(h('h4', {}, 'Kijelző'), e, h('div', { class: 'row' }, h('button', { id: 'hmi-big', onclick: () => hmiBig(c, name) }, 'Megnyitás nagyban'))); }
 // ahonnan a lábak és a változónevek jönnek
 const src = () => (A.scene.mode === 'studio' ? (link.cur ? link : null) : A.plc);
 const pinList = () => { const s = src(); return s ? s.pinList : null; };
@@ -239,6 +250,7 @@ function bindMouse() {
     const hit = view.pick(ev);
     if (A.sim) {
       if (hit && hit.part) { take(); act = { k: 'grab', q: hit.part }; A.sim.grab = { q: hit.part, to: Object.assign({}, hit.part.pos) }; return; }
+      if (hit && hit.uv && A.hmi.get(hit.id).press(...hit.uv)) { take(); act = { k: 'touch', c: A.hmi.get(hit.id), id: hit.id }; return; }
       if (hit && ELEMENTS[elem(hit.id).type].press) { take(); act = { k: 'press', id: hit.id }; A.sim.press(hit.id, true); return; }
       act = { k: 'click', hit, x: ev.clientX, y: ev.clientY }; return;
     }
@@ -251,7 +263,8 @@ function bindMouse() {
   c.addEventListener('pointermove', (ev) => {
     if (A.world !== 'gyar' || W.on) return;
     if (A.place) { movePlace(ev); return; }
-    if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && ELEMENTS[elem(hit.id).type].press ? 'press' : ''; } return; }
+    if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && (hit.uv || ELEMENTS[elem(hit.id).type].press) ? 'press' : ''; } return; }
+    if (act.k === 'touch') { const hit = view.pick(ev); if (hit && hit.uv && hit.id === act.id) act.c.move(...hit.uv); return; }
     if (act.k === 'grab' && A.sim) { const p = view.onFacing(ev, act.q.pos); if (p) A.sim.grab = { q: act.q, to: { x: lim(p.x), y: Math.max(0.3, Math.min(6, p.y)), z: lim(p.z) } }; }
     if (act.k === 'drag') {
       if (!act.moved && Math.hypot(ev.clientX - act.x, ev.clientY - act.y) < 5) return;
@@ -268,6 +281,7 @@ function bindMouse() {
     if (!act) return; const a = act; act = null; view.ctl.enabled = true;
     const still = Math.hypot(ev.clientX - (a.x || 0), ev.clientY - (a.y || 0)) < 5;
     if (a.k === 'place' && still && ev.type === 'pointerup') putPlace(ev.shiftKey);
+    if (a.k === 'touch') a.c.release();
     if (a.k === 'grab' && A.sim) A.sim.grab = null;
     if (a.k === 'press' && A.sim) A.sim.press(a.id, false);
     if (a.k === 'click' && still) select(a.hit ? [a.hit.id] : []);
@@ -384,8 +398,9 @@ function paneElem(p) {
     if (q.kind === 'colors') { paneColors(p, e, run); continue; }
     const set = (v) => setParam(e, q.key, v);
     if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
-    else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }, Object.entries(q.options).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
+    else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }, (q.kind === 'hmi' ? hmiOptions(src(), e.p[q.key]) : Object.entries(q.options)).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
   }
+  if (d.screen) paneHmi(p, A.hmi, e.id, e.name, live);
   if (d.info) p.append(h('p', { id: 'el-info' }, d.info(e.p)));
   p.append(h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste([e]) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
   const over = run ? [] : hits(e, A.scene.elems);
@@ -564,7 +579,8 @@ function refreshLive() { if (A.world === 'fal') { F.refresh(); return; } for (co
 // a gép valós időben halad: látható lapon a képkocka, élő kapcsolatnál és a háttérben a külön szálon futó óra hajtja
 function pump(t) {
   const dt = Math.min(0.1, (t - last) / 1000); last = t;
-  if (A.world === 'fal') { F.pump(dt); return; }
+  if (A.world === 'fal') { F.pump(dt, t); return; }
+  pumpHmi(t);
   if (A.sim && A.playing) { A.acc += dt * A.speed; const n = Math.floor(A.acc / DT + 1e-9); if (n > 0) { const t0 = performance.now(); let k = 0; for (; k < n; k++) { advance(DT); if (performance.now() - t0 > 40) break; } A.acc = k < n ? 0 : A.acc - n * DT; } }
 }
 let lastT = 0;
@@ -580,11 +596,11 @@ function frame(t) {
 async function main() {
   try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
   await RAPIER.init();
-  bindMouse(); view.startControls();
+  view.hmi = A.hmi; bindMouse(); view.startControls();
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
+  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); } });
   new ResizeObserver(() => { view.resize(); F.resize(); draw(); }).observe($('#stage'));
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
@@ -596,7 +612,7 @@ async function main() {
   try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 10)'], { type: 'text/javascript' }))); w.onmessage = tick; } catch (e) { setInterval(tick, 10); }
   window.addEventListener('pagehide', () => link.send({ t: 'bye' }));
   setInterval(watchPlc, 1500);
-  window.TaltosGyar = { A, walk: W, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  window.TaltosGyar = { A, walk: W, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, pumpHmi, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
   requestAnimationFrame((t) => { last = performance.now(); frame(t); });
 }
 main();

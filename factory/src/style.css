@@ -74,3 +74,6 @@ input[type=checkbox] { accent-color: var(--amber); }
 #pop.gyar { padding: 0; width: 330px; max-height: calc(100% - 40px); overflow-y: auto; } #pop.gyar #pop-x { position: absolute; right: 8px; top: 10px; z-index: 1; font-size: 15px; } #pop.gyar h2 { padding-right: 24px; } #pop.gyar .back { padding: 0 14px 12px; }
 #pop [hidden] { display: none; }
 #fps { position: absolute; left: 10px; top: 10px; z-index: 4; background: #14181bd9; padding: 3px 9px; border-radius: 3px; font-size: 13px; pointer-events: none; font-variant-numeric: tabular-nums; }
+.hmi-mirror{display:block;width:100%;aspect-ratio:5/3;border-radius:4px;background:#000;cursor:pointer;touch-action:none;margin:6px 0}
+.hmi-mirror.nagy{width:min(86vw,calc(74vh*5/3));margin:0 auto}
+.modal>div:has(.hmi-mirror.nagy){max-width:none;width:auto}

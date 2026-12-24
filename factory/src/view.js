@@ -1,6 +1,7 @@
 // Voxeles 3D megjelenítés (Three.js): csarnok, elemek, darabok, kijelölés, kamera
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { demoCanvas } from './hmi.js';
 import { ELEMENTS, rayOf, partModel, partKey } from './elements.js';
 import { Vox, meshVox, V } from './voxel.js';
 
@@ -127,6 +128,11 @@ export class View {
       for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(geo, mat), a = i * Math.PI / 2; m.position.set(Math.sin(a) * s.x, s.y, Math.cos(a) * s.x); m.rotation.y = a; o.group.add(m); }
       this.drawSign(o, 0);
     }
+    if (def.screen) {
+      // kijelző: a képe a HMI-elem vászna (update), katalógusképen és a kézben minta
+      const s = def.screen(e.p), mat = new THREE.MeshBasicMaterial({ map: this.screenTex(demoCanvas()), toneMapped: false }), geo = new THREE.PlaneGeometry(s.w * V, s.h * V), m = new THREE.Mesh(geo, mat); if (ghost) { mat.transparent = true; mat.opacity = 0.7; }
+      m.position.set(s.x * V, s.y * V, 0); m.rotation.y = Math.PI / 2; m.userData.screen = true; o.screen = { m, ver: -1, src: null }; o.own.push(mat, geo, { dispose: () => mat.map.dispose() }); o.group.add(m);
+    }
     if (def.ray) {
       const r = rayOf(e), mat = new THREE.MeshBasicMaterial({ color: r.color, transparent: true, opacity: 0.4, depthWrite: false }), geo = new THREE.BoxGeometry(1, 0.025, 0.025); geo.translate(0.5, 0, 0);
       const m = new THREE.Mesh(geo, mat); m.position.set(r.x * V, r.y * V, 0); if (r.down) m.rotation.z = -Math.PI / 2; m.scale.x = o.range = r.len; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
@@ -134,6 +140,7 @@ export class View {
     this.place(o, e);
     return o;
   }
+  screenTex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }
   // görgősor: hosszanként egy példányosított háló, a forgást a rollTo() állítja
   makeRollers(o, list, h, ghost) {
     const by = new Map(); for (const r of list) { const k = r.len + (r.thin ? 't' : ''); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
@@ -209,6 +216,7 @@ export class View {
       if (o.belt) o.belt.offset.x = -Math.floor((((mv % 1) + 1) % 1) * 16) / 16;
       if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); if (i && i.e.type === 'szin') { const c = i.color || '#ffffff'; n.led.material.emissive.set(c); n.led.material.color.set(i.on ? c : '#595959'); o.beam.material.color.set(c); } }
       if (o.sign) this.drawSign(o, i ? i.count : 0);
+      if (o.screen && this.hmi) { const c = this.hmi.get(id), s = o.screen, mt = s.m.material; if (c && s.src !== c) { mt.map.dispose(); mt.map = this.screenTex(c.canvas); s.src = c; s.ver = c.ver; } if (c && s.ver !== c.ver) { s.ver = c.ver; mt.map.needsUpdate = true; } }
       if (n.lap) for (const k of ['lap', 'rud']) { const m = n[k]; if (!m) continue; const u = m.userData; if (u.move === 'x') m.position.x = u.base.x + mv; else m.position.y = u.base.y - mv; }
       if (n.ledSzelep) { glow('ledSzelep', i && i.on); glow('ledHatul', !i || i.move <= 0.02 * i.e.p.stroke); glow('ledElol', i && i.move >= 0.98 * i.e.p.stroke); }
       else if (n.led && !o.beam) glow('led', i && i.on);
@@ -242,7 +250,7 @@ export class View {
     const h = this.ray.intersectObjects(this.root.children, true)[0]; if (g) this.root.add(g);
     if (!h) return null;
     let o = h.object; while (o && !o.userData.id && !o.userData.part) o = o.parent;
-    return o ? { id: o.userData.id, part: o.userData.part, point: h.point, dist: h.distance } : null;
+    return o ? { id: o.userData.id, part: o.userData.part, point: h.point, dist: h.distance, uv: h.object.userData.screen && h.uv ? [h.uv.x, 1 - h.uv.y] : null } : null;
   }
   onPlane(ev, y) { this.setRay(ev); return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3()); }
   onFacing(ev, p) { this.setRay(ev); const n = this.cam.getWorldDirection(new THREE.Vector3()); return this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(p.x, p.y, p.z)), new THREE.Vector3()); }

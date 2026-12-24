@@ -880,6 +880,7 @@ three.js, Rapier, esbuild – rögzített verziók), build: `dist/TaltosGyar.htm
 | `src/scene.js` | `.tgyar` adatmodell (`normalizeScene`), I/O-címek (`bitAddr`, `freeAddr`, `ioProblems`), Studio-projekt készítése (`exportProject`) |
 | `src/sim.js` | fizika és működés (`Sim`, 10 ms-os rögzített lépés, `makeInst` elemenként `pre`/`post`/`sense`) – megjelenítés nélkül, Node-ban is |
 | `src/plc.js` | beépített PLC: a `core.js` fordítója és VM-je szimulált órával (`SoftPlc`) |
+| `src/hmi.js` | HMI-elem: a Studióban tervezett képek vászonra rajzolva, kapcsolat, érintés |
 | `src/walk.js`, `src/lamps.js` | séta a csarnokban / a jelzőoszlop lámpái (közös a gyakorlófallal) |
 | `src/sound.js` | számolt hangok (`createSound`, `HallEar`), a csarnok és a gyakorlófal közösen használja |
 | `src/view.js` / `src/ui.js` | Three.js megjelenítés / felület (`window.TaltosGyar` a tesztekhez) |
@@ -887,7 +888,7 @@ three.js, Rapier, esbuild – rögzített verziók), build: `dist/TaltosGyar.htm
 lépésenként visszaállítjuk. A `h` munkamagasság közös szint: minden elem ehhez igazodik. Elemforgatás `rot` = 0..3 × 90°. Vezérlés: `mode`
 'kezi' (kimenetek az I/O-táblából) vagy 'plc'. A `.taltos` a jelenetbe ágyazva mentődik; Chrome/Edge alatt a megnyitott fájlt figyeli, és a
 Studióban mentett program magától frissül (`watchPlc`). Kényszer (`sim.force`) = hibaszimulálás. Egy jelenetet egy PLC vezérel; a PLC-k közti
-kommunikáció, a HMI és az analóg jelek még nincsenek benne. Idegen gyárszimulátor neve a felületre nem kerülhet.
+kommunikáció és az analóg jelek még nincsenek benne. Idegen gyárszimulátor neve a felületre nem kerülhet.
 **Döntött pálya** (Gyár 0.4.0, a felhasználó kérésére, 2026-12-23): `lejto`, `kind` szalag / gorgos, `h` a pálya elején, `rise` előjeles emelkedés a végéig
 (a `fix` korlátozza: `SLOPE_MAX`, kb. 19° / 11°; az indítás / megállás itt lágyabb, különben a magas darab felborul, a vége 6..80 voxel). A pályatest a vízszintes szalag / görgősor modellje, nyírva (`def.shear`, csoportonként
 `shear: true`; a nézetben `deck` csoport, az ütközésvizsgálatban oszloponként eltolva), így a végei függőlegesek; a fizikában `wedge` hasáb.
@@ -950,11 +951,19 @@ Gyár 0.8.0 (a felhasználó kérésére, 2026-12-24): **jelzőoszlop** 1–5 l�
 színváltáskor a cím a lámpa helyét követi: `byPlace`, `setParam`; a falon `jelzo`, X1..Xn + közös X0 = M). **Séta a csarnokban** (`src/walk.js`: `Walker` = mozgás és ütközés, Node-ban is; `createWalk` = billentyűk, célzás, beállítóablak, gombnyomás, darab megfogása;
 Tab / „Séta” gomb): a járható felület a látható voxelekből jön (`collide.js` `solidsOf`/`boxTop`), a futó szalag és az emelő kocsija viszi a látogatót; séta közben az OrbitControls tiltva. **Járószintek**: `lepcso`, `hid`, `podium` (`top` = a járószint
 magassága, `STEP`, `stairLen`), példa: „Sétapálya”.
-Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
+**HMI-elem** (Gyár 0.9.0, Studio 0.19.0 – a felhasználó kérésére, 2026-12-24: „legyen egy lehelyezhető HMI elem … ami a stúdióból kommunikál”, a falon bekötve, „mint való életben”): `hmi`
+a csarnokban (állványos, bekötés nélkül) és a falon. A Studióban tervezett HMI-panel vagy webes HMI képei futnak rajta, élő értékekkel, érintéssel. Közös kód: `factory/src/hmi.js` – `HmiClient` (elemenként egy: 100 ms-os
+lekérdezés egyszerre egy kéréssel, íráslista, lenyomott gomb elengedése megszakadás után is, számbillentyűzet), `paintScreen` (a `hmi.js` objektumai és kinézetei vászonra; **új objektum vagy kinézet ide is kerüljön**), `HmiSet`, `hmiMirror`
+(kezelhető tükör a Tulajdonságok lapon és nagyban). Elem `hmi` paramétere = a HMI azonosítója, üres = automatikus (`chooseHmi`). Kérés: `{ id, sig, seq, idx, w }` → `{ sig, model }` (eltérő aláírásnál) vagy `{ vals }`; kiszolgálja a
+`T.hmiServe` (`hmisOf`, `compileHmiOf`, `hmiRead`, `hmiWrite` – csak írható változó): a Studio a `gyarlink.js` `hmi` üzenetével, a beépített PLC helyben (`SoftPlc.hmi`). A Studio csak a letöltött programhoz tartozó HMI-t adja (`gyarHmi`: a program CRC-je
+szerint; változás után a letöltéskori kép marad, amíg újra le nem töltik), és csak a szimulátort írja. A panel állapotbájtját (%IB) a Gyár hajtja (`marks`: 0 rendben, 1 nem válaszol).
+Falon: L+ / M (`loads` 'P') és **hálózati kábel** – új csatlakozófajta, `kind: 'net'` (egy aljzatba egy kábel; a `kind !== 'air'` / `=== 'el'` vizsgálatoknál figyelj rá) – vagy RS485 (A–A, B–B), aszerint, hogy a panel a projektben hogyan csatlakozik
+(`WallSim.hmiWhy`: hiányzó, felcserélt vagy feszültség alatti vezeték is). A PLC-ken ezért van A, B és NET csatlakozó; `halozat` = hálózati kapcsoló, csak 24 V-tal továbbít. A kijelző `ops` tétele `screen: true` (`pick` → `uv`); ha nincs kapcsolat, a kijelzőnél fogva is mozgatható. Példa: `addPanel` (examples.js).
+Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.test.js` (CI-ben is), `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`, `tests/ui_gyar_hmi.py`.
 
 ## Tesztek (minden változtatás után)
 ```
-(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots     # Táltos Gyár
+(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tests/gyar_hmi.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots && python3 tests/ui_gyar_hmi.py /tmp/shots     # Táltos Gyár
 node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
@@ -1036,4 +1045,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. ✓ Gyár 0.9.0: HMI-elem. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

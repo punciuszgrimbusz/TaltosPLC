@@ -2,7 +2,7 @@
 import T from '../../app/src/core.js';
 
 export class SoftPlc {
-  constructor() { this.sol = null; this.plc = null; this.vm = null; this.state = 'NINCS'; this.fault = ''; this.errors = []; this.warnings = []; this.tagAt = new Map(); this.scans = 0; }
+  constructor() { this.sol = null; this.plc = null; this.vm = null; this.state = 'NINCS'; this.fault = ''; this.errors = []; this.warnings = []; this.tagAt = new Map(); this.scans = 0; this.marks = new Map(); this.hcs = new Map(); }
   // projekt betöltése és fordítása; hibás programnál vm = null, de a változók és a hibák látszanak
   load(raw, plcId) {
     const sol = T.normalizeSolution(structuredClone(raw)), plcs = T.plcsOf(sol);
@@ -10,6 +10,7 @@ export class SoftPlc {
     const plc = plcs.find((p) => p.id === plcId) || plcs[0];
     T.autoAddrs(sol, plc);
     const c = T.compileProject(plc, T.plcContext(sol, plc));
+    this.compiled = c; this.hcs = new Map(); this.hmis = T.hmisOf(sol, plc); this.hmiKey = plc.id + '|' + c.crc;
     this.sol = sol; this.plc = plc; this.vm = null; this.fault = ''; this.state = 'STOP';
     this.errors = c.errors.map((e) => this.where(e)); this.warnings = (c.warnings || []).map((e) => this.where(e));
     this.tagAt = new Map();
@@ -34,9 +35,18 @@ export class SoftPlc {
   stop() { if (this.state !== 'NINCS') { this.state = 'STOP'; if (this.vm) this.vm.mem[1].fill(0); } }
   setIn(a, v) { if (this.vm) this.vm.setBit(0, a.offset, a.bit, v); }
   out(a) { return this.vm && this.state === 'RUN' ? this.vm.getBit(1, a.offset, a.bit) : 0; }
+  // ---- HMI-elemek: ugyanaz a kérés, mint a Studio felé, de helyben, azonnali válasszal ----
+  get ready() { return !!this.vm && this.state !== 'NINCS'; }
+  hmi(cid, req, fn) {
+    if (!this.vm) { fn({ seq: req.seq, err: 'program' }); return; }
+    if (!this.hcs.has(req.id)) this.hcs.set(req.id, T.compileHmiOf(this.sol, this.plc, req.id, this.compiled));
+    const hc = this.hcs.get(req.id);
+    fn(Object.assign({ seq: req.seq }, !hc ? { err: 'nincs' } : !hc.ok ? { err: 'hiba: ' + hc.errors[0].msg } : T.hmiServe(hc, this.vm, req)));
+  }
   // egy szimulációs lépés alatt esedékes PLC-ciklusok (now, until: szimulált ms)
   scanUntil(now, until) {
     if (this.state !== 'RUN') return;
+    for (const [o, v] of this.marks) this.vm.mem[0][o] = v;
     while (this.next < until) {
       const t = Math.max(now, this.next);
       const ok = this.vm.scan(t >>> 0, this.first);
