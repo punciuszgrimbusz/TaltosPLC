@@ -63,6 +63,7 @@ export class StudioLink {
   begin() { this.in.fill(0); this.mask.fill(0); }
   setIn(a, v) { const b = 1 << a.bit; this.mask[a.offset] |= b; if (v) this.in[a.offset] |= b; else this.in[a.offset] &= ~b; }
   out(a) { return this.online ? this.q[a.offset] >> a.bit & 1 : 0; }
+  outByte(o) { return this.online ? this.q[o] : 0; }
   scanUntil() { this.flush(); }
   flush() { if (!this.active || !this.cur) return; for (const m of [this.marks, this.bus]) for (const [o, v] of m) { this.in[o] = v; this.mask[o] = 255; } this.sentAt = this.now(); this.send({ t: 'io', sid: this.cur.sid, plc: this.cur.plc.id, seq: ++this.seq, in: this.in, mask: this.mask, scene: this.scene }); }
   // életjel szünetben és álló gépnél, a Studio keresése, megszakadás figyelése. A háttérben is futó óra hívja.

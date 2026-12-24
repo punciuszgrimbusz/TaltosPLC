@@ -910,3 +910,6 @@ button.rk { cursor: pointer; }
 .rack-ch { max-height: 420px; overflow: auto; }
 .rack-ch .mono { font-family: var(--mono); padding: 0 8px; }
 .io-mod { margin-top: 6px; } .io-mod summary { cursor: pointer; font-size: 12px; }
+/* ipari switch és szimulációs eszközök a hálózati nézetben (0.21.0) */
+.nv-sw { width: 180px; } .nv-sw.free { border-style: dashed; } .nv-sw .nv-ic { color: #1f9d55; } .nv-a.bad { color: var(--err, #c0392b); }
+.nv-sim { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }

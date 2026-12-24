@@ -28,7 +28,7 @@ with sync_playwright() as p:
     gy.click('[data-tab="plc"]'); gy.wait_for_selector('#st-project'); gy.click('#st-project'); st.click('.modal-bg button:has-text("Megnyitás"), .modal button:has-text("Megnyitás")', timeout=15000); st.wait_for_timeout(400)
     st.bring_to_front(); st.keyboard.press('Control+l'); st.click('button:has-text("Betöltés")'); gy.bring_to_front()
     byte = "(n) => { const S = TaltosStudio.S, a = TPLC.parseAddress(S.project.tags.find((t) => t.name === n).addr); return S.sim.vm.mem[0][a.offset]; }"; word = byte.replace('S.sim.vm.mem[0][a.offset]', 'S.sim.vm.mem[0][a.offset] * 256 + S.sim.vm.mem[0][a.offset + 1]')
-    gy.wait_for_function('F.sim.heat === 1500 && F.sim.mist === 300', timeout=25000); check(True, 'hideg, száraz szoba: a Studio programja bekapcsolja a radiátort és a párásítót')
+    gy.wait_for_function('F.sim.heat === 2500 && F.sim.mist === 1000', timeout=25000); check(True, 'hideg, száraz szoba: a Studio programja bekapcsolja a radiátort és a párásítót')
     # szobaadatok a Tulajdonságok lapon
     gy.click('[data-tab="elem"]'); check(gy.locator('[data-room]').count() >= 3, 'a szoba beállításai a Tulajdonságok lapon'); gy.locator('[data-room="speed"]').first.fill('60'); gy.keyboard.press('Tab'); check(gy.evaluate('F.doc.room.speed') == 60, 'a szoba órája állítható')
     gy.wait_for_function('F.sim.room.t > 12', timeout=60000); near = lambda: abs(st.evaluate(word, 'B1_Homerseklet_Nyers') / 10 - gy.evaluate("F.sim.st.get(elem('B1').id).mt")); diffs = []

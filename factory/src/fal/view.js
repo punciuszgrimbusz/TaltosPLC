@@ -100,11 +100,11 @@ export class FalView {
     this.led.heat.material.color.setHex(sim.heat ? 0xff5a30 : 0x3a1512); this.led.mist.material.color.setHex(sim.mist ? 0x50e070 : 0x12301a); this.led.vent.material.color.setHex(sim.vent ? 0x50e070 : 0x12301a);
     if (key !== D.was) { D.was = key; const g = D.c.getContext('2d'); g.fillStyle = '#12181b'; g.fillRect(0, 0, 512, 320); g.textBaseline = 'middle'; g.font = '600 30px Inter, system-ui, sans-serif'; g.fillStyle = '#9fb0b8'; g.textAlign = 'left'; g.fillText('Szoba', 28, 36); g.font = '500 28px Inter, system-ui, sans-serif'; g.fillText(oil, 28, 288); g.font = '700 92px Inter, system-ui, sans-serif'; rows.forEach(([s, k], i) => { g.fillStyle = k; g.fillText(s, 28, 108 + i * 102); }); D.t.needsUpdate = true; }
     // a készülékek hálózati vezetéke: a konnektortól a fal alján, a munkapad fölött balra, le a készülékig
-    for (const [type, end] of [['radiator', [-2460, 40 - BASE * 1000, 120]], ['parasito', [-1930, 540 - BASE * 1000, 110]], ['szellozteto', [-3550, 1150, -90]]]) {
+    for (const [type, end] of [['radiator', [-2460, 40 - BASE * 1000, 120]], ['parasito', [-1930, 540 - BASE * 1000, 110]], ['szellozteto', [-3550, 1150, -90]], ['futesvez', [-2460, 40 - BASE * 1000, 110]], ['paravez', [-1930, 540 - BASE * 1000, 100]], ['szellvez', [-3550, 1150, -90]]]) {
       const it = doc.items.find((i) => i.type === type), k = it ? it.x + '|' + it.y + '|' + it.rot : '', o = (this.cords = this.cords || {})[type] || (this.cords[type] = { k: '', m: null }); if (o.k === k) continue; o.k = k; this.dirty = true;
       if (o.m) { this.root.remove(o.m); o.m.geometry.dispose(); o.m = null; } if (!it) continue;
-      const [x, y] = toWall(it, 0, 0), d = { radiator: 0, parasito: 14, szellozteto: 28 }[type], low = -75 - d, V3 = (...p) => new THREE.Vector3(...p), pts = [V3(x, y, 20), V3(x, Math.max(low + 60, y - 120), 12), V3(x, low + 40, 14), V3(x - 40, low, 40), V3(-1500, low, 40), V3(-1700, low - 10, 50)];
-      if (x < -1450) pts.splice(4, 1); if (type === 'radiator') pts.push(V3(-1780, -540, 50), V3(-2100, -588, 60), V3(end[0] + 60, -588, 100)); if (type === 'szellozteto') pts.push(V3(-1790, -560, 0), V3(-2100, -590, -90), V3(-3440, -590, -108), V3(-3550, -500, -110), V3(-3550, 200, -112)); pts.push(V3(...end));
+      const [x, y] = toWall(it, 0, 0), d = { radiator: 0, parasito: 14, szellozteto: 28, futesvez: 42, paravez: 56, szellvez: 70 }[type], low = -75 - d, V3 = (...p) => new THREE.Vector3(...p), pts = [V3(x, y, 20), V3(x, Math.max(low + 60, y - 120), 12), V3(x, low + 40, 14), V3(x - 40, low, 40), V3(-1500, low, 40), V3(-1700, low - 10, 50)];
+      if (x < -1450) pts.splice(4, 1); if (end[0] === -2460) pts.push(V3(-1780, -540, 50), V3(-2100, -588, 60), V3(end[0] + 60, -588, 100)); if (end[0] === -3550) pts.push(V3(-1790, -560, 0), V3(-2100, -590, -90), V3(-3440, -590, -108), V3(-3550, -500, -110), V3(-3550, 200, -112)); pts.push(V3(...end));
       o.m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 120, 4, 6), this.cordMat = this.cordMat || new THREE.MeshLambertMaterial({ color: 0xd9d7cd })); o.m.castShadow = true; this.root.add(o.m);
     }
   }
@@ -113,9 +113,12 @@ export class FalView {
     const g = this.pal = new THREE.Group(), PW = PAL.w, PH = PAL.h, k = 2.6, c = document.createElement('canvas'), q = c.getContext('2d'); g.position.set(PAL.x0, 0, 0); g.rotation.y = -PAL.a; this.root.add(g); this.tiles = [];
     c.width = PW * k; c.height = PH * k; q.scale(k, k); q.fillStyle = '#2b343a'; q.fillRect(0, 0, PW, PH); q.fillStyle = '#e0ae24'; q.fillRect(0, 0, PW, 8); q.textBaseline = 'middle';
     // csoportonként folyamatosan, egy sorban több kis csoport is elfér
-    const cw = (PW - 40) / PAL.cols, ch = 196, hh = 34; let col = 0, row = 0;
+    const byCat = (cat) => Object.keys(PARTS).filter((t) => PARTS[t].cat === cat), cw = (PW - 40) / PAL.cols, hh = 34; let col = 0, row = 0;
+    // a sormagasság a sorok számához igazodik, így új elemekkel sem lóg le semmi a tábla aljáról
+    for (const cat of CATS) { const n = byCat(cat).length; if (col && col + n > PAL.cols) { col = 0; row++; } for (let i = 0; i < n; i++) { if (col >= PAL.cols) { col = 0; row++; } col++; } }
+    const ch = Math.min(196, Math.floor((PH - 36) / (row + 1)) - hh), oh = Math.min(88, ch - 90); col = row = 0;
     for (const cat of CATS) {
-      const list = Object.keys(PARTS).filter((t) => PARTS[t].cat === cat); if (col && col + list.length > PAL.cols) { col = 0; row++; }
+      const list = byCat(cat); if (col && col + list.length > PAL.cols) { col = 0; row++; }
       list.forEach((t, i) => {
         if (col >= PAL.cols) { col = 0; row++; } const x = 20 + col * cw, y = 24 + row * (ch + hh);
         if (!i || !col) { const n = Math.min(list.length - i, PAL.cols - col); q.fillStyle = '#f0b93a'; q.font = '600 19px Inter, system-ui, sans-serif'; q.textAlign = 'left'; if (!i) q.fillText(cat, x + 6, y + 18, n * cw - 10); q.fillStyle = '#55626a'; q.fillRect(x + 6, y + hh - 3, n * cw - 12, 2); }
@@ -128,7 +131,7 @@ export class FalView {
     const side = new THREE.MeshStandardMaterial({ color: 0x3a444b, roughness: 0.6 }), m = new THREE.Mesh(new THREE.BoxGeometry(PW, PH, 30), [0, 1, 2, 3, 4, 5].map((i) => (i === 4 ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }) : side))); m.position.set(PW / 2, PH / 2, -15); m.castShadow = m.receiveShadow = true; g.add(m);
     for (const x of [60, PW - 60]) { const l = new THREE.Mesh(new THREE.BoxGeometry(50, BASE * 1000 + 100, 40), side); l.position.set(x, -BASE * 500 + 50, -50); l.castShadow = true; g.add(l); const f = new THREE.Mesh(new THREE.BoxGeometry(60, 40, 420), side); f.position.set(x, -BASE * 1000 + 20, 0); f.castShadow = f.receiveShadow = true; g.add(f); }
     for (const t of this.tiles) {
-      const d = PARTS[t.type], o = this.make({ type: t.type, name: d.prefix, p: Object.assign(defaults(t.type), d.cyl ? { stroke: 80 } : {}), rot: 0, x: 0, y: 0, sw: {} }), w = o.s.w + (d.cyl ? 60 : 30), s = Math.min(1, (t.x1 - t.x0 - 16) / w, 88 / (o.s.h + 24)); o.g.scale.setScalar(s); o.g.position.set((t.x0 + t.x1) / 2 - (d.cyl ? 24 * s : 0), t.y1 - 52, 0); g.add(o.g);
+      const d = PARTS[t.type], o = this.make({ type: t.type, name: d.prefix, p: Object.assign(defaults(t.type), d.cyl ? { stroke: 80 } : {}), rot: 0, x: 0, y: 0, sw: {} }), w = o.s.w + (d.cyl ? 60 : 30), s = Math.min(1, (t.x1 - t.x0 - 16) / w, oh / (o.s.h + 24)); o.g.scale.setScalar(s); o.g.position.set((t.x0 + t.x1) / 2 - (d.cyl ? 24 * s : 0), t.y1 - 8 - oh / 2, 0); g.add(o.g);
     }
     this.fuse(g);
     const hi = this.palHi = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffb01f })); hi.visible = false; g.add(hi);
@@ -293,8 +296,8 @@ export class FalView {
   puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 320); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
   // kiáramló levegő: apró kockák a nyitott csatlakozónál
   blow(doc, sim, dt, ropes) {
-    { const f = this.fan; f.v += ((sim.vent ? 6 + sim.vent / 60 : 0) - f.v) * Math.min(1, dt * 1.6); if (f.v > 0.02) f.hub.rotation.z -= f.v * dt; }
-    if (sim.mist && Math.random() < dt * 22 * (0.4 + sim.mist / 500)) { const r = () => Math.random() - 0.5, s = this.steam; this.cloud.push({ x: s.x + r() * 20, y: s.y, z: s.z + r() * 20, vx: 18 + r() * 40, vy: 190 + r() * 60, vz: r() * 40, t: 0, s: 14, life: 1.7, k: 0.9, grow: 42 }); }
+    { const f = this.fan; f.v += ((sim.vent ? 4 + sim.vent / 50 : 0) - f.v) * Math.min(1, dt * 1.6); if (f.v > 0.02) f.hub.rotation.z -= f.v * dt; }
+    if (sim.mist && Math.random() < dt * 22 * (0.4 + Math.min(2, sim.mist / 700))) { const r = () => Math.random() - 0.5, s = this.steam; this.cloud.push({ x: s.x + r() * 20, y: s.y, z: s.z + r() * 20, vx: 18 + r() * 40, vy: 190 + r() * 60, vz: r() * 40, t: 0, s: 14, life: 1.7, k: 0.9, grow: 42 }); }
     const tip = ropes && ropes.map.get('*');
     for (const l of sim.leaks) if (l.loose) this.jet(l, tip, dt); else if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; this.cloud.push({ x, y, z: l.port.z, vx: dx * 420 + r() * 160, vy: dy * 420 + r() * 160, vz: 60 + r() * 120, t: 0 }); }
     const M4 = new THREE.Matrix4(); this.cloud = this.cloud.filter((c) => (c.t += dt) < (c.life || 0.45)); this.cloud.forEach((c, i) => { const k = Math.exp(-(c.k || 4) * c.t), s = c.grow ? (c.s + c.t * c.grow) * Math.min(1, (c.life - c.t) * 2) : (c.s || 4) + c.t * 26; c.x += c.vx * k * dt; c.y += c.vy * k * dt; c.z += c.vz * k * dt; M4.makeScale(s, s, s).setPosition(c.x, c.y, c.z); this.puff.setMatrixAt(i, M4); }); this.puff.count = this.cloud.length; this.puff.instanceMatrix.needsUpdate = true;

@@ -9,15 +9,16 @@ export const roomParams = (r) => { if (r && !r.v && +r.t0 === 16) r = Object.ass
 // ennyi vízgőz fér a levegőbe (g/m³)
 export const sat = (t) => 1324.4 * Math.exp(17.62 * t / (243.12 + t)) / (273.15 + t);
 const VOL = 30, CROOM = 3e5, LOSS = 60, FRESH = 1 / 3600, AIR = 1206;        // m³; J/K (levegő, falak, bútor); W/K; légcsere 1/s; a levegő hőtárolása J/(m³K)
-const COIL = 1e4, FIN = 30;                                        // az olajtöltet hőtárolása (J/K) és hőleadása (W/K)
+const COIL = 1e4, FIN = 30, HOT = 50;                              // az olajtöltet hőtárolása (J/K), hőleadása (W/K), és ennyivel melegebb az olaj a szobánál névleges teljesítményen
 export class Room {
   constructor(p) { this.reset(p); }
   reset(p) { this.t = this.oil = p.t0; this.w = this.w0(p); }
   w0(p) { return sat(p.t0) * p.rh0 / 100; }
   get rh() { return Math.min(100, this.w / sat(this.t) * 100); }
   // heat: a radiátor villamos teljesítménye (W), mist: a párásító teljesítménye (g/h), vent: a szellőztető légárama (m³/h) – ugyanolyan levegőt hoz be, amilyenre a szoba magától is visszaáll
-  step(dt, p, heat, mist, vent = 0) {
-    const s = dt * p.speed, air = vent / 3600, fin = FIN * (this.oil - this.t);       // a forró olaj kikapcsolás után is fűt: ettől lendül túl a hőmérséklet
+  // rated: a radiátor névleges teljesítménye – az erősebbnek nagyobb a felülete, így az olaja nem forróbb
+  step(dt, p, heat, mist, vent = 0, rated = 0) {
+    const s = dt * p.speed, air = vent / 3600, fin = Math.max(FIN, rated / HOT) * (this.oil - this.t);       // a forró olaj kikapcsolás után is fűt: ettől lendül túl a hőmérséklet
     this.oil += (heat - fin) / COIL * s; this.t += (fin - (LOSS + air * AIR) * (this.t - p.t0)) / CROOM * s;
     this.w += (mist / 3600 / VOL - (FRESH + air / VOL) * (this.w - this.w0(p))) * s; this.w = Math.min(this.w, sat(this.t));      // telítve lecsapódik
   }

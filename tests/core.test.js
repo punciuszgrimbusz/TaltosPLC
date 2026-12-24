@@ -1441,4 +1441,56 @@ test('Szimulált CPU (Táltos SIM): modulsor, címek, CPU-váltás (0.18.0)', ()
   // más CPU-n nem jelenik meg a modulsor
   assert.ok(!T.isVirtual(T.normalizeProject(T.createProject()).device));
 });
+test('Klímavezérlők: szimulációs eszköz RS485-ön és Etherneten, switch (0.21.0)', () => {
+  const T = require('../app/src/core.js');
+  const sol = T.normalizeSolution(T.createSolution('Klima'));
+  const plc = T.createPlc(T.SIM_CPU, 'PLC_1'); sol.devices.push(plc);
+  assert.strictEqual(T.netIfOf(plc.device).medium, 'eth');
+  const add = (id, conn) => { const d = T.createFieldDevice(sol, T.findTdd(sol, id)); d.conn = conn; d.ip = conn === 'eth' ? (T.SIM_DEVS[id] || { ip: '' }).ip : ''; d.master = plc.id; sol.devices.push(d); T.assignFieldAddrs(sol, plc, d); return d; };
+  const f = add('taltos-sim-futes', 'eth'), p = add('taltos-sim-para', 'rtu');
+  plc.tags = [f, p].flatMap((d) => T.fieldDeviceTags(sol, d));
+  // Etherneten egy állapotbájt van, RS485-ön kérésenként egy
+  assert.deepStrictEqual([T.fieldStatusCount(f, T.findTdd(sol, f.tdd)), T.fieldStatusCount(p, T.findTdd(sol, p.tdd))], [1, 2]);
+  assert.ok(plc.tags.some((t) => t.name === f.name + '_Kesz' && t.type === 'Bool'));
+  assert.ok(T.isSolution(JSON.parse(JSON.stringify(sol))));
+  const c = T.compileProject(plc, T.plcContext(sol, plc));
+  assert.deepStrictEqual(c.errors, []);
+  const vm = new T.VM(); vm.load(c.image);
+  assert.deepStrictEqual(vm.header.tcpLinks.map((x) => [x.ip, x.host, x.items.map((i) => i.fc)]), [['192.168.0.11', '', [4, 6]]]);
+  const bus = T.busOf(vm, []);
+  assert.deepStrictEqual([bus.items.length, bus.tcp.length, bus.tcp[0].ip], [2, 1, '192.168.0.11']);
+  // a Studio szimulátora: a vezérlők maguk válaszolnak
+  const devs = [f, p].map((d) => ({ conn: d.conn, slave: d.slave, ip: d.ip, sim: T.simDevice(d.tdd) }));
+  const off = (a) => T.parseAddress(a).offset;
+  const run = (s, state, en = true) => { for (let t = 0; t < s * 10; t++) { now += 100; for (const d of devs) T.simDevStep(d.sim, 0.1, { power: true, en }); T.simComm([{ plc, vm, run: state, devs }], now); } };
+  let now = 1000;
+  const rd = (d) => { const o = off(d.iAddr) + 2; return vm.mem[0][o] << 8 | vm.mem[0][o + 1]; }, wr = (d, v) => { const o = off(d.qAddr); vm.mem[1][o] = v >> 8; vm.mem[1][o + 1] = v & 255; };
+  wr(f, 2500); wr(p, 9000); run(4, true);
+  assert.deepStrictEqual([rd(f), rd(p)], [2500, 2000]);                     // a névleges érték fölé nem megy
+  assert.strictEqual(vm.mem[0][off(f.iAddr)], 0b00111);                      // Kesz, Uzem, Engedely
+  assert.deepStrictEqual([vm.mem[0][off(f.statusAddr)], vm.mem[0][off(p.statusAddr)]], [0, 0]);
+  run(1, true, false); assert.strictEqual(rd(f), 0);                         // engedélyező jel nélkül áll
+  run(3, true); assert.strictEqual(rd(f), 2500);
+  run(5, false); assert.strictEqual(rd(f), 0); assert.strictEqual(vm.mem[0][off(f.iAddr)] & 16, 16);   // PLC STOP: felügyeleti idő
+  // táp nélkül nem válaszol, ismeretlen regiszterre kivétel
+  const x = T.simDevice('taltos-sim-szell'); assert.strictEqual(T.simDevPdu(x, [4, 0, 0, 0, 2]), null);
+  T.simDevStep(x, 0.1, { power: true }); assert.deepStrictEqual(T.simDevPdu(x, [4, 0, 9, 0, 1]), [0x84, 2]);
+  // hibák: nincs IP, foglalt IP, más hálózat, nem tud Ethernetet
+  const err = () => T.plcContext(sol, plc).fieldErrors.filter((e) => !e.warn).map((e) => e.msg).join('|');
+  assert.strictEqual(err(), '');
+  f.ip = ''; assert.ok(/nincs IP-címe/.test(err())); f.ip = '192.168.5.9'; assert.ok(/más alhálózatban/.test(err())); f.ip = '192.168.0.11';
+  const v = add('taltos-sim-szell', 'eth'); v.ip = f.ip; assert.ok(/IP-címet/.test(err())); v.ip = '192.168.0.13';
+  const xy = add('xy-md02', 'eth'); xy.ip = '192.168.0.20'; assert.ok(/nincs Ethernet-portja/.test(err())); sol.devices.pop();
+  assert.notStrictEqual(T.freePlcIp(sol, null), '192.168.0.11');
+  // switch: három vezetékes eszköznél kell, az öt port elfogyhat
+  const sn = T.addSubnet(sol); plc.device.netIf.subnet = sn.id;
+  assert.ok(/nincs switch/.test(T.switchProblem(sol, sn.id)));
+  const sw = T.createSwitch(sol, 'sw5'); sw.subnet = sn.id; sol.devices.push(sw); assert.strictEqual(T.switchProblem(sol, sn.id), '');
+  for (let k = 0; k < 3; k++) { const d = add('taltos-sim-futes', 'eth'); d.ip = '192.168.0.' + (30 + k); }
+  assert.ok(/csak 5 port/.test(T.switchProblem(sol, sn.id)));
+  const re = T.normalizeSolution(JSON.parse(JSON.stringify(sol)));
+  assert.ok(re.devices.some((d) => d.type === 'netsw' && d.subnet === sn.id) && re.devices.some((d) => d.conn === 'eth' && d.ip === '192.168.0.11'));
+  // valódi lapon a firmware kerete (4 partner) marad
+  assert.deepStrictEqual([T.mbtLimits(plc.device), T.mbtLimits(T.createPlc('taltos-c6c', 'A').device)], [[16, 64], [4, 16]]);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

@@ -35,7 +35,8 @@ export class SoftPlc {
   stop() { if (this.state !== 'NINCS') { this.state = 'STOP'; if (this.vm) this.vm.mem[1].fill(0); } }
   setIn(a, v) { if (this.vm) this.vm.setBit(0, a.offset, a.bit, v); }
   out(a) { return this.vm && this.state === 'RUN' ? this.vm.getBit(1, a.offset, a.bit) : 0; }
-  // a program Modbus RTU-tételei, a falon lévő eszközök ezekre felelnek
+  outByte(o) { return this.vm && this.state === 'RUN' ? this.vm.mem[1][o] : 0; }
+  // a program Modbus-tételei (RS485, tcp: Ethernet), a falon lévő eszközök ezekre felelnek
   get modbus() { if (this.busVm !== this.vm) { this.busVm = this.vm; this.busDef = T.busOf(this.vm); } return this.busDef; }
   // ---- HMI-elemek: ugyanaz a kérés, mint a Studio felé, de helyben, azonnali válasszal ----
   get ready() { return !!this.vm && this.state !== 'NINCS'; }
