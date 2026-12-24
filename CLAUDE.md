@@ -968,6 +968,9 @@ hibánál a kivétel kódja; `tdd` = a Studio eszközleírója), `radiator` és 
 Modbus-tételeit a `T.busOf` adja (Studio: `info` üzenet `plcs[].bus`, beépített PLC: `SoftPlc.modbus`); a `WallSim.field` a tételenkénti időközzel felel rájuk, az adat és az állapotbájt (0 / 1 / 2 / 0x80 + kód) a PLC %I-területére kerül
 (`c.bus`), STOP-ban is. Amit a Studióban másik szimulált PLC szolgál ki, azt a Gyár nem írja. Hiba oka: `busWhy` (táp, `rtuWhy`, sebesség), az Ellenőrzés az azonos címet és a nem kérdezett címet is jelzi. Új terepi eszköz: `PARTS` tétel `regs`-szel és `tdd`-vel;
 az `exportWall` terepi eszközként viszi át a projektbe. Példa: „A szoba klímája”.
+**Szellőztetés** (Gyár 0.11.0, a felhasználó kérésére, 2026-12-24: „a párásítás és fűtés ellentéteként szellőztetés is legyen … a szoba 35% és 10C°-ra törekedjen klassan visszaesni”): `szellozteto` (`room: 'vent'`, légáram m³/h) = a falba
+épített ventilátor konnektora (`FalView.fan`, forgó lapátok); a friss levegő állapota a szoba nyugalmi értéke (`t0`, `rh0`; alap 10 °C, 35 %), ezért a szellőztetés ugyanoda viszi a szobát, ahová magától is visszaáll, csak sokkal gyorsabban. `doc.room.v` = 2: a régi fal
+változatlanul hagyott 16 °C-a betöltéskor 10 lesz. A példa programja 2 °C / 6 % túllépésnél szellőztet, közben nem párásít; a HMI-ről kézzel is indítható.
 Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.test.js` (CI-ben is), `tests/ui_gyar_klima.py`, `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`, `tests/ui_gyar_hmi.py`.
 
 ## Tesztek (minden változtatás után)
@@ -1054,4 +1057,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. ✓ Gyár 0.9.0: HMI-elem. ✓ Gyár 0.10.0: a szoba klímája (RS485-ös érzékelő, olajradiátor, párásító). Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. ✓ Gyár 0.9.0: HMI-elem. ✓ Gyár 0.10.0: a szoba klímája (RS485-ös érzékelő, olajradiátor, párásító). ✓ Gyár 0.11.0: szellőztetés. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

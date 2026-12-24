@@ -219,7 +219,7 @@ export function createFal(env) {
     eye += (stand() - eye) * Math.min(1, dt * 12); m.y = lastY = feet + eye;
   }
   // ---------------- hang ----------------
-  function sounds() { const s = F.sim.sounds.splice(0), seen = new Set(); for (const [k, , v] of s) if (!seen.has(k)) { seen.add(k); noise(k, k === 'koppan' ? Math.min(2, 0.8 + (v || 0) * 1.25) : 1); } if (snd.ready) snd.level('hiss', F.on ? Math.min(0.09, F.sim.leaks.reduce((a, l) => a + l.q, 0) * 0.022) : 0); }
+  function sounds() { const s = F.sim.sounds.splice(0), seen = new Set(); for (const [k, , v] of s) if (!seen.has(k)) { seen.add(k); noise(k, k === 'koppan' ? Math.min(2, 0.8 + (v || 0) * 1.25) : 1); } if (snd.ready) snd.level('motor', F.on && F.sim.vent ? 0.012 : 0, 1.3); if (snd.ready) snd.level('hiss', F.on ? Math.min(0.09, F.sim.leaks.reduce((a, l) => a + l.q, 0) * 0.022) : 0); }
 
   // ---------------- időzítés, rajzolás ----------------
   function pump(dt, t) { if (!F.sim) return; acc = Math.min(0.1, acc + dt); while (acc >= DT) { acc -= DT; F.sim.step(); } if (t !== undefined) pumpHmi(t); }
@@ -294,7 +294,7 @@ export function createFal(env) {
       if (!F.doc.items.length) p.append(h('p', {}, 'Válassz elemet balról, és tedd a falra. Levegőhöz levegő-előkészítő, áramhoz tápegység kell. Utána kattints egy csatlakozóra, majd a másikra: így kötsz csövet vagy vezetéket.'));
       p.append(h('h4', {}, 'Csövek és vezetékek'), h('div', { class: 'row' }, btn('tidy-all', 'Mindet elrendezi', () => change(() => { Mo.tidy(F.doc); }), { disabled: !F.doc.cables.length, title: 'Derékszögű nyomvonal az elemek között, bilincsekkel' }), btn('loose-all', 'Mind lógjon', () => loosen(), { disabled: !F.doc.cables.length })),
         check('fal-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), check('fal-amps', 'Áram mutatása a vezetékeken (V)', F.amps, setAmps), check('fal-sound', 'Hang', snd.on, (v) => snd.set(v)), check('fal-fps', 'Képkockaszám mutatása a képen', F.fps, (v) => { F.fps = v; showFps(); }));
-      p.append(h('h4', {}, 'A szoba levegője'), infoBox(() => { const R = F.sim.room; return [['Hőmérséklet', fmt(R.t) + ' °C'], ['Páratartalom', Math.round(R.rh) + ' %'], ['Fűtés', F.sim.heat ? F.sim.heat + ' W' : 'ki'], ['Párásítás', F.sim.mist ? F.sim.mist + ' g/h' : 'ki']]; }));
+      p.append(h('h4', {}, 'A szoba levegője'), infoBox(() => { const R = F.sim.room; return [['Hőmérséklet', fmt(R.t) + ' °C'], ['Páratartalom', Math.round(R.rh) + ' %'], ['Fűtés', F.sim.heat ? F.sim.heat + ' W' : 'ki'], ['Párásítás', F.sim.mist ? F.sim.mist + ' g/h' : 'ki'], ['Szellőztetés', F.sim.vent ? F.sim.vent + ' m³/h' : 'ki']]; }));
       for (const q of ROOM) p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-room': q.key, min: q.min, max: q.max, step: q.step, value: F.doc.room[q.key], onchange: (e) => { change(() => { F.doc.room = roomParams(Object.assign({}, F.doc.room, { [q.key]: e.target.value })); }); renderSide(); } }), h('span', {}, q.unit)))); return;
     }
     if (s.k === 'kabel') return paneCable(p, cable(s.id));

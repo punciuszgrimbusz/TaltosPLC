@@ -1,4 +1,4 @@
-# A szoba klímája a gyakorlófalon: XY-MD02 az RS485-buszon, olajradiátor és párásító, a szabályozó programot a Studio szimulátora futtatja.
+# A szoba klímája a gyakorlófalon: XY-MD02 az RS485-buszon, olajradiátor, párásító és szellőztető, a szabályozó programot a Studio szimulátora futtatja.
 # Futtatás: node tools/build.js && (cd factory && npm run build) && python3 tests/ui_gyar_klima.py [kimeneti_mappa]
 import sys, os, shutil, tempfile, threading, functools, http.server
 from playwright.sync_api import sync_playwright
@@ -31,11 +31,17 @@ with sync_playwright() as p:
     gy.wait_for_function('F.sim.heat === 1500 && F.sim.mist === 300', timeout=25000); check(True, 'hideg, száraz szoba: a Studio programja bekapcsolja a radiátort és a párásítót')
     # szobaadatok a Tulajdonságok lapon
     gy.click('[data-tab="elem"]'); check(gy.locator('[data-room]').count() >= 3, 'a szoba beállításai a Tulajdonságok lapon'); gy.locator('[data-room="speed"]').first.fill('60'); gy.keyboard.press('Tab'); check(gy.evaluate('F.doc.room.speed') == 60, 'a szoba órája állítható')
-    gy.wait_for_function('F.sim.room.t > 17', timeout=60000); near = lambda: abs(st.evaluate(word, 'B1_Homerseklet_Nyers') / 10 - gy.evaluate("F.sim.st.get(elem('B1').id).mt")); diffs = []
+    gy.wait_for_function('F.sim.room.t > 12', timeout=60000); near = lambda: abs(st.evaluate(word, 'B1_Homerseklet_Nyers') / 10 - gy.evaluate("F.sim.st.get(elem('B1').id).mt")); diffs = []
     for _ in range(8): diffs.append(near()); gy.wait_for_timeout(400)
     check(st.evaluate(byte, 'B1_Allapot') == 0 and min(diffs) < 0.3, 'a Studio ugyanazt a hőmérsékletet látja, mint az érzékelő: ' + str([round(x, 2) for x in diffs]))
     gy.evaluate("Object.assign(F.me, { x: -1.45, y: 1.62, z: 1.95, yaw: 0.55, pitch: -0.2 })"); gy.wait_for_timeout(900); gy.screenshot(path=out + '/gyar_klima_szoba.png')
-    gy.wait_for_function('F.sim.room.t > 21.5 && F.sim.heat === 0', timeout=90000); check(True, 'a kért hőmérsékletnél a radiátor kikapcsol')
+    gy.evaluate('F.sim.room.t = 20.5')   # a felfűtés elejét átugorjuk
+    gy.wait_for_function('F.sim.room.t > 21.5 && F.sim.heat === 0', timeout=240000); check(True, 'a kért hőmérsékletnél a radiátor kikapcsol')
+    # szellőztetés kézzel: a szoba látványosan visszaesik
+    setm = "([n, v]) => { const S = TaltosStudio.S, a = TPLC.parseAddress(S.project.tags.find((t) => t.name === n).addr), m = S.sim.vm.mem[2]; m[a.offset] = v ? m[a.offset] | 1 << a.bit : m[a.offset] & ~(1 << a.bit); }"
+    st.evaluate(setm, ['Szell_kezi', 1]); st.evaluate(setm, ['Uzem', 0]); gy.wait_for_function('F.sim.vent === 300 && !F.sim.heat', timeout=10000); check(gy.locator('text=300 m³/h').count() > 0, 'szellőztetés kézzel')
+    gy.evaluate("Object.assign(F.me, { x: -2.1, y: 1.62, z: 2.6, yaw: 0.35, pitch: -0.08 })"); gy.wait_for_timeout(900); gy.screenshot(path=out + '/gyar_klima_szelloztet.png')
+    gy.wait_for_function('F.sim.room.t < 14', timeout=240000); check(True, 'szellőztetve visszaesik a hőmérséklet'); st.evaluate(setm, ['Szell_kezi', 0]); st.evaluate(setm, ['Uzem', 1]); gy.wait_for_function('!F.sim.vent && F.sim.heat', timeout=10000)
     # rossz slave-cím: időtúllépés a Studióban, az Ellenőrzés megmondja, miért
     gy.evaluate("elem('B1').p.slave = 7; F.touched()"); st.wait_for_function('() => (' + byte + ")('B1_Allapot') === 1", timeout=15000); gy.wait_for_function('F.sim.heat === 0 && F.sim.mist === 0', timeout=10000); gy.wait_for_timeout(900); check('nem kérdezi' in gy.inner_text('#io'), 'rossz cím: ' + gy.inner_text('#io .tbl')[:120]); gy.evaluate("elem('B1').p.slave = 1; F.touched()")
     st.wait_for_function('() => (' + byte + ")('B1_Allapot') === 0", timeout=15000); check(True, 'jó címmel újra felel')

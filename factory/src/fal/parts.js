@@ -323,6 +323,7 @@ export const PARTS = {
   },
   radiator: mains('Olajradiátor konnektora', 'RAD', 'A szobában, a faltól balra álló olajradiátor konnektora. A 24 V-os vezérlés (A1, A2) kapcsolja be a fűtést. A forró olaj kikapcsolás után is melegít egy ideig, ezért a hőmérséklet kicsit túllendül.', { key: 'w', label: 'Fűtőteljesítmény', kind: 'num', min: 500, max: 2500, step: 250, def: 1500, unit: 'W' }, 'heat', (g) => { for (let i = 0; i < 5; i++) g.strokeRect(-11 + i * 4.4, -7, 4.4, 14); }, (st, r) => [['Olaj', hu(r.room.oil, 0) + ' °C'], ['Szoba', hu(r.room.t, 1) + ' °C']]),
   parasito: mains('Párásító konnektora', 'PAR', 'A szobában, a faltól balra a kis asztalon álló párásító konnektora. A 24 V-os vezérlés (A1, A2) kapcsolja be, ilyenkor gőzölög, és nő a páratartalom.', { key: 'g', label: 'Párásítás', kind: 'num', min: 100, max: 500, step: 50, def: 300, unit: 'g/h' }, 'mist', (g) => { for (const x of [-7, 0, 7]) { g.beginPath(); for (let i = 0; i <= 12; i++) g.lineTo(x + 2.2 * Math.sin(i * 0.9), -7 + i * 1.2); g.stroke(); } }, (st, r) => [['Szoba', hu(r.room.rh, 0) + ' %']]),
+  szellozteto: mains('Szellőztető konnektora', 'SZ', 'A szoba falába épített szellőztető ventilátor konnektora. A 24 V-os vezérlés (A1, A2) kapcsolja be: a meleg, párás levegőt kiviszi, helyette hideg és száraz jön be, így a hőmérséklet és a páratartalom is gyorsan csökken.', { key: 'q', label: 'Légáram', kind: 'num', min: 100, max: 600, step: 50, def: 300, unit: 'm³/h' }, 'vent', (g) => { for (let i = 0; i < 3; i++) { g.save(); g.rotate(i * Math.PI * 2 / 3); g.beginPath(); g.ellipse(0, -5, 2.4, 5, 0, 0, 7); g.stroke(); g.restore(); } }, (st, r) => [['Szoba', hu(r.room.t, 1) + ' °C, ' + hu(r.room.rh, 0) + ' %']]),
 };
 
 // ---- elemcsaládok ----
@@ -410,7 +411,7 @@ const LOOK = {
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
   tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, hmi: {}, halozat: { name: [0, 26, 10], dark: 1 }, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, jelzo: { dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
-  xymd02: { name: [0, 0, 8] }, radiator: { name: [-20, 42, 8] }, parasito: { name: [-20, 42, 8] },
+  xymd02: { name: [0, 0, 8] }, radiator: { name: [-20, 42, 8] }, parasito: { name: [-20, 42, 8] }, szellozteto: { name: [-20, 42, 8] },
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
 };
 for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || { name: [/^sz5/.test(k) ? 0 : -25, 28, 9], sym: d.fit };
