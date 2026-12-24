@@ -257,6 +257,7 @@ export class Sim {
       }
       case 'oszlop': this.fixed(e, 0, p.hgt * V / 2, 0, 0.12, p.hgt * V / 2, 0.12); break;
       case 'szekreny': this.fixed(e, 0, 1.06, 0, 0.25, 1.06, 0.5); break;
+      case 'hmi': { const s = i.def.screen(p), t = (s.y + s.h / 2 + 2) * V; this.fixed(e, 0, t / 2, 0, 0.13, t / 2, (s.w / 2 + 2) * V); break; }
       case 'kerites': this.fixed(e, 0, 0.875, 0, p.len / 2, 0.875, 0.06); break;
     }
     return i;

@@ -13,7 +13,7 @@ export function normParams(type, p) {
   const out = defaults(type);
   for (const d of PARTS[type].params) {
     const v = p && p[d.key]; if (v === undefined || v === '' || v === null) continue;
-    if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
+    if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
   }
   return out;
 }
@@ -78,15 +78,15 @@ export const cablesAt = (doc, ref) => doc.cables.filter((c) => sameRef(c.a, ref)
 export function portPos(doc, ref, n) {
   const it = itemOf(doc, ref[0]), p = it && portOf(doc, ref); if (!p) return null;
   if (p.kind === 'air') { const [x, y] = toWall(it, p.x + p.dir[0] * TIP, p.y + p.dir[1] * TIP), d = turn(it.rot, p.dir[0], p.dir[1]); return { x, y, z: p.z, dir: [d[0], d[1], 0], kind: 'air' }; }
-  const [x, y] = toWall(it, p.x, p.y); return { x, y, z: p.z + 18 + (n || 0) * 12, dir: [0, 0, 1], kind: 'el' };
+  const [x, y] = toWall(it, p.x, p.y); return { x, y, z: p.z + 18 + (n || 0) * 12, dir: [0, 0, 1], kind: p.kind };
 }
 export const plugNo = (doc, c, end) => cablesAt(doc, c[end]).indexOf(c);
 export function canPlug(doc, a, b, skip) {
   const p = portOf(doc, a), q = portOf(doc, b);
   if (!p || !q) return 'Nincs ilyen csatlakozó.';
   if (sameRef(a, b)) return 'A két vége nem mehet ugyanabba a csatlakozóba.';
-  if (p.kind !== q.kind) return 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
-  for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'air' ? 1 : MAX_WIRES)) return p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
+  if (p.kind !== q.kind) return p.kind === 'net' || q.kind === 'net' ? 'Hálózati kábel csak hálózati aljzatba (NET) dugható.' : 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
+  for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'el' ? MAX_WIRES : 1)) return p.kind === 'net' ? 'Ebben az aljzatban már van hálózati kábel. Elágazáshoz hálózati kapcsoló kell.' : p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
   if (doc.cables.some((c) => c !== skip && ((sameRef(c.a, a) && sameRef(c.b, b)) || (sameRef(c.a, b) && sameRef(c.b, a))))) return 'Ez a két pont már össze van kötve.';
   return null;
 }
@@ -95,11 +95,12 @@ export function removeItems(doc, ids) { const all = new Set(ids); for (const i o
 // megváltozott paraméterek után a megszűnt csatlakozók kábelei kiesnek
 export const pruneCables = (doc) => { doc.cables = doc.cables.filter((c) => portOf(doc, c.a) && portOf(doc, c.b)); };
 export const isAir = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'air'; };
+export const isNet = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'net'; };
 export function cableColor(doc, c) {
   if (c.color) return c.color;
-  if (isAir(doc, c)) return '#3f86d8';
+  if (isAir(doc, c)) return '#3f86d8'; if (isNet(doc, c)) return '#2fa36b';
   const k = [portOf(doc, c.a), portOf(doc, c.b)].map((p) => p && p.color);
-  return k.includes('red') ? '#d23a30' : k.includes('blue') ? '#2f62c8' : '#22272b';
+  return k.includes('red') ? '#d23a30' : k.includes('blue') ? '#2f62c8' : k.includes('green') ? '#8fce6a' : k.includes('white') ? '#e8e6de' : '#22272b';
 }
 
 // ---- rendezés: derékszögű nyomvonal az elemek között, bilincsekkel ----
@@ -130,7 +131,7 @@ export function tidy(doc, ids) {
     // az első és az utolsó szakasz a csatlakozó vonalába áll, így nincs törés a dugónál
     const line = (p, i, n) => { const v = p.dir[0] ? 1 : 0, o = v ? p.y : p.x; if (cor[n] && cor[n][v] === cor[i][v] && cor.length > 2) cor[n][v] = o; cor[i][v] = o; };
     line(a, 0, 1); line(b, cor.length - 1, cor.length - 2);
-    const thin = a.kind === 'el';
+    const thin = a.kind !== 'air';
     cor.forEach((p, i) => {
       const n = cor[i + 1], prev = cor[i - 1], cut = (t) => { const L = Math.hypot(t[0] - p[0], t[1] - p[1]) || 1, k = Math.min(18, L * 0.4); return [p[0] + (t[0] - p[0]) / L * k, p[1] + (t[1] - p[1]) / L * k]; };
       if (prev && n && !thin) clips.push(cut(prev), cut(n)); else clips.push(p);

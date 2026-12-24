@@ -28,7 +28,7 @@ with sync_playwright() as p:
     def io(tag): return pg.locator(f'#io tr[data-io="{tag}"]')
 
     # 1. példa PLC-vel: a Start gombot a 3D-képen nyomjuk meg
-    check(pg.locator('#cat .card').count() == 22 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
+    check(pg.locator('#cat .card').count() == 23 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
     pg.click('#play'); adv(0.1)
     x, y = at('Start', 1.15, 0, 0.2); pg.mouse.move(x, y); pg.mouse.down(); adv(0.1); pg.mouse.up(); adv(25)
     n = ev('''() => { const A = TaltosGyar.A, k = (n) => A.sim.byId.get(A.scene.elems.find((e) => e.name === n).id).kinds; return [A.plc.state, k('Lada_magas'), k('Lada_alacsony'), A.sim.spawned]; }''')

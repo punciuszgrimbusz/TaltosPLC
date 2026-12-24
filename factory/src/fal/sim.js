@@ -41,7 +41,7 @@ export class WallSim {
     this.node = new Map(); this.air = []; this.nEl = 0; const elIx = new Map(), airIx = new Map();
     for (const [it, p] of ports) {
       const k = it.id + '.' + p.k, r = find(k);
-      if (p.kind === 'el') { if (!elIx.has(r)) elIx.set(r, this.nEl++); this.node.set(k, elIx.get(r)); continue; }
+      if (p.kind !== 'air') { if (!elIx.has(r)) elIx.set(r, this.nEl++); this.node.set(k, elIx.get(r)); continue; }
       if (!airIx.has(r)) { airIx.set(r, this.air.length); this.air.push({ p: 0, n: 0, v: CELL, open: [], g: [], flow: 0 }); }
       const n = airIx.get(r), a = this.air[n]; this.node.set(k, n);
       const was = this.p.get(k); if (was !== undefined) { a.p += was; a.n++; }
@@ -53,6 +53,7 @@ export class WallSim {
     const ix = new Map(); for (const [it, p] of ports) if (p.kind === 'el') ix.set(it.id + '.' + p.k, ix.size);
     this.tx = ix; this.links = doc.cables.filter((c) => ix.has(c.a.join('.')) && ix.has(c.b.join('.'))).map((c) => [ix.get(c.a.join('.')), ix.get(c.b.join('.')), c.id]); this.cur = null;
     for (const it of doc.items) { const d = PARTS[it.type]; if (d.joins) for (const g of d.joins(it.p)) for (const k of g) if (k !== g[0] && ix.has(it.id + '.' + k)) this.links.push([ix.get(it.id + '.' + g[0]), ix.get(it.id + '.' + k), null]); }
+    for (const [it, p] of ports) if (p.kind === 'net') { const s = this.st.get(it.id); (s.up = s.up || {})[p.k] = plugged.has(it.id + '.' + p.k); }
     this.keep(); this.vl = new Int8Array(this.nEl).fill(-1); this.leaks = []; this.short = false;
   }
   keep() { this.p.clear(); for (const [k, n] of this.node) if (this.air[n] && this.isAir(k)) this.p.set(k, this.air[n].p); }
@@ -115,6 +116,19 @@ export class WallSim {
     if (c) c.scanUntil(this.ms, this.ms + DT * 1000);
     s.state = c ? c.state : ''; for (const r of this.io) if (r.dir === 'Q') s.q[r.k] = !!(c && s.power && c.out(r.a));
   }
+  // miért nem éri el a HMI-panel a PLC-t ('' = eléri); conn: 'rtu' = RS485, más = hálózati kábel, üres = bármelyik
+  hmiWhy(it, conn) {
+    const plc = [...this.st.values()].find((s) => s.it.type === 'plc'), n = (id, k) => this.node.get(id + '.' + k); if (!plc) return 'Nincs PLC a falon'; const P = plc.it.id;
+    const rtu = () => {
+      const a = n(it.id, 'A'), b = n(it.id, 'B'), A = n(P, 'A'), B = n(P, 'B'); if (a === b) return 'Az RS485 A és B vezetéke össze van kötve'; if (a === B && b === A) return 'Az RS485 A és B vezetéke fel van cserélve';
+      if (a !== A || b !== B) return 'Nincs bekötve az RS485 (A–A, B–B) a PLC-hez'; return this.vl[a] >= 0 || this.vl[b] >= 0 ? 'Tápfeszültség van az RS485-vezetéken' : '';
+    };
+    const net = () => {      // kábelek mentén, a feszültség alatt lévő hálózati kapcsolókon át
+      const seen = new Set([n(it.id, 'NET')]); for (let again = true; again;) { again = false; for (const s of this.st.values()) if (s.it.type === 'halozat' && s.el.P) { const k = [1, 2, 3, 4].map((i) => n(s.it.id, 'P' + i)); if (k.some((x) => seen.has(x)) && k.some((x) => !seen.has(x))) { k.forEach((x) => seen.add(x)); again = true; } } }
+      return seen.has(n(P, 'NET')) ? '' : 'Nem vezet hálózati kábel a PLC-hez';
+    };
+    const w = conn === 'rtu' ? rtu() : conn ? net() : rtu() && net() ? 'Nincs bekötve a PLC-hez' : ''; return w || (plc.power ? '' : 'A PLC nem kap 24 V-ot');
+  }
   // gomb felengedése: a leggyorsabb koppintás is legalább HOLD ideig nyomja a gombot, így a relé és az elővezérelt szelep is meghúz
   release(s) { const t = (s.down || 0) + HOLD; if (this.ms >= t) s.press = {}; else s.rel = t; }
   pressOp(s, k) { s.press[k] = true; s.down = this.ms; s.rel = 0; }
@@ -172,7 +186,8 @@ export class WallSim {
     for (const it of doc.items) {
       const d = PARTS[it.type], s = this.st.get(it.id), miss = [];
       if (it.type === 'plc') { if (!has(it.id, 'L+') || !has(it.id, 'M')) add(it.id, `${it.name}: az L+ vagy az M nincs bekötve.`, true); else if (sup && sup.sw.be && !this.short && !s.power) add(it.id, `${it.name}: nem kap 24 V-ot.`, true); continue; }
-      if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: ${k === 'T' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
+      if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: ${k === 'T' || k === 'P' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'P' ? 'L+ és M (tápfeszültség)' : k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
+      if (it.type === 'hmi') { const net = has(it.id, 'NET'), rs = has(it.id, 'A') || has(it.id, 'B'), w = s.el.P && this.hmiConn && this.hmiWhy(it, this.hmiConn.get(it.id)); if (!net && !rs) miss.push('hálózati kábel (NET) vagy RS485 (A, B) a PLC-hez'); else if (w) add(it.id, `${it.name}: ${w[0].toLowerCase() + w.slice(1).replace('plc', 'PLC')}.`, true); }
       if (d.drivers) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
       if (d.cat === 'Szelepek' && !has(it.id, '1') && !(/^sz32(gomb|kar|gorgo)$/.test(it.type) && has(it.id, '3'))) miss.push('1-es (táplevegő)');
       if (d.cyl) { if (!has(it.id, 'A')) miss.push('A'); if (d.dbl && !has(it.id, 'B')) miss.push('B'); }

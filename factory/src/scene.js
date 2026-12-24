@@ -24,6 +24,7 @@ export function normalizeParams(type, p) {
     const v = p && p[d.key];
     if (d.kind === 'parts') out[d.key] = normalizeParts(v, p && p.mix);
     else if (d.kind === 'colors') out[d.key] = normalizeColors(v);
+    else if (d.kind === 'hmi') out[d.key] = String(v || '').slice(0, 60);
     else if (d.kind === 'num') out[d.key] = clampNum(v === undefined || v === '' ? d.def : v, d);
     else out[d.key] = v !== undefined && Object.hasOwn(d.options, v) ? String(v) : d.def;
   }

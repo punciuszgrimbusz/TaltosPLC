@@ -435,12 +435,10 @@
         canWrite: true,
         async read(idx) {
           const vm = S.sim.vm; if (!vm) throw new Error('A szimulátorban nincs program – előbb Letöltés.');
-          return idx.map((i) => { const t = hc.tags[i]; const m = vm.mem[t.area]; return t.bit !== null ? Uint8Array.of((m[t.offset] >> t.bit) & 1) : m.slice(t.offset, t.offset + t.size); });
+          return idx.map((i) => T.hmiRead(vm, hc.tags[i]));
         },
         async write(i, bytes) {
-          const vm = S.sim.vm; const t = hc.tags[i];
-          if (!vm || !t.w) return;
-          if (t.bit !== null) vm.setBit(t.area, t.offset, t.bit, bytes[0]); else bytes.forEach((b, k) => { vm.mem[t.area][t.offset + k] = b; });
+          if (S.sim.vm) T.hmiWrite(S.sim.vm, hc.tags[i], bytes);
         },
       };
     }

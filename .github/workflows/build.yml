@@ -30,6 +30,7 @@ jobs:
           npm ci --prefix factory --no-audit --no-fund
           node tests/factory.test.js
           node tests/gyakorlofal.test.js
+          node tests/gyar_hmi.test.js
       - name: JS <-> C++ virtuális gép keresztellenőrzés
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host

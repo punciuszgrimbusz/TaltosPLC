@@ -245,6 +245,7 @@
   // Fordítás
   // ==================================================================
   function recompile() {
+    gyFresh.clear();
     if (S.sol) try { autoAddrsAll(); } catch (e) { console.error(e); }
     S.solErrs = S.sol ? T.checkSolution(S.sol) : [];
     S.errCount = {};
@@ -4940,11 +4941,30 @@
         : h('div', { class: 'hint' }, 'Nincs kapcsolódva. A Gyárban válaszd a „Studio (élő)” módot: a gép érzékelői adják a bemeneteket, a program kimenetei mozgatják a gépet.'),
       l ? null : h('button', { class: 'btn', id: 'btn-gyar', style: { marginTop: '6px' }, onclick: openGyar }, 'Táltos Gyár megnyitása…'));
   }
+  // A Gyárban lévő HMI-elemek képei: az a HMI-terv fut, amelyik a szimulátorba letöltött programhoz tartozik. Szerkesztés után a program
+  // CRC-je eltér, ilyenkor a letöltéskori terv marad, amíg újra le nem töltöd (ahogy a valódi panelen is).
+  const gyFresh = new Map(), gyKept = new Map();
+  function gyarHmi(plcId, id) {
+    const plc = plcById(plcId), sim = S.sims[plcId]; if (!plc || !sim || !sim.vm) return { err: 'program' };
+    const key = plcId + '|' + id; let f = gyFresh.get(key);
+    if (!f) {
+      try { const c = plc === S.project && S.compiled ? S.compiled : T.compileProject(plc, T.plcContext(S.sol, plc)); f = { crc: c.errors.length ? null : c.crc, hc: T.compileHmiOf(S.sol, plc, id, c) }; } catch (e) { console.error(e); f = { crc: null, hc: null }; }
+      if (S.project) T.useTypes(S.project);
+      gyFresh.set(key, f);
+    }
+    if (f.crc !== null && f.crc === sim.loadedCrc) {
+      if (!f.hc) return { err: 'nincs' };
+      if (!f.hc.ok) return { err: 'hiba: ' + f.hc.errors[0].msg };
+      gyKept.set(key, f); return { hc: f.hc };
+    }
+    const k = gyKept.get(key); return k && k.crc === sim.loadedCrc ? { hc: k.hc } : { err: 'letoltes' };
+  }
   function initGyar() {
     const simPins = (d) => d.pins.filter((p) => (p.kind === 'DI' || p.kind === 'DO') && p.addr).map((p) => T.parseAddress(p.addr)).filter(Boolean).map((a) => a.text);
     GY = window.TPLC_GYARLINK.create({
       now: () => performance.now(), tick: simTick, project: () => (S.sol ? S.sol.name : ''),
-      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })) })),
+      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })), hmis: T.hmisOf(S.sol, plc) })),
+      hmi: gyarHmi, serve: T.hmiServe,
       changed: (l, on) => {
         log(on ? 'ok' : 'info', on ? `Táltos Gyár kapcsolódott: ${l.scene}. A bemeneteket a gép érzékelői adják.` : `Táltos Gyár: a kapcsolat megszűnt (${l.scene}), a gép bemenetei 0-ra álltak.`);
         if (on) toast('Táltos Gyár kapcsolódott: ' + l.scene + (S.target === 'sim' ? '' : '. A gépet a szimulátor vezérli, ezért a megfigyeléshez a célrendszer legyen Szimulátor.'), 'ok');

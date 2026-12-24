@@ -1,5 +1,5 @@
 // A gyakorlófal kész kapcsolásai
-import { NO, PAR, net, attach } from '../examples.js';
+import { NO, PAR, net, attach, addPanel } from '../examples.js';
 import { createDoc, createItem, connect, itemOf, settle, tidy } from './model.js';
 
 const NC = (op) => ({ t: 'C', k: 'NC', op }), CO = (k, op) => ({ t: 'O', k, op }), Q = (x) => '"' + x + '"';
@@ -55,8 +55,30 @@ function harom() {
     net('Üzem lámpa', '', [n('Uzem'), o('=', 'Uzem_lampa')])]);
   return b.done(true);
 }
+// HMI-panel a hálózati aljzaton: egy henger kezelése a képernyőről
+function hmis() {
+  const b = new Build('Henger HMI-panelről');
+  b.add('tapegyseg', 'Z1', -980, 480, 0, {}, true).add('sz52tek', 'V1', -620, 760).add('henger2', 'A1', -640, 1260, 0, { stroke: 200 }).add('fojto', 'F1', -715, 1060, 1, { k: 20 }).add('fojto', 'F2', -555, 1060, 1, { k: 20 }).reed('B1', 'A1', 0).reed('B2', 'A1', 1)
+    .add('tap', 'G1', 60, 420, 0, {}, true).add('sorkapocs', 'X1', 360, 440).add('lampa', 'H1', -260, 440, 0, { color: 'green' }).add('plc', 'PLC', 180, 780).add('hmi', 'HMI', 700, 900);
+  b.link('G1:L1 > X1:L1', 'G1:M1 > X1:M1', 'X1:L3 > PLC:L+', 'X1:M3 > PLC:M', 'X1:L8 > HMI:L+', 'X1:M8 > HMI:M', 'HMI:NET > PLC:NET', 'Z1:1 > V1:1', 'V1:4 > F1:1', 'F1:2 > A1:A', 'V1:2 > F2:1', 'F2:2 > A1:B',
+    'PLC:Q0.0 > V1:Y1+', 'V1:Y1- > X1:M2', 'PLC:Q0.1 > H1:X1', 'H1:X2 > X1:M4', 'B1:BK > PLC:I0.0', 'B2:BK > PLC:I0.1', 'B1:BN > B2:BN', 'B1:BU > B2:BU', 'B2:BN > X1:L4', 'B2:BU > X1:M5');
+  const n = (x) => NO(Q(x)), c = (x) => NC(Q(x)), o = (k, x) => CO(k, Q(x)), box = (k, pins) => ({ t: 'B', k, dt: 'Int', dt2: '', pins });
+  attach(b.d, 'Henger_HMI', [['A1_hatul', '%I0.0', 'A1 henger behúzva'], ['A1_elol', '%I0.1', 'A1 henger kitolva'], ['V1', '%Q0.0', 'A1 henger szelepe'], ['H1', '%Q0.1', 'Automata üzem lámpája'],
+    ['HMI_Kezi', '%M0.0', 'Henger kitolása kézzel (HMI, nyomva tartva)'], ['HMI_Auto', '%M0.1', 'Automata üzem kapcsolója (HMI)'], ['HMI_Nullaz', '%M0.2', 'Számláló nullázása (HMI)'], ['Ki', '%M0.3', 'Kitolási szakasz'], ['Lehet', '%M0.4', 'Még nincs meg a kért löketszám'], ['Loketek', '%MW10', 'Megtett löketek', 'Int'], ['Kert_loket', '%MW12', 'Kért löketszám (HMI)', 'Int']], [
+    net('Kért löketszám alapértéke', 'Letöltés után 10, a HMI-panelen átírható.', [NC('%M0.5'), box('MOVE', { IN: '10', OUT1: '"Kert_loket"' }), CO('S', '%M0.5')]),
+    net('Van még hátralévő löket', '', [{ t: 'B', k: 'CMP_LT', dt: 'Int', dt2: '', pins: { IN1: '"Loketek"', IN2: '"Kert_loket"' } }, o('=', 'Lehet')]),
+    net('Kitolás kezdete', 'Automata üzemben, behúzott hengernél, amíg meg nincs a kért löketszám.', [n('HMI_Auto'), n('Lehet'), n('A1_hatul'), o('S', 'Ki')]), net('Kitolás vége', '', [PAR([n('A1_elol')], [c('HMI_Auto')]), o('R', 'Ki')]),
+    net('Szelep', 'Automatából, vagy kézzel a panelről.', [PAR([n('Ki')], [c('HMI_Auto'), n('HMI_Kezi')]), o('=', 'V1')]), net('Löketszámláló', '', [n('HMI_Auto'), { t: 'C', k: 'P', op: '"A1_elol"', mem: '' }, box('ADD', { IN1: '"Loketek"', IN2: '1', OUT: '"Loketek"' })]),
+    net('Nullázás', '', [n('HMI_Nullaz'), box('MOVE', { IN: '0', OUT1: '"Loketek"' })]), net('Automata lámpa', '', [n('HMI_Auto'), o('=', 'H1')])]);
+  addPanel(b.d, 'HMI_panel', 'wifi', [['rect', 0, 0, 800, 70, { fill: '#22313d', stroke: '#22313d', radius: 0 }], ['text', 24, 16, 500, 40, { text: 'A1 henger', size: 30, color: '#ffffff', bold: true }],
+    ['button', 30, 100, 230, 100, { text: 'Automata: KI', onText: 'Automata: BE', mode: 'toggle', tag: '"HMI_Auto"', color: '#56606b' }], ['button', 30, 220, 230, 100, { text: 'Kitolás kézzel', tag: '"HMI_Kezi"' }], ['button', 30, 350, 230, 90, { text: 'Nullázás', tag: '"HMI_Nullaz"', color: '#c8392e' }],
+    ['value', 300, 100, 220, 100, { tag: '"Loketek"', label: 'Megtett löket', size: 48 }], ['input', 550, 100, 220, 100, { tag: '"Kert_loket"', label: 'Kért löketszám', size: 48, min: 0, max: 999 }],
+    ['lamp', 300, 240, 64, 64, { tag: '"A1_hatul"', on: '#2f8fe0' }], ['text', 380, 252, 140, 40, { text: 'Behúzva', size: 24 }], ['lamp', 550, 240, 64, 64, { tag: '"A1_elol"', on: '#2f8fe0' }], ['text', 630, 252, 140, 40, { text: 'Kitolva', size: 24 }], ['bar', 300, 360, 470, 60, { tag: '"Loketek"', min: 0, max: 10, dec: 0, unit: 'löket' }]]);
+  return b.done(true);
+}
 export const EXAMPLES = [
   { id: 'harom', name: 'Három henger, egy PLC', desc: 'Kész programmal: Start után egymás után tolnak ki, majd együtt húznak vissza.', make: harom },
+  { id: 'hmi', name: 'Henger HMI-panelről', desc: 'Kész programmal és HMI-képpel: a panel 24 V-ot és hálózati kábelt kap, a hengert a képernyőről vezérled.', make: hmis },
   { id: 'kozvetlen', name: 'Közvetlen vezérlés', desc: 'Egyszeres működésű henger egy nyomógombos 3/2-es szeleppel.', make: kozvetlen },
   { id: 'gorgos', name: 'Folyamatos járatás levegővel', desc: 'Áram nélkül: görgős végállásszelepek váltják az impulzusszelepet, a karral indítod.', make: gorgos },
   { id: 'reles', name: 'Öntartás relével', desc: 'PLC nélkül, törlésre domináns: Start és Stop gomb, relés öntartás, tekercses szelep.', make: reles },

@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.18.0';
+  const VERSION = '0.19.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -3468,6 +3468,37 @@
   }
   function hmiHasContent(p) { return !!(p.hmi && p.hmi.screens.some((sc) => sc.objects.length)); }
 
+  // ---- HMI a Táltos Gyárban (0.19.0): a szimulált PLC HMI-jeinek listája és kiszolgálása ----
+  // a PLC-hez kötött panelek, utánuk a webes HMI: { id, name, kind 'panel' | 'web', conn, status, content }
+  function hmisOf(sol, plc) {
+    const out = panelsOf(sol, plc.id).map((d) => ({ id: d.id, name: d.name, kind: 'panel', conn: d.conn, status: d.statusAddr || '', content: hmiHasContent(d) }));
+    if (plc.hmi) out.push({ id: 'web', name: plc.hmi.name || 'HMI', kind: 'web', conn: 'wifi', status: '', content: hmiHasContent(plc) });
+    return out;
+  }
+  // egy HMI fordítása (id: 'web' vagy a panel azonosítója); c = a PLC lefordított programja
+  function compileHmiOf(sol, plc, id, c) {
+    useTypes(plc);
+    if (id === 'web') return plc.hmi ? compileHmi(plc, c) : null;
+    const d = panelsOf(sol, plc.id).find((x) => x.id === id);
+    return d ? compileHmi(panelHmiProject(plc, d), c) : null;
+  }
+  // egy HMI-változó olvasása / írása a szimulátor memóriájában (írni csak az írhatónak jelöltet lehet)
+  function hmiRead(vm, t) { const m = vm.mem[t.area]; return t.bit !== null ? Uint8Array.of((m[t.offset] >> t.bit) & 1) : m.slice(t.offset, t.offset + t.size); }
+  function hmiWrite(vm, t, bytes) {
+    if (!t.w || !bytes || bytes.length !== t.size) return false;
+    if (t.bit !== null) vm.setBit(t.area, t.offset, t.bit, bytes[0] ? 1 : 0); else for (let k = 0; k < t.size; k++) vm.mem[t.area][t.offset + k] = bytes[k];
+    return true;
+  }
+  // kérés: { sig, idx: [változó], w: [[változó, bájtok]] } → { sig, vals } vagy, ha a kérő más HMI-tervet ismer, { sig, model }
+  function hmiServe(hc, vm, m) {
+    if (!hc.sig) hc.sig = hex32(crc32(utf8Bytes(hc.json))) + hex32(crc32(hc.tagsBin));
+    if (m.sig !== hc.sig) return { sig: hc.sig, model: hc.model };
+    for (const [i, b] of (Array.isArray(m.w) ? m.w : []).slice(0, 32)) if (hc.tags[i]) hmiWrite(vm, hc.tags[i], b);
+    return { sig: hc.sig, vals: (Array.isArray(m.idx) ? m.idx : []).slice(0, 512).map((i) => (hc.tags[i] ? hmiRead(vm, hc.tags[i]) : null)) };
+  }
+  const hex32 = (n) => (n >>> 0).toString(16).padStart(8, '0');
+  const utf8Bytes = (s) => new TextEncoder().encode(s);
+
   // A HMI lefordítása a program szimbólumai alapján: változótábla (cím, típus, írható) + futásidejű modell.
   // Írni csak M-et és DB-t lehet (a bemenet/kimenet és a program felülírása a hálózatról tiltott).
   function compileHmi(project, compiled) {
@@ -6750,6 +6781,6 @@
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
-    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
+    HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, hmisOf, compileHmiOf, hmiRead, hmiWrite, hmiServe, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
 });

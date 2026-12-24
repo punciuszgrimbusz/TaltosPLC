@@ -16,7 +16,7 @@ export function pick(doc, ropes, o, d, opt) {
   }
   const w = at(0), wall = w ? { x: w[0], y: w[1] } : null;
   if (best || opt.kind) return Object.assign(best || { k: 'fal' }, { wall });
-  for (const it of doc.items) for (const op of PARTS[it.type].ops(it.p)) { const h = at(sizeOf(it.type, it.p).d + 8); if (!h) continue; const [x, y] = toItem(it, h[0], h[1]); if (Math.abs(x - op.x) <= op.w / 2 && Math.abs(y - op.y) <= op.h / 2) return { k: 'op', id: it.id, op, t: h[2], wall }; }
+  for (const it of doc.items) for (const op of PARTS[it.type].ops(it.p)) { const h = at(sizeOf(it.type, it.p).d + (op.screen ? 1 : 8)); if (!h) continue; const [x, y] = toItem(it, h[0], h[1]); if (Math.abs(x - op.x) <= op.w / 2 && Math.abs(y - op.y) <= op.h / 2) return { k: 'op', id: it.id, op, t: h[2], wall, uv: op.screen ? [(x - op.x) / op.w + 0.5, 0.5 - (y - op.y) / op.h] : null }; }
   let body = null;
   for (const it of doc.items) {
     const r = bodyRect(it), z = sizeOf(it.type, it.p).d; let t0 = 0, t1 = Infinity;

@@ -11,6 +11,8 @@ const colorOpts = (...k) => Object.fromEntries(k.map((x) => [x, COLORS[x][0]]));
 // ---- csatlakozók ----
 const air = (k, x, y, dir, label, o) => Object.assign({ k, x, y, z: 25, dir, kind: 'air', label }, o);
 const el = (k, x, y, label, color, z) => ({ k, x, y, z, dir: null, kind: 'el', label, color: color || 'black' });
+// hálózati csatlakozó (TáltosNet): egy aljzatba egy kábel
+const net = (k, x, y, label, z) => ({ k, x, y, z, dir: null, kind: 'net', label });
 const DN = [0, -1], UP = [0, 1], LT = [-1, 0], RT = [1, 0];
 // kapcsolható rész: gomb, kézi segédműködtetés, elzárócsap
 const gauge = (p) => 2.356 - 4.712 * Math.min(1, Math.max(0, p) / 10);
@@ -86,11 +88,12 @@ class Model {
   soft(x, y, z, w, h, d, c, n) { this.box(x, y, z, w, h, d, c, n); for (const i of [x, x + w - VX]) for (const j of [y, y + h - VX]) this.box(i, j, z, VX, VX, d, null); return this; }
   cyl(ax, a, b, r, from, len, c, n) { const k = ax === 'x' ? [q(a) + M, q(b), q(from) + M] : ax === 'y' ? [q(a) + M, q(b), q(from) + M] : [q(a) + M, q(b) + M, q(from)]; this.v.cyl(ax, k[0], k[1], r / VX, k[2], q(len), c, n); return this; }
 }
-const SOCK = { red: 0xc62f27, blue: 0x2b62c2, black: 0x15181a, brown: 0x7a4a26, yellow: 0xe0b51c };
+const SOCK = { red: 0xc62f27, blue: 0x2b62c2, black: 0x15181a, brown: 0x7a4a26, yellow: 0xe0b51c, green: 0x37a551, white: 0xc2c8c6 };
 function sockets(m, ports) {
   for (const p of ports) {
     const x = q(p.x + m.w / 2) + M, y = q(p.y + m.h / 2) + M;
     if (p.kind === 'el') { const z = q(p.z); m.v.box(x - 2, y - 2, z - 1, 4, 4, 1, SOCK[p.color], 0.03).box(x - 1, y - 1, z - 1, 2, 2, 1, 0x060708, 0); continue; }
+    if (p.kind === 'net') { const z = q(p.z); m.v.box(x - 2, y - 2, z - 1, 4, 4, 1, 0xb4bcc2, 0.02).box(x - 1, y - 1, z - 1, 2, 2, 1, 0x060708, 0); continue; }
     const z = q(p.z), [dx, dy] = p.dir;       // dugaszolható csőcsatlakozó: fekete test, kék oldógyűrű
     for (let i = 0; i < 3; i++) { const c = i === 2 ? BLUE : DARK, X = dx ? (dx > 0 ? x + i : x - 1 - i) : x - 2, Y = dy ? (dy > 0 ? y + i : y - 1 - i) : y - 2; m.v.box(X, Y, z - 2, dx ? 1 : 4, dy ? 1 : 4, 4, c, 0.04); if (i) m.v.box(dx ? X : X + 1, dy ? Y : Y + 1, z - 1, dx ? 1 : 2, dy ? 1 : 2, 2, i === 2 ? 0x101214 : DARK, 0); }
   }
@@ -138,8 +141,11 @@ export const PLC_CPU = { c6: 'esp32c6-supermini', s3: 'taltos-s3', sim32: 'talto
 // soronként 32 kapocs, bájtonként kis hézaggal; a bemenetek felül, a kimenetek alul
 const PLC_PORTS = Object.fromEntries(Object.entries(PLC_IO).map(([k, [i, o, w, h]]) => {
   const x0 = 25 - w / 2, y0 = h / 2 - 25, at = (dir, x) => (n) => [x + (n % 32) * 25 + ((n % 32) >> 3) * 10, dir * (y0 - (n >> 5) * 50)], I = at(1, x0 + 25), Q = at(-1, x0 + 75);
-  return [k, [el('L+', x0, -y0, 'L+', 'red', 50), el('M', x0 + 25, -y0, 'M', 'blue', 50), ...DI(i).map((t, n) => el(t, ...I(n), t, 'black', 50)), ...DQ(o).map((t, n) => el(t, ...Q(n), t, 'black', 50))]];
+  return [k, [el('L+', x0, -y0, 'L+', 'red', 50), el('M', x0 + 25, -y0, 'M', 'blue', 50), ...DI(i).map((t, n) => el(t, ...I(n), t, 'black', 50)), ...DQ(o).map((t, n) => el(t, ...Q(n), t, 'black', 50)),
+    // RS485 a szabad sarokban, a hálózati aljzat a középső sávban
+    el('A', w / 2 - 50, (i > 14 ? 1 : -1) * y0, 'A', 'green', 50), el('B', w / 2 - 25, (i > 14 ? 1 : -1) * y0, 'B', 'white', 50), net('NET', w / 2 - 20, 0, 'NET', 50)]];
 }));
+const HMI_SIZE = { m7: [160, 97], m10: [220, 132], m15: [320, 192] };      // a kijelző képe (mm)
 const CYL_H = 30;                              // a bütyök fele a rúdra merőlegesen
 
 export const CATS = ['Levegőellátás', 'Munkahengerek', 'Szelepek', 'Áramlás és logika', 'Villamos ellátás és PLC', 'Kapcsolók, relék, lámpák', 'Érzékelők'];
@@ -238,16 +244,32 @@ export const PARTS = {
     ports: () => [0, 1].flatMap((r) => Array.from({ length: 8 }, (_, i) => el((r ? 'M' : 'L') + (i + 1), -87.5 + i * 25, r ? -15 : 15, r ? 'M' : 'L+', r ? 'blue' : 'red', 35))), joins: () => [[1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'L' + i), [1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'M' + i)],
     body: (m) => m.soft(0, 0, 0, 230, 70, 35, 0xd5d8d4, 0.03).box(15, 45, 30, 200, 10, 5, 0xc62f27).box(15, 15, 30, 200, 10, 5, 0x2b62c2), plate: (g) => { g.fillStyle = '#23282c'; txt(g, 'L+', -108, 15, 7); txt(g, 'M', -108, -15, 7); }, sym: (g) => { for (const y of [6, -6]) { line(g, -30, y, 30, y); for (const x of [-20, -7, 7, 20]) circ(g, x, y, 1.8, true); } } },
   plc: {
-    name: 'PLC', cat: CATS[4], prefix: 'PLC', size: (p) => ({ w: PLC_IO[p.cpu][2], h: PLC_IO[p.cpu][3], d: 50 }), max: 1, desc: 'A PLC be- és kimenetei. A program a TaltosPLC Studióban vagy a beépített PLC-ben fut. Az L+ és az M bekötése nélkül nem működik, a kimenetek 24 V-ot kapcsolnak az L+-ról.',
+    name: 'PLC', cat: CATS[4], prefix: 'PLC', size: (p) => ({ w: PLC_IO[p.cpu][2], h: PLC_IO[p.cpu][3], d: 50 }), max: 1, desc: 'A PLC be- és kimenetei. A program a TaltosPLC Studióban vagy a beépített PLC-ben fut. Az L+ és az M bekötése nélkül nem működik, a kimenetek 24 V-ot kapcsolnak az L+-ról. A HMI-panel a NET aljzatra (TáltosNet) vagy az A és B kapocsra (RS485) köthető.',
     params: [{ key: 'cpu', label: 'Típus', kind: 'sel', def: 'c6', options: { c6: 'Táltos C6 (9 DI / 6 DO)', s3: 'Táltos S3 (14 DI / 10 DO)', sim32: 'Táltos SIM, szimulált (32 DI / 32 DQ)', sim64: 'Táltos SIM, szimulált (64 DI / 64 DQ)' } }],
     ports: (p) => PLC_PORTS[p.cpu],
     drivers: (p, st) => (st.power ? Object.keys(st.q).filter((k) => st.q[k]).map((k) => ['L+', k]) : []),
     body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 50, 0xe4e4dd, 0.02).box(0, s.h / 2 - 20, 45, s.w, 40, 5, 0x3a444b, 0.03).box(10, s.h / 2 - 20, 45, 5, 40, 5, ORANGE),
     parts: (p) => PARTS.plc.ports(p).filter((x) => /^[IQ]/.test(x.k)).map((x) => led(x.x, x.y - Math.sign(x.y) * 25, 0x40e060, (st) => (x.k[0] === 'I' ? st.i[x.k] : st.power && st.q[x.k]))).concat([led(-sizeOf('plc', p).w / 2 + 25, 5, 0x40e060, (st) => st.power && st.state === 'RUN'), led(-sizeOf('plc', p).w / 2 + 25, -10, 0xf0a020, (st) => st.power && st.state !== 'RUN')]),
-    plate: (g, p, it) => { const s = sizeOf('plc', p); g.fillStyle = '#f3f1e8'; txt(g, it.name, 20, 0, 12); g.fillStyle = '#23282c'; for (const x of PARTS.plc.ports(p)) txt(g, x.label, x.x, x.y + Math.sign(x.y) * 17, 7.5); g.fillStyle = '#f3f1e8'; txt(g, 'RUN', -s.w / 2 + 32, 5, 6, 'left'); txt(g, 'STOP', -s.w / 2 + 32, -10, 6, 'left'); }, sym: (g) => { g.strokeRect(-26, -13, 52, 26); txt(g, 'PLC', 0, 0, 13); }, own: true,
+    plate: (g, p, it) => { const s = sizeOf('plc', p); g.fillStyle = '#f3f1e8'; txt(g, it.name, 20, 0, 12); g.fillStyle = '#23282c'; for (const x of PARTS.plc.ports(p)) if (x.kind === 'el') txt(g, x.label, x.x, x.y + Math.sign(x.y) * 17, 7.5); g.fillStyle = '#f3f1e8'; txt(g, 'NET', s.w / 2 - 34, 0, 7, 'right'); txt(g, 'RUN', -s.w / 2 + 32, 5, 6, 'left'); txt(g, 'STOP', -s.w / 2 + 32, -10, 6, 'left'); }, sym: (g) => { g.strokeRect(-26, -13, 52, 26); txt(g, 'PLC', 0, 0, 13); }, own: true,
   },
   // ================= Kapcsolók, relék, lámpák =================
   gomb: button('Nyomógomb', 'S', false, 'Egy záró (13–14) és egy nyitó (21–22) érintkezővel.'), kapcsolo: button('Kapcsoló, reteszelt', 'S', true, 'Kattintásra vált, és úgy marad. Egy záró (13–14) és egy nyitó (21–22) érintkező.'),
+  hmi: {
+    name: 'HMI-panel', cat: CATS[4], prefix: 'HMI', size: (p) => { const [w, h] = HMI_SIZE[p.meret]; return { w: w + 20, h: h + 53, d: 40 }; },
+    desc: 'Kezelőpanel érintőképernyővel. A Studióban tervezett HMI-képernyőket mutatja. 24 V-ot kér, a PLC-hez pedig hálózati kábel (NET) vagy RS485 (A–A, B–B) köti, aszerint, hogy a Studióban hogyan csatlakozik.',
+    params: [{ key: 'hmi', label: 'Melyik HMI', kind: 'hmi', def: '' }, { key: 'meret', label: 'Kijelző', kind: 'sel', def: 'm10', options: { m7: '7 colos', m10: '10 colos', m15: '15 colos' } }],
+    ports: (p) => { const s = PARTS.hmi.size(p), x = 25 - s.w / 2, y = 25 - s.h / 2; return [el('L+', x, y, 'L+', 'red', 40), el('M', x + 25, y, 'M', 'blue', 40), el('A', x + 60, y, 'A', 'green', 40), el('B', x + 85, y, 'B', 'white', 40), net('NET', s.w / 2 - 25, y, 'NET', 40)]; },
+    loads: () => [['P', 'L+', 'M']], screen: (p) => { const [w, h] = HMI_SIZE[p.meret]; return { x: 0, y: 16.5, w, h }; },
+    ops: (p) => [Object.assign({ k: 'kijelzo', screen: true, label: 'Kijelző' }, PARTS.hmi.screen(p))], body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 40, 0x39424a, 0.02).box(5, 40, 35, s.w - 10, s.h - 45, 5, 0x14181b, 0),
+    plate: (g, p, it) => { const s = PARTS.hmi.size(p); g.fillStyle = '#f3f1e8'; for (const x of PARTS.hmi.ports(p)) txt(g, x.label, x.x, x.y - 16, 6.5); txt(g, it.name, 0, 47 - s.h / 2, 6.5); }, own: true,
+    sym: (g) => { g.strokeRect(-26, -15, 52, 32); g.strokeRect(-22, -8, 44, 21); txt(g, 'HMI', 0, 2.5, 11); },
+  },
+  halozat: {
+    name: 'Hálózati kapcsoló', cat: CATS[4], prefix: 'SW', size: [190, 80, 40], desc: 'Elosztó a hálózati kábeleknek: több HMI-panel is ráköthető ugyanarra a PLC-re. 24 V nélkül nem továbbít semmit.',
+    ports: () => [el('L+', -70, -10, 'L+', 'red', 40), el('M', -45, -10, 'M', 'blue', 40), ...[1, 2, 3, 4].map((n) => net('P' + n, -35 + n * 28, -10, 'P' + n, 40))], loads: () => [['P', 'L+', 'M']],
+    body: (m) => m.soft(0, 0, 0, 190, 80, 40, 0x4a545c, 0.03), parts: () => [led(-80, 25, 0x40e060, (st) => st.el.P), ...[1, 2, 3, 4].map((n) => led(-35 + n * 28, 8, 0xffb020, (st) => st.el.P && st.up && st.up['P' + n]))],
+    plate: (g) => { g.fillStyle = '#f3f1e8'; for (const x of PARTS.halozat.ports()) txt(g, x.label, x.x, x.y - 16, 6.5); }, sym: (g) => { g.strokeRect(-26, -12, 52, 24); for (const [y, d] of [[4, 1], [-4, -1]]) arrow(g, -14 * d, y, 14 * d, y); }, own: true,
+  },
   veszstop: { name: 'Vészstop', cat: CATS[5], prefix: 'S', size: [80, 100, 40], desc: 'Benyomva reteszel, újabb kattintás oldja. Két nyitó érintkező (11–12, 21–22): megnyomva megszakítják az áramkört.', params: [],
     ports: () => [el('11', -25, -15, '11', 'black', 40), el('12', -25, -40, '12', 'black', 40), el('21', 25, -15, '21', 'black', 40), el('22', 25, -40, '22', 'black', 40)], own: true, plate: (g) => pairPlate(g, ['11', '12', 'NC'], ['21', '22', 'NC']), ops: () => [{ k: 'be', x: 0, y: 25, w: 40, h: 40, label: 'Vészstop', latch: true }],
     contacts: (p, st) => (is(st, 'be') ? [] : [['11', '12'], ['21', '22']]), body: (m) => m.soft(0, 0, 0, 80, 100, 40, YELLOW, 0.03), parts: () => [cap('be', 0, 25, 20, RED, { z: 40, len: 20, push: (st) => is(st, 'be') })], sym: (g, p, st) => { contact(g, -10, 0, 'NC', st && is(st, 'be')); contact(g, 14, 0, 'NC', st && is(st, 'be')); line(g, -30, 0, -12, 0); circ(g, -32, 0, 4); } },
@@ -345,7 +367,7 @@ const LOOK = {
   tapegyseg: { name: [12, -14, 9], dark: 1 }, eloszto: { name: [-80, -17, 8], sym: [0, -4, 0.8] }, tidom: { name: [0, -12, 7], sym: [0, 1, 0.7], dark: 1 }, mero: { name: [0, 11, 7] }, henger1: { cyl: 1 }, henger2: { cyl: 1 },
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
-  tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
+  tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, hmi: {}, halozat: { name: [0, 26, 10], dark: 1 }, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
 };
 for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || { name: [/^sz5/.test(k) ? 0 : -25, 28, 9], sym: d.fit };

@@ -1,5 +1,6 @@
 // Beépített példajelenetek a hozzájuk tartozó PLC-programmal
 import T from '../../app/src/core.js';
+import HM from '../../app/src/hmi.js';
 import { partsOf } from './elements.js';
 import { createScene, createElem } from './scene.js';
 
@@ -7,9 +8,15 @@ export const NO = (op) => ({ t: 'C', k: 'NO', op }), NC = (op) => ({ t: 'C', k: 
 export const PAR = (...brs) => ({ t: 'P', branches: brs.map((items) => ({ t: 'S', items })) });
 export const net = (title, comment, items) => Object.assign(T.newNetwork(items), { title, comment });
 
+// HMI-panel a példa PLC-jéhez: objs = [típus, x, y, szélesség, magasság, tulajdonságok] 800 × 480-as képernyőn
+export function addPanel(scene, name, conn, objs) {
+  const { sol, plcId } = scene.plc, plc = sol.devices.find((d) => d.id === plcId), d = T.createPanel(sol, 'tpanel7', name); d.master = plcId; d.conn = conn; sol.devices.push(d); T.assignPanelAddr(sol, plc, d);
+  d.hmi.screens[0].objects = objs.map(([type, x, y, w, h, p], i) => Object.assign({ id: 'o' + (i + 1), type }, HM.TYPES[type].defaults, { x, y, w, h }, p)); T.normalizePanelHmi(d);
+  for (const t of T.panelTags(d)) plc.tags.push(t); return d;
+}
 export function attach(scene, name, tags, nets, cpu, blocks) {
   const sol = T.createSolution(name), plc = T.createPlc(cpu || 'esp32c6-supermini', 'PLC_1');
-  plc.tags = tags.map(([n, addr, comment]) => ({ name: n, type: 'Bool', addr, comment }));
+  plc.tags = tags.map(([n, addr, comment, type]) => ({ name: n, type: type || 'Bool', addr, comment }));
   plc.blocks[0].networks = nets;
   if (blocks) plc.blocks.push(...blocks);
   sol.devices.push(plc);
@@ -160,8 +167,24 @@ function ketszint() {
   ], 'taltos-s3');
   return s;
 }
+// a válogatószalag, HMI-panelről is kezelve: indítás, leállítás, darabszámlálás
+function hmisValogato() {
+  const s = valogato(), n = (x) => NO('"' + x + '"'), c = (x) => NC('"' + x + '"'); s.name = 'Válogatószalag HMI-panellel'; add(s, 'hmi', 'HMI', 1, 2.25, 3, {});
+  const plc = s.plc.sol.devices[0], nets = plc.blocks[0].networks, tag = (name, type, addr, comment) => plc.tags.push({ name, type, addr, comment }), inc = (t) => ({ t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: '"' + t + '"', IN2: '1', OUT: '"' + t + '"' } });
+  tag('HMI_Start', 'Bool', '%M1.0', 'Start gomb a HMI-panelen'); tag('HMI_Stop', 'Bool', '%M1.1', 'Stop gomb a HMI-panelen'); tag('HMI_Nullaz', 'Bool', '%M1.2', 'Számlálók nullázása a HMI-panelről'); tag('Darab_osszes', 'Int', '%MW10', 'A hengerhez ért darabok száma'); tag('Darab_magas', 'Int', '%MW12', 'A kilökött magas darabok száma');
+  nets[0] = net('Üzem: öntartás', 'Indítható a Start gombbal és a HMI-panelről is. A Stop gomb nyitó érintkezős, a HMI Stop gombja viszont lenyomva ad 1-et, ezért azt nyitóval kérdezzük.', [PAR([n('Start')], [n('HMI_Start')], [n('Uzem')]), n('Stop'), c('HMI_Stop'), CO('=', '"Uzem"')]);
+  nets.push(net('Darabok számlálása', '', [n('Uzem'), P('"Darab_hengernel"'), inc('Darab_osszes')]), net('Magas darabok számlálása', '', [P('"Henger_elol"'), inc('Darab_magas')]),
+    ...['Darab_osszes', 'Darab_magas'].map((t) => net('Nullázás: ' + t, '', [n('HMI_Nullaz'), { t: 'B', k: 'MOVE', dt: 'Int', dt2: '', pins: { IN: '0', OUT1: '"' + t + '"' } }])));
+  addPanel(s, 'HMI_panel', 'wifi', [['rect', 0, 0, 800, 70, { fill: '#22313d', stroke: '#22313d', radius: 0 }], ['text', 24, 16, 500, 40, { text: 'Válogatószalag', size: 30, color: '#ffffff', bold: true }], ['lamp', 730, 13, 44, 44, { tag: '"Uzem"' }],
+    ['button', 30, 100, 220, 110, { text: 'Start', tag: '"HMI_Start"', fb: '"Uzem"', color: '#56606b' }], ['button', 30, 230, 220, 110, { text: 'Stop', tag: '"HMI_Stop"', color: '#c8392e' }], ['button', 30, 360, 220, 90, { text: 'Nullázás', tag: '"HMI_Nullaz"', color: '#56606b' }],
+    ['value', 290, 100, 230, 110, { tag: '"Darab_osszes"', label: 'Összes darab', size: 54 }], ['value', 540, 100, 230, 110, { tag: '"Darab_magas"', label: 'Magas darab', size: 54 }],
+    ['lamp', 290, 240, 60, 60, { tag: '"Szalag"' }], ['text', 365, 250, 170, 40, { text: 'Szalag', size: 24 }], ['lamp', 540, 240, 60, 60, { tag: '"Henger"', on: '#e58a1c' }], ['text', 615, 250, 160, 40, { text: 'Henger', size: 24 }],
+    ['lamp', 290, 330, 60, 60, { tag: '"Darab_hengernel"', on: '#2f8fe0' }], ['text', 365, 340, 170, 40, { text: 'Darab', size: 24 }], ['lamp', 540, 330, 60, 60, { tag: '"Magas_jon"', on: '#2f8fe0' }], ['text', 615, 340, 160, 40, { text: 'Magas jön', size: 24 }]]);
+  return s;
+}
 export const EXAMPLES = [
   { id: 'valogato', name: 'Válogatószalag', desc: 'Kész programmal: a magas darabokat a henger lelöki, az alacsonyak továbbmennek.', make: valogato },
+  { id: 'hmi', name: 'Válogatószalag HMI-panellel', desc: 'Kész programmal és HMI-képpel: a gépet a panelről is indíthatod, és ott látod a darabszámot.', make: hmisValogato },
   { id: 'ketszint', name: 'Kétszintes válogató', desc: 'Kész programmal: az emelő a magas darabot fentre, a többit lentre viszi, a fémet a fordítóasztal oldalra adja.', make: ketszint },
   { id: 'nyolcsor', name: 'Nyolcsoros válogatóüzem', desc: 'Kész programmal, sok jellel: nyolc sort egyetlen szimulált PLC (Táltos SIM) vezérel, soronként ugyanazzal a függvényblokkal.', make: nyolcsoros },
   { id: 'fem', name: 'Fémválogató – feladat', desc: 'Kész gép, program nélkül: a fém darabokat kell a hengerrel kiválogatni. A programot a Studióban írd meg.', make: femValogato },

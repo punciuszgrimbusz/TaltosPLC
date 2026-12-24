@@ -395,6 +395,16 @@ export const ELEMENTS = {
       return [g('fix', m, -4, 0, -8), g('run', l(C.green), 4, 25, 2, { glow: C.green }), g('stop', l(C.yellow), 4, 25, -1, { glow: C.yellow }), g('hiba', l(C.red), 4, 25, -4, { glow: C.red })];
     },
   },
+  hmi: {
+    name: 'HMI-panel', cat: 'Kezelés és jelzés', prefix: 'HMI', desc: 'Kezelőpanel állványon. A Studióban tervezett HMI-képernyőket mutatja élő értékekkel, és futás közben kattintással kezelhető.', passive: true,
+    params: [{ key: 'hmi', label: 'Melyik HMI', kind: 'hmi', def: '' }, sel('meret', 'Kijelző', 'kozepes', { kozepes: 'Közepes', nagy: 'Nagy' }), num('hgt', 'Alsó él magassága', 18, 10, 48, 1, 'voxel')],
+    signals: () => [], size: () => [0.5, 1.5], screen: (p) => { const [w, h] = HMI_SIZE[p.meret]; return { x: 1.5, y: p.hgt + 2 + h / 2, w, h }; },
+    build: (p) => {
+      const [w, h] = HMI_SIZE[p.meret], W = w + 4, H = p.hgt + h + 4, m = new Vox(8, H, W);
+      m.box(0, 0, W / 2 - 5, 8, 1, 10, C.dark).box(3, 1, W / 2 - 1, 2, p.hgt + 2, 2, C.leg).box(2, p.hgt, 0, 3, h + 4, W, C.frame, 0.03).box(4, p.hgt + 1, 1, 1, h + 2, W - 2, C.black, 0);
+      return [g('fix', m, -4, 0, -W / 2)];
+    },
+  },
   kerites: {
     name: 'Védőkerítés', cat: 'Környezet', prefix: 'Kerites', desc: 'Elválasztja a gépet a kezelőtől. A darabok nem mennek át rajta.', passive: true,
     params: [num('len', 'Hossz', 2, 1, 10, 1, 'cella')], signals: () => [], size: (p) => [p.len, 0.125],
@@ -429,6 +439,7 @@ function post(col) {
   return m;
 }
 
+const HMI_SIZE = { kozepes: [20, 12], nagy: [30, 18] };      // a kijelző voxelben (5:3)
 export const CATEGORIES = ['Anyagmozgatás', 'Darabok', 'Beavatkozók', 'Érzékelők', 'Kezelés és jelzés', 'Környezet'];
 export const defOf = (type) => ELEMENTS[type];
 export function defaultParams(type) { const o = {}; for (const p of ELEMENTS[type].params) o[p.key] = structuredClone(p.def); return o; }
