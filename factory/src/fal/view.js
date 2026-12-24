@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { canvasTex, speckle } from '../view.js';
 import { Vox, meshVox } from '../voxel.js';
 import { demoCanvas } from '../hmi.js';
-import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M } from './parts.js';
-import { W, H, cableColor, toWall, turn } from './model.js';
+import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M, BUS_AB, BUS_A, BUS_B } from './parts.js';
+import { W, H, BUS_COLOR, NET_COLOR, cableColor, isBus, toWall, turn } from './model.js';
 
 // elempaletta a fal jobb oldalán, a néző felé fordítva (mm; x0: a fal felőli éle)
 export const PAL = { x0: 1700, w: 1340, h: 1700, a: 0.5, cols: 8 };
@@ -16,6 +16,7 @@ const NY = new THREE.Vector3(0, 1, 0);
 const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
 
 // aktív vezeték: a saját színe megmarad, rajta világos csíkok; uLive.x erősség, .y eltolás (mm)
+const BARE = 70, FAN = 26, TWIST = 24;      // RS485: a köpeny nélküli vég hossza, az erek szétágazása, egy csavarás (mm)
 const wireMat = () => {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.55 }), u = m.userData.live = { value: new THREE.Vector2() };
   m.onBeforeCompile = (sh) => {
@@ -49,6 +50,7 @@ export class FalView {
     this.plugGeo = new THREE.BoxGeometry(9, 9, 14); this.clipGeo = new THREE.BoxGeometry(34, 20, 9); this.clipMat = new THREE.MeshStandardMaterial({ color: 0x20262b, roughness: 0.6 });
     const many = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.castShadow = true; m.frustumCulled = false; this.root.add(m); return m; };
     this.plugs = many(this.plugGeo, new THREE.MeshLambertMaterial(), 1024); this.clips = many(this.clipGeo, this.clipMat, 2048);
+    this.busMat = [BUS_A, BUS_B].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
     this.room(); this.puffs(); this.sample = true; this.palette(); this.sample = false;   // a minták bekapcsolt jelzéssel látszanak
     const mk = (c) => { const m = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true })); m.renderOrder = 5; m.visible = false; this.root.add(m); return m; };
     this.selBox = mk(0xffb01f); this.ring = new THREE.Mesh(new THREE.TorusGeometry(13, 1.6, 6, 24), new THREE.MeshBasicMaterial({ color: 0xffb01f, depthTest: false, transparent: true })); this.ring.renderOrder = 6; this.ring.visible = false; this.root.add(this.ring);
@@ -224,18 +226,41 @@ export class FalView {
   }
   // ---- csövek, vezetékek ----
   tube(o, rope) {
-    const n = rope.n, sub = 2, rows = (n - 1) * sub + 1, R = o.air ? 8 : 6;
+    const n = rope.n, sub = 2, rows = (n - 1) * sub + 1, p = rope.pos, C = this.path && this.path.length >= rows * 3 ? this.path : (this.path = new Float64Array(rows * 3 + 300));
+    // középvonal: simított görbe a pontokon át
+    for (let r = 0; r < rows; r++) {
+      const i = Math.min(n - 2, (r / sub) | 0), t = r / sub - i, i0 = Math.max(0, i - 1) * 3, i1 = i * 3, i2 = i1 + 3, i3 = Math.min(n - 1, i + 2) * 3;
+      for (let k = 0; k < 3; k++) { const a = p[i0 + k], b = p[i1 + k], d = p[i2 + k], e = p[i3 + k]; C[r * 3 + k] = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); }
+    }
+    this.skin(o, C, rows, rope.r); if (o.cores) this.pair(o, rope, C, rows);
+  }
+  // RS485: a két végén a lila köpenyből kibújik a csavart érpár, az A (zöld) és a B (piros) ér a saját aljzatába fut
+  pair(o, rope, C, rows) {
+    const at = new Float64Array(rows); for (let r = 1; r < rows; r++) at[r] = at[r - 1] + Math.hypot(C[r * 3] - C[r * 3 - 3], C[r * 3 + 1] - C[r * 3 - 2], C[r * 3 + 2] - C[r * 3 - 1]);
+    const L = at[rows - 1], bare = Math.min(BARE, L * 0.35), N = 40, pts = this.core || (this.core = new Float64Array((N + 1) * 3)); let r0 = 0, r1 = rows - 1; while (r0 < rows - 2 && at[r0 + 1] < bare) r0++; while (r1 > r0 + 1 && L - at[r1 - 1] < bare) r1--;
+    o.mesh.geometry.setDrawRange(r0 * o.R * 6, (r1 - r0) * o.R * 6);
+    o.cores.forEach((q, i) => {
+      const end = i >> 1, w = i & 1 ? 1 : -1, side = rope.sides[end], s = end && o.swap ? -w : w; let r = 0;
+      for (let k = 0; k <= N; k++) {
+        const d = k / N * (bare + 8), x = end ? L - d : d; while (r < rows - 2 && at[r + 1] < x) r++; while (r > 0 && at[r] > x) r--; const f = Math.min(1, Math.max(0, (x - at[r]) / (at[r + 1] - at[r] || 1))), g = r * 3, c = [0, 1, 2].map((j) => C[g + j] * (1 - f) + C[g + 3 + j] * f);
+        const t = [0, 1, 2].map((j) => C[g + 3 + j] - C[g + j]), tl = Math.hypot(...t) || 1; t.forEach((v, j) => { t[j] = v / tl; });
+        // u, v: a kábelre merőleges irányok; a csatlakozónál u az aljzatok felé mutat
+        const h = side || [1, 0], e = h[0] * t[0] + h[1] * t[1]; let u = [h[0] - t[0] * e, h[1] - t[1] * e, -t[2] * e]; let ul = Math.hypot(...u); if (ul < 0.05) { u = [-t[1] * t[2], 0, t[0] * t[1]]; u[2] += 0.1; ul = Math.hypot(...u); } u = u.map((v) => v / ul); const v = [t[1] * u[2] - t[2] * u[1], t[2] * u[0] - t[0] * u[2], t[0] * u[1] - t[1] * u[0]];
+        const open = side ? Math.max(0, 1 - d / FAN) : 0, a = Math.max(0, d - (side ? FAN * 0.6 : 0)) / TWIST * Math.PI * 2, rad = 1.9 * (1 - open), m = open * open * (3 - 2 * open) * BUS_AB * s;
+        for (let j = 0; j < 3; j++) pts[k * 3 + j] = c[j] + w * rad * (u[j] * Math.cos(a) + v[j] * Math.sin(a)) + (j < 2 ? h[j] * m : 0);
+      }
+      this.skin(q, pts, N + 1, 1.8);
+    });
+  }
+  skin(o, C, rows, rad) {
+    const R = o.R || (o.R = o.air ? 8 : 6);
     if (!o.cap || o.cap < rows) {
       if (o.mesh) { o.g.remove(o.mesh); o.mesh.geometry.dispose(); } o.cap = rows + 12; const g = new THREE.BufferGeometry(), ix = [];
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); if (!o.air) g.setAttribute('along', new THREE.BufferAttribute(new Float32Array(o.cap * R), 1).setUsage(THREE.DynamicDrawUsage));
       for (let i = 0; i + 1 < o.cap; i++) for (let j = 0; j < R; j++) { const a = i * R + j, b = i * R + (j + 1) % R; ix.push(a, b, a + R, b, b + R, a + R); } g.setIndex(ix); o.mesh = new THREE.Mesh(g, o.mat); o.mesh.castShadow = o.mesh.receiveShadow = true; o.mesh.frustumCulled = false; o.g.add(o.mesh);
     }
-    const g = o.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, p = rope.pos, rad = rope.r, C = this.path && this.path.length >= rows * 3 ? this.path : (this.path = new Float64Array(rows * 3 + 300)); g.setDrawRange(0, (rows - 1) * R * 6);
-    // középvonal: simított görbe a pontokon át; a gyűrűk iránya pontról pontra fordul tovább, így a cső nem csavarodik
-    for (let r = 0; r < rows; r++) {
-      const i = Math.min(n - 2, (r / sub) | 0), t = r / sub - i, i0 = Math.max(0, i - 1) * 3, i1 = i * 3, i2 = i1 + 3, i3 = Math.min(n - 1, i + 2) * 3;
-      for (let k = 0; k < 3; k++) { const a = p[i0 + k], b = p[i1 + k], d = p[i2 + k], e = p[i3 + k]; C[r * 3 + k] = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); }
-    }
+    const g = o.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array; g.setDrawRange(0, (rows - 1) * R * 6);
+    // a gyűrűk iránya pontról pontra fordul tovább, így a cső nem csavarodik
     let tx = 0, ty = 0, tz = 0, ux = 0, uy = 0, uz = 0, len = 0; const A = o.air ? null : g.attributes.along.array;
     for (let r = 0, k = 0; r < rows; r++) {
       const q = r * 3, x = C[q], y = C[q + 1], z = C[q + 2]; if (r + 1 < rows) { tx = C[q + 3] - x; ty = C[q + 4] - y; tz = C[q + 5] - z; const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l; if (A) { A.fill(len, r * R, r * R + R); len += l; } } else if (A) A.fill(len, r * R, r * R + R);
@@ -249,18 +274,18 @@ export class FalView {
     const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(), flow = sim.flow(); let np = 0, nc = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
     for (const c of list) {
       const rope = ropes.map.get(c.id); if (!rope) continue; seen.add(c.id); let o = this.cables.get(c.id); const air = rope.air;
-      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; this.cables.set(c.id, o); this.root.add(o.g); }
-      if (o.ver !== rope.ver) { o.ver = rope.ver; this.tube(o, rope); this.dirty = true; }
-      C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? '#2fa36b' : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
+      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; if (c.drag ? c.drag.kind === 'bus' : isBus(doc, c)) o.cores = [0, 1, 2, 3].map((i) => ({ g: o.g, air: true, mat: this.busMat[i & 1] })); this.cables.set(c.id, o); this.root.add(o.g); }
+      const swap = !!(c.drag ? c.drag.o && c.drag.o.swap : c.swap); if (o.ver !== rope.ver || o.swap !== swap) { o.ver = rope.ver; o.swap = swap; this.tube(o, rope); this.dirty = true; }
+      C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? NET_COLOR : c.drag.kind === 'bus' ? BUS_COLOR : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
       if (air) { if (o2.show) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); } else { const dir = o2.amps && flow.get(c.id) || 0, v = dir ? 1 : o2.amps && sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; }   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
       if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
       const p = rope.pos;
-      if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of [0, (rope.n - 1) * 3]) if (np < 1024) { this.plugs.setMatrixAt(np, (rope.r > 3 ? M4.makeScale(1.6, 1.6, 1.3) : M4.identity()).setPosition(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
+      if (o.cores) { for (const [e, k] of [[0, 0], [1, (rope.n - 1) * 3]]) for (const w of [-1, 1]) { const d = rope.sides[e] || [0.35, 0], a = w * (e && o.swap ? -1 : 1), M = this.busMat[w < 0 ? 0 : 1]; if (np < 1024) { this.plugs.setMatrixAt(np, M4.identity().setPosition(p[k] + d[0] * BUS_AB * a, p[k + 1] + d[1] * BUS_AB * a, p[k + 2] - 9)); this.plugs.setColorAt(np++, M.color); } } } else if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of [0, (rope.n - 1) * 3]) if (np < 1024) { this.plugs.setMatrixAt(np, (rope.r > 3 ? M4.makeScale(1.6, 1.6, 1.3) : M4.identity()).setPosition(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
       let q = 0; for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.8; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1)); }
     }
     this.plugs.count = np; this.clips.count = nc; this.plugs.instanceMatrix.needsUpdate = this.clips.instanceMatrix.needsUpdate = true; if (this.plugs.instanceColor) this.plugs.instanceColor.needsUpdate = true;
-    for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; this.root.remove(o.g); if (o.mesh) o.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
+    for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; this.root.remove(o.g); for (const q of [o, ...(o.cores || [])]) if (q.mesh) q.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
   }
   puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 320); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
   // kiáramló levegő: apró kockák a nyitott csatlakozónál

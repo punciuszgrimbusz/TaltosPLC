@@ -40,9 +40,17 @@ globalThis.document = { createElement: () => ({ getContext: ctx, style: {} }) };
   const net = cut('' + it.id + '.NET'); run(2); ok(!p.online && /hálózati kábel/.test(p.why), 'kihúzott kábel: ' + p.why); w.hmiConn = new Map([[it.id, 'wifi']]); ok(w.problems().some((q) => /nincs bekötve: hálózati kábel/.test(q.text)), 'ellenőrzés');
   // hálózati kapcsolón át, csak ha az is kap tápot
   const sw = M.createItem(d, 'halozat', -100, 150); d.items.push(sw); M.connect(d, [it.id, 'NET'], [sw.id, 'P1']); M.connect(d, [sw.id, 'P4'], [id('PLC'), 'NET']); w.rebuild(); run(1); ok(!p.online, 'táp nélküli kapcsoló'); M.connect(d, [sw.id, 'L+'], [id('G1'), 'L2']); M.connect(d, [sw.id, 'M'], [id('G1'), 'M2']); w.rebuild(); run(1); ok(p.online, 'kapcsolón át: ' + p.why); void net;
-  ok(/már van hálózati kábel/.test(M.canPlug(d, [it.id, 'NET'], [sw.id, 'P2'])) && /csak hálózati aljzatba/.test(M.canPlug(d, [sw.id, 'P2'], [it.id, 'A'])), 'dugaszolási szabályok');
+  ok(/már van hálózati kábel/.test(M.canPlug(d, [it.id, 'NET'], [sw.id, 'P2'])) && /csak hálózati aljzatba/.test(M.canPlug(d, [sw.id, 'P2'], [it.id, 'M'])), 'dugaszolási szabályok');
   // RS485
-  const P = id('PLC'); ok(/Nincs bekötve az RS485/.test(w.hmiWhy(it, 'rtu'))); const a = M.connect(d, [it.id, 'A'], [P, 'B']), b = M.connect(d, [it.id, 'B'], [P, 'A']); w.rebuild(); run(0.1); ok(/felcserél|fel van cserélve/.test(w.hmiWhy(it, 'rtu')), 'felcserélve'); d.cables = d.cables.filter((k) => k !== a && k !== b); M.connect(d, [it.id, 'A'], [P, 'A']); M.connect(d, [it.id, 'B'], [P, 'B']); w.rebuild(); run(0.1); ok(w.hmiWhy(it, 'rtu') === '', 'RS485 jó'); M.connect(d, [P, 'A'], [id('G1'), 'L3']); w.rebuild(); run(0.1); ok(/Tápfeszültség/.test(w.hmiWhy(it, 'rtu')), '24 V a buszon'); d.cables.pop(); w.rebuild();
+  const P = id('PLC'), R = [it.id, 'RS'], rs = () => { w.rebuild(); run(0.1); return w.hmiWhy(it, 'rtu'); }; ok(/Nincs bekötve az RS485/.test(rs()));
+  const k5 = M.connect(d, R, [P, 'RS']); ok(rs() === '' && w.rtuWhy(it, M.itemOf(d, P)) === '', 'RS485 jó'); k5.swap = true; ok(/fel van cserélve/.test(rs()), 'felcserélve');
+  { const r = M.normalizeDoc(JSON.parse(JSON.stringify(d))); ok(r.cables.filter((k) => k.swap).length === 1 && M.cableColor(r, r.cables.find((k) => k.swap)) === M.BUS_COLOR, 'a felcserélés mentődik, lila köpeny'); } delete k5.swap;
+  // sorba fűzés: PLC → másik panel → panel; egy csatlakozóba két kábel mehet
+  { const h2 = M.createItem(d, 'hmi', 0, 0); d.items.push(h2); d.cables = d.cables.filter((k) => k !== k5); M.connect(d, [P, 'RS'], [h2.id, 'RS']); ok(rs() !== ''); const l = M.connect(d, [h2.id, 'RS'], R); ok(rs() === '', 'átfűzve'); l.swap = true; ok(/felcser|fel van/.test(rs())); delete l.swap;
+    const h3 = M.createItem(d, 'hmi', 0, 0); d.items.push(h3); ok(/már két kábel/.test(M.canPlug(d, [h3.id, 'RS'], [h2.id, 'RS'])) && /lila keret/.test(M.canPlug(d, [h3.id, 'RS'], [P, 'L+'])) && /lila keret/.test(M.canPlug(d, [h3.id, 'NET'], [P, 'RS'])), 'dugaszolási szabályok'); M.removeItems(d, [h2.id, h3.id]); }
+  // a 0.9.0-s két külön vezeték egy érpárrá áll össze
+  { const q = JSON.parse(JSON.stringify(d)), old = (a, b) => ({ a: [it.id, a], b: [P, b], slack: 20, clips: [] }), n = q.cables.length, load = (...l) => M.normalizeDoc(Object.assign({}, q, { cables: q.cables.concat(l) })).cables.slice(n); const g = load(old('A', 'A'), old('B', 'B')), x = load(old('A', 'B'), { a: [P, 'A'], b: [it.id, 'B'] }); ok(g.length === 1 && !g[0].swap && g[0].a[1] === 'RS' && x.length === 1 && x[0].swap && load(old('A', 'A')).length === 0, 'régi mentés'); }
+  M.connect(d, R, [P, 'RS']); w.rebuild();
   // a falon lévő PLC nélkül áram
   cut(P + '.L+'); run(2); ok(!p.online && /nem kap 24 V/.test(p.why), p.why); cut(it.id + '.L+'); run(0.2); ok(!p.power, 'sötét kijelző');
   { const r = M.normalizeDoc(JSON.parse(JSON.stringify(d))); ok(r.items.length === d.items.length && r.cables.length === d.cables.length, 'mentés és visszatöltés'); }

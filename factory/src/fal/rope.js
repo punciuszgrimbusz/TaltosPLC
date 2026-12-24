@@ -7,8 +7,8 @@ export class Rope {
   constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; this.whip = 0; this.want = 0; this.time = 0; this.base = null; }
   // ends: [{x,y,z,dir}] kezdő- és végpont; clips: [[x,y]]; zAt(x,y): az ott lévő elem magassága
   shape(a, b, clips, slack, air, lane, zAt) {
-    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : a.kind === 'net' ? 3.4 : 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
-    const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]);
+    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : a.kind === 'net' ? 3.4 : a.kind === 'bus' ? 4 : 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
+    const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]); this.sides = [a.side, b.side || null];
     if (key === this.key) return;
     // szakaszonként annyi pont, amennyi a (lazasággal növelt) hosszhoz kell; a régi alak átmintavételezve marad
     const spans = []; let n = 1;
