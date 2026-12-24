@@ -3,6 +3,7 @@
 // Üzenetek a Gyártól:  hello | io { plc, seq, in, mask, scene } | bye | tags { plc, tags } | project { sol } | grow { plc, addrs }
 //                       hmi { plc, cid, id, sig, seq, idx, w } – egy HMI-elem a Gyárban: képek, változók olvasása, írása (0.19.0)
 //         a Studiótól: info { project, plcs } | out { plc, seq, state, q } | busy { plc } | ack { ok, msg } | hmi { plc, cid, seq, sig, model | vals | err } | bye
+// `info` plcs[].bus (0.20.0): a letöltött program Modbus RTU-tételei; a Gyár érzékelői ezekre az `io` bemeneti bájtjaiban felelnek.
 // `in`/`mask`: 64–64 bájt; a maszk a Gyár által hajtott %I-biteket jelöli, a többi bemenet a Studióban kapcsolható.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -11,7 +12,7 @@
   'use strict';
   const CHANNEL = 'taltos.gyar.v1', N = 64, TIMEOUT = 3000;
   const isBytes = (b) => b instanceof Uint8Array && b.length === N;
-  // env: { project(), hmi(plcId, id) → { hc } | { err }, plcs(): [{ plc, sim, pins, tags, hmis }], tick(), changed(), addTags(plcId, tags), growCpu(plcId, címek), openProject(sol), now() }
+  // env: { project(), hmi(plcId, id) → { hc } | { err }, plcs(): [{ plc, sim, pins, tags, hmis, bus }], tick(), changed(), addTags(plcId, tags), growCpu(plcId, címek), openProject(sol), now() }
   function create(env, Channel) {
     const Ch = Channel || (typeof BroadcastChannel === 'function' ? BroadcastChannel : null);
     const links = new Map();      // PLC-azonosító → { gid, in, mask, at, scene }
@@ -20,7 +21,7 @@
     const ch = new Ch(CHANNEL);
     const send = (m) => ch.postMessage(Object.assign({ v: 1, from: 'studio', sid }, m));
     const find = (id) => env.plcs().find((x) => x.plc.id === id) || null;
-    const info = () => send({ t: 'info', project: env.project(), plcs: env.plcs().map((x) => ({ id: x.plc.id, name: x.plc.device.name, active: !!x.active, state: stateOf(x.sim), cpu: x.cpu, pins: x.pins, tags: x.tags, hmis: x.hmis || [] })) });
+    const info = () => send({ t: 'info', project: env.project(), plcs: env.plcs().map((x) => ({ id: x.plc.id, name: x.plc.device.name, active: !!x.active, state: stateOf(x.sim), cpu: x.cpu, pins: x.pins, tags: x.tags, hmis: x.hmis || [], bus: x.bus || null })) });
     const stateOf = (sim) => (sim && sim.vm ? sim.state : 'NINCS PROGRAM');
     // a hajtott bemenetek beírása; a felszabaduló bitek 0-ra esnek (mint a kihúzott vezeték)
     function apply(l, x, inp, mask) {

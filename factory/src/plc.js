@@ -2,7 +2,7 @@
 import T from '../../app/src/core.js';
 
 export class SoftPlc {
-  constructor() { this.sol = null; this.plc = null; this.vm = null; this.state = 'NINCS'; this.fault = ''; this.errors = []; this.warnings = []; this.tagAt = new Map(); this.scans = 0; this.marks = new Map(); this.hcs = new Map(); }
+  constructor() { this.sol = null; this.plc = null; this.vm = null; this.state = 'NINCS'; this.fault = ''; this.errors = []; this.warnings = []; this.tagAt = new Map(); this.scans = 0; this.marks = new Map(); this.bus = new Map(); this.hcs = new Map(); }
   // projekt betöltése és fordítása; hibás programnál vm = null, de a változók és a hibák látszanak
   load(raw, plcId) {
     const sol = T.normalizeSolution(structuredClone(raw)), plcs = T.plcsOf(sol);
@@ -35,6 +35,8 @@ export class SoftPlc {
   stop() { if (this.state !== 'NINCS') { this.state = 'STOP'; if (this.vm) this.vm.mem[1].fill(0); } }
   setIn(a, v) { if (this.vm) this.vm.setBit(0, a.offset, a.bit, v); }
   out(a) { return this.vm && this.state === 'RUN' ? this.vm.getBit(1, a.offset, a.bit) : 0; }
+  // a program Modbus RTU-tételei, a falon lévő eszközök ezekre felelnek
+  get modbus() { if (this.busVm !== this.vm) { this.busVm = this.vm; this.busDef = T.busOf(this.vm); } return this.busDef; }
   // ---- HMI-elemek: ugyanaz a kérés, mint a Studio felé, de helyben, azonnali válasszal ----
   get ready() { return !!this.vm && this.state !== 'NINCS'; }
   hmi(cid, req, fn) {
@@ -45,6 +47,7 @@ export class SoftPlc {
   }
   // egy szimulációs lépés alatt esedékes PLC-ciklusok (now, until: szimulált ms)
   scanUntil(now, until) {
+    if (this.vm) for (const [o, v] of this.bus) this.vm.mem[0][o] = v;      // a terepi eszközöket STOP-ban is olvassa
     if (this.state !== 'RUN') return;
     for (const [o, v] of this.marks) this.vm.mem[0][o] = v;
     while (this.next < until) {

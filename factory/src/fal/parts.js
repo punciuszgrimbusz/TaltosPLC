@@ -14,6 +14,7 @@ const air = (k, x, y, dir, label, o) => Object.assign({ k, x, y, z: 25, dir, kin
 const el = (k, x, y, label, color, z) => ({ k, x, y, z, dir: null, kind: 'el', label, color: color || 'black' });
 // hálózati csatlakozó (TáltosNet): egy aljzatba egy kábel
 const net = (k, x, y, label, z) => ({ k, x, y, z, dir: null, kind: 'net', label });
+const hu = (v, d) => v.toLocaleString('hu', { minimumFractionDigits: d, maximumFractionDigits: d });
 // RS485 (TáltosBus): egy csatlakozó, benne az A (zöld) és a B (piros) ér; két kábel mehet bele, így a busz továbbfűzhető
 export const BUS_AB = 15, BUS_A = '#37a551', BUS_B = '#c62f27';      // az erek távolsága a közepétől (mm)
 const bus = (k, x, y, z) => ({ k, x, y, z, dir: null, kind: 'bus', label: 'RS485' });
@@ -156,7 +157,7 @@ const busText = (g, p, dy, h) => { txt(g, 'A', p.x - BUS_AB, p.y + dy, h); txt(g
 const HMI_SIZE = { m7: [160, 97], m10: [220, 132], m15: [320, 192] };      // a kijelző képe (mm)
 const CYL_H = 30;                              // a bütyök fele a rúdra merőlegesen
 
-export const CATS = ['Levegőellátás', 'Munkahengerek', 'Szelepek', 'Áramlás és logika', 'Villamos ellátás és PLC', 'Kapcsolók, relék, lámpák', 'Érzékelők'];
+export const CATS = ['Levegőellátás', 'Munkahengerek', 'Szelepek', 'Áramlás és logika', 'Villamos ellátás és PLC', 'Kapcsolók, relék, lámpák', 'Érzékelők', 'A szoba klímája'];
 // a működtetők rajzának szélessége a szelepnégyzet arányában (a rugó rálóghat a világos végre)
 const SIDE = { rugo: 0.25, tekercs: 0.75, retesz: 0.55, levego: 0.55, gomb: 0.77, kar: 0.63 };
 export const PARTS = {
@@ -303,9 +304,34 @@ export const PARTS = {
   nyomaskap: { name: 'Nyomás\u00ADkapcsoló', cat: CATS[6], prefix: 'B', size: [80, 80, 40], desc: 'Levegőnyomásból villamos jel: a beállított nyomás fölött az 1–4, alatta az 1–2 zár.', params: [{ key: 'p', label: 'Kapcsolási nyomás', kind: 'num', min: 0.5, max: 8, step: 0.5, def: 4, unit: 'bar' }],
     ports: () => [air('P', 0, -40, DN, 'P', { close: true }), el('2', -25, -10, '2', 'black', 40), el('1', 0, -10, '1', 'black', 40), el('4', 25, -10, '4', 'black', 40)], own: true, plate: (g) => { changePlate(g, -10); txt(g, 'P', 0, -30, 8); }, air: () => [], tick: (p, st, io) => { const v = io.p('P'); st.on = st.on ? v > p.p - 0.4 : v >= p.p; }, contacts: (p, st) => [['1', st.on ? '4' : '2']],
     body: (m) => m.soft(0, 5, 0, 80, 75, 40, 0x56707f, 0.03), parts: () => [led(27.5, 32.5, 0xffb020, (st) => st.on, { z: 40 })], sym: (g, p, st) => { changeSym(g, 8, -6, st && st.on, ['1', '2', '4']); g.strokeRect(-22, -6, 14, 12); line(g, -8, 0, 6, 0); txt(g, 'p', -15, 0, 9); } },
+  // ================= A szoba klímája =================
+  // RS485-ös távadó: a PLC a buszon kérdezi (regs: Modbus-regiszterek; hibánál a kivétel kódja)
+  xymd02: {
+    name: 'XY-MD02 hőmérséklet- és páramérő', cat: CATS[7], prefix: 'B', size: [100, 110, 40], tdd: 'xy-md02',
+    desc: 'A szoba levegőjét méri, és az RS485-buszon (TáltosBus, Modbus RTU) válaszol a PLC-nek. 24 V-ot kér. A Studióban az „Eszközök és hálózatok” nézetben vedd fel, ugyanezzel a címmel. A mért értékek tizedes egészek: 235 = 23,5 °C.',
+    params: [{ key: 'slave', label: 'Slave-cím', kind: 'num', min: 1, max: 247, step: 1, def: 1, unit: '' }, { key: 'baud', label: 'Sebesség', kind: 'sel', def: '9600', options: { 9600: '9600 baud', 19200: '19200 baud' } }],
+    ports: () => [el('+', -30, 15, '+', 'red', 40), el('-', 30, 15, '−', 'blue', 40), bus('RS', 0, -30, 40)], loads: () => [['P', '+', '-']],
+    regs: (fc, reg, qty, st) => {
+      if (fc !== 3 && fc !== 4) return 1; const map = fc === 4 ? { 1: Math.round(Math.max(-40, Math.min(60, st.mt)) * 10), 2: Math.round(Math.max(0, Math.min(100, st.mh)) * 10) } : { 257: st.it.p.slave, 258: +st.it.p.baud, 259: 0, 260: 0 }, out = [];
+      for (let i = 0; i < qty; i++) { const v = map[reg + i]; if (v === undefined) return 2; out.push(v & 0xFFFF); } return out;
+    },
+    tick: (p, st, io, dt) => { st.com = Math.max(0, (st.com || 0) - dt); },
+    info: (st, r) => [['Hőmérséklet', st.el.P ? hu(st.mt, 1) + ' °C' : '–'], ['Páratartalom', st.el.P ? hu(st.mh, 1) + ' %' : '–'], ['A buszon', !st.el.P ? 'nincs táp' : r.ms - st.rx < 5000 ? 'válaszol a PLC-nek' : 'nem kérdezik']],
+    body: (m) => { m.soft(0, 0, 0, 100, 110, 40, 0xe9ebe6, 0.02).box(35, 85, 40, 30, 15, 5, 0xc4c9c6); for (const x of [40, 50, 60]) m.box(x, 85, 40, 5, 15, 5, 0x3a444b); },
+    parts: () => [led(-37.5, 42.5, 0x40e060, (st) => st.el.P), led(37.5, 42.5, 0xffb020, (st) => st.com > 0)],
+    sym: (g) => { g.strokeRect(-26, -15, 52, 30); line(g, -26, -15, 26, 15); txt(g, '°C  %', -9, 8, 8); txt(g, 'RS485', 10, -9, 7); },
+  },
+  radiator: mains('Olajradiátor konnektora', 'RAD', 'A szobában, a faltól balra álló olajradiátor konnektora. A 24 V-os vezérlés (A1, A2) kapcsolja be a fűtést. A forró olaj kikapcsolás után is melegít egy ideig, ezért a hőmérséklet kicsit túllendül.', { key: 'w', label: 'Fűtőteljesítmény', kind: 'num', min: 500, max: 2500, step: 250, def: 1500, unit: 'W' }, 'heat', (g) => { for (let i = 0; i < 5; i++) g.strokeRect(-11 + i * 4.4, -7, 4.4, 14); }, (st, r) => [['Olaj', hu(r.room.oil, 0) + ' °C'], ['Szoba', hu(r.room.t, 1) + ' °C']]),
+  parasito: mains('Párásító konnektora', 'PAR', 'A szobában, a faltól balra a kis asztalon álló párásító konnektora. A 24 V-os vezérlés (A1, A2) kapcsolja be, ilyenkor gőzölög, és nő a páratartalom.', { key: 'g', label: 'Párásítás', kind: 'num', min: 100, max: 500, step: 50, def: 300, unit: 'g/h' }, 'mist', (g) => { for (const x of [-7, 0, 7]) { g.beginPath(); for (let i = 0; i <= 12; i++) g.lineTo(x + 2.2 * Math.sin(i * 0.9), -7 + i * 1.2); g.stroke(); } }, (st, r) => [['Szoba', hu(r.room.rh, 0) + ' %']]),
 };
 
 // ---- elemcsaládok ----
+// a szobában álló készülék kapcsolt konnektora: 24 V-os vezérlés, a készülék vezetéke a falról a padlóig megy
+function mains(name, prefix, desc, param, room, icon, info) {
+  return { name, prefix, desc, cat: CATS[7], size: [100, 110, 45], max: 1, params: [param], room, info, ports: () => [el('A1', -30, -35, 'A1', 'red', 45), el('A2', 30, -35, 'A2', 'blue', 45)], loads: () => [['K', 'A1', 'A2']],
+    body: (m) => m.soft(0, 0, 0, 100, 110, 45, 0xe9ebe6, 0.02).cyl('z', 50, 65, 25, 40, 5, 0xd3d7d3).cyl('z', 50, 65, 17, 40, 20, DARK, 0.03), parts: () => [led(37.5, 42.5, 0x40e060, (st) => st.el.K)],
+    sym: (g) => { g.strokeRect(-26, -13, 20, 26); line(g, -26, -4, -6, 4); g.save(); g.setLineDash([2, 2]); line(g, -6, 0, 6, 0); g.restore(); g.save(); g.translate(18, 0); icon(g); g.restore(); } };
+}
 function cylinder(dbl) {
   return {
     name: dbl ? 'Kettős működésű munka\u00ADhenger' : 'Egyszeres működésű munka\u00ADhenger', cat: CATS[1], prefix: 'A', size: (p) => ({ w: p.stroke + 80, h: 40, d: 45 }), cyl: true, dbl,
@@ -384,6 +410,7 @@ const LOOK = {
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
   tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, hmi: {}, halozat: { name: [0, 26, 10], dark: 1 }, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, jelzo: { dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
+  xymd02: { name: [0, 0, 8] }, radiator: { name: [-20, 42, 8] }, parasito: { name: [-20, 42, 8] },
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
 };
 for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || { name: [/^sz5/.test(k) ? 0 : -25, 28, 9], sym: d.fit };

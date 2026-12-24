@@ -13,7 +13,7 @@ import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.9.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.10.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);

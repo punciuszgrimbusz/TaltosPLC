@@ -4963,7 +4963,7 @@
     const simPins = (d) => d.pins.filter((p) => (p.kind === 'DI' || p.kind === 'DO') && p.addr).map((p) => T.parseAddress(p.addr)).filter(Boolean).map((a) => a.text);
     GY = window.TPLC_GYARLINK.create({
       now: () => performance.now(), tick: simTick, project: () => (S.sol ? S.sol.name : ''),
-      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })), hmis: T.hmisOf(S.sol, plc) })),
+      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })), hmis: T.hmisOf(S.sol, plc), bus: T.busOf((S.sims[plc.id] || {}).vm, plcs().filter((q) => q !== plc).map((q) => (S.sims[q.id] || {}).vm)) })),
       hmi: gyarHmi, serve: T.hmiServe,
       changed: (l, on) => {
         log(on ? 'ok' : 'info', on ? `Táltos Gyár kapcsolódott: ${l.scene}. A bemeneteket a gép érzékelői adják.` : `Táltos Gyár: a kapcsolat megszűnt (${l.scene}), a gép bemenetei 0-ra álltak.`);
