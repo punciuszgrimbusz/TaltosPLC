@@ -1,7 +1,7 @@
 // A gyakorlófal kész kapcsolásai
 import { NO, PAR, net, attach, addPanel } from '../examples.js';
 import T from '../../../app/src/core.js';
-import { createDoc, createItem, connect, itemOf, settle, tidy } from './model.js';
+import { createDoc, createItem, connect, itemOf, settle, tidy, bindField, bindSwitches } from './model.js';
 
 const NC = (op) => ({ t: 'C', k: 'NC', op }), CO = (k, op) => ({ t: 'O', k, op }), Q = (x) => '"' + x + '"';
 class Build {
@@ -107,10 +107,42 @@ function klima() {
     ['button', 30, 400, 350, 65, { text: 'Szabályozás: KI', onText: 'Szabályozás: BE', mode: 'toggle', tag: '"Uzem"', color: '#56606b' }], ['button', 420, 400, 350, 65, { text: 'Szellőztetés kézzel: KI', onText: 'Szellőztetés kézzel: BE', mode: 'toggle', tag: '"Szell_kezi"', color: '#56606b' }]]);
   return b.done(true);
 }
+// Ugyanez ipari hálózattal: a három vezérlő teljesítményét a PLC Etherneten írja, a kért értéktől mért eltéréssel arányosan
+function klimabusz() {
+  const b = new Build('A szoba klímája, ipari hálózattal');
+  b.add('futesvez', 'KF1', -1440, 1060).add('paravez', 'KP1', -1220, 1060).add('szellvez', 'KV1', -1000, 1060).add('halozat', 'SW1', -660, 1100, 0, { n: '8' }).add('tap', 'G1', -1340, 440, 0, {}, true).add('sorkapocs', 'X1', -1020, 440).add('plc', 'PLC', -480, 760, 0, { cpu: 'sim32' }).add('hmi', 'HMI', 260, 980).add('xymd02', 'B1', 600, 980);
+  b.link('G1:L1 > X1:L1', 'G1:M1 > X1:M1', 'X1:L2 > KF1:L+', 'X1:M2 > KF1:M', 'X1:L3 > KP1:L+', 'X1:M3 > KP1:M', 'X1:L4 > KV1:L+', 'X1:M4 > KV1:M', 'X1:L5 > PLC:L+', 'X1:M5 > PLC:M', 'X1:L6 > SW1:L+', 'X1:M6 > SW1:M', 'X1:L7 > HMI:L+', 'X1:M7 > HMI:M', 'HMI:L+ > B1:+', 'HMI:M > B1:-',
+    'PLC:Q0.0 > KF1:EN', 'PLC:Q0.1 > KP1:EN', 'PLC:Q0.2 > KV1:EN', 'KF1:NET > SW1:P1', 'KP1:NET > SW1:P2', 'KV1:NET > SW1:P3', 'HMI:NET > SW1:P7', 'PLC:NET > SW1:P8', 'PLC:RS > B1:RS');
+  const n = (x) => NO(Q(x)), c = (x) => NC(Q(x)), o = (k, x) => CO(k, Q(x)), box = (k, dt, pins, dt2) => ({ t: 'B', k, dt, dt2: dt2 || '', pins });
+  // arányos szabályozó egy vezérlőhöz: eltérés → teljesítmény → korlát → alapjel (egész)
+  const auto = (x, sub, k, max) => [n('Uzem'), n('Auto'), n('Mero_jo'), box('SUB', 'Real', Object.assign({ OUT: '"Szamol"' }, sub)), box('MUL', 'Real', { IN1: '"Szamol"', IN2: k, OUT: '"Szamol"' }), box('LIMIT', 'Real', { MN: '0.0', IN: '"Szamol"', MX: max, OUT: '"Szamol"' }), box('ROUND', 'Real', { IN: '"Szamol"', OUT: `"${x}_Alapjel"` }, 'Int')];
+  const kezi = (tag, x, k) => box('MUL', 'Int', { IN1: Q(tag), IN2: String(k), OUT: `"${x}_Alapjel"` }), nulla = (x) => box('MOVE', 'Int', { IN: '0', OUT1: `"${x}_Alapjel"` });
+  attach(b.d, 'Szoba_klima_halozat', [['KF1_EN', '%Q0.0', 'Fűtésvezérlő engedélyezése'], ['KP1_EN', '%Q0.1', 'Párásításvezérlő engedélyezése'], ['KV1_EN', '%Q0.2', 'Szellőztetésvezérlő engedélyezése'], ['Uzem', '%M0.0', 'Berendezés be (HMI)'], ['Alap_kesz', '%M0.1', 'Az alapértékek beírva'], ['Mero_jo', '%M0.2', 'Az XY-MD02 válaszol'], ['Auto', '%M0.3', '1 = automata szabályozás, 0 = kézi teljesítmény (HMI)'], 
+    ['Kezi_futes', '%MW10', 'Kézi fűtés, % (HMI)', 'Int'], ['Kezi_para', '%MW12', 'Kézi párásítás, % (HMI)', 'Int'], ['Kezi_szell', '%MW14', 'Kézi szellőztetés, % (HMI)', 'Int'], ['Kert_homerseklet', '%MD20', 'Kért hőmérséklet, °C (HMI)', 'Real'], ['Kert_paratartalom', '%MD24', 'Kért páratartalom, % (HMI)', 'Real'], ['Szamol', '%MD28', 'Részeredmény', 'Real'], ['Szell_para', '%MD32', 'A pára miatt kért légáram', 'Real']], [
+    net('Alapértékek', 'Letöltés után automata üzem, 22 °C és 45 %. A HMI-panelen átírható.', [c('Alap_kesz'), box('MOVE', 'Real', { IN: '22.0', OUT1: '"Kert_homerseklet"' }), box('MOVE', 'Real', { IN: '45.0', OUT1: '"Kert_paratartalom"' }), o('S', 'Uzem'), o('S', 'Auto'), o('S', 'Alap_kesz')]),
+    net('Az érzékelő válaszol', 'A Modbus-állapotbájt 0, ha az XY-MD02 rendben válaszol.', [box('CMP_EQ', 'Byte', { IN1: '"B1_Allapot"', IN2: '16#00' }), o('=', 'Mero_jo')]),
+    net('Fűtésvezérlő engedélyezése', 'Az EN jel külön vezeték: enélkül a vezérlő a hálózaton hiába kap alapjelet. Automata üzemben hibás érzékelőnél elvesszük.', [PAR([c('Auto')], [n('Mero_jo')]), n('Uzem'), o('=', 'KF1_EN')]), net('Párásításvezérlő engedélyezése', '', [PAR([c('Auto')], [n('Mero_jo')]), n('Uzem'), o('=', 'KP1_EN')]), net('Szellőztetésvezérlő engedélyezése', '', [PAR([c('Auto')], [n('Mero_jo')]), n('Uzem'), o('=', 'KV1_EN')]),
+    net('Fűtés, automata', 'Arányos szabályozás: fokonként 1500 W, legfeljebb 3000 W. Minél közelebb a kért érték, annál kisebb a teljesítmény.', auto('KF1', { IN1: '"Kert_homerseklet"', IN2: '"B1_Homerseklet"' }, '1500.0', '3000.0')),
+    net('Párásítás, automata', 'Százalékonként 200 g/h, legfeljebb 2000 g/h.', auto('KP1', { IN1: '"Kert_paratartalom"', IN2: '"B1_Paratartalom"' }, '200.0', '2000.0')),
+    net('Szellőztetés a pára miatt', '4 % túllépés fölött, százalékonként 100 m³/h.', [n('Uzem'), n('Auto'), n('Mero_jo'), box('SUB', 'Real', { IN1: '"B1_Paratartalom"', IN2: '"Kert_paratartalom"', OUT: '"Szell_para"' }), box('SUB', 'Real', { IN1: '"Szell_para"', IN2: '4.0', OUT: '"Szell_para"' }), box('MUL', 'Real', { IN1: '"Szell_para"', IN2: '100.0', OUT: '"Szell_para"' })]),
+    net('Szellőztetés, automata', '1 fok túllépés fölött, fokonként 400 m³/h. A két igény közül a nagyobb számít.', [n('Uzem'), n('Auto'), n('Mero_jo'), box('SUB', 'Real', { IN1: '"B1_Homerseklet"', IN2: '"Kert_homerseklet"', OUT: '"Szamol"' }), box('SUB', 'Real', { IN1: '"Szamol"', IN2: '1.0', OUT: '"Szamol"' }), box('MUL', 'Real', { IN1: '"Szamol"', IN2: '400.0', OUT: '"Szamol"' }), box('MAX', 'Real', { IN1: '"Szamol"', IN2: '"Szell_para"', OUT: '"Szamol"' }), box('LIMIT', 'Real', { MN: '0.0', IN: '"Szamol"', MX: '800.0', OUT: '"Szamol"' }), box('ROUND', 'Real', { IN: '"Szamol"', OUT: '"KV1_Alapjel"' }, 'Int')]),
+    net('Kézi teljesítmény', 'A HMI csúszkáin beállított százalék a névleges teljesítményből.', [n('Uzem'), c('Auto'), kezi('Kezi_futes', 'KF1', 30), kezi('Kezi_para', 'KP1', 20), kezi('Kezi_szell', 'KV1', 8)]),
+    net('Kikapcsolva minden alapjel 0', 'Kikapcsolt berendezésnél, vagy automata üzemben, ha az érzékelő nem válaszol.', [PAR([c('Uzem')], [n('Auto'), c('Mero_jo')]), nulla('KF1'), nulla('KP1'), nulla('KV1')])], 'taltos-sim');
+  const { sol, plcId } = b.d.plc, plc = sol.devices.find((d) => d.id === plcId);
+  for (const [name, conn] of [['KF1', 'eth'], ['KP1', 'eth'], ['KV1', 'eth'], ['B1', 'rtu']]) plc.tags.push(...T.fieldDeviceTags(sol, bindField(sol, plc, itemOf(b.d, b.id(name)), conn)));
+  bindSwitches(b.d, sol, plc);
+  const sav = (y, name, x, kez, max, unit, color) => [['text', 30, y + 8, 160, 34, { text: name, size: 24 }], ['value', 190, y, 170, 50, { tag: `"${x}_Teljesitmeny"`, unit, dec: 0, size: 26 }], ['bar', 375, y, 175, 50, { tag: `"${x}_Teljesitmeny"`, min: 0, max, dec: 0, color, showValue: false }], ['slider', 570, y, 200, 50, { tag: Q(kez), min: 0, max: 100 }]];
+  addPanel(b.d, 'HMI_panel', 'eth', [['rect', 0, 0, 800, 60, { fill: '#22313d', stroke: '#22313d', radius: 0 }], ['text', 24, 12, 560, 40, { text: 'A szoba klímája, ipari hálózattal', size: 28, color: '#ffffff', bold: true }],
+    ['value', 30, 75, 180, 85, { tag: '"B1_Homerseklet"', label: 'Hőmérséklet', unit: '°C', dec: 1, size: 34 }], ['input', 220, 75, 170, 85, { tag: '"Kert_homerseklet"', label: 'Kért', unit: '°C', dec: 1, size: 30, min: 10, max: 35 }], ['value', 410, 75, 180, 85, { tag: '"B1_Paratartalom"', label: 'Páratartalom', unit: '%', dec: 0, size: 34 }], ['input', 600, 75, 170, 85, { tag: '"Kert_paratartalom"', label: 'Kért', unit: '%', dec: 0, size: 30, min: 20, max: 90 }],
+    ['text', 375, 172, 180, 26, { text: 'Teljesítmény', size: 18 }], ['text', 570, 172, 200, 26, { text: 'Kézi, 0–100 %', size: 18 }], ...sav(200, 'Fűtés', 'KF1', 'Kezi_futes', 3000, 'W', '#e58a1c'), ...sav(265, 'Párásítás', 'KP1', 'Kezi_para', 2000, 'g/h', '#2f8fe0'), ...sav(330, 'Szellőztetés', 'KV1', 'Kezi_szell', 800, 'm³/h', '#3fa35a'),
+    ['button', 30, 400, 360, 65, { text: 'Kikapcsolva', onText: 'Bekapcsolva', mode: 'toggle', tag: '"Uzem"', color: '#56606b' }], ['button', 410, 400, 360, 65, { text: 'Kézi teljesítmény', onText: 'Automata szabályozás', mode: 'toggle', tag: '"Auto"', color: '#56606b' }]]);
+  return b.done(true);
+}
 export const EXAMPLES = [
   { id: 'harom', name: 'Három henger, egy PLC', desc: 'Kész programmal: Start után egymás után tolnak ki, majd együtt húznak vissza.', make: harom },
   { id: 'hmi', name: 'Henger HMI-panelről', desc: 'Kész programmal és HMI-képpel: a panel 24 V-ot és hálózati kábelt kap, a hengert a képernyőről vezérled.', make: hmis },
   { id: 'klima', name: 'A szoba klímája', desc: 'Kész programmal: XY-MD02 érzékelő az RS485-buszon, a PLC olajradiátort, párásítót és szellőztetőt kapcsol a kért értékek szerint.', make: klima },
+  { id: 'klimabusz', name: 'A szoba klímája, ipari hálózattal', desc: 'Kész programmal: a fűtés, a párásítás és a szellőztetés teljesítményét a PLC Etherneten, ipari switchen át állítja fokozatmentesen. A vezérlők saját tápot és engedélyező jelet kapnak.', make: klimabusz },
   { id: 'kozvetlen', name: 'Közvetlen vezérlés', desc: 'Egyszeres működésű henger egy nyomógombos 3/2-es szeleppel.', make: kozvetlen },
   { id: 'gorgos', name: 'Folyamatos járatás levegővel', desc: 'Áram nélkül: görgős végállásszelepek váltják az impulzusszelepet, a karral indítod.', make: gorgos },
   { id: 'reles', name: 'Öntartás relével', desc: 'PLC nélkül, törlésre domináns: Start és Stop gomb, relés öntartás, tekercses szelep.', make: reles },

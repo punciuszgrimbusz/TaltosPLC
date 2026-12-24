@@ -15,7 +15,7 @@ export function normParams(type, p) {
   const out = defaults(type);
   for (const d of PARTS[type].params) {
     const v = p && p[d.key]; if (v === undefined || v === '' || v === null) continue;
-    if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
+    if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'ip') { if (T.IPV4_RE.test(String(v).trim())) out[d.key] = String(v).trim(); } else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
   }
   return out;
 }
@@ -200,15 +200,30 @@ export function wallIo(doc) {
   }
   return out;
 }
+// a fal egyik eszköze terepi eszközként a PLC-hez kötve (conn: 'rtu' | 'eth'); Ethernethez a PLC alhálózatba kerül
+export function bindField(sol, plc, item, conn) {
+  const nm = item.name.replace(/[^A-Za-z0-9_]/g, '_'), used = sol.devices.some((q) => String(q.type === 'plc' ? q.device.name : q.name).toLowerCase() === nm.toLowerCase());
+  const d = T.createFieldDevice(sol, T.findTdd(sol, PARTS[item.type].tdd), used ? T.uniqueDeviceName(sol, nm) : nm); d.master = plc.id; d.slave = item.p.slave; d.conn = conn;
+  if (conn === 'eth') { const n = plc.device.netIf = T.netIfOf(plc.device); n.medium = 'eth'; if (!T.subnetById(sol, n.subnet)) n.subnet = T.addSubnet(sol).id; d.ip = item.p.ip; } else plc.device.modbus = Object.assign(T.modbusDefaults(plc.device.profile), plc.device.modbus, { enabled: true });
+  sol.devices.push(d); T.assignFieldAddrs(sol, plc, d); return d;
+}
+// a falon lévő switchek a projektbe, a PLC alhálózatába
+export function bindSwitches(doc, sol, plc) {
+  const sn = T.netIfOf(plc.device).subnet; if (!sn || T.switchesOf(sol, sn).length) return;
+  for (const i of doc.items) if (i.type === 'halozat' && PARTS.halozat.ports(i.p).some((p) => p.kind === 'net' && cablesAt(doc, [i.id, p.k]).length)) { const w = T.createSwitch(sol, 'sw' + i.p.n); w.subnet = sn; sol.devices.push(w); }
+}
 export function exportWall(doc) {
   const rows = wallIo(doc).filter((r) => r.wired && r.name).map((r) => ({ name: r.name, a: bitAddr(r.addr, r.dir), comment: r.comment })), plc = plcItem(doc);
   // a falon lévő PLC típusa dönt; a csatolt projekt valódi CPU-ja (pl. C6C) csak akkor változik, ha a falon szimulált PLC van
-  // az RS485-re kötött távadók terepi eszközként mennek át; új projektben ehhez a PLC RS485-ös változata kell
-  const devs = doc.items.filter((i) => PARTS[i.type].tdd && cablesAt(doc, [i.id, 'RS']).length), base = PLC_CPU[plc ? plc.p.cpu : 'c6'], cpu = !doc.plc && devs.length && T.COMM_PAIR[base] || base, x = buildProject(doc.name, doc.plc, rows, doc.plc && cpu !== PLC_CPU.sim32 ? null : cpu);
-  for (const i of devs) {
-    if (!T.hasRs485(x.plc.device) || T.fieldDevicesOf(x.sol, x.plc.id).some((d) => +d.slave === i.p.slave)) continue;
-    const nm = i.name.replace(/[^A-Za-z0-9_]/g, '_'), d = T.createFieldDevice(x.sol, T.findTdd(x.sol, PARTS[i.type].tdd), x.sol.devices.some((q) => String(q.type === 'plc' ? q.device.name : q.name).toLowerCase() === nm.toLowerCase()) ? T.uniqueDeviceName(x.sol, nm) : nm); d.master = x.plc.id; d.slave = i.p.slave; x.sol.devices.push(d); T.assignFieldAddrs(x.sol, x.plc, d);
-    x.plc.device.modbus = Object.assign(T.modbusDefaults(x.plc.device.profile), x.plc.device.modbus, { enabled: true }); const have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); for (const t of T.fieldDeviceTags(x.sol, d)) if (!have.has(t.name.toLowerCase())) { x.plc.tags.push(t); x.added++; }
+  // a hálózati vagy RS485-kábellel bekötött eszközök terepi eszközként mennek át; új projektben az RS485-höz a PLC „C” változata kell
+  const on = (i, k) => cablesAt(doc, [i.id, k]).length > 0, base = PLC_CPU[plc ? plc.p.cpu : 'c6'], eth = base === PLC_CPU.sim32;
+  const devs = doc.items.filter((i) => PARTS[i.type].tdd).map((i) => [i, eth && PARTS[i.type].sim && on(i, 'NET') ? 'eth' : on(i, 'RS') ? 'rtu' : '']).filter((d) => d[1]);
+  const cpu = !doc.plc && devs.some((d) => d[1] === 'rtu') && T.COMM_PAIR[base] || base, x = buildProject(doc.name, doc.plc, rows, doc.plc && cpu !== PLC_CPU.sim32 ? null : cpu);
+  for (const [i, conn] of devs) {
+    if (conn === 'rtu' ? !T.hasRs485(x.plc.device) : !(T.catalogOf(x.plc.device) || {}).eth) continue;
+    if (T.fieldDevicesOf(x.sol, x.plc.id).some((d) => (conn === 'eth' ? d.conn === 'eth' && d.ip === i.p.ip : d.conn !== 'eth' && +d.slave === i.p.slave))) continue;
+    const d = bindField(x.sol, x.plc, i, conn), have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); for (const t of T.fieldDeviceTags(x.sol, d)) if (!have.has(t.name.toLowerCase())) { x.plc.tags.push(t); x.added++; }
   }
+  if (devs.some((d) => d[1] === 'eth')) bindSwitches(doc, x.sol, x.plc);
   return x;
 }

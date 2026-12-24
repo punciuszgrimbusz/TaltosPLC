@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.20.0';
+  const VERSION = '0.21.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1893,7 +1893,7 @@
     if (c.modules) { dev.modules = c.modules(); syncRack(dev); }
     // új PLC (0.10.0, TIA-szerűen): IP-cím és eszköznév a projektben; a projektbe illesztéskor a UI a szabad címet adja (freePlcIp)
     dev.host = hostNameFor(dev.name);
-    dev.netIf = { ipMode: 'project', ip: IP_DEFAULT_BASE + '1', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'project', subnet: '' };
+    dev.netIf = { ipMode: 'project', ip: IP_DEFAULT_BASE + '1', mask: IP_DEFAULT_MASK, gwOn: false, gw: '', nameMode: 'project', subnet: '', medium: c.eth ? 'eth' : 'wifi' };
     if (c.comm && (c.pins || c.modules)) dev.modbus = modbusDefaults(c.profile);
     return normalizeProject({ format: 'taltosplc-project', version: 1, id: newId(), type: 'plc', device: dev, tags: [], blocks: [emptyMain()], watch: [], hmi: null });
   }
@@ -1918,7 +1918,7 @@
   function normalizeSolution(sol) {
     sol = toSolution(sol);
     sol.name = sol.name || 'Projekt1';
-    sol.devices = sol.devices.filter((d) => d && (d.type === 'plc' || d.type === 'mbdev' || d.type === 'hmipanel'));
+    sol.devices = sol.devices.filter((d) => d && (d.type === 'plc' || d.type === 'mbdev' || d.type === 'hmipanel' || d.type === 'netsw'));
     sol.descriptors = Array.isArray(sol.descriptors) ? sol.descriptors.filter((x) => x && x.format === TDD_FORMAT && x.id) : [];
     sol.subnets = Array.isArray(sol.subnets) ? sol.subnets.filter((x) => x && x.id).map((x) => ({ id: x.id, name: String(x.name || 'TaltosNet') })) : [];
     const ids = new Set();
@@ -1928,10 +1928,12 @@
       if (d.type === 'mbdev') {
         d.name = d.name || 'Eszkoz'; d.slave = +d.slave || 1; d.periodMs = +d.periodMs || 1000;
         d.iAddr = d.iAddr || ''; d.qAddr = d.qAddr || ''; d.statusAddr = d.statusAddr || ''; d.master = d.master || null; d.pos = d.pos || null;
+        d.conn = d.conn === 'eth' ? 'eth' : 'rtu'; d.ip = String(d.ip || '').trim();   // 0.21.0: Modbus TCP-s terepi eszköz
         d.scaleAddr = d.scaleAddr || ''; d.scaling = d.scaling && typeof d.scaling === 'object' ? d.scaling : {};
         if ('fixAddr' in d) { if (d.fixAddr && d.statusAddr) d.statusFix = true; delete d.fixAddr; }   // 0.6.3: lásd ioAuto
         continue;
       }
+      if (d.type === 'netsw') { d.name = d.name || 'Switch'; d.model = SWITCH_MODELS[d.model] ? d.model : 'sw8'; d.subnet = subnetById(sol, d.subnet) ? d.subnet : ''; d.pos = d.pos || null; continue; }
       if (d.type === 'hmipanel') {
         d.model = PANEL_MODELS[d.model] ? d.model : 'tpanel7'; d.name = d.name || 'Panel';
         d.conn = PANEL_CONNS[d.conn] ? d.conn : 'rtu'; d.slave = +d.slave || 10; d.periodMs = +d.periodMs || 200;
@@ -1958,7 +1960,7 @@
     // CPU-típus (2026-12-10: Táltos C6 / C6C, S3 / S3C): régi projektben a lapprofilból – ha RS485-öt használ, a „C” változat
     for (const p of plcsOf(sol)) {
       if (p.device.cpu && catalogPlc(p.device.cpu)) continue;
-      const used = !!(p.device.modbus && p.device.modbus.enabled) || p.device.mbServer.rtu || (p.device.mbLink.master && p.device.mbLink.conn === 'rtu') || linkSlavesOf(sol, p.id).some((x) => x.device.mbLink.conn === 'rtu') || sol.devices.some((d) => (d.type === 'mbdev' || (d.type === 'hmipanel' && d.conn === 'rtu')) && d.master === p.id);
+      const used = !!(p.device.modbus && p.device.modbus.enabled) || p.device.mbServer.rtu || (p.device.mbLink.master && p.device.mbLink.conn === 'rtu') || linkSlavesOf(sol, p.id).some((x) => x.device.mbLink.conn === 'rtu') || sol.devices.some((d) => (d.type === 'mbdev' || d.type === 'hmipanel') && d.conn === 'rtu' && d.master === p.id);
       const base = catalogPlc(p.device.profile) ? p.device.profile : 'esp32c6-supermini';
       p.device.cpu = used && COMM_PAIR[base] ? COMM_PAIR[base] : base;
     }
@@ -1972,7 +1974,7 @@
   function uniqueDeviceName(sol, base) {
     const used = new Set();
     for (const d of plcsOf(sol)) { used.add(d.device.name.toLowerCase()); if (d.hmi) used.add(String(d.hmi.name).toLowerCase()); }
-    for (const d of sol.devices) if (d.type === 'mbdev' || d.type === 'hmipanel') used.add(String(d.name).toLowerCase());
+    for (const d of sol.devices) if (d.type !== 'plc') used.add(String(d.name).toLowerCase());
     for (let i = 1; ; i++) { const n = base + '_' + i; if (!used.has(n.toLowerCase())) return n; }
   }
   // Projekt szintű ellenőrzés: egyedi nevek és gépnevek (a hálózaton több PLC is lesz)
@@ -1990,7 +1992,7 @@
       if (hk && hosts.has(hk)) errors.push({ plc: d.id, msg: `${d.device.name}: a gépnév (${d.device.host}) már foglalt – ${hosts.get(hk)} használja.` });
       hosts.set(hk, d.device.name);
     }
-    for (const d of sol.devices) if (d.type === 'mbdev' || d.type === 'hmipanel') {
+    for (const d of sol.devices) if (d.type !== 'plc') {
       const k = String(d.name || '').trim().toLowerCase();
       if (names.has(k)) errors.push({ plc: d.master, msg: `Két eszköz neve azonos: ${d.name}` });
       names.set(k, d.id);
@@ -2173,10 +2175,10 @@
         pins: (prof) => prof.pins.filter((x) => +x.gpio !== 8 && +x.gpio !== 3 && x.kind !== 'PFAIL'), pfail: { addr: '', kind: 'PFAIL', gpio: 9, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' },
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '12 (%I0.0–%I1.3), ebből 4 gyors (H11L1)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1), ebből 4 impulzuskimenet-képes'], ['Analóg bemenet', '4 × 0–10 V (ADS1115)'], ['Ipari kommunikáció', 'RS485, Modbus RTU master (TX GPIO8, RX GPIO3)'], ['Kommunikáció', 'natív USB, WiFi 2,4 GHz (webes HMI)']],
         limits: ['Tervezett hordozólap – a lábkiosztás még változhat.', 'Az RS485-höz TTL–RS485 átalakító kell.', 'Egy buszon legfeljebb 16 lekérdezés.', 'Programletöltés, RUN/STOP csak USB-n.'] },
-      { key: SIM_CPU, profile: SIM_CPU, comm: true, group: 'Szimulált PLC', name: 'Táltos SIM', order: 'TPLC-SIM', status: 'csak szimulátor',
+      { key: SIM_CPU, profile: SIM_CPU, comm: true, eth: true, group: 'Szimulált PLC', name: 'Táltos SIM', order: 'TPLC-SIM', status: 'csak szimulátor',
         cores: 2, desc: 'Fiktív, moduláris PLC sok be- és kimenethez. Nincs mögötte valódi lap: a Studio szimulátora futtatja, és élő kapcsolaton a Táltos Gyár nagy gépeit is hajtja. Az I/O-t az Eszközkonfiguráció modulsorában bővítheted.',
         modules: () => ['DI32', 'DI32', 'DQ32', 'DQ32'].map((t, i) => ({ id: newId(), t, at: (i & 1) * 4 })),
-        specs: [['Futtatja', 'a Studio szimulátora'], ['Induló kiépítés', '64 DI és 64 DQ (4 modul)'], ['Bővíthető', 'legfeljebb 512 DI és 512 DQ (%I0.0–%I63.7, %Q0.0–%Q63.7)'], ['Modulok', Object.values(SIM_MODULES).map((m) => m.name).join(', ')], ['Betöltési memória', '64 kB (a valódi lapokon 16 kB)'], ['Kommunikáció', 'TáltosNet, TáltosBus és PUT/GET a projekt többi szimulált PLC-jével']],
+        specs: [['Futtatja', 'a Studio szimulátora'], ['Induló kiépítés', '64 DI és 64 DQ (4 modul)'], ['Bővíthető', 'legfeljebb 512 DI és 512 DQ (%I0.0–%I63.7, %Q0.0–%Q63.7)'], ['Modulok', Object.values(SIM_MODULES).map((m) => m.name).join(', ')], ['Betöltési memória', '64 kB (a valódi lapokon 16 kB)'], ['Portok', 'Ethernet, WiFi, RS485'], ['Kommunikáció', 'TáltosNet, TáltosBus és PUT/GET a projekt többi szimulált PLC-jével; terepi és szimulációs eszközök RS485-ön vagy Etherneten']],
         limits: ['Valódi PLC-re nem tölthető le, csak a szimulátorba.', 'Ha a programot később valódi lapra viszed, a CPU-típust váltani kell, és a program csak annak a be- és kimeneteit használhatja.', 'Az analóg és a digitális bemeneti modulok ugyanazon a 64 bájtos I-területen osztoznak.'] },
       { key: 'esp32-devkit', profile: 'esp32-devkit', comm: true, group: 'Fejlesztőlapok (haladó)', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: 'haladó',
         cores: 2, desc: 'Általános ESP32 fejlesztőlap szabad GPIO-kiosztással. Kísérletezéshez; a lábkiosztást neked kell összeállítanod.',
@@ -2231,6 +2233,61 @@
   const TDD_TYPES = { Int: 1, Word: 1, DInt: 2, DWord: 2, Real: 2 };   // adattípus → regiszterek száma
   const TDD_FUNCS = { 3: '03 – tartóregiszter (olvasás)', 4: '04 – bemeneti regiszter (olvasás)', 6: '06 – tartóregiszter (írás)' };
   const TDD_CATEGORIES = ['Érzékelők', 'Távadók', 'Mérőműszerek', 'Relé- és I/O-modulok', 'Hajtások', 'Egyéb'];
+  // ---- Szimulációs klímavezérlők (0.21.0) ----
+  // Kitalált eszközök a Táltos Gyár tanműhelyéhez: teljesítményszabályzós fűtés, párásítás és szellőztetés. A vezérlő külön
+  // 24 V-ot és engedélyező jelet kap, a teljesítményt a busz (RS485 vagy Ethernet) állítja. Ugyanez a modell fut a Studio
+  // szimulátorában (ha nincs rákapcsolva a Gyár) és a Gyakorlófalon.
+  // Regiszterek: 04/0 állapotszó (S7-bájtsorrend: a magas bájt k. bitje = SIM_DEV_BITS[k]), 04/1 pillanatnyi teljesítmény,
+  // 03, 06, 16 / 0 alapjel. Ha WD ideig nem jön írás, az alapjel 0-ra esik (a PLC STOP-ban nem ír).
+  const SIM_DEV_BITS = ['Kesz', 'Uzem', 'Engedely', 'Hiba', 'Idotullepes'], SIM_DEV_WD = 3;
+  const SIM_DEVS = {
+    'taltos-sim-futes': { kind: 'heat', model: 'SIM-F', label: 'Fűtésvezérlő', unit: 'W', rated: 3000, min: 1000, max: 6000, step: 500, slave: 11, ip: '192.168.0.11', what: 'Olajradiátort táplál, 0-tól a névleges teljesítményig fokozatmentesen.' },
+    'taltos-sim-para': { kind: 'mist', model: 'SIM-P', label: 'Párásításvezérlő', unit: 'g/h', rated: 2000, min: 500, max: 3000, step: 250, slave: 12, ip: '192.168.0.12', what: 'Ultrahangos párásítót táplál, a kiadott pára mennyisége állítható.' },
+    'taltos-sim-szell': { kind: 'vent', model: 'SIM-V', label: 'Szellőztetésvezérlő', unit: 'm³/h', rated: 800, min: 200, max: 1500, step: 100, slave: 13, ip: '192.168.0.13', what: 'Fali ventilátor fordulatszámát állítja, a légáram az alapjellel arányos.' },
+  };
+  const SIM_DEV_CAT = 'Szimulációs eszközök';
+  function simTdds() {
+    return Object.entries(SIM_DEVS).map(([id, k]) => ({
+      format: TDD_FORMAT, version: 1, id, vendor: 'Táltos szimuláció', model: k.model, name: `${k.model} ${k.label.toLowerCase()}`, category: SIM_DEV_CAT, builtin: true, sim: k.kind,
+      desc: `${k.what} A Studio szimulátorában önmagában is válaszol, a Táltos Gyár Gyakorlófalán pedig a szoba klímáját állítja. Külön 24 V-os tápot és engedélyező jelet kér.`,
+      specs: [['Alapjel', `0…${k.rated} ${k.unit} (a névleges érték a falon ${k.min}…${k.max} ${k.unit} között állítható)`], ['Kommunikáció', 'RS485 (Modbus RTU) vagy Ethernet (Modbus TCP, 502-es port)'], ['Felügyeleti idő', `${SIM_DEV_WD} s írás nélkül a teljesítmény 0`], ['Bekötés a falon', 'L+, M: táp, EN: engedélyező jel (24 V)'], ['Gyári beállítás', `cím ${k.slave}, 9600 baud, 8N1; IP ${k.ip}`]],
+      iface: { type: 'modbus-rtu', slave: k.slave, baud: 9600, format: '8N1', bauds: [9600, 19200, 38400], responseMs: 20, pollMs: 200, tcp: true, ip: k.ip },
+      points: [
+        { name: 'Allapotszo', label: 'Állapotszó', fc: 4, reg: 0, type: 'Word', scale: 1, unit: '', bits: SIM_DEV_BITS.slice(), comment: 'Kesz: van táp, nincs hiba; Uzem: kimenet aktív; Engedely: az EN jel él; Hiba: túlmelegedés; Idotullepes: nem jött időben alapjel' },
+        { name: 'Teljesitmeny', label: 'Pillanatnyi teljesítmény', fc: 4, reg: 1, type: 'Int', scale: 1, unit: k.unit, comment: '' },
+        { name: 'Alapjel', label: 'Teljesítmény-alapjel', fc: 6, reg: 0, type: 'Int', scale: 1, unit: k.unit, comment: `0…${k.rated}, 0 = kikapcsolva` },
+      ],
+      config: {},
+    }));
+  }
+  function simDevice(id, rated) { const k = SIM_DEVS[id]; return k ? { id, kind: k.kind, unit: k.unit, rated: +rated || k.rated, set: 0, out: 0, age: Infinity, power: false, en: false, trip: false, late: false } : null; }
+  // inp: { power (van táp), en (engedélyező jel), local (helyi mód: névleges teljesítmény, busz nélkül), hot (túl meleg), cool (visszahűlt) }
+  function simDevStep(d, dt, inp) {
+    d.power = !!inp.power; d.en = d.power && !!inp.en;
+    if (!d.power) { d.set = 0; d.out = 0; d.age = Infinity; d.late = false; return d; }
+    if (inp.hot) d.trip = true; else if (inp.cool) d.trip = false;
+    d.age += dt; d.late = !inp.local && d.age > SIM_DEV_WD; if (d.late) d.set = 0;
+    const want = d.en && !d.trip ? (inp.local ? d.rated : Math.min(d.set, d.rated)) : 0, max = d.rated * dt / 2;
+    d.out = d.en && !d.trip ? d.out + Math.max(-max, Math.min(max, want - d.out)) : 0;
+    return d;
+  }
+  // Modbus-kérés (PDU) → válasz, mint az mbServe; null = nem válaszol (nincs táp)
+  function simDevPdu(d, pdu) {
+    if (!d || !d.power) return null;
+    const fc = pdu[0], reg = pdu[1] << 8 | pdu[2], n = pdu[3] << 8 | pdu[4], ex = (c) => [fc | 0x80, c];
+    if (fc === 3 || fc === 4) {
+      const bits = [!d.trip, d.out >= 0.5, d.en, d.trip, d.late].reduce((a, b, k) => a | (b ? 1 << k : 0), 0), regs = fc === 4 ? [bits << 8, Math.round(d.out)] : [d.set];
+      if (n < 1 || reg + n > regs.length) return ex(2);
+      return [fc, n * 2].concat(regs.slice(reg, reg + n).flatMap((v) => [v >> 8 & 0xFF, v & 0xFF]));
+    }
+    if (fc !== 6 && fc !== 16) return ex(1);
+    if (reg !== 0 || (fc === 16 && n !== 1)) return ex(2);
+    const v = fc === 6 ? n : pdu[6] << 8 | pdu[7];
+    if (v > 0x7FFF) return ex(3);
+    d.set = v; d.age = 0; d.late = false;
+    return pdu.slice(0, 5);
+  }
+
   const BUILTIN_TDD = [{
     format: TDD_FORMAT, version: 1, id: 'xy-md02', vendor: 'XY (no-name)', model: 'XY-MD02', name: 'XY-MD02 hőmérséklet- és páratartalom-távadó',
     category: 'Érzékelők', builtin: true,
@@ -2261,7 +2318,7 @@
       { name: 'DQ', label: 'Digitális kimenetek DQ0…DQ7', fc: 6, reg: 0, type: 'Word', scale: 1, unit: '', bits: ['DQ0', 'DQ1', 'DQ2', 'DQ3', 'DQ4', 'DQ5', 'DQ6', 'DQ7'], comment: 'S7-bájtsorrend: %Qn.0 = DQ0 … (Nanón DQ0…DQ5, Unón DQ0…DQ3)' },
     ],
     config: { slaveReg: 0x0101, baudReg: 0x0102 },
-  }];
+  }].concat(simTdds());
 
   const TDD_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/;
   // A leíró ellenőrzése és kiegészítése alapértékekkel. Visszaad: { ok, errors: [szöveg], tdd }
@@ -2283,6 +2340,7 @@
     if (MB_BAUDS.indexOf(+f.baud) < 0) errors.push('Gyári sebesség: ' + MB_BAUDS.join(', ') + ' baud lehet.');
     if (MB_FORMATS.indexOf(f.format) < 0) errors.push('Keretformátum: ' + MB_FORMATS.join(', ') + '.');
     f.bauds = Array.isArray(f.bauds) && f.bauds.length ? f.bauds.map(Number).filter((b) => MB_BAUDS.indexOf(b) >= 0) : [+f.baud];
+    f.tcp = !!f.tcp; f.ip = String(f.ip || '').trim(); if (f.ip && !IPV4_RE.test(f.ip)) errors.push('Gyári IP-cím: érvénytelen (' + f.ip + ').');
     f.responseMs = Math.max(20, Math.min(5000, +f.responseMs || 200)); f.pollMs = Math.max(50, Math.min(60000, +f.pollMs || 1000));
     d.points = Array.isArray(d.points) ? d.points : [];
     if (!d.points.length) errors.push('Legalább egy adatpont kell.');
@@ -2344,6 +2402,8 @@
     for (const x of r) { if (x.write) q += 2; else i += x.qty * 2; }
     return { iBytes: i, qBytes: q, requests: r.length };
   }
+  // állapotbájtok: RS485-ön lekérdezésenként egy, Etherneten az egész eszközé egy (a partner állapota)
+  const fieldStatusCount = (dev, tdd) => (dev.conn === 'eth' ? 1 : tddRequests(tdd).length);
   const tddKey = (d) => d.id;
   function findTdd(sol, id) {
     const own = sol && Array.isArray(sol.descriptors) ? sol.descriptors.find((x) => x.id === id) : null;
@@ -2473,11 +2533,33 @@
   }
   // az alhálózat tagjai (PLC-k) és a közös hálózatcímük (az első projekt-IP-s tag szerint)
   function subnetMembers(sol, id) { return plcsOf(sol).filter((p) => netIfOf(p.device).subnet === id); }
+  // panel vagy Modbus TCP-s terepi eszköz saját IP-címmel
+  const usesIp = (d) => (d.type === 'hmipanel' || (d.type === 'mbdev' && d.conn === 'eth')) && !!d.ip;
+  // Ipari switch (0.21.0): az alhálózat Ethernet-elosztója a hálózati nézetben
+  const SWITCH_MODELS = {
+    sw5: { name: 'Ipari switch, 5 port', order: 'TPLC-SW5', ports: 5 }, sw8: { name: 'Ipari switch, 8 port', order: 'TPLC-SW8', ports: 8 }, sw16: { name: 'Ipari switch, 16 port', order: 'TPLC-SW16', ports: 16 },
+  };
+  const switchesOf = (sol, subnet) => (sol ? sol.devices.filter((d) => d.type === 'netsw' && (subnet === undefined || d.subnet === subnet)) : []);
+  function createSwitch(sol, model, name) { return { type: 'netsw', id: newId(), name: name || uniqueDeviceName(sol, 'Switch'), model: SWITCH_MODELS[model] ? model : 'sw8', subnet: '', pos: null }; }
+  // az alhálózat vezetékes résztvevői: Ethernet-porton lévő PLC-k és a tagok PLC-ihez Etherneten kötött eszközök
+  function wiredMembers(sol, subnet) {
+    const m = subnetMembers(sol, subnet), ids = new Set(m.map((p) => p.id));
+    return m.filter((p) => netIfOf(p.device).medium === 'eth' && (catalogOf(p.device) || {}).eth).map((p) => p.device.name)
+      .concat(sol.devices.filter((d) => (d.type === 'mbdev' || d.type === 'hmipanel') && d.conn === 'eth' && ids.has(d.master)).map((d) => d.name));
+  }
+  // '' = rendben, különben mi hiányzik az alhálózat kábelezéséhez
+  function switchProblem(sol, subnet) {
+    const n = wiredMembers(sol, subnet).length, sw = switchesOf(sol, subnet), sn = subnetById(sol, subnet);
+    if (!sn || n < 3 && !sw.length) return '';
+    if (!sw.length) return `a(z) ${sn.name} alhálózaton ${n} vezetékes eszköz van, de nincs switch – egy kábel csak két eszközt köt össze. Tegyél be egy ipari switchet a katalógusból.`;
+    const free = sw.reduce((a, d) => a + SWITCH_MODELS[d.model].ports, 0) - 2 * (sw.length - 1);
+    return n > free ? `a(z) ${sn.name} alhálózaton ${n} vezetékes eszköznek kellene hely, de a switcheken összesen csak ${free} port használható.` : '';
+  }
   // a következő szabad IP-cím (alap: 192.168.0.1-től, vagy a megadott alhálózatban)
   function freePlcIp(sol, exceptPlc, subnetId) {
     const used = new Set();
     for (const p of plcsOf(sol)) if (p !== exceptPlc) { const ip = plcIpOf(p.device); if (ip) used.add(ip); }
-    for (const d of (sol && sol.devices) || []) if (d.type === 'hmipanel' && d.ip) used.add(d.ip);
+    for (const d of (sol && sol.devices) || []) if (d !== exceptPlc && usesIp(d)) used.add(d.ip);
     let base = IP_DEFAULT_BASE, mask = IP_DEFAULT_MASK;
     const ref = subnetId ? subnetMembers(sol, subnetId).find((p) => p !== exceptPlc && plcIpOf(p.device)) : null;
     if (ref) { const n = netIfOf(ref.device); base = null; mask = n.mask; const net = netOf(n.ip, mask), all = (~ipToInt(mask)) >>> 0;
@@ -2499,7 +2581,8 @@
       else if (ip && pip && !sameSubnet(ip, pip, n.mask)) out.push({ warn: true, msg: `${p.device.name} (${pip}) a(z) ${sn.name} alhálózat tagja, de más hálózatcímmel (${plc.device.name}: ${ip}/${maskBits(n.mask)}) – a két eszköz közvetlenül nem éri el egymást.` });
       if (ip && pip && netIfOf(p.device).mask !== n.mask && sameSubnet(ip, pip, n.mask)) out.push({ warn: true, msg: `${p.device.name} alhálózati maszkja (${netIfOf(p.device).mask}) eltér ettől (${n.mask}) ugyanabban az alhálózatban.` });
     }
-    for (const d of sol.devices) if (d.type === 'hmipanel' && d.ip && d.ip === ip) out.push({ msg: `IP-cím ütközés: ${ip} – a(z) ${d.name} HMI-panel is ezt használja.` });
+    for (const d of sol.devices) if (usesIp(d) && d.ip === ip) out.push({ msg: `IP-cím ütközés: ${ip} – a(z) ${d.name}${d.type === 'hmipanel' ? ' HMI-panel' : ''} is ezt használja.` });
+    { const m = switchProblem(sol, n.subnet); if (m) out.push({ warn: true, msg: m }); }
     return out;
   }
   // a partner elérhető-e IP-n a PLC-ről (azonos hálózat, vagy van router): '' = rendben, különben a hiba szövege
@@ -2611,7 +2694,7 @@
   // Az állapotbájtok címei kérésenként (a statusAddr-tól folytonosan)
   function fieldStatusAddrs(dev, tdd) {
     const sa = parseAddress(dev.statusAddr || '');
-    return tddRequests(tdd).map((r, k) => (sa ? '%IB' + (sa.offset + k) : ''));
+    return Array.from({ length: fieldStatusCount(dev, tdd) }, (_, k) => (sa ? '%IB' + (sa.offset + k) : ''));
   }
   // Skálázás (Studio 0.5.4): olvasott adatpont → valós érték (Real) = nyers × szorzó + eltolás, a %MD-területen.
   // `dev.scaleAddr` = a skálázott értékek kezdőcíme (%MDn, pontonként 4 bájt, egymás után), `dev.scaling[pont neve]` =
@@ -2636,23 +2719,36 @@
     const scaleUsed = new Map();
     const devs = fieldDevicesOf(sol, plc.id);
     const bus = Object.assign(modbusDefaults(plc.device.profile), plc.device.modbus || {});
-    const slaves = new Map();
+    const slaves = new Map(), tcpLinks = [];
     for (const d of devs) {
       const tdd = findTdd(sol, d.tdd);
       if (!tdd) { fieldErrors.push({ device: d.id, msg: `${d.name}: hiányzik az eszközleíró (${d.tdd}) – telepítsd újra.` }); continue; }
-      const sl = +d.slave;
-      if (!(sl >= 1 && sl <= 247)) fieldErrors.push({ device: d.id, msg: `${d.name}: a slave-cím 1…247 lehet.` });
-      else if (slaves.has(sl)) fieldErrors.push({ device: d.id, msg: `${d.name}: a(z) ${sl}. slave-címet már ${slaves.get(sl)} használja – egy buszon minden eszköz címe különböző legyen.` });
-      slaves.set(sl, d.name);
-      if (tdd.iface.bauds.indexOf(+bus.baud) < 0) fieldErrors.push({ device: d.id, msg: `${d.name}: ${bus.baud} baudon nem tud kommunikálni (${tdd.iface.bauds.join(' / ')} baud) – állítsd át a busz sebességét a PLC RS485-portján.` });
-      else if (tdd.iface.format !== (bus.format || '8N1')) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: a leíró szerint ${tdd.iface.format} keretformátumot használ, a busz ${bus.format || '8N1'}.` });
-      if (+d.baud && +d.baud !== +bus.baud) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: az eszközön beállított sebesség (${d.baud}) eltér a buszétól (${bus.baud}).` });
+      const sl = +d.slave, eth = d.conn === 'eth';
+      if (eth) {
+        const E = (msg) => fieldErrors.push({ device: d.id, msg: `${d.name}: ${msg}` });
+        if (!tdd.iface.tcp) E('a leírója szerint nincs Ethernet-portja – RS485-re kösd.');
+        if (!IPV4_RE.test(d.ip)) { E(d.ip ? `érvénytelen IP-cím (${d.ip}).` : 'nincs IP-címe.'); continue; }
+        const other = sol.devices.find((x) => x !== d && usesIp(x) && x.ip === d.ip);
+        if (other) E(`a(z) ${d.ip} IP-címet ${other.name} is használja.`);
+        const why = ipReach(plc.device, d.ip); if (why) E(why.replace('a partner', 'az eszköz'));
+      } else {
+        if (!(sl >= 1 && sl <= 247)) fieldErrors.push({ device: d.id, msg: `${d.name}: a slave-cím 1…247 lehet.` });
+        else if (slaves.has(sl)) fieldErrors.push({ device: d.id, msg: `${d.name}: a(z) ${sl}. slave-címet már ${slaves.get(sl)} használja – egy buszon minden eszköz címe különböző legyen.` });
+        slaves.set(sl, d.name);
+        if (tdd.iface.bauds.indexOf(+bus.baud) < 0) fieldErrors.push({ device: d.id, msg: `${d.name}: ${bus.baud} baudon nem tud kommunikálni (${tdd.iface.bauds.join(' / ')} baud) – állítsd át a busz sebességét a PLC RS485-portján.` });
+        else if (tdd.iface.format !== (bus.format || '8N1')) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: a leíró szerint ${tdd.iface.format} keretformátumot használ, a busz ${bus.format || '8N1'}.` });
+        if (+d.baud && +d.baud !== +bus.baud) fieldErrors.push({ device: d.id, warn: true, msg: `${d.name}: az eszközön beállított sebesség (${d.baud}) eltér a buszétól (${bus.baud}).` });
+      }
       const st = fieldStatusAddrs(d, tdd);
+      const items = [];
       tddRequests(tdd).forEach((r, k) => {
         const base = parseAddress(r.write ? d.qAddr || '' : d.iAddr || '');
         if (!base) { if (k === 0 || r.write) fieldErrors.push({ device: d.id, msg: `${d.name}: nincs ${r.write ? 'kimeneti (%QW)' : 'bemeneti (%IW)'} kezdőcím.` }); return; }
-        fieldItems.push({ dev: d.id, devName: d.name, slave: sl, fc: r.fc, reg: r.reg, qty: r.qty, addr: `%${r.write ? 'Q' : 'I'}W${base.offset + r.off}`, status: st[k], periodMs: d.periodMs || tdd.iface.pollMs });
+        const it = { fc: r.fc, reg: r.reg, qty: r.qty, addr: `%${r.write ? 'Q' : 'I'}W${base.offset + r.off}` };
+        if (eth) items.push(it); else fieldItems.push(Object.assign({ dev: d.id, devName: d.name, slave: sl, status: st[k], periodMs: d.periodMs || tdd.iface.pollMs }, it));
       });
+      // név nélküli partner = terepi eszköz: a szimulátor és a Gyár az IP-címe alapján szolgálja ki
+      if (items.length) tcpLinks.push({ dev: d.id, devName: d.name, ip: d.ip, host: '', unit: 1, status: st[0], periodMs: d.periodMs || tdd.iface.pollMs, items });
       // skálázott értékek (Real a %MD-ben)
       const sp = fieldScaledPoints(d, tdd);
       if (sp.length) {
@@ -2695,7 +2791,6 @@
       }
     }
     // PLC–PLC kapcsolatok (0.6.0): a hozzám (masterhez) kötött slave PLC-k átviteli területei
-    const tcpLinks = [];
     for (const sp of linkSlavesOf(sol, plc.id)) {
       const L = mbLinkOf(sp.device), sv = mbServerOf(sp.device), nm = sp.device.name;
       const lr = linkRequests(sp);
@@ -2769,10 +2864,10 @@
     for (const d of fieldDevicesOf(sol, plc.id)) {
       if (d === exceptDev) continue;
       const tdd = findTdd(sol, d.tdd); if (!tdd) continue;
-      const sz = tddIoSize(tdd), ia = parseAddress(d.iAddr || ''), qa = parseAddress(d.qAddr || ''), sa = parseAddress(d.statusAddr || '');
+      const sz = tddIoSize(tdd), nst = fieldStatusCount(d, tdd), ia = parseAddress(d.iAddr || ''), qa = parseAddress(d.qAddr || ''), sa = parseAddress(d.statusAddr || '');
       if (ia) for (let b = 0; b < sz.iBytes; b++) I.add(ia.offset + b);
       if (qa) for (let b = 0; b < sz.qBytes; b++) Q.add(qa.offset + b);
-      if (sa) for (let b = 0; b < sz.requests; b++) I.add(sa.offset + b);
+      if (sa) for (let b = 0; b < nst; b++) I.add(sa.offset + b);
     }
     for (const d of panelsOf(sol, plc.id)) { if (d === exceptDev) continue; const sa = parseAddress(d.statusAddr || ''); if (sa && sa.area === AREA.I) I.add(sa.offset); }
     // PLC–PLC kapcsolatok (0.6.0): a slave PLC-k átviteli területei a master I/Q-területén, és a saját szerver állapotbájtja
@@ -3025,7 +3120,7 @@
     const tdd = findTdd(sol, dev.tdd); if (!tdd) return true;
     const sz = tddIoSize(tdd), u = usedIoBytes(sol, plc, dev);
     const chk = (addr, n, set, area) => { if (!n) return true; const a = parseAddress(addr || ''); if (!a || a.area !== area || a.offset + n > 64) return false; for (let b = a.offset; b < a.offset + n; b++) if (set.has(b)) return false; for (let b = a.offset; b < a.offset + n; b++) set.add(b); return true; };
-    return chk(dev.iAddr, sz.iBytes, u.I, AREA.I) && chk(dev.statusAddr, sz.requests, u.I, AREA.I) && chk(dev.qAddr, sz.qBytes, u.Q, AREA.Q);
+    return chk(dev.iAddr, sz.iBytes, u.I, AREA.I) && chk(dev.statusAddr, fieldStatusCount(dev, tdd), u.I, AREA.I) && chk(dev.qAddr, sz.qBytes, u.Q, AREA.Q);
   }
   // Egy eszköz I/Q/állapot-címei (o: iAddr, qAddr, statusAddr, statusFix): ni / nq / nst bájt; u: a többiek foglalása.
   // A hiányzó címet mindig kiosztja; az ütköző I/Q-t csak all (automatikus címkiosztás) mellett, az ütköző állapotbájtot,
@@ -3070,7 +3165,7 @@
     for (const d of fieldDevicesOf(sol, plc.id)) {
       const tdd = findTdd(sol, d.tdd); if (!tdd) continue;
       const sz = tddIoSize(tdd), from = ioTxt(d);
-      ioAuto(d, sz.iBytes, sz.qBytes, sz.requests, usedIoBytes(sol, plc, d), !!d.autoAddr);
+      ioAuto(d, sz.iBytes, sz.qBytes, fieldStatusCount(d, tdd), usedIoBytes(sol, plc, d), !!d.autoAddr);
       const to = ioTxt(d);
       if (to !== from) out.push({ kind: 'io', dev: d, from, to });
     }
@@ -3094,7 +3189,8 @@
     const sz = tddIoSize(tdd), u = usedIoBytes(sol, plc, dev);
     const i = sz.iBytes ? freeRun(u.I, sz.iBytes, 20, 2) : -1;
     if (sz.iBytes) { if (i < 0) return false; for (let b = i; b < i + sz.iBytes; b++) u.I.add(b); dev.iAddr = '%IW' + i; } else dev.iAddr = '';
-    let st = freeRun(u.I, sz.requests, 40, 1); if (st < 0) st = freeRun(u.I, sz.requests, 0, 1);
+    const nst = fieldStatusCount(dev, tdd);
+    let st = freeRun(u.I, nst, 40, 1); if (st < 0) st = freeRun(u.I, nst, 0, 1);
     dev.statusAddr = st >= 0 ? '%IB' + st : '';
     const q = sz.qBytes ? freeRun(u.Q, sz.qBytes, 10, 2) : -1;
     dev.qAddr = sz.qBytes && q >= 0 ? '%QW' + q : '';
@@ -3103,7 +3199,7 @@
   }
   function createFieldDevice(sol, tdd, name) {
     return { type: 'mbdev', id: newId(), name: name || uniqueDeviceName(sol, tdd.model.replace(/[^A-Za-z0-9_]/g, '_')), tdd: tdd.id,
-      master: null, slave: tdd.iface.slave, periodMs: tdd.iface.pollMs, iAddr: '', qAddr: '', statusAddr: '', scaleAddr: '', scaling: {}, pos: null };
+      master: null, conn: 'rtu', ip: '', slave: tdd.iface.slave, periodMs: tdd.iface.pollMs, iAddr: '', qAddr: '', statusAddr: '', scaleAddr: '', scaling: {}, pos: null };
   }
   // A terepi eszköz PLC-változói (név_adatpont), a leíró szorzójával és mértékegységével a megjegyzésben
   function fieldDeviceTags(sol, dev) {
@@ -3111,20 +3207,20 @@
     const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_');
     const scaled = new Map(fieldScaledPoints(dev, tdd).filter((x) => x.out).map((x) => [x.index, x]));
     const hu = (v) => String(v).replace('.', ',');
-    const tags = [];
+    const tags = [], mb = dev.conn === 'eth' ? 'Modbus TCP, ' + (dev.ip || '?') : 'Modbus ' + dev.slave;
     fieldPointAddrs(dev, tdd).filter((x) => x.addr).forEach((x) => {
       const pt = x.point, s = scaled.get(x.index);
       if (s) {
-        tags.push({ name: `${base}_${pt.name}`, type: 'Real', addr: s.out, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit ? ' [' + pt.unit + ']' : ''}, skálázva: nyers × ${hu(s.mul)}${s.off ? (s.off < 0 ? ' − ' + hu(-s.off) : ' + ' + hu(s.off)) : ''}` });
-        tags.push({ name: `${base}_${pt.name}_Nyers`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}, nyers regiszterérték${pt.comment ? ': ' + pt.comment : ''}` });
+        tags.push({ name: `${base}_${pt.name}`, type: 'Real', addr: s.out, comment: `${dev.name} (${mb}) – ${pt.label}${pt.unit ? ' [' + pt.unit + ']' : ''}, skálázva: nyers × ${hu(s.mul)}${s.off ? (s.off < 0 ? ' − ' + hu(-s.off) : ' + ' + hu(s.off)) : ''}` });
+        tags.push({ name: `${base}_${pt.name}_Nyers`, type: pt.type, addr: x.addr, comment: `${dev.name} (${mb}) – ${pt.label}, nyers regiszterérték${pt.comment ? ': ' + pt.comment : ''}` });
         return;
       }
       const sc = pt.scale !== 1 ? ` ×${hu(pt.scale)}` : '';
-      tags.push({ name: `${base}_${pt.name}`, type: pt.type, addr: x.addr, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}${pt.unit || sc ? ' [' + (sc ? 'érték' + sc + ' ' : '') + (pt.unit || '') + ']' : ''}${pt.comment ? ': ' + pt.comment : ''}`.replace(/\s+\]/, ']') });
+      tags.push({ name: `${base}_${pt.name}`, type: pt.type, addr: x.addr, comment: `${dev.name} (${mb}) – ${pt.label}${pt.unit || sc ? ' [' + (sc ? 'érték' + sc + ' ' : '') + (pt.unit || '') + ']' : ''}${pt.comment ? ': ' + pt.comment : ''}`.replace(/\s+\]/, ']') });
       // bitenként Bool-változó (a regiszter magas bájtja az első bájt, mint az S7-nél): %In.0 … %In.7, %I(n+1).0 …
       if (Array.isArray(pt.bits) && pt.type === 'Word') {
         const a = parseAddress(x.addr);
-        if (a) pt.bits.forEach((bn, k) => { if (bn) tags.push({ name: `${base}_${bn}`, type: 'Bool', addr: `%${x.area}${a.offset + (k >> 3)}.${k & 7}`, comment: `${dev.name} (Modbus ${dev.slave}) – ${pt.label}: ${k}. bit` }); });
+        if (a) pt.bits.forEach((bn, k) => { if (bn) tags.push({ name: `${base}_${bn}`, type: 'Bool', addr: `%${x.area}${a.offset + (k >> 3)}.${k & 7}`, comment: `${dev.name} (${mb}) – ${pt.label}: ${k}. bit` }); });
       }
     });
     fieldStatusAddrs(dev, tdd).forEach((a, k, all) => { if (a) tags.push({ name: `${base}_Allapot${all.length > 1 ? '_' + (k + 1) : ''}`, type: 'Byte', addr: a, comment: `${dev.name}: Modbus-állapot – 0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat` }); });
@@ -3165,7 +3261,9 @@
     return PG_USER_MAX[isGet ? 'GET' : 'PUT'][n - 1] - lens.filter((l) => l % 2).length;
   }
   const MBS_MAX_AREAS = 16, MBS_MAX_WORDS = 120, MBT_MAX_PARTNERS = 4, MBT_MAX_ITEMS = 16;
-  const COMM_KINDS = { rtu: 'TáltosBus (RS485 – Modbus RTU)', wifi: 'TáltosNet (WiFi – Modbus TCP)' };
+  // Modbus TCP-partnerek és kérések: a valódi firmware kerete, ill. a szimulált PLC-é
+  const mbtLimits = (dev) => (isVirtual(dev) ? [16, 64] : [MBT_MAX_PARTNERS, MBT_MAX_ITEMS]);
+  const COMM_KINDS = { rtu: 'TáltosBus (RS485 – Modbus RTU)', wifi: 'TáltosNet (Ethernet / WiFi – Modbus TCP)' };
   // GET/PUT STATUS (Word): 0 = rendben; 1.. = hibakód; 16#80|kód = a partner Modbus-kivétele
   const PG_STATUS = {
     0: 'rendben', 1: 'a partner nem válaszol (időtúllépés)', 2: 'hibás válaszkeret', 3: 'nincs ilyen kapcsolat (ID), vagy nincs hálózat',
@@ -3393,13 +3491,13 @@
   }
 
   // ---- Szimulátor: a projekt PLC-i közötti adatcsere (TáltosBus/TáltosNet, PUT/GET) ----
-  // list: [{ plc, vm (null = nincs letöltve), run }]; minden szimulátor-ütemben hívandó (a ciklusok között, mint a firmware-ben)
+  // list: [{ plc, vm (null = nincs letöltve), run, devs: [{ conn, slave, ip, sim }] – a PLC szimulációs eszközei (simDevice) }]; minden szimulátor-ütemben hívandó (a ciklusok között, mint a firmware-ben)
   function simComm(list, nowMs) {
     const live = list.filter((x) => x.vm && x.vm.header);
     const byHost = (name) => live.find((x) => String(x.plc.device.host || '').toLowerCase() === String(name || '').toLowerCase()) || null;
     const byUnit = (self, unit) => live.find((x) => x !== self && x.vm.header.mbServer && (x.vm.header.mbServer.flags & 2) && x.vm.header.mbServer.unit === unit) || null;
     const srvOf = (x) => { const h = x.vm.header; if (!h.mbServer) return null; x.vm._srv = x.vm._srv && x.vm._srv.h === h ? x.vm._srv : Object.assign({ h, seen: false, lastMs: 0 }, h.mbServer); return x.vm._srv; };
-    const ask = (x, flagBit, pdu) => { if (!x) return null; const s = srvOf(x); if (!s || !(s.flags & flagBit)) return null; return mbServe(x.vm, s, pdu, nowMs); };
+    const ask = (x, flagBit, pdu) => { if (!x) return null; if (x.sim) return simDevPdu(x.sim, pdu); const s = srvOf(x); if (!s || !(s.flags & flagBit)) return null; return mbServe(x.vm, s, pdu, nowMs); };
     for (const me of live) {
       const h = me.vm.header, vm = me.vm;
       const cs = vm._comm && vm._comm.h === h ? vm._comm : (vm._comm = { h, next: {}, ok: {}, jobAt: {} });
@@ -3423,9 +3521,12 @@
         if (st !== 0xFFFF && st < 64) I[st] = res;
       };
       // TáltosBus: a Modbus RTU tételek közül, amelyikre a projektben van szerver (más eszközt a szimulátor nem játszik el)
-      if (h.modbus) h.modbus.items.forEach((it, k) => { if (it.fc === 80) return; const t = byUnit(me, it.slave); if (t) exchange('r' + k, it.per || 200, it.st, t, 2, [it]); });
+      if (h.modbus) h.modbus.items.forEach((it, k) => { if (it.fc === 80) return; const t = (me.devs || []).find((d) => d.conn !== 'eth' && d.slave === it.slave) || byUnit(me, it.slave); if (t) exchange('r' + k, it.per || 200, it.st, t, 2, [it]); });
       // TáltosNet: partnerenként egy kör
-      if (h.tcpLinks) h.tcpLinks.forEach((p, k) => exchange('t' + k, p.per || 200, p.st, byHost(p.host), 1, p.items));
+      if (h.tcpLinks) h.tcpLinks.forEach((p, k) => {
+        const t = p.host ? byHost(p.host) : (me.devs || []).find((d) => d.conn === 'eth' && d.ip === p.ip);
+        if (t || p.host) exchange('t' + k, p.per || 200, p.st, t, 1, p.items);
+      });
       // PUT/GET
       if (vm.jobs) vm.jobs.forEach((j, i) => {
         if (!j || j.state !== 1) return;
@@ -3470,10 +3571,13 @@
 
   // ---- terepi eszközök a Táltos Gyárban (0.20.0): a letöltött program RS485-ös Modbus-tételei, a Gyár eszközei ezekre felelnek ----
   // others: a projekt többi szimulált PLC-jének VM-je – amelyik cím közülük valakié, azt a Studio maga szolgálja ki (simComm)
+  // tcp: a hálózaton elérhető terepi eszközök (név nélküli partnerek) IP-címmel
   function busOf(vm, others) {
-    const m = vm && vm.header && vm.header.modbus; if (!m) return null;
+    const h = vm && vm.header; if (!h) return null;
+    const m = h.modbus, tcp = (h.tcpLinks || []).filter((p) => !p.host).map(({ ip, unit, per, st, items }) => ({ ip, unit, per, st, items: items.map((it) => Object.assign({}, it)) }));
+    if (!m && !tcp.length) return null;
     const own = new Set((others || []).map((v) => v && v.header && v.header.mbServer).filter((s) => s && (s.flags & 2)).map((s) => s.unit));
-    return { baud: m.baud, format: m.format, items: m.items.filter((it) => it.fc !== 80 && !own.has(it.slave)).map(({ slave, fc, reg, qty, off, st, per }) => ({ slave, fc, reg, qty, off, st, per })) };
+    return { baud: m ? m.baud : 0, format: m ? m.format : '8N1', items: m ? m.items.filter((it) => it.fc !== 80 && !own.has(it.slave)).map(({ slave, fc, reg, qty, off, st, per }) => ({ slave, fc, reg, qty, off, st, per })) : [], tcp };
   }
 
   // ---- HMI a Táltos Gyárban (0.19.0): a szimulált PLC HMI-jeinek listája és kiszolgálása ----
@@ -4984,8 +5088,9 @@
     // időköz(u16) állapot(u16) név[26])  tételek-db  db×8(partner fc reg(u16) db tartalék cím(u16))
     const tcpLinks = (ctx && ctx.tcpLinks) || [];
     if (tcpLinks.length) {
-      if (tcpLinks.length > MBT_MAX_PARTNERS) errors.push({ where: 'modbus', index: -1, block: 'Hálózat', msg: `TáltosNeten legfeljebb ${MBT_MAX_PARTNERS} slave PLC köthető egy masterhez (most ${tcpLinks.length}).` });
-      const parts = tcpLinks.slice(0, MBT_MAX_PARTNERS), items = [];
+      const [maxP, maxI] = mbtLimits(project.device);
+      if (tcpLinks.length > maxP) errors.push({ where: 'modbus', index: -1, block: 'Hálózat', msg: `TáltosNeten legfeljebb ${maxP} partner (slave PLC vagy Modbus TCP-s eszköz) köthető ehhez a PLC-hez (most ${tcpLinks.length}).` });
+      const parts = tcpLinks.slice(0, maxP), items = [];
       const sts = [];
       parts.forEach((pn, k) => {
         const w = { where: 'modbus', index: -1, device: pn.dev, block: 'Hálózat' };
@@ -5006,8 +5111,8 @@
           items.push({ p: k, fc: it.fc, reg: it.reg, qty: it.qty, off: a.offset });
         }
       });
-      if (items.length > MBT_MAX_ITEMS) errors.push({ where: 'modbus', index: -1, block: 'Hálózat', msg: `TáltosNeten legfeljebb ${MBT_MAX_ITEMS} kérés lehet (most ${items.length}) – vonj össze átviteli területeket.` });
-      const its = items.slice(0, MBT_MAX_ITEMS);
+      if (items.length > maxI) errors.push({ where: 'modbus', index: -1, block: 'Hálózat', msg: `TáltosNeten legfeljebb ${maxI} kérés lehet (most ${items.length}) – vonj össze átviteli területeket.` });
+      const its = items.slice(0, maxI);
       mbtTrailer = new Uint8Array(7 + parts.length * 38 + 1 + its.length * 8);
       mbtTrailer.set([0x4D, 0x42, 0x54, 0x31], 0); W8(mbtTrailer, 4, 500); mbtTrailer[6] = parts.length;
       parts.forEach((pn, k) => {
@@ -6788,6 +6893,7 @@
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
+    SWITCH_MODELS, switchesOf, createSwitch, switchProblem, wiredMembers, usesIp, fieldStatusCount, SIM_DEVS, SIM_DEV_BITS, SIM_DEV_CAT, simDevice, simDevStep, simDevPdu, mbtLimits,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, busOf, hmisOf, compileHmiOf, hmiRead, hmiWrite, hmiServe, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };
