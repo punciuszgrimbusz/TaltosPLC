@@ -172,7 +172,9 @@ export class WallSim {
     for (const it of doc.items) {
       const d = PARTS[it.type], s = this.st.get(it.id), miss = [];
       if (it.type === 'plc') { if (!has(it.id, 'L+') || !has(it.id, 'M')) add(it.id, `${it.name}: az L+ vagy az M nincs bekötve.`, true); else if (sup && sup.sw.be && !this.short && !s.power) add(it.id, `${it.name}: nem kap 24 V-ot.`, true); continue; }
-      if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: ${k === 'T' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
+      // közös kapcsú elem: a használaton kívüli lámpa nem hiba
+      if (d.common) { const n = d.loads(it.p).filter(([, a]) => has(it.id, a)).length, c = has(it.id, d.common); if (n && !c) add(it.id, `${it.name}: a közös M kapocs nincs bekötve, így egyik lámpa sem világít.`); else if (c && !n) add(it.id, `${it.name}: egyik lámpa kapcsa sincs bekötve.`); }
+      else if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (n === 1) add(it.id, `${it.name}: ${k === 'T' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
       if (d.drivers) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
       if (d.cat === 'Szelepek' && !has(it.id, '1') && !(/^sz32(gomb|kar|gorgo)$/.test(it.type) && has(it.id, '3'))) miss.push('1-es (táplevegő)');
       if (d.cyl) { if (!has(it.id, 'A')) miss.push('A'); if (d.dbl && !has(it.id, 'B')) miss.push('B'); }

@@ -880,6 +880,7 @@ three.js, Rapier, esbuild – rögzített verziók), build: `dist/TaltosGyar.htm
 | `src/scene.js` | `.tgyar` adatmodell (`normalizeScene`), I/O-címek (`bitAddr`, `freeAddr`, `ioProblems`), Studio-projekt készítése (`exportProject`) |
 | `src/sim.js` | fizika és működés (`Sim`, 10 ms-os rögzített lépés, `makeInst` elemenként `pre`/`post`/`sense`) – megjelenítés nélkül, Node-ban is |
 | `src/plc.js` | beépített PLC: a `core.js` fordítója és VM-je szimulált órával (`SoftPlc`) |
+| `src/walk.js`, `src/lamps.js` | séta a csarnokban / a jelzőoszlop lámpái (közös a gyakorlófallal) |
 | `src/sound.js` | számolt hangok (`createSound`, `HallEar`), a csarnok és a gyakorlófal közösen használja |
 | `src/view.js` / `src/ui.js` | Three.js megjelenítés / felület (`window.TaltosGyar` a tesztekhez) |
 Új elem: `ELEMENTS` tétel + `makeInst` ág (+ ha mozog/világít: `View.update`). Szalag: a kinematikus test sebessége a súrlódásba számít, a helyét
@@ -942,14 +943,18 @@ vezérlésű szelepek **monostabil / bistabil** névvel (`valve()`). Új elemek:
 kicsinyített szintekkel (`plate`/`face` a view.js-ben, kis szinten vastagabb vonal), a kép a képernyőnél 1,5× finomabban indul (`Q.base`), lassú gépen visszalép; videokártya nélkül (`soft`) nem. Bilincs: nagyobb, `CLIP` = a megfogható sugár.
 **Hangok** (`src/sound.js`): közös `createSound()` a két világnak (`env.snd`), a csarnokban a `HallEar.listen` a szimuláció változásaiból (Node-ban is ellenőrizhető); ki-/bekapcsolás a Jelenet lapon (`#sc-sound`) és a falon (`#fal-sound`), közös beállítás.
 Gyár 0.7.1 (a felhasználó kérésére, 2026-12-23): **kézben lévő cső** a szimulációban is él: `WallSim.loose` = a bedugott vége (a UI `hang()`-ja állítja), az önzáró csatlakozót is nyitva tartja, és szivárgásként (`leaks[].loose`) fúj; a vége
-csapkod (`Rope.want`, `flail`), a részecskék a cső végéből jönnek (`FalView.jet`). **Rajzjelek**: a `plateMat` képpontonként négy mintát vesz finomabb szintről, nagyításkor élesít; a szelepek jele kitölti a világos előlapot (`fit`, `SIDE`). **Guggolás**: Ctrl nyomva
-vagy koppintva (`F.duck`), mert a böngésző a Ctrl+W-re bezárja a lapot (ezért van `beforeunload`-kérdés, és a „Teljes képernyő” gomb, amely `keyboard.lock`-kal letiltja); séta közben a Ctrl + W/A/S/D járás. **Ugrás** (`JUMP`): a fal alatti asztalra (`T`) fel lehet
+csapkod (`Rope.want`, `flail`), a részecskék a cső végéből jönnek (`FalView.jet`). **Rajzjelek**: a `plateMat` képpontonként négy mintát vesz finomabb szintről, nagyításkor élesít; a szelepek jele kitölti a világos előlapot (`fit`, `SIDE`). **Guggolás**: csak a C (0.8.0-tól; a Ctrl+W a böngészőben bezárja a lapot, ezért a Ctrl nem járás-billentyű).
+**Ugrás** (`JUMP`): a fal alatti asztalra (`T`) fel lehet
 ugrani. **Időrelék**: `idorele` késve bekapcsoló, `idoreleki` késve kikapcsoló – ez az A1/A2 mellett állandó tápot kér (L+ / M, `UB`/`U0`), nélküle nem húz meg; a régi `mode: 'ki'` betöltéskor átalakul.
-Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
+Gyár 0.8.0 (a felhasználó kérésére, 2026-12-24): **jelzőoszlop** 1–5 lámpával, választható színekkel mindkét világban (`src/lamps.js`: `lampParams`, `lampsOf`; a jel kulcsa a szín, az ismétlődőé számozott – `Piros2`; a csarnokban
+színváltáskor a cím a lámpa helyét követi: `byPlace`, `setParam`; a falon `jelzo`, X1..Xn + közös X0 = M). **Séta a csarnokban** (`src/walk.js`: `Walker` = mozgás és ütközés, Node-ban is; `createWalk` = billentyűk, célzás, beállítóablak, gombnyomás, darab megfogása;
+Tab / „Séta” gomb): a járható felület a látható voxelekből jön (`collide.js` `solidsOf`/`boxTop`), a futó szalag és az emelő kocsija viszi a látogatót; séta közben az OrbitControls tiltva. **Járószintek**: `lepcso`, `hid`, `podium` (`top` = a járószint
+magassága, `STEP`, `stairLen`), példa: „Sétapálya”.
+Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js` (CI-ben is), `tests/ui_walk.py`, `tests/ui_factory.py`, `tests/ui_gyarlink.py`, `tests/ui_gyakorlofal.py`.
 
 ## Tesztek (minden változtatás után)
 ```
-(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots     # Táltos Gyár
+(cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots     # Táltos Gyár
 node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
@@ -1031,4 +1036,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.

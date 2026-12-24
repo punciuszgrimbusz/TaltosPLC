@@ -58,11 +58,11 @@ input[type=checkbox] { accent-color: var(--amber); }
 .part .pg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .part .pg label { display: grid; gap: 2px; font-size: 12.5px; color: var(--dim); align-content: end; } .part .pg input, .part .pg select { width: 100%; color: var(--text); padding: 4px 5px; font-size: 14px; } .part .pg input[type=color] { height: 31px; padding: 2px; cursor: pointer; }
 
 /* Gyakorlófal */
-.hud { display: none; } .fal .hud { display: grid; justify-items: center; gap: 2px; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; pointer-events: none; text-align: center; width: max-content; max-width: calc(100% - 24px); }
+.hud { display: none; } .fal .hud, .hud.walk { display: grid; justify-items: center; gap: 2px; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; pointer-events: none; text-align: center; width: max-content; max-width: calc(100% - 24px); }
 .hud b, .hud .s { background: #14181bd9; padding: 3px 10px; border-radius: 3px; } .hud b { font-size: 16px; font-variant-numeric: tabular-nums; } .hud .s { color: #c3cbcf; font-size: 13px; } .hud b:empty, .hud .s:empty { display: none; }
-.fal .hud.walk { bottom: auto; top: 50%; padding-top: 64px; } .hud i { display: none; } .fal .hud.walk i { display: block; position: absolute; top: -4px; left: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0007, inset 0 0 0 1px #0004; } .fal .hud.walk.hit i { background: var(--amber); border-color: #fff; transform: scale(1.4); }
+#app.walk .hud.walk { bottom: auto; top: 50%; padding-top: 64px; } .hud i { display: none; } #app.walk .hud.walk i { display: block; position: absolute; top: -4px; left: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0007, inset 0 0 0 1px #0004; } #app.walk .hud.walk.hit i { background: var(--amber); border-color: #fff; transform: scale(1.4); }
 .fal #stage canvas { cursor: default; } .fal #stage.press canvas { cursor: pointer; } .fal #stage.hand canvas { cursor: grab; } .fal #stage.grab canvas { cursor: grabbing; }
-#app.fal.walk { grid-template: minmax(0,1fr) / minmax(0,1fr); grid-template-areas: 'stage'; } #app.fal.walk > :not(#stage) { display: none; }
+#app.walk { grid-template: minmax(0,1fr) / minmax(0,1fr); grid-template-areas: 'stage'; } #app.walk > :not(#stage) { display: none; }
 .fal .card { justify-content: flex-start; } .jel { width: 100%; background: #1a1e21; border: 1px solid var(--line); border-radius: 3px; margin-bottom: 10px; display: block; }
 .chk { display: flex; gap: 8px; align-items: center; margin: 6px 0; cursor: pointer; } .sw { display: flex; flex-wrap: wrap; gap: 5px; } .sw button { width: 28px; height: 28px; padding: 0; } .sw button.on { outline: 2px solid var(--amber); outline-offset: 1px; }
 .stat i.dim { font-style: normal; color: var(--dim); } input[type=range] { accent-color: var(--amber); padding: 0; }
@@ -71,4 +71,6 @@ input[type=checkbox] { accent-color: var(--amber); }
 #pop .ph { display: flex; gap: 8px; align-items: start; justify-content: space-between; margin-bottom: 10px; } #pop .ph b { font-size: 16px; line-height: 1.25; } #pop #pop-x { border: 0; background: none; padding: 0 4px; }
 #pop .pf { display: grid; grid-template-columns: 1fr 118px; gap: 4px 8px; align-items: center; margin-bottom: 10px; } #pop .pf input, #pop .pf select { width: 100%; } #pop .pf input[type=range] { grid-column: 1 / -1; } #pop .pf.one { grid-template-columns: 74px 1fr; }
 #pop .u { display: flex; align-items: center; gap: 6px; } #pop .u span { color: var(--dim); font-size: 12.5px; } #pop p { margin: 0; color: var(--dim); font-size: 12.5px; }
+#pop.gyar { padding: 0; width: 330px; max-height: calc(100% - 40px); overflow-y: auto; } #pop.gyar #pop-x { position: absolute; right: 8px; top: 10px; z-index: 1; font-size: 15px; } #pop.gyar h2 { padding-right: 24px; } #pop.gyar .back { padding: 0 14px 12px; }
+#pop [hidden] { display: none; }
 #fps { position: absolute; left: 10px; top: 10px; z-index: 4; background: #14181bd9; padding: 3px 9px; border-radius: 3px; font-size: 13px; pointer-events: none; font-variant-numeric: tabular-nums; }

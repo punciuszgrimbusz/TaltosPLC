@@ -59,3 +59,19 @@ export function pairs(elems, ids) {
   }
   return out;
 }
+
+// ---- séta a csarnokban: a látható voxelek a járófelület és az akadály ----
+// az álló testek rácsai a csarnok voxelkoordinátáiban
+export const solidsOf = (elems) => elems.map((e) => { const g = gridOf(e); return { e, x: Math.round(e.x * VPC) + g.x, y: g.y, z: Math.round(e.z * VPC) + g.z, w: g.w, h: g.h, d: g.d, c: g.c }; });
+// a dobozba érő legmagasabb voxel teteje: { top, e }, vagy null, ha a doboz üres. c nélküli test: tömör doboz (mozgó emelőkocsi)
+export function boxTop(solids, x0, y0, z0, x1, y1, z1) {
+  const lo = (v) => Math.floor(v * VPC + 1e-6), hi = (v) => Math.ceil(v * VPC - 1e-6), ax = lo(x0), bx = hi(x1), ay = lo(y0), by = hi(y1), az = lo(z0), bz = hi(z1); let best = null;
+  for (const s of solids) {
+    const i0 = Math.max(ax, s.x), i1 = Math.min(bx, s.x + s.w), k0 = Math.max(az, s.z), k1 = Math.min(bz, s.z + s.d), j1 = Math.min(by, s.y + s.h); let j0 = Math.max(ay, s.y);
+    if (i0 >= i1 || k0 >= k1 || j0 >= j1) continue;
+    if (!s.c) { if (!best || j1 / VPC > best.top) best = { top: j1 / VPC, e: s.e }; continue; }
+    if (best) j0 = Math.max(j0, Math.round(best.top * VPC));
+    find: for (let j = j1 - 1; j >= j0; j--) for (let k = k0; k < k1; k++) for (let i = i0; i < i1; i++) if (s.c[(i - s.x) + s.w * ((j - s.y) + s.h * (k - s.z))] & SOLID) { best = { top: (j + 1) / VPC, e: s.e }; break find; }
+  }
+  return best;
+}

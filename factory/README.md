@@ -22,6 +22,12 @@ Válogatáshoz: **görgős pálya** (egyenes és íves), **döntött pálya** (s
 darabjait te állítod össze (név, alak, méret, szín, anyag, arány; legfeljebb hatfélét). A **színérzékelőnek** legfeljebb hat digitális
 kimenete van, mindegyikhez saját szín és tűrés tartozik. A **felső érzékelő** fentről lefelé néz a pályára.
 
+A **jelzőoszlopnak** egy–öt lámpája lehet, mindegyik színe választható, és minden lámpának saját jele van. A falon ugyanez kézzel kötendő be.
+
+**Séta (Tab)**: a csarnok belső nézetben is bejárható. W A S D: járás, Shift: futás, Szóköz: ugrás, C: guggolás, Q: ráközelítés, Tab: vissza.
+Álló gépnél kattintásra az elem beállításai nyílnak meg, futó gépnél a gombokat megnyomod, a darabokat megfogod. Sétapályához
+**lépcső**, **híd** és **pódium** van (Járószintek), korláttal; kész minta a *Sétapálya* példa.
+
 Az elemek nem csúszhatnak egymásba: ütköző helyen a keret piros, elengedéskor az elem az utolsó szabad helyre ugrik vissza.
 
 ## Gyakorlófal
@@ -30,8 +36,7 @@ Fent a **Gyakorlófal** gombbal váltasz át. Pneumatikai oktatófal: szelepek, 
 csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 
 1. A **Példák** menüben a *Három henger, egy PLC* kész programmal indul. Kattints a képre: W A S D: járás, egér: nézelődés, Q nyomva tartva: ráközelítés, Tab: vissza a menükhöz.
-   Szóköz: ugrás (a fal alatti asztalra is), Ctrl nyomva tartva vagy röviden koppintva: guggolás. A böngésző a Ctrl+W-re bezárja a lapot,
-   ezt a **Teljes képernyő** gomb tiltja le (Chrome, Edge).
+   Szóköz: ugrás (a fal alatti asztalra is), C nyomva tartva vagy röviden koppintva: guggolás.
 2. Elem: a fal jobb oldalán álló palettáról kattintással veszed kézbe, majd kattints a helyére a falon (R vagy görgő: forgatás). A hengerérzékelő a hengerre pattan.
    Végálláskapcsolót vagy érzékelőt egy hengerhez közelítve zöld mező mutatja a löketet, és azt, hol kapcsolna.
 3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket a jobb gombbal húzol ki.

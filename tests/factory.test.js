@@ -257,6 +257,29 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     ok(overlaps(E('henger', 0, 0), E('oszlop', 1, 0)), 'a tolólap útjában álló oszlop'); ok(!overlaps(E('henger', 0, 0), E('oszlop', 2, 0)));
     for (const ex of EXAMPLES) { const s = ex.make(); ok(pairs(s.elems, s.elems.map((e) => e.id)).size === 0, 'a példában nincs ütközés'); }
   }
+  // jelzőoszlop: 1–5 lámpa szabad színekkel; a régi jelenet lámpái és címei változatlanok
+  {
+    const key = (p) => ELEMENTS.oszlop.signals(S.normalizeParams('oszlop', p)).map((x) => x.key).join(), H = (p) => ELEMENTS.oszlop.build(S.normalizeParams('oszlop', p));
+    ok(key({ hgt: 24 }) === 'Zold,Sarga,Piros' && key({ n: 1 }) === 'Zold' && key({ n: 9 }) === 'Zold,Sarga,Piros,Kek,Feher', key({ n: 9 }));
+    ok(key({ n: 4, c1: 'red', c2: 'red', c4: 'lila' }) === 'Piros,Piros2,Piros3,Kek', 'azonos színek sorszámmal, ismeretlen szín helyett az alap'); ok(H({ n: 5 }).filter((g) => g.lamp).length === 5 && H({ n: 1 })[0].vox.h === 30 && H({})[0].vox.h === 40);
+    ok(ELEMENTS.oszlop.signals(S.normalizeParams('oszlop', { c1: 'blue' }))[0].label === 'Kék lámpa');
+  }
+  // séta: lépcső, híd, pódium, ugrás, guggolás, korlát
+  {
+    const { Walker, BODY } = await src('walk.js'), ex = S.normalizeScene(EXAMPLES.find((x) => x.id === 'setapalya').make()), at = (elems, x, z) => { const w = new Walker(); w.solids = C.solidsOf(elems); Object.assign(w.m, { x, z }); return w; };
+    // egyenesen a célpont felé; jump: amint a talajon van, ugrik
+    const go = (w, x, z, o = {}) => { let top = 0; for (let i = 0; i < 1200; i++) { const dx = x - w.m.x, dz = z - w.m.z, d = Math.hypot(dx, dz); if (d < 0.05 && w.m.ground) break; const v = Math.min(d, (o.v || 2.4) / 60) / (d || 1); w.step(1 / 60, dx * v, dz * v, o.duck, o.jump); top = Math.max(top, w.m.feet); } return top; };
+    const near = (w, x, z, y) => Math.hypot(w.m.x - x, w.m.z - z) < 0.1 && Math.abs(w.m.feet - y) < 1e-6, st = (w) => JSON.stringify(w.m, (k, v) => (k === 'on' ? v && v.name : v));
+    const w = at(ex.elems, 1, 7); go(w, 1, 0); ok(near(w, 1, 0, 2.5) && w.m.on.name === 'Hid_1', 'lépcsőn fel, a szalag fölé: ' + st(w)); go(w, 1, -3); go(w, -4, -3); ok(near(w, -4, -3, 2.5), 'pihenő, második híd: ' + st(w)); go(w, -10, -3); ok(near(w, -10, -3, 0), 'le a túloldalon: ' + st(w));
+    { const r = at(ex.elems, 1, 7); go(r, 1, 0); go(r, 4, 0, { jump: true }); for (let i = 0; i < 90; i++) r.step(1 / 60, 0, 0); ok(r.m.x < 1.8 && r.m.feet === 2.5, 'a korlát ugrálva is megtart: ' + st(r)); }
+    { const r = at(ex.elems, 2.5, -3); go(r, 4, -3); ok(r.m.x < 3.5 && r.m.feet === 0, 'a tömbre nem lehet csak úgy fellépni'); const hop = (x, z) => { for (let i = 0; i < 4 && Math.hypot(r.m.x - x, r.m.z - z) > 0.3; i++) go(r, x, z, { jump: true, v: 3 }); };
+      [[4, -3], [5.75, -3.75], [7.5, -3], [9.25, -3.75], [12, -3.5]].forEach(([x, z], i) => { hop(x, z); go(r, x, z); ok(r.m.feet === Math.min(48, 12 * (i + 1)) / 16, `${i + 1}. ugrás: ` + st(r)); }); }
+    const E = (type, x, z, rot, p) => ({ id: type + x + z, name: type, type, x, z, rot: rot || 0, p: S.normalizeParams(type, p || {}) });
+    { const r = at([E('kerites', 0, 0, 0, { len: 10 })], 0, 2); go(r, 0, -2, { jump: true }); ok(r.m.z > 0.2, 'a kerítésen nem jut át'); }
+    { const r = at([E('hid', 0, 0, 0, { top: 24, len: 3, wid: 2, hand: 'nincs' })], 0, 3); go(r, 0, 0); ok(r.m.z > 1.1, 'állva nem fér be az alacsony híd alá: ' + st(r)); go(r, 0, 0, { duck: true }); ok(near(r, 0, 0, 0), 'guggolva igen'); r.step(1 / 60, 0, 0, false, false); ok(r.m.h === BODY.duck, 'a híd alatt nem lehet felállni'); r.step(1 / 60, 0, 0, false, true); r.step(1 / 60, 0, 0, false, false); go(r, 0, 3); ok(r.m.h === BODY.stand && r.m.feet === 0); }
+    { const r = at([E('podium', 0, 0, 0, { top: 40 })], 0, 0); r.unstick(); ok(!r.top(r.m.x, r.m.z, 1e-3, BODY.stand) || r.m.feet > 0, 'nem ragad be'); }
+    for (const top of [4, 28, 96]) { const L = E2.stairLen({ top }) / 16, l = E('lepcso', 0, 0, 0, { top }), h = E('hid', L / 2 + 1.5, 0, 0, { top: Math.max(8, top) }), r = at([l, h], -L / 2 - 1, 0); ok(!C.overlaps(l, h) && L * 8 % 4 === 0, 'illeszkedik'); go(r, L / 2 + 1.5, 0); if (top >= 8) ok(near(r, L / 2 + 1.5, 0, top / 16), `${top} voxel magasra: ` + st(r)); }
+  }
   // élő kapcsolat: a Studio oldala (gyarlink.js) és a Gyár oldala együtt, valódi üzenetcsatornán
   {
     const { StudioLink } = await import('../factory/src/studio.js'), HOST = require('../app/src/gyarlink.js');

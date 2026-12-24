@@ -99,8 +99,8 @@ with sync_playwright() as p:
     def until(js):
         try: pg.wait_for_function(js, timeout=15000); return True
         except Exception: return False
-    LOW, UP = 'F.me.y < 1', 'F.me.y > 1.6'; ev('Object.assign(F.me, { x: 0, z: 2.5, yaw: 0, pitch: 0 })'); pg.keyboard.down('Control'); a = until(LOW); z1 = ev('F.me.z'); pg.keyboard.down('s'); a = a and until(f'F.me.z > {z1 + 0.1}'); pg.keyboard.up('s'); pg.keyboard.up('Control'); check(a and until(UP), 'Ctrl nyomva: guggolás, közben járás; elengedve feláll')
-    tap = "() => { for (const t of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(t, { key: 'Control', code: 'ControlLeft', ctrlKey: t === 'keydown', bubbles: true })); }"; ev(tap); a = until(LOW); ev(tap); check(a and until(UP), 'Ctrl röviden: lent marad, újra: feláll')
+    LOW, UP = 'F.me.y < 1', 'F.me.y > 1.6'; ev('Object.assign(F.me, { x: 0, z: 2.5, yaw: 0, pitch: 0 })'); pg.keyboard.down('c'); a = until(LOW); z1 = ev('F.me.z'); pg.keyboard.down('s'); a = a and until(f'F.me.z > {z1 + 0.1}'); pg.keyboard.up('s'); pg.keyboard.up('c'); check(a and until(UP), 'C nyomva: guggolás, közben járás; elengedve feláll')
+    pg.keyboard.down('Control'); pg.wait_for_timeout(400); check(ev(UP), 'a Ctrl nem guggol'); pg.keyboard.up('Control')
     # fel az asztalra ugrással, majd le
     ev('Object.assign(F.me, { x: 0, z: 0.75 })'); pg.keyboard.down('w'); until('F.me.z < 0.551'); z1 = ev('F.me.z'); pg.keyboard.press('Space'); a = until('F.me.z < 0.3 && F.me.vy === 0'); pg.keyboard.up('w'); y1 = ev('F.me.y'); pg.screenshot(path=out + '/fal_asztalon.png'); check(a and z1 > 0.549 and abs(y1 - 2.06) < 0.03, f'az asztalon áll: {y1:.2f}')
     pg.keyboard.down('s'); a = until('F.me.y < 1.63 && F.me.z > 0.55'); pg.keyboard.up('s'); check(a, 'lelépve a padlón')
