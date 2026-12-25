@@ -31,7 +31,9 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
   a nyákon tápvesztéskor magas, R22 a felhúzó; Studio 0.5.3-tól **opcionális, alapból KI** (kész hordozólap nélkül a lebegő láb hamis
   tápkimaradást jelezne): katalógustétel `pfail` (`pfailPinOf`), Eszközkonfiguráció → Remanens adatok → „Tápkimaradás-érzékelő a
   hordozólapon” jelölő teszi a lábkiosztásba / veszi ki; az „Alapértelmezett kiosztás” megtartja; az S3/S3C-nél ugyanígy, GPIO9), **Táltos S3** (ESP32-S3, 14 DI / 10 DO /
-  4 AI, tervezett hordozólap) és **Táltos S3C** (+ RS485 a GPIO8/3-on, 12 DI). Katalógus: `DEVICE_CATALOG.plc` tételenként
+  4 AI, tervezett hordozólap), **Táltos S3C** (+ RS485 a GPIO8/3-on, 12 DI) és **Táltos S3EC** (E = Ethernet, C = communication: az S3C
+  vezetékes Ethernettel, W5500; **a C6C után ez a következő fizikai hardver** – a felhasználó döntése, 2026-12-25; a katalógusban még nincs, terve az
+  ütemterv 7. pontjában). Katalógus: `DEVICE_CATALOG.plc` tételenként
   `profile` (lapprofil: lábak) + `comm` (van-e RS485) + `pins(prof)` (a „C” változat kiosztása); a PLC-n `device.cpu` = a
   katalógustétel (`cpuOf`/`catalogOf`/`hasRs485`); régi projektben a `normalizeSolution` állítja be (RS485-öt használ → „C”).
   RS485 nélküli CPU-n a fordító hibát ad, a UI (`ensureCommCpu`) felajánlja a „C” párt (`COMM_PAIR`). Fejlesztőlapokon `comm: true`.
@@ -1068,7 +1070,8 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 7. **Vezetékes Ethernet** (programletöltés és online kapcsolat, mint az S7-1200-nál). C6-on SPI-s W5500-zal.
    Megjegyzés: böngészőből nem nyitható nyers TCP, és https oldalról ws:// sem → Ethernethez az asztali (Electron)
    alkalmazás vagy a PLC által kiszolgált Studio-oldal kell.
-   **Ethernetes S3C (döntés, 2026-12-14):** W5500 SPI-n, takarékos bekötés (CS = GPIO0 felhúzóval, RST az EN-ről, INT nélkül,
+   **Táltos S3EC – a következő fizikai hardver a C6C után** (név és sorrend: a felhasználó döntése, 2026-12-25; E = Ethernet-port, C = soros
+   port, RS485; korábban „Ethernetes S3C” néven szerepelt, a Táltos S3C az Ethernet nélküli változat marad). Műszaki terv (2026-12-14): W5500 SPI-n, takarékos bekötés (CS = GPIO0 felhúzóval, RST az EN-ről, INT nélkül,
    SCLK/MOSI/MISO 3 lassú bemenet helyén, a gyors 1/2/10/11 marad) → 9 DI / 10 DO / 4 AI; a kieső bemeneteket **MCP23017**
    I2C-s bővítő (0x20, az ADS1115 buszán) pótolja; ez a változat **nem kap OLED-et**. Az I/O-bővítőt a firmware-nek kezelnie kell.
    Első hordozólap – eddigi döntések: tápfeszültség valószínűleg **24 V DC**, lehetőleg **12 V-ról is** működjön;

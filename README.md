@@ -95,7 +95,8 @@ node tools/build.js                           # dist/TaltosPLC.html
 - **0.2** – ✓ FC, FB + példány-DB, globális DB, OB100, ✓ firmware telepítése egy gombbal a Studio-ból (0.2.1)
 - **0.3** – remanens változók, watchdog, WiFi (letöltés és megfigyelés kábel nélkül), NTP óra és időprogramok
 - **0.4** – HMI szerkesztő és kezelőpanel (ESP32 kijelző és web), Modbus RTU/TCP, MQTT / Home Assistant
-- **később** – saját PLC hardver (24 V I/O modulok, DIN-sín), PID, további utasítások
+- **következő saját hardver** – a Táltos C6C után a **Táltos S3EC**: ESP32-S3 alapú PLC Ethernet-porttal (E) és RS485 soros porttal (C)
+- **később** – további saját PLC hardver (24 V I/O modulok, DIN-sín), PID, további utasítások
 
 ---
 A SIMATIC, STEP 7 és TIA Portal a Siemens AG védjegyei. A TaltosPLC független projekt, nem kapcsolódik a Siemenshez.
