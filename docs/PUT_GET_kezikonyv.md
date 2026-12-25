@@ -3,7 +3,7 @@
 *Lépésről lépésre haladó útmutató a TaltosPLC Studióhoz (Studio 0.10.7-től, firmware 0.9.0-tól)*
 
 Ebben a gyakorlatban két PLC beszélget egymással WiFin: a **PLC_C6C** (Táltos C6C) másodpercenként kiolvassa a
-**PLC_S3** (Táltos S3) egyik adatblokkját (**GET**), és egy nyomógomb állapotát beírja a PLC_S3 memóriájába (**PUT**),
+**PLC_S3** (ESP32-S3 DevKitC nyers lap) egyik adatblokkját (**GET**), és egy nyomógomb állapotát beírja a PLC_S3 memóriájába (**PUT**),
 ahol az egy lámpát kapcsol. A lépések ugyanazok, mint az ipari PLC-knél: hálózati cím a projektben, közös alhálózat,
 kapcsolat a kapcsolattáblában, engedély a partneren, utasítás a programban, letöltés, megfigyelés.
 
@@ -15,7 +15,7 @@ kapcsolat a kapcsolattáblában, engedély a partneren, utasítás a programban,
 
 > **Nincs még két PLC-d?** Az egész feladat kipróbálható a beépített **szimulátorban**: a projekt minden szimulált PLC-je
 > ugyanúgy cserél adatot, mint a valódiak. A 9. fejezet szerint érdemes ott kezdeni. A gyakorlat két C6C-vel (vagy
-> bármely két Táltos CPU-val) is ugyanígy megy – a Táltos S3 hordozólapja még tervezési fázisban van.
+> bármely két választható CPU-val) is ugyanígy megy. A Táltos S3 még tervezett hardver, ezért itt egy ESP32-S3 nyers lap szerepel.
 
 ---
 
@@ -89,7 +89,7 @@ ott nem kell utasítás, a Studio maga tartja frissen az adatokat.
 1. A kezdőlapon **Új projekt**, adj neki nevet (pl. `PUT_GET_pelda`).
 2. A projektnavigátorban **Új eszköz hozzáadása** → *Táltos PLC* → **Táltos C6C**. Nevezd át **PLC_C6C**-re
    (jobb klikk a PLC-n → *Átnevezés…*).
-3. Ugyanígy vegyél fel egy **Táltos S3**-at, a neve legyen **PLC_S3**.
+3. Ugyanígy vegyél fel egy **ESP32-S3 DevKitC**-t (*Nyers lapok*), a neve legyen **PLC_S3**.
 
 A két PLC most egy projektben van, de még nem tudnak egymásról. A projektnavigátorban mindig az a PLC az **aktív**, amelyik
 elemére (Eszközkonfiguráció, Main, változótábla…) utoljára kattintottál – a fordítás, a letöltés és a megfigyelés erre

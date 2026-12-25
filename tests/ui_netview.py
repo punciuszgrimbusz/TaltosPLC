@@ -25,7 +25,7 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errors.append(str(e)))
     S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; const T = window.TPLC; ' + js + ' }')
     pg.goto(url); pg.wait_for_timeout(400)
-    pg.evaluate("() => { localStorage.removeItem('taltosplc.tdd.lib.v1'); localStorage.removeItem('taltosplc.tdd.draft'); window.TaltosStudio.loadProject(window.TPLC.createProject(), ''); }"); pg.wait_for_timeout(300)
+    pg.evaluate("() => { localStorage.removeItem('taltosplc.tdd.lib.v1'); localStorage.removeItem('taltosplc.tdd.draft'); window.TaltosStudio.loadProject(((p) => { p.device.cpu = 'taltos-c6'; return p; })(window.TPLC.createProject()), ''); }"); pg.wait_for_timeout(300)
     pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(300)
     ok(pg.locator('.nv-cat-it[data-tdd="xy-md02"]').count() == 1, 'a katalógusban ott a beépített XY-MD02')
     # behúzás a vászonra

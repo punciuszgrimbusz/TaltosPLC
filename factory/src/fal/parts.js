@@ -152,7 +152,7 @@ const ICON = {
 const DI = (n) => Array.from({ length: n }, (_, i) => `I${i >> 3}.${i & 7}`), DQ = (n) => Array.from({ length: n }, (_, i) => `Q${i >> 3}.${i & 7}`);
 // a falra tehető PLC-k: [bemenetek, kimenetek, szélesség, magasság] és a hozzájuk tartozó CPU-típus a Studióban
 const PLC_IO = { c6: [9, 6, 300, 130], s3: [14, 10, 440, 130], sim32: [32, 32, 930, 130], sim64: [64, 64, 930, 230] };
-export const PLC_CPU = { c6: 'esp32c6-supermini', s3: 'taltos-s3', sim32: 'taltos-sim', sim64: 'taltos-sim' };
+export const PLC_CPU = { c6: 'taltos-c6', s3: 'taltos-s3', sim32: 'taltos-sim', sim64: 'taltos-sim' };
 // soronként 32 kapocs, bájtonként kis hézaggal; a bemenetek felül, a kimenetek alul
 const PLC_PORTS = Object.fromEntries(Object.entries(PLC_IO).map(([k, [i, o, w, h]]) => {
   const x0 = 25 - w / 2, y0 = h / 2 - 25, at = (dir, x) => (n) => [x + (n % 32) * 25 + ((n % 32) >> 3) * 10, dir * (y0 - (n >> 5) * 50)], I = at(1, x0 + 25), Q = at(-1, x0 + 75);

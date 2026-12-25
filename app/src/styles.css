@@ -280,6 +280,7 @@ table.grid tr.forced td { background: var(--forced-row); }
 .btn.pri { background: var(--brand2); color: #fff; border-color: var(--brand2); }
 .btn.pri:hover { background: var(--brand); }
 .btn.warn { background: rgba(240,170,40,.15); border-color: #e9c27a; }
+.btn:disabled { opacity: .45; cursor: default; }
 
 /* Modális ablak, értesítések */
 .modal-bg { position: fixed; inset: 0; background: rgba(15,25,40,.45); display: flex; align-items: center; justify-content: center; z-index: 100; }
@@ -544,6 +545,22 @@ body.start-mode #app { visibility: hidden; }
 .cat-g { color: var(--muted); font-size: 11.5px; padding: 6px 12px 2px 26px; }
 .cat-it { padding: 6px 10px 6px 34px; cursor: pointer; display: flex; justify-content: space-between; gap: 6px; }
 .cat-it:hover { background: rgba(47,111,222,.08); }
+/* tervezett hardver: megnézhető, de nem választható */
+.cat-it.off { color: var(--muted); }
+.cat-it.on.off { background: rgba(127,140,155,.25); color: var(--text); }
+/* bővítők a nyers lapokon (Eszközkonfiguráció) */
+.ext { border-top: 1px solid var(--line2); padding: 8px 0 2px; }
+.ext-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ext-h .sp { flex: 1; }
+.ext-plan { font-size: 11px; border: 1px solid #c77700; color: #c77700; border-radius: 9px; padding: 0 7px; white-space: nowrap; }
+.ext-pins { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 2px; }
+.ext-pins label { display: inline-flex; align-items: center; gap: 5px; }
+.ext .hint { margin: 4px 0; }
+.ext-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mcp-ch { padding: 0 6px; white-space: nowrap; }
+.pin-t { margin-top: 14px; }
+.pin-t:not(.cw) td:nth-child(2) input { min-width: 62px; }
+.pin-t:not(.cw) td:nth-child(3) select { min-width: 118px; }
 .cat-it.on { background: var(--accent, #2f6fde); color: #fff; }
 .cat-st { flex: none; align-self: center; font-size: 10.5px; border: 1px solid currentColor; border-radius: 9px; padding: 0 6px; opacity: .75; white-space: nowrap; }
 .cat-info { overflow: auto; max-height: 62vh; }

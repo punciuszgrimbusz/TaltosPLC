@@ -102,7 +102,7 @@ export function assignFree(scene, elems, pinList, all) {
 
 // ---- PLC típusa ----
 // auto: a legkisebb CPU, amelyen a jelenet minden címe megvan; a szimulált CPU modulsora a címekhez igazodik
-export const CPUS = [['auto', 'Automatikus (a címek szerint)'], ['esp32c6-supermini', 'Táltos C6 (9 DI / 6 DO)'], ['taltos-s3', 'Táltos S3 (14 DI / 10 DO)'], [T.SIM_CPU, 'Táltos SIM, szimulált (64 DI / 64 DQ, bővíthető)']];
+export const CPUS = [['auto', 'Automatikus (a címek szerint)'], ['esp32c6-supermini', 'ESP32-C6 SuperMini (9 DI / 6 DO)'], ['taltos-s3', 'Táltos S3 (14 DI / 10 DO)'], [T.SIM_CPU, 'Táltos SIM, szimulált (64 DI / 64 DQ, bővíthető)']];
 export const cpuName = (key) => (T.catalogPlc(key) || {}).name || key;
 export function pickCpu(addrs) {
   for (const k of ['esp32c6-supermini', 'taltos-s3']) { const has = new Set(T.createPlc(k, 'X').device.pins.map((p) => p.addr)); if (addrs.every((a) => has.has(a))) return k; }

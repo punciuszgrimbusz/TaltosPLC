@@ -18,7 +18,7 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errors.append(str(e)))
     S = lambda js: pg.evaluate('() => { const S = window.TaltosStudio.S; const T = window.TPLC; ' + js + ' }')
     pg.goto(url); pg.wait_for_timeout(400)
-    pg.evaluate("() => window.TaltosStudio.loadProject(window.TPLC.createProject(), '')"); pg.wait_for_timeout(300)
+    pg.evaluate("() => window.TaltosStudio.loadProject(((p) => { p.device.cpu = 'taltos-c6'; return p; })(window.TPLC.createProject()), '')"); pg.wait_for_timeout(300)
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(300)
     ok(pg.locator('#modbus-card').count() == 1 and not pg.locator('#mb-on').is_checked(), 'Modbus-kártya látszik, alapból kikapcsolva')
     n0 = S('return S.project.device.pins.length')

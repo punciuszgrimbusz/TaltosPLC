@@ -31,7 +31,8 @@ léptetés (SHL, SHR, ROL, ROR), programvezérlés (JMP, JMPN, LABEL, RET).
 - Siemens-szerű memóriamodell: %I, %Q, %M (big-endian szavak, mint az S7-ben)
 - Program a flash-ben, áramszünet után automatikus RUN; hiba esetén kimenetek kikapcsolva
 - Analóg bemenet 0..27648 tartományban (Siemens-konvenció), állapotjelző RGB LED
-- Támogatott lapok: ESP32-C6 SuperMini (alap), ESP32 DevKit, ESP32-S3, ESP32-C3
+- Támogatott lapok: Táltos C6C (prototípus), nyers lapként ESP32-C3 SuperMini, ESP32-C6 SuperMini, ESP32-S3 DevKitC, ESP32 DevKit (WROOM);
+  a nyers lapokhoz bővítők vehetők fel ajánlott lábkiosztással (RS485, analóg bemenet, tápkimaradás-érzékelő; Ethernet és I/O-bővítő egyelőre csak a szimulátorban működik)
 
 ## Kipróbálás böngészőben (telepítés nélkül)
 
