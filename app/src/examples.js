@@ -190,6 +190,41 @@
         return sol;
       },
     },
+    {
+      id: 'eszkozblokkok', space: 'sim', name: 'Klímavezérlők a saját funkcióblokkjukkal',
+      desc: 'Fűtés-, párásítás- és szellőztetésvezérlő Etherneten, az eszközleírójukkal érkező FB-kkel vezérelve.',
+      make: () => {
+        const sol = T.createSolution('Klimavezerlok'), plc = T.createPlc(T.SIM_CPU, 'PLC_1');
+        sol.space = 'sim'; sol.devices.push(plc);
+        const sn = T.addSubnet(sol); plc.device.netIf.subnet = sn.id; plc.device.netPos = { x: 40, y: 24 };
+        const sw = T.createSwitch(sol, 'sw5'); sw.subnet = sn.id; sw.pos = { x: 420, y: 24 }; sol.devices.push(sw);
+        const devs = ['taltos-sim-futes', 'taltos-sim-para', 'taltos-sim-szell'].map((id, i) => {
+          const d = T.createFieldDevice(sol, T.findTdd(sol, id));
+          Object.assign(d, { conn: 'eth', ip: T.SIM_DEVS[id].ip, master: plc.id, pos: { x: 40 + i * 260, y: 300 } });
+          sol.devices.push(d); T.assignFieldAddrs(sol, plc, d);
+          return d;
+        });
+        const nm = [['Futes', 'Fűtés'], ['Para', 'Párásítás'], ['Szell', 'Szellőztetés']];
+        const tag = (name, type, addr, comment) => plc.tags.push({ name, type, addr, comment });
+        const calls = devs.map((d, i) => {
+          const [k, t] = nm[i], fb = T.addLibBlock(plc, T.findTdd(sol, d.tdd), T.findTdd(sol, d.tdd).blocks[0].name).block, m = 200 + i * 20;
+          plc.blocks.push({ id: T.newId(), type: 'DB', name: fb.name + '_DB', number: i + 1, instanceOf: fb.name });
+          tag(k + '_Enged', 'Bool', `%I0.${i}`, t + ' engedélyezése');
+          tag(k + '_Alapjel', 'Real', `%MD${m}`, t + ' alapjele [%]');
+          tag(k + '_Teljesitmeny', 'Real', `%MD${m + 4}`, 'Pillanatnyi teljesítmény [' + T.SIM_DEVS[d.tdd].unit + ']');
+          tag(k + '_Allapot', 'Word', `%MW${m + 8}`, '16#7002 = nincs hiba');
+          tag(k + '_Uzem', 'Bool', `%Q0.${i}`, t + ' működik');
+          tag(k + '_Hiba', 'Bool', `%Q1.${i}`, t + ' hibajelzése');
+          return net(t, `Az FB a hardverazonosítóval találja meg az eszközt. A DB${i + 1} az FB példánya.`, [{ t: 'B', k: 'CALL', dt: '', block: fb.name, inst: fb.name + '_DB',
+            pins: { LADDR: `"${T.hwConstName(d)}"`, Enged: `"${k}_Enged"`, Alapjel: `"${k}_Alapjel"`, Uzem: `"${k}_Uzem"`, Teljesitmeny: `"${k}_Teljesitmeny"`, Hiba: `"${k}_Hiba"`, Allapot: `"${k}_Allapot"` } }]);
+        });
+        plc.blocks[0].networks = [net('Alapjelek az első ciklusban', 'Induláskor 50 %, 40 % és 25 %. A megfigyelőtáblából átírhatók.', [
+          NC('"Alapjel_beirva"'), ...[['Futes', '50.0'], ['Para', '40.0'], ['Szell', '25.0']].map(([k, v]) => BX('MOVE', { IN: v, OUT1: `"${k}_Alapjel"` }, { dt: 'Real' })), CO('S', '"Alapjel_beirva"')])].concat(calls);
+        tag('Alapjel_beirva', 'Bool', '%M260.0', 'Az induló alapjelek már bekerültek');
+        plc.watch = [{ name: 'Klima', rows: nm.flatMap(([k]) => ['Enged', 'Alapjel', 'Teljesitmeny', 'Allapot'].map((x) => ({ op: `"${k}_${x}"`, fmt: x === 'Allapot' ? 'HEX' : 'DEC', modify: '' }))) }];
+        return sol;
+      },
+    },
   ];
   for (const e of EXAMPLES) {
     const orig = e.make;

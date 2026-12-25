@@ -70,6 +70,8 @@ enum Box : uint8_t {
   B_T_CONV = 157, B_T_ADD = 158, B_T_SUB = 159, B_T_DIFF = 160, B_T_COMBINE = 161, B_RD_SYS_T = 162, B_RD_LOC_T = 163, B_WR_SYS_T = 164, B_WR_LOC_T = 165, B_TIME_TCK = 166,
   // fw 0.13.0 (Studio 0.15.0): megszakítások
   B_SRT_DINT = 167, B_CAN_DINT = 168, B_QRY_DINT = 169, B_SET_CINT = 170, B_QRY_CINT = 171, B_ATTACH = 172, B_DETACH = 173, B_DIS_AIRT = 174, B_EN_AIRT = 175,
+  // fw 0.15.0 (Studio 0.23.0): terepi eszköz adatai a hardverazonosítójával
+  B_DPRD_DAT = 176, B_DPWR_DAT = 177,
 };
 // String (fw 0.11.0): a típuskód a dobozban; a Char csak az S_CONV-ben jelenik meg saját kóddal
 static const uint8_t T_STRING = 14, T_CHAR = 16;
@@ -123,6 +125,8 @@ struct ImageInfo {
   const uint8_t *tmz;
   // megszakítás-OB-k (0.13.0) – 'IRQ1' függelék: db, db×12 (blokk u16, fajta, OB u16, prioritás, ciklus u32 ms, fázis u16 ms), esemény-db, db×8 (esemény, I-bájt, bit, él, GPIO, jelzők, OB u16)
   const uint8_t *irqTab, *hwTab; uint8_t irqCount, hwCount;
+  // hardverazonosítók (0.15.0) – 'HWI1' függelék: db, db×12 (azonosító u16, I-eltolás u16, I-hossz, Q-eltolás u16, Q-hossz, állapotbájt u16, olvasási / írási állapot-maszk)
+  const uint8_t *hwiTab; uint8_t hwiCount;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -176,7 +180,7 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
   h.ptCount = 0; h.ptTab = nullptr;
   h.mbsTab = nullptr; h.mbsCount = 0; h.mbtTab = nullptr; h.mbtParts = h.mbtItems = 0; h.mbtTimeout = 0; h.mbtItemTab = nullptr;
-  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr; h.irqTab = nullptr; h.hwTab = nullptr; h.irqCount = 0; h.hwCount = 0;
+  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr; h.irqTab = nullptr; h.hwTab = nullptr; h.irqCount = 0; h.hwCount = 0; h.hwiTab = nullptr; h.hwiCount = 0;
   if (len < need) return 3;
   // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n), 'HPT1' (panelek változótáblái)
   uint32_t pos = need;
@@ -269,6 +273,11 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     h.hwCount = img[o]; h.hwTab = img + o + 1;
     if (h.hwCount > 32 || len - o < 1u + h.hwCount * 8u) return 3;
     pos = o + 1u + h.hwCount * 8u;
+  }
+  if (len - pos >= 5 && tag("HWI1")) {
+    h.hwiCount = img[pos + 4]; h.hwiTab = img + pos + 5;
+    if (h.hwiCount > 32 || len - pos < 5u + h.hwiCount * 12u) return 3;
+    pos += 5u + h.hwiCount * 12u;
   }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
@@ -656,6 +665,28 @@ class VM {
       case B_EN_AIRT: if (airt > 0) airt--; out(0, airt); return 1;
     }
     return 0;
+  }
+
+  // DPRD_DAT / DPWR_DAT (fw 0.15.0) – a core.js dpBox párja
+  __attribute__((noinline)) uint8_t dpBox(uint8_t id, Operand *ops) {
+    bool rd = id == B_DPRD_DAT;
+    auto ret = [&](uint16_t code) -> uint8_t { wrVal(ops[1], code ? (double)code - 65536.0 : 0.0, T_INT); return code ? 0 : 1; };
+    double la = rdVal(ops[0], T_UINT); uint32_t len = (uint32_t)rdVal(ops[3], T_WORD);
+    const uint8_t *x = nullptr;
+    for (uint8_t i = 0; i < img.hwiCount && !x; i++) { const uint8_t *t = img.hwiTab + i * 12; if ((double)(t[0] | (t[1] << 8)) == la) x = t; }
+    uint8_t n = x ? x[rd ? 4 : 7] : 0;
+    if (!n) return ret(0x8090);
+    uint32_t eo = 0; uint8_t *m = len >= n && isMem(ops[2].area) ? res(ops[2].area, ops[2].off, eo) : nullptr;
+    uint16_t off = rd ? (x[2] | (x[3] << 8)) : (x[5] | (x[6] << 8)), st = x[8] | (x[9] << 8);
+    if (!m || eo + n > resLimit(ops[2].area) || (uint32_t)off + n > (rd ? SIZE_I : SIZE_Q)) return ret(0x80B1);
+    if (!rd) memmove(Q + off, m + eo, n);
+    uint16_t code = 0;
+    for (uint8_t q = 0; q < 8; q++) if ((x[rd ? 10 : 11] >> q & 1) && (uint32_t)st + q < SIZE_I) {
+      uint8_t v = I[st + q];
+      if (v == 0xFF) { if (rd && !code) code = 0x80C0; } else if (v) code = rd ? 0x80A0 : 0x80A1;
+    }
+    if (rd && !code) memmove(m + eo, I + off, n);
+    return ret(code);
   }
 
   uint8_t *areaPtr(uint8_t a, uint16_t &size) {
@@ -1553,6 +1584,7 @@ class VM {
     if (id >= B_S_MOVE && id <= B_S_CONV) { if (n < 2) return die("Hibas operandusszam"); return push(strBox(id, dt, dt2, ops, n)); }
     if (id >= B_T_CONV && id <= B_TIME_TCK) { if (n < 1) return die("Hibas operandusszam"); return push(tmBox(id, dt, dt2, ops, n, now)); }
     if (id >= B_SRT_DINT && id <= B_EN_AIRT) { if (n < 1) return die("Hibas operandusszam"); return push(irqBox(id, ops, n, now)); }
+    if (id == B_DPRD_DAT || id == B_DPWR_DAT) { if (n < 4) return die("Hibas operandusszam"); return push(dpBox(id, ops)); }
     uint8_t eno = 1;
     bool isReal = isRealT(dt), isL = dt == T_LREAL;
     auto rnd = [&](double v) -> double { return isL ? v : fr(v); };   // Real → 32 bit, LReal → 64 bit

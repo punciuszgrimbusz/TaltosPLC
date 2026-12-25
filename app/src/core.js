@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.22.0';
+  const VERSION = '0.23.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -35,7 +35,8 @@
   // külön típus (16..18): a VM-ben USInt / UInt / UDInt (VM_TYPE), mint az S7-ben (Date = napok 1990-01-01 óta,
   // TOD = ms éjféltől). A 14 (String) és a 15 a későbbi bővítésé.
   const T = { BOOL: 1, BYTE: 2, WORD: 3, DWORD: 4, INT: 5, DINT: 6, REAL: 7, TIME: 8, SINT: 9, USINT: 10, UINT: 11, UDINT: 12, LREAL: 13, STRING: 14, CHAR: 16, DATE: 17, TOD: 18, STRUCT: 20 };
-  const TYPE_BY_NAME = { Bool: 1, Byte: 2, Word: 3, DWord: 4, Int: 5, DInt: 6, Real: 7, Time: 8, SInt: 9, USInt: 10, UInt: 11, UDInt: 12, LReal: 13, String: 14, Char: 16, Date: 17, Time_Of_Day: 18, TOD: 18 };
+  const TYPE_BY_NAME = { Bool: 1, Byte: 2, Word: 3, DWord: 4, Int: 5, DInt: 6, Real: 7, Time: 8, SInt: 9, USInt: 10, UInt: 11, UDInt: 12, LReal: 13, String: 14, Char: 16, Date: 17, Time_Of_Day: 18, TOD: 18,
+    HW_IO: 11 };   // hardverazonosító (rendszer-adattípus, UInt-ként tárolva; Studio 0.23.0)
   const TYPE_NAME = { 1: 'Bool', 2: 'Byte', 3: 'Word', 4: 'DWord', 5: 'Int', 6: 'DInt', 7: 'Real', 8: 'Time', 9: 'SInt', 10: 'USInt', 11: 'UInt', 12: 'UDInt', 13: 'LReal', 14: 'String', 16: 'Char', 17: 'Date', 18: 'Time_Of_Day', 20: 'Struct' };
   const TYPE_SIZE = { 1: 0, 2: 1, 3: 2, 4: 4, 5: 2, 6: 4, 7: 4, 8: 4, 9: 1, 10: 1, 11: 2, 12: 4, 13: 8, 14: 0, 16: 1, 17: 2, 18: 4, 20: 0 };
   const VM_TYPE = { 16: 10, 17: 11, 18: 12 };
@@ -216,6 +217,10 @@
     DETACH: { id: 173, title: 'DETACH', en: true, irq: true, in: [P('OB_NR', 'Int'), P('EVENT', 'DWord', { opt: true })], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Hardveres esemény leválasztása az OB-ről' },
     DIS_AIRT: { id: 174, title: 'DIS_AIRT', en: true, irq: true, in: [], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Megszakítások késleltetése (a végrehajtásuk az EN_AIRT-ig vár)' },
     EN_AIRT: { id: 175, title: 'EN_AIRT', en: true, irq: true, in: [], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'A megszakítások késleltetésének feloldása' },
+    // Elosztott I/O (Studio 0.23.0 / fw 0.15.0): egy terepi eszköz teljes be-/kimeneti adatának egyidejű (konzisztens) olvasása / írása
+    // a hardverazonosítójával (rendszerállandó: "Eszköznév~IO")
+    DPRD_DAT: { id: 176, title: 'DPRD_DAT', en: true, dp: true, in: [P('LADDR', 'HW_IO')], out: [P('RET_VAL', 'Int', { opt: true }), P('RECORD', 'Ptr')], desc: 'Terepi eszköz bemeneti adatainak konzisztens olvasása' },
+    DPWR_DAT: { id: 177, title: 'DPWR_DAT', en: true, dp: true, in: [P('LADDR', 'HW_IO'), P('RECORD', 'Ptr')], out: [P('RET_VAL', 'Int', { opt: true })], desc: 'Terepi eszköz kimeneti adatainak konzisztens írása' },
     GET2: { id: 144, title: 'GET', internal: true, flowIn: 'REQ', flowOut: 'NDR', in: [], out: [], desc: 'GET (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     PUT2: { id: 145, title: 'PUT', internal: true, flowIn: 'REQ', flowOut: 'DONE', in: [], out: [], desc: 'PUT (fw 0.9.0-s bájtkód: több terület, ipari STATUS-kódok)' },
     RT: { id: 132, title: 'RT', internal: true, flowIn: 'EN', flowOut: '', in: [], out: [], desc: 'Időzítő nullázása (a -(RT)- tekercs belső doboza)' },
@@ -418,6 +423,7 @@
     ] },
     { cat: 'Szó-logikai műveletek', items: [['AND_W', 'AND'], ['OR_W', 'OR'], ['XOR_W', 'XOR'], ['INV', 'INV'], ['DECO'], ['ENCO'], ['SEL'], ['MUX'], ['DEMUX']].map(([k, n]) => BI(k, n)) },
     { cat: 'Megszakítások', items: ['SRT_DINT', 'CAN_DINT', 'QRY_DINT', 'SET_CINT', 'QRY_CINT', 'ATTACH', 'DETACH', 'DIS_AIRT', 'EN_AIRT'].map((k) => BI(k)) },
+    { cat: 'Elosztott I/O', items: ['DPRD_DAT', 'DPWR_DAT'].map((k) => BI(k)) },
     { cat: 'Kommunikáció', items: ['GET', 'PUT'].map((k) => BI(k)) },
     { cat: 'Léptetés és forgatás', items: ['SHR', 'SHL', 'ROR', 'ROL'].map((k) => Object.assign({ name: k, desc: BOX[k].desc }, B(k))) },
   ];
@@ -1034,6 +1040,9 @@
     let q = /^"(.+)"$/.exec(s);
     if (q) {
       const sym = symbols && symbols.map.get(q[1].trim().toLowerCase());
+      const hc = !sym && symbols && symbols.hw && symbols.hw.get(q[1].trim().toLowerCase());
+      if (hc) return { kind: 'const', type: T.UINT, value: hc.id, hw: hc };
+      if (!sym && /~IO$/i.test(q[1].trim())) return { error: `Nincs ilyen rendszerállandó: "${q[1]}" – ehhez a PLC-hez nincs ilyen nevű terepi eszköz kötve.` };
       if (!sym) return { error: `Ismeretlen változó: "${q[1]}"`, unknownTag: q[1] };
       return { kind: 'mem', type: sym.type, area: sym.area, offset: sym.offset, bit: sym.bit, tag: sym.name, addr: sym.addr };
     }
@@ -1410,7 +1419,7 @@
       if (!/^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/.test(nm)) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: érvénytelen változónév az interfészben: "${nm}".` });
       if (seen.has(nm.toLowerCase())) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: a(z) "${nm}" név többször szerepel az interfészben.` });
       seen.add(nm.toLowerCase());
-      const pt = parseVarType(v.type);
+      const pt = parseVarType(v.type, v.members);
       if (!pt) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – ismeretlen adattípus (${v.type}).` });
       else if (pt.st && pt.st.inst && (section !== 'Static' || b.type !== 'FB')) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – ${pt.st.inst.kind === 'fb' ? 'FB-típusú' : pt.st.name + ' típusú'} változó (multipéldány) csak FB Static részében lehet.` });
       else if (pt.st && pt.st.inst && pt.arr) errors.push({ block: b.name, blockId: b.id, where: 'iface', msg: `${b.name}: #${nm} – példányokból álló tömb még nem használható.` });
@@ -1964,6 +1973,7 @@
       const base = catalogPlc(p.device.profile) ? p.device.profile : 'esp32c6-supermini';
       p.device.cpu = used && COMM_PAIR[base] ? COMM_PAIR[base] : base;
     }
+    ensureHwIds(sol);
     // a projekt tere (0.22.0); régi projektben hiányzik (a UI az éppen választott teret adja neki), de fiktív eszközzel mindig Gyakorlótér
     if (fictiveOf(sol).length) sol.space = 'sim';
     else if (!has(SPACES, sol.space)) delete sol.space;
@@ -2252,11 +2262,84 @@
   // 03, 06, 16 / 0 alapjel. Ha WD ideig nem jön írás, az alapjel 0-ra esik (a PLC STOP-ban nem ír).
   const SIM_DEV_BITS = ['Kesz', 'Uzem', 'Engedely', 'Hiba', 'Idotullepes'], SIM_DEV_WD = 3;
   const SIM_DEVS = {
-    'taltos-sim-futes': { kind: 'heat', model: 'SIM-F', label: 'Fűtésvezérlő', unit: 'W', rated: 3000, min: 1000, max: 6000, step: 500, slave: 11, ip: '192.168.0.11', what: 'Olajradiátort táplál, 0-tól a névleges teljesítményig fokozatmentesen.' },
-    'taltos-sim-para': { kind: 'mist', model: 'SIM-P', label: 'Párásításvezérlő', unit: 'g/h', rated: 2000, min: 500, max: 3000, step: 250, slave: 12, ip: '192.168.0.12', what: 'Ultrahangos párásítót táplál, a kiadott pára mennyisége állítható.' },
-    'taltos-sim-szell': { kind: 'vent', model: 'SIM-V', label: 'Szellőztetésvezérlő', unit: 'm³/h', rated: 800, min: 200, max: 1500, step: 100, slave: 13, ip: '192.168.0.13', what: 'Fali ventilátor fordulatszámát állítja, a légáram az alapjellel arányos.' },
+    'taltos-sim-futes': { kind: 'heat', model: 'SIM-F', fb: 'SIMF_Futes', label: 'Fűtésvezérlő', unit: 'W', rated: 3000, min: 1000, max: 6000, step: 500, slave: 11, ip: '192.168.0.11', what: 'Olajradiátort táplál, 0-tól a névleges teljesítményig fokozatmentesen.' },
+    'taltos-sim-para': { kind: 'mist', model: 'SIM-P', fb: 'SIMP_Parasitas', label: 'Párásításvezérlő', unit: 'g/h', rated: 2000, min: 500, max: 3000, step: 250, slave: 12, ip: '192.168.0.12', what: 'Ultrahangos párásítót táplál, a kiadott pára mennyisége állítható.' },
+    'taltos-sim-szell': { kind: 'vent', model: 'SIM-V', fb: 'SIMV_Szellozes', label: 'Szellőztetésvezérlő', unit: 'm³/h', rated: 800, min: 200, max: 1500, step: 100, slave: 13, ip: '192.168.0.13', what: 'Fali ventilátor fordulatszámát állítja, a légáram az alapjellel arányos.' },
   };
   const SIM_DEV_CAT = 'Szimulációs eszközök';
+  // ---- A leírókkal szállított funkcióblokkok (Studio 0.23.0): nyitott, létrában megírt, tanulmányozható FB-k ----
+  // Mindegyik a hardverazonosítót (LADDR) kéri, és a DPRD_DAT / DPWR_DAT utasítással cserél adatot az eszközzel.
+  const lC = (op, k) => ({ t: 'C', k: k || 'NO', op }), lO = (op, k) => ({ t: 'O', k: k || '=', op }), lP = (...bs) => ({ t: 'P', branches: bs.map((items) => ({ t: 'S', items })) });
+  const lB = (k, pins, dt, dt2) => ({ t: 'B', k, dt: dt || BOX[k].dt || '', dt2: dt2 || BOX[k].dt2 || '', inst: '', pins });
+  const lN = (title, comment, ...items) => ({ title, comment, label: '', root: { t: 'S', items } });
+  const lV = (name, type, comment, x) => Object.assign({ name, type, comment }, x);
+  const DP_DIAG = 'Az utolsó adatcsere hibakódja (0 = nincs hiba)';
+  // Allapot és DiagId számítása: olvasási hiba 16#8600, írási hiba 16#8601, az eszköz saját jelzései
+  function dpStatusNets(wr, extra) {
+    const never = lB('CMP_NE', { IN1: '#RetBe', IN2: '16#80C0' }, 'Word');   // 80C0: az eszköz még nem küldött adatot (indulás)
+    return [
+      lN('Állapotkód', 'Alapállapot: 16#7002 (nincs hiba). A későbbi hálózatok felülírják, a súlyosabb kerül legalulra.', lB('MOVE', { IN: '16#7002', OUT1: '#Allapot' }, 'Word'), lB('MOVE', { IN: '0', OUT1: '#DiagId' }, 'Word')),
+    ].concat(extra, wr ? [
+      lN('Írási hiba', 'A kimeneti adatok nem jutottak el az eszközhöz.', lB('CMP_NE', { IN1: '#RetKi', IN2: '0' }, 'Word'), lB('MOVE', { IN: '16#8601', OUT1: '#Allapot' }, 'Word'), lB('MOVE', { IN: '#RetKi', OUT1: '#DiagId' }, 'Word')),
+    ] : [], [
+      lN('Olvasási hiba', 'A 16#80C0 csak azt jelenti, hogy az első válasz még nem érkezett meg, ezért nem számít hibának.', lC('#KommRendben', 'NC'), lB('MOVE', { IN: '#RetBe', OUT1: '#DiagId' }, 'Word'), never, lB('MOVE', { IN: '16#8600', OUT1: '#Allapot' }, 'Word')),
+    ]);
+  }
+  function simDevBlock(k) {
+    const what = k.label.toLowerCase();
+    return {
+      name: k.fb, type: 'FB', version: '1.0', lang: 'LAD', title: `${k.model} ${what} kezelése`,
+      comment: `A(z) ${k.model} vezérlése százalékos alapjellel. LADDR: az eszköz hardverazonosítója (rendszerállandó). Minden ciklusban hívd meg, eszközönként saját példánnyal.`,
+      iface: {
+        Input: [lV('LADDR', 'HW_IO', 'Az eszköz hardverazonosítója, pl. "' + k.model.replace('-', '_') + '_1~IO"'), lV('Enged', 'Bool', '1 = az eszköz működhet, 0 = az alapjel 0'),
+          lV('Alapjel', 'Real', 'Alapjel a névleges érték százalékában (0…100 %)', { default: '0.0' }), lV('Nevleges', 'Real', `100 %-hoz tartozó érték [${k.unit}]`, { default: k.rated + '.0' })],
+        Output: [lV('Kesz', 'Bool', 'Az eszköz üzemkész (van táp, nincs hiba)'), lV('Uzem', 'Bool', 'Az eszköz éppen dolgozik'), lV('Tiltva', 'Bool', 'Hiányzik az engedélyező jel (EN bemenet)'),
+          lV('Teljesitmeny', 'Real', `Pillanatnyi teljesítmény [${k.unit}]`), lV('Hiba', 'Bool', 'Kommunikációs hiba vagy az eszköz hibája'),
+          lV('Allapot', 'Word', '16#7002 nincs hiba, 16#8401 eszközhiba, 16#8402 tiltva, 16#8600 olvasási, 16#8601 írási hiba'), lV('DiagId', 'Word', DP_DIAG)],
+        InOut: [],
+        Static: [lV('Be', 'Struct', 'Az eszköz bemeneti adatai (állapotszó + teljesítmény)', { members: SIM_DEV_BITS.map((n) => lV(n, 'Bool', '')).concat([lV('Teljesitmeny', 'Int', k.unit)]) }),
+          lV('Ki', 'Struct', 'Az eszköz kimeneti adata', { members: [lV('Alapjel', 'Int', k.unit)] }), lV('RetBe', 'Word', 'DPRD_DAT visszatérési értéke'), lV('RetKi', 'Word', 'DPWR_DAT visszatérési értéke'),
+          lV('KommRendben', 'Bool', 'Az utolsó olvasás sikeres'), lV('Szazalek', 'Real', 'Az alapjel 0…100 % közé határolva'), lV('Ertek', 'Real', `Az alapjel ${k.unit}-ban`)],
+        Temp: [],
+      },
+      networks: [
+        lN('Bemeneti adatok olvasása', 'A teljes bemeneti adat egyszerre, konzisztensen kerül a #Be struktúrába.', lB('DPRD_DAT', { LADDR: '#LADDR', RET_VAL: '#RetBe', RECORD: '#Be' })),
+        lN('Kommunikáció rendben', '', lB('CMP_EQ', { IN1: '#RetBe', IN2: '0' }, 'Word'), lO('#KommRendben')),
+        lN('Alapállapot: nincs alapjel', 'Ha az engedélyezés vagy a kommunikáció hiányzik, ez a 0 megy ki.', lB('MOVE', { IN: '0', OUT1: '#Ki.Alapjel' }, 'Int')),
+        lN('Alapjel átszámítása', `Százalékból ${k.unit}: határolás, szorzás a névleges értékkel, kerekítés.`, lC('#Enged'), lC('#KommRendben'),
+          lB('LIMIT', { MN: '0.0', IN: '#Alapjel', MX: '100.0', OUT: '#Szazalek' }, 'Real'), Object.assign(lB('CALCULATE', { IN1: '#Szazalek', IN2: '#Nevleges', OUT: '#Ertek' }, 'Real'), { n: 2, expr: 'IN1 * IN2 / 100.0' }), lB('ROUND', { IN: '#Ertek', OUT: '#Ki.Alapjel' }, 'Real', 'Int')),
+        lN('Kimeneti adatok írása', '', lB('DPWR_DAT', { LADDR: '#LADDR', RECORD: '#Ki', RET_VAL: '#RetKi' })),
+        lN('Üzemkész', '', lC('#KommRendben'), lC('#Be.Kesz'), lO('#Kesz')),
+        lN('Üzemel', '', lC('#KommRendben'), lC('#Be.Uzem'), lO('#Uzem')),
+        lN('Tiltva', 'Az eszköz EN bemenetén nincs jel, ezért az alapjelet nem hajtja végre.', lC('#KommRendben'), lC('#Be.Engedely', 'NC'), lO('#Tiltva')),
+        lN('Pillanatnyi teljesítmény', '', lC('#KommRendben'), lB('CONV', { IN: '#Be.Teljesitmeny', OUT: '#Teljesitmeny' }, 'Int', 'Real')),
+        lN('Teljesítmény kapcsolat nélkül', '', lC('#KommRendben', 'NC'), lB('MOVE', { IN: '0.0', OUT1: '#Teljesitmeny' }, 'Real')),
+      ].concat(dpStatusNets(true, [
+        lN('Tiltott állapot', '', lC('#Tiltva'), lB('MOVE', { IN: '16#8402', OUT1: '#Allapot' }, 'Word')),
+        lN('Eszközhiba', '', lC('#KommRendben'), lC('#Be.Hiba'), lB('MOVE', { IN: '16#8401', OUT1: '#Allapot' }, 'Word')),
+      ]), [
+        lN('Hibajelzés', 'A tiltás nem hiba.', lB('CMP_NE', { IN1: '#Allapot', IN2: '16#7002' }, 'Word'), lB('CMP_NE', { IN1: '#Allapot', IN2: '16#8402' }, 'Word'), lO('#Hiba')),
+      ]),
+    };
+  }
+  function xymdBlock() {
+    const val = (n, u) => lN(n === 'Homerseklet' ? 'Hőmérséklet' : 'Páratartalom', `Tizedes pontosságú egész → ${u}. Hiba esetén az utolsó jó érték marad.`, lC('#Ervenyes'), lB('CONV', { IN: '#Be.' + n, OUT: '#' + n }, 'Int', 'Real'), lB('MUL', { IN1: '#' + n, IN2: '0.1', OUT: '#' + n }, 'Real'));
+    return {
+      name: 'XYMD02_Homero', type: 'FB', version: '1.0', lang: 'LAD', title: 'XY-MD02 mért értékei',
+      comment: 'Az XY-MD02 hőmérséklete és páratartalma valós értékként, hibajelzéssel. LADDR: az eszköz hardverazonosítója (rendszerállandó).',
+      iface: {
+        Input: [lV('LADDR', 'HW_IO', 'Az eszköz hardverazonosítója, pl. "XY_MD02_1~IO"')],
+        Output: [lV('Homerseklet', 'Real', 'Hőmérséklet [°C]'), lV('Paratartalom', 'Real', 'Páratartalom [%RH]'), lV('Ervenyes', 'Bool', 'Az értékek frissek'), lV('Hiba', 'Bool', 'Kommunikációs hiba'),
+          lV('Allapot', 'Word', '16#7002 nincs hiba, 16#8600 olvasási hiba'), lV('DiagId', 'Word', DP_DIAG)],
+        InOut: [], Static: [lV('Be', 'Struct', 'Az eszköz bemeneti adatai', { members: [lV('Homerseklet', 'Int', '0,1 °C'), lV('Paratartalom', 'Int', '0,1 %RH')] }), lV('RetBe', 'Word', 'DPRD_DAT visszatérési értéke'), lV('KommRendben', 'Bool', 'Az utolsó olvasás sikeres')], Temp: [],
+      },
+      networks: [
+        lN('Bemeneti adatok olvasása', '', lB('DPRD_DAT', { LADDR: '#LADDR', RET_VAL: '#RetBe', RECORD: '#Be' })),
+        lN('Érvényes adat', '', lB('CMP_EQ', { IN1: '#RetBe', IN2: '0' }, 'Word'), lO('#KommRendben'), lO('#Ervenyes')),
+        val('Homerseklet', '°C'), val('Paratartalom', '%RH'),
+      ].concat(dpStatusNets(false, []), [lN('Hibajelzés', '', lB('CMP_NE', { IN1: '#Allapot', IN2: '16#7002' }, 'Word'), lO('#Hiba'))]),
+    };
+  }
   function simTdds() {
     return Object.entries(SIM_DEVS).map(([id, k]) => ({
       format: TDD_FORMAT, version: 1, id, vendor: 'Táltos szimuláció', model: k.model, name: `${k.model} ${k.label.toLowerCase()}`, category: SIM_DEV_CAT, builtin: true, sim: k.kind,
@@ -2269,6 +2352,7 @@
         { name: 'Alapjel', label: 'Teljesítmény-alapjel', fc: 6, reg: 0, type: 'Int', scale: 1, unit: k.unit, comment: `0…${k.rated}, 0 = kikapcsolva` },
       ],
       config: {},
+      blocks: [simDevBlock(k)],
     }));
   }
   function simDevice(id, rated) { const k = SIM_DEVS[id]; return k ? { id, kind: k.kind, unit: k.unit, rated: +rated || k.rated, set: 0, out: 0, age: Infinity, power: false, en: false, trip: false, late: false } : null; }
@@ -2309,6 +2393,7 @@
       { name: 'Homerseklet', label: 'Hőmérséklet', fc: 4, reg: 1, type: 'Int', scale: 0.1, unit: '°C', comment: 'előjeles, pl. 235 = 23,5 °C, −205 = −20,5 °C' },
       { name: 'Paratartalom', label: 'Páratartalom', fc: 4, reg: 2, type: 'Int', scale: 0.1, unit: '%RH', comment: 'pl. 452 = 45,2 %' },
     ],
+    blocks: [xymdBlock()],
     config: { slaveReg: 0x0101, baudReg: 0x0102 },
   }, {
     // Saját tesztmodul (firmware/TaltosIO_Nano): Arduino Nano / Uno mint távoli I/O-állomás a TáltosBuson – a PROFIBUS DP
@@ -2387,6 +2472,7 @@
     if (d.config) {
       for (const k of ['slaveReg', 'baudReg']) if (d.config[k] !== undefined && d.config[k] !== null && d.config[k] !== '' && !(+d.config[k] >= 0 && +d.config[k] <= 65535)) errors.push('Beállító regiszter (' + k + '): 0…65535.');
     }
+    checkLibBlocks(d, errors);
     // a lekérdezések száma (a PLC legfeljebb 16-ot kezel)
     if (!errors.length && tddRequests(d).length > 8) errors.push('Túl sok külön lekérdezés (' + tddRequests(d).length + ') – tedd egymás mellé a regisztereket.');
     return { ok: !errors.length, errors, tdd: d };
@@ -2723,10 +2809,97 @@
   // Valós számként kiírt állandó (a fordító Real állandóként értelmezi)
   function realConst(v) { const t = String(+v); return /[.eE]/.test(t) || /inf|nan/i.test(t) ? t : t + '.0'; }
 
+  // ---- Hardverazonosítók (Studio 0.23.0) ----
+  // Minden terepi eszköznek saját, a projektben egyedi azonosítója van (dev.hwId, 256-tól); a programban rendszerállandóként
+  // ("Eszköznév~IO", HW_IO) szerepel. Az azonosító az eszköz átnevezésekor, áthelyezésekor sem változik.
+  const HW_ID_BASE = 256;
+  const hwConstName = (dev) => dev.name + '~IO';
+  function ensureHwIds(sol) {
+    const devs = sol ? sol.devices.filter((d) => d.type === 'mbdev') : [], used = new Set(), todo = [];
+    for (const d of devs) {
+      if (Number.isInteger(d.hwId) && d.hwId >= HW_ID_BASE && d.hwId <= 65535 && !used.has(d.hwId)) used.add(d.hwId); else todo.push(d);
+    }
+    let id = HW_ID_BASE;
+    for (const d of todo) { while (used.has(id)) id++; d.hwId = id; used.add(id); }
+  }
+  // Egy PLC rendszerállandói: a hozzá kötött eszközök azonosítója és I/O-területe (a DPRD_DAT / DPWR_DAT 'HWI1' táblája)
+  function hwConstsOf(sol, plc) {
+    if (!sol || !plc) return [];
+    ensureHwIds(sol);
+    const out = [];
+    for (const d of fieldDevicesOf(sol, plc.id)) {
+      const tdd = findTdd(sol, d.tdd); if (!tdd) continue;
+      const sz = tddIoSize(tdd), i = parseAddress(d.iAddr || ''), q = parseAddress(d.qAddr || ''), st = parseAddress(fieldStatusAddrs(d, tdd)[0] || '');
+      let rd = 0, wr = 0;   // melyik állapotbájt tartozik az olvasáshoz / íráshoz
+      if (d.conn === 'eth') rd = wr = 1; else tddRequests(tdd).forEach((r, k) => { if (r.write) wr |= 1 << k; else rd |= 1 << k; });
+      out.push({ name: hwConstName(d), id: d.hwId, dev: d.id, devName: d.name, tdd: d.tdd, model: tdd.model, iOff: i ? i.offset : 0, iLen: i ? sz.iBytes : 0, qOff: q ? q.offset : 0, qLen: q ? sz.qBytes : 0, st: st ? st.offset : 0xFFFF, rd, wr });
+    }
+    return out;
+  }
+  // ---- Az eszközleíró funkcióblokkjai (Studio 0.23.0) ----
+  // tdd.blocks: [{ name, type 'FB'|'FC', title, comment, version, lang, iface, networks }] – a projekt blokkjaival azonos forma.
+  // Használatkor a blokk másolata a PLC programblokkjai közé kerül (lib = { tdd, name, version }), onnantól szerkeszthető.
+  const LIB_BLOCK_NAME = /^[A-Za-z_áéíóöőúüűÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüűÁÉÍÓÖŐÚÜŰ]*$/;
+  function checkLibBlocks(d, errors) {
+    if (d.blocks === undefined || d.blocks === null) { delete d.blocks; return; }
+    if (!Array.isArray(d.blocks) || d.blocks.length > 8) { errors.push('A funkcióblokkok listája legfeljebb 8 elemű lehet.'); return; }
+    const names = new Set();
+    d.blocks.forEach((b, i) => {
+      const pre = `${i + 1}. funkcióblokk (${(b && b.name) || '?'}): `;
+      if (!b || (b.type !== 'FB' && b.type !== 'FC')) { errors.push(pre + 'csak FB vagy FC lehet.'); return; }
+      if (!LIB_BLOCK_NAME.test(String(b.name || ''))) errors.push(pre + 'érvénytelen név.');
+      const key = String(b.name).toLowerCase(); if (names.has(key)) errors.push(pre + 'a név kétszer szerepel.'); names.add(key);
+      b.version = String(b.version || '1.0'); b.title = String(b.title || ''); b.comment = String(b.comment || ''); b.lang = b.lang === 'FBD' ? 'FBD' : 'LAD';
+      if (!b.iface || typeof b.iface !== 'object' || Array.isArray(b.iface)) b.iface = {};
+      for (const sn of Object.keys(b.iface)) if (sn !== 'Return' && !Array.isArray(b.iface[sn])) errors.push(pre + `hibás interfész (${sn}).`);
+      if (!Array.isArray(b.networks) || b.networks.some((n) => !n || !n.root || n.root.t !== 'S' || !Array.isArray(n.root.items))) { errors.push(pre + 'hiányzó vagy hibás hálózatok.'); return; }
+      const why = libBlockProblem(b); if (why) errors.push(pre + why);
+    });
+    if (!d.blocks.length) delete d.blocks;
+  }
+  // önállóan másolható-e: nem hívhat más blokkot, nem használhat adatblokkot, saját adattípust, PLC-változót vagy abszolút címet
+  function libBlockProblem(b) {
+    let why = '';
+    const text = (x) => { const s = String(x === undefined || x === null ? '' : x).trim(); if (!why && s && (s[0] === '"' || s[0] === '%' || /^P#/i.test(s))) why = `csak a saját (#…) változóit használhatja, PLC-változót, adatblokkot és abszolút címet nem (${s}).`; };
+    for (const sn of Object.keys(b.iface || {})) if (Array.isArray(b.iface[sn])) for (const v of b.iface[sn]) if (v && /"/.test(String(v.type || ''))) why = why || `a(z) ${v.name} típusa (${v.type}) a projekt saját adattípusa vagy FB-je.`;
+    for (const n of b.networks || []) walk(n.root, (el) => {
+      if (el.t === 'B' && el.k === 'CALL') { why = why || `más blokkot hív (${el.block}).`; return; }
+      text(el.op); text(el.mem); text(el.pt);
+      if (el.inst && String(el.inst).trim()[0] !== '#') why = why || `a(z) ${el.k} példánya nem a blokk saját Static változója (${el.inst}).`;
+      Object.values(el.pins || {}).forEach(text);
+    });
+    return why;
+  }
+  // a projekt blokkjából leíróba tehető másolat
+  function libBlockFrom(b) {
+    const nets = cloneTree(b.networks || []);
+    const strip = (n) => { delete n.id; (n.items || []).forEach(strip); (n.branches || []).forEach(strip); if (n.pinNets) Object.values(n.pinNets).forEach(strip); };
+    // a forráspontok (tap) az elem-azonosítókra hivatkoznak: ha van ilyen, az azonosítók maradnak
+    if (JSON.stringify(nets).indexOf('"tap":') < 0) for (const n of nets) { delete n.id; strip(n.root); }
+    return { name: b.name, type: b.type, title: b.title || '', comment: b.comment || '', version: (b.lib && b.lib.version) || '1.0', lang: b.lang || 'LAD', iface: cloneTree(b.iface || {}), networks: nets };
+  }
+  // a leíró blokkja a PLC programjába: ha már bent van, azt adja vissza → { block, added }
+  function addLibBlock(plc, tdd, name) {
+    const def = (tdd.blocks || []).find((x) => x.name === name);
+    if (!def) return null;
+    const have = plc.blocks.find((b) => b.lib && b.lib.tdd === tdd.id && b.lib.name === name);
+    if (have) return { block: have, added: false };
+    const taken = (n) => plc.blocks.some((b) => b.name.toLowerCase() === n.toLowerCase()) || (plc.tags || []).some((t) => String(t.name || '').toLowerCase() === n.toLowerCase());
+    let nm = def.name, no = 1; for (let k = 2; taken(nm); k++) nm = def.name + '_' + k;
+    while (plc.blocks.some((b) => b.type === def.type && b.number === no)) no++;
+    const b = cloneTree(def);
+    delete b.version;
+    Object.assign(b, { id: newId(), name: nm, number: no, lib: { tdd: tdd.id, name: def.name, version: def.version || '1.0' } });
+    b.networks = b.networks.map((n) => Object.assign({ title: '', comment: '', label: '' }, n, { id: newId(), root: n.root.id ? n.root : ensureIds(n.root) }));
+    plc.blocks.push(b);
+    normalizeProject(plc);
+    return { block: b, added: true };
+  }
+
   // A PLC-hez kötött terepi eszközök fordítási környezete: Modbus-tételek + a hálózat szintű hibák
   function plcContext(sol, plc) {
     const fieldItems = [], fieldErrors = [], fieldScale = [];
-    if (!sol || !plc) return { fieldItems, fieldErrors, fieldScale };
+    if (!sol || !plc) return { fieldItems, fieldErrors, fieldScale, hw: [] };
     const scaleUsed = new Map();
     const devs = fieldDevicesOf(sol, plc.id);
     const bus = Object.assign(modbusDefaults(plc.device.profile), plc.device.modbus || {});
@@ -2860,7 +3033,7 @@
     }
     // TáltosNet-interfész a projektben (0.10.0): IP-ütközés és hálózatcím az alhálózaton belül
     for (const x of netIfSolErrors(sol, plc)) fieldErrors.push(Object.assign({ where: 'device', block: 'Eszközkonfiguráció', netIf: true }, x));
-    return { fieldItems, fieldErrors, fieldScale, panels, tcpLinks, pgConns };
+    return { fieldItems, fieldErrors, fieldScale, panels, tcpLinks, pgConns, hw: hwConstsOf(sol, plc) };
   }
   // Szabad I/Q-terület a PLC-ben (kezdőcím-javaslat új eszköznek): a lábak, a kézi Modbus-tételek és a többi eszköz foglalása után
   function usedIoBytes(sol, plc, exceptDev) {
@@ -2993,6 +3166,7 @@
             if (d.bottom) add(pins[d.bottom.n], 'RW', el);
             for (const p of d.in || []) if (!XREF_SKIP_TYPES[p.t] && !(el.pinNets && el.pinNets[p.n])) add(pins[p.n], 'R', el);
             for (const p of d.out || []) if (!XREF_SKIP_TYPES[p.t]) add(pins[p.n], p.inout ? 'RW' : 'W', el);
+            if (d.dp && !/^P#/i.test(String(pins.RECORD || '').trim())) add(pins.RECORD, el.k === 'DPRD_DAT' ? 'W' : 'R', el);
             if (d.remote) for (const p of d.in || []) if (/^(RD|SD)_\d+$/.test(p.n)) { const t = String(pins[p.n] || '').trim(); if (t && !/^P#/i.test(t)) add(t, p.n.startsWith('RD') ? 'W' : 'R', el); }
           }
         });
@@ -3834,6 +4008,8 @@
     const rtuPanels = [];   // RS485-ös HMI-panelek a Modbus-tételek sorrendjében (a 'HPT1' táblához)
     const errors = [];
     const warnings = [];
+    const hwList = (ctx && ctx.hw) || [];
+    const hwMap = new Map(hwList.map((x) => [x.name.toLowerCase(), x]));
     const sym = buildSymbols(project.tags);
     sym.errors.forEach((e) => errors.push(Object.assign({ block: 'PLC változók' }, e)));
     // PLC-adattípusok (UDT)
@@ -4244,6 +4420,52 @@
         trace(el);
       }
 
+      // helyi terület P#-mutatóval (GET/PUT RD_i / SD_i, DPRD_DAT / DPWR_DAT RECORD) → { loc, len, bit } vagy null (hiba jelezve)
+      function ptrArea(ni, el, title, ln, text) {
+        const lp = parsePtr(text), E = (m) => { err(ni, el, `${title}: ${ln}: ${m}`, ln); return null; };
+        if (lp.error) return E(lp.error + '.');
+        let base = 0;
+        if (lp.area === AREA.D) {
+          const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
+          if (!di) return E(`nincs DB${lp.db} adatblokk.`);
+          if (di.optimized) return E(`a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`);
+          if (lp.off + lp.len > di.size) return E(`${lp.isBit ? 'a bit' : `a terület (${lp.len} bájt)`} kilóg a DB${lp.db}-ből (${di.size} bájt).`);
+          base = di.base;
+        } else if (lp.off + lp.len > AREA_SIZE[lp.area]) return E(`${lp.isBit ? 'a bit' : 'a terület'} kilóg a memóriaterületből.`);
+        return { loc: { kind: 'mem', type: lp.isBit ? T.BOOL : T.BYTE, area: lp.area, offset: base + lp.off, bit: lp.isBit ? lp.bit : 0 }, len: lp.len, bit: !!lp.isBit };
+      }
+      // DPRD_DAT / DPWR_DAT (Studio 0.23.0, fw 0.15.0). Operandusok: LADDR, RET_VAL, a RECORD kezdőcíme (bájt), a RECORD hossza (K)
+      function compileDp(ni, el, b) {
+        const pins = el.pins || {}, rd = b.key === 'DPRD_DAT', txt = String(pins.RECORD || '').trim();
+        const la = String(pins.LADDR || '').trim() ? operandFor(ni, el, pins.LADDR, T.UINT, 'LADDR') : (err(ni, el, `${b.title}: a LADDR láb (az eszköz hardverazonosítója) nincs bekötve.`, 'LADDR'), null);
+        const rv = String(pins.RET_VAL || '').trim() ? operandFor(ni, el, pins.RET_VAL, T.INT, 'RET_VAL', { writable: true }) : null;
+        let loc = null, len = 0;
+        const bad = (m) => err(ni, el, `${b.title}: RECORD: ${m}`, 'RECORD');
+        if (!txt) err(ni, el, `${b.title}: a RECORD láb (az adatok helye) nincs bekötve.`, 'RECORD');
+        else if (/^P#/i.test(txt)) { const x = ptrArea(ni, el, b.title, 'RECORD', txt); if (x && x.bit) bad('legalább egy bájtos terület kell.'); else if (x) { loc = x.loc; len = x.len; } }
+        else {
+          let o = parseOperandRaw(txt, ctx);
+          if (o.error || !o.arr) o = parseOperand(txt, ctx);
+          if (o.error) bad(o.error);
+          else if (o.kind !== 'mem') bad('memóriaterület kell (struktúra, tömb vagy változó), nem állandó.');
+          else if (o.dyn) bad('változó indexű tömbelem nem köthető.');
+          else if (o.type === T.STRING) bad('String nem köthető.');
+          else if (o.type === T.BOOL) bad(o.arr ? 'Bool-tömb nem köthető, bájtos terület kell.' : 'egyetlen bit nem köthető, bájtos terület kell.');
+          else if (rd && o.readOnly) bad('csak olvasható.');
+          else { len = (o.st ? o.st.size : TYPE_SIZE[o.type]) * (o.arr ? o.arr.n : 1); loc = { kind: 'mem', type: T.BYTE, area: o.area, offset: o.offset, bit: 0 }; }
+        }
+        if (loc && loc.area === AREA.M) maxM = Math.max(maxM, loc.offset + len);
+        if (la && la.kind === 'const') {
+          const h = hwList.find((x) => x.id === la.value);
+          if (!h) err(ni, el, `${b.title}: nincs ${la.value} hardverazonosítójú eszköz ehhez a PLC-hez kötve.`, 'LADDR');
+          else if (!(rd ? h.iLen : h.qLen)) err(ni, el, `${b.title}: a(z) ${h.devName} eszköznek nincs ${rd ? 'bemeneti' : 'kimeneti'} adata.`, 'LADDR');
+          else if (loc && len < (rd ? h.iLen : h.qLen)) err(ni, el, `${b.title}: a RECORD (${len} bájt) rövidebb, mint a(z) ${h.devName} ${rd ? 'bemeneti' : 'kimeneti'} adata (${rd ? h.iLen : h.qLen} bájt).`, 'RECORD');
+        }
+        st.usesDp = true; st.fw0150 = true;
+        emitBox(b.id, 0, 0, 0xFFFF, [la, rv, loc, { kind: 'const', type: T.WORD, value: len }], null, ni, el);
+        trace(el);
+      }
+
       // GET / PUT (0.6.0; Studio 0.10.6-tól TIA V20 szerint): a távoli PLC memóriájának olvasása / írása a kapcsolattábla egy
       // kapcsolatán (ID), legfeljebb 4 területpárral (ADDR_i ↔ RD_i / SD_i). Bájtkód: GET2/PUT2 (144/145, fw 0.9.0).
       // Operandusok: ID, ERROR, STATUS, majd területenként: távoli terület (K), DB-szám (K), eltolás (K), hossz (K), helyi kezdőcím
@@ -4269,25 +4491,8 @@
           let loc = null, llen = 0, lbit = false;
           if (!ltxt) err(ni, el, `${b.title}: a(z) ${ln} láb (helyi terület) nincs bekötve.`, ln);
           else if (/^P#/i.test(ltxt)) {
-            const lp = parsePtr(ltxt);
-            if (lp.error) err(ni, el, `${b.title}: ${ln}: ${lp.error}.`, ln);
-            else if (lp.isBit && lp.area === AREA.D) {
-              const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
-              if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
-              else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
-              else if (lp.off >= di.size) err(ni, el, `${b.title}: ${ln}: a bit kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
-              else { loc = { kind: 'mem', type: T.BOOL, area: AREA.D, offset: di.base + lp.off, bit: lp.bit }; llen = 1; lbit = true; }
-            } else if (lp.isBit) {
-              if (lp.off >= AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a bit kilóg a memóriaterületből.`, ln);
-              else { loc = { kind: 'mem', type: T.BOOL, area: lp.area, offset: lp.off, bit: lp.bit }; llen = 1; lbit = true; }
-            } else if (lp.area === AREA.D) {
-              const di = ctx.dbByNum && ctx.dbByNum.get(lp.db);
-              if (!di) err(ni, el, `${b.title}: ${ln}: nincs DB${lp.db} adatblokk.`, ln);
-              else if (di.optimized) err(ni, el, `${b.title}: ${ln}: a(z) "${di.name}" [DB${lp.db}] optimalizált elérésű, P#-mutatóval nem címezhető – kapcsold ki az optimalizált elérést, vagy adj meg egy változót.`, ln);
-              else if (lp.off + lp.len > di.size) err(ni, el, `${b.title}: ${ln}: a terület (${lp.len} bájt) kilóg a DB${lp.db}-ből (${di.size} bájt).`, ln);
-              else { loc = { kind: 'mem', type: T.BYTE, area: AREA.D, offset: di.base + lp.off, bit: 0 }; llen = lp.len; }
-            } else if (lp.off + lp.len > AREA_SIZE[lp.area]) err(ni, el, `${b.title}: ${ln}: a terület kilóg a memóriaterületből.`, ln);
-            else { loc = { kind: 'mem', type: T.BYTE, area: lp.area, offset: lp.off, bit: 0 }; llen = lp.len; }
+            const x = ptrArea(ni, el, b.title, ln, ltxt);
+            if (x) { loc = x.loc; llen = x.len; lbit = x.bit; }
           } else if ((() => { const w = parseOperandRaw(ltxt, ctx); return !w.error && w.arr && w.kind === 'mem'; })()) {
             // egész tömb (TIA: Variant a tömbre) – a terület az első elemtől az utolsóig, Bool-tömb nélkül
             const w = parseOperandRaw(ltxt, ctx);
@@ -4493,10 +4698,13 @@
           }
           const txt = pins[p.name];
           if (txt === undefined || String(txt).trim() === '') {
+            const hwIn = ((callee.iface && callee.iface.Input) || []).some((v) => v && v.name === p.name && v.type === 'HW_IO');
+            if (hwIn && callee.type === 'FB') warn(ni, el, `${callee.name}: a(z) ${p.name} (hardverazonosító) nincs bekötve – válaszd ki az eszköz rendszerállandóját, pl. "${hwList.length ? hwList[0].name : 'Eszköz_1~IO'}".`);
             if ((callee.type === 'FC' && p.dir !== 2) || p.dir === 3) err(ni, el, `${callee.name}: a(z) ${p.name} paraméter nincs bekötve.`, p.name);
             continue;
           }
           const a = operandFor(ni, el, txt, p.type, p.name, { writable: !!(p.dir & 2) });
+          if (a && a.hw && callee.lib && callee.lib.tdd && a.hw.tdd !== callee.lib.tdd) warn(ni, el, `${callee.name}: a blokk a(z) ${(BUILTIN_TDD.find((x) => x.id === callee.lib.tdd) || { model: callee.lib.tdd }).model} eszközhöz készült, a(z) ${a.hw.devName} viszont ${a.hw.model}.`);
           binds.push({ dir: p.dir, p: { kind: 'mem', area: p.area, offset: p.offset, bit: p.bit, type: p.type }, a });
         }
         prepIdx(ni, el, binds.map((b) => b.a));
@@ -4633,6 +4841,7 @@
           if (el.k === 'S_CONV' && dt !== T.STRING && dt2 !== T.STRING) err(ni, el, 'S_CONV: az egyik oldal String legyen (számot / karaktert szöveggé vagy szöveget számmá alakít).');
           if (b.jump) { compileJump(ni, el, b, dt); return; }
           if (b.remote) { compileRemote(ni, el, b); return; }
+          if (b.dp) { compileDp(ni, el, b); return; }
           if (el.k === 'MOVE' && compileStructMove(ni, el, pins)) return;
           const inst = b.inst ? instanceFor(ni, el, el.k, b.inst, el.inst, dtName) : 0xFFFF;
           const ops = [];
@@ -4774,7 +4983,7 @@
     for (const b of fbOrder) {
       stCache.clear();
       ifl.set(b.id, layoutIface(b, []));
-      const r = compileBlock(b, newShared(), { map: sym.map, dbs: preDbs, dbByNum: new Map() }, [], []);
+      const r = compileBlock(b, newShared(), { map: sym.map, hw: hwMap, dbs: preDbs, dbByNum: new Map() }, [], []);
       fbSize.set(b.name.toLowerCase(), r.instSize);
       fbInstSizes.set(b.name.toLowerCase(), r.instSize);
     }
@@ -4880,7 +5089,7 @@
     // 2. menet: minden kódblokk lefordítása
     const st = newShared();
     st.kbase = (dTop + 7) & ~7;
-    const symCtx = { map: sym.map, dbs, dbByNum, insts: st.instances, gInsts: st.instances };
+    const symCtx = { map: sym.map, hw: hwMap, dbs, dbByNum, insts: st.instances, gInsts: st.instances };
     const table = [];
     const fbInstances = [];
     const blockInsts = new Map();
@@ -5185,7 +5394,16 @@
       for (const ev of hwEv) { irqBytes.set([ev.ev, ev.byte, ev.bit, ev.edge, ev.gpio & 255, (ev.inv ? 1 : 0) | ((filterIndex(ev.filter) & 15) << 4), ev.ob & 255, ev.ob ? ev.ob >> 8 : 0xFF], o); if (!ev.ob) irqBytes[o + 6] = 0xFF; o += 8; }
       st.fw0130 = true;
     }
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length;
+    // ---- hardverazonosítók a DPRD_DAT / DPWR_DAT-hoz (fw 0.15.0): 'HWI1' db, db×12 (azonosító u16, I-eltolás u16, I-hossz, Q-eltolás u16, Q-hossz,
+    // állapotbájt u16, olvasási és írási állapot-maszk) ----
+    let hwiBytes = new Uint8Array(0);
+    if (st.usesDp) {
+      const list = hwList.slice(0, 32);
+      hwiBytes = new Uint8Array(5 + list.length * 12);
+      hwiBytes.set([0x48, 0x57, 0x49, 0x31, list.length], 0);
+      list.forEach((x, k) => hwiBytes.set([x.id & 255, x.id >> 8, x.iOff & 255, x.iOff >> 8, Math.min(255, x.iLen), x.qOff & 255, x.qOff >> 8, Math.min(255, x.qLen), x.st & 255, x.st >> 8, x.rd, x.wr], 5 + k * 12));
+    }
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length + hwiBytes.length;
     const maxImage = maxImageOf(dev);
     if (total > maxImage) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${maxImage}).` });
     const img = new Uint8Array(total);
@@ -5217,7 +5435,7 @@
     img.set(mbTrailer, p); p += mbTrailer.length;
     img.set(hpTrailer, p); p += hpTrailer.length;
     img.set(ptTrailer, p); p += ptTrailer.length;
-    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes]) { img.set(tr, p); p += tr.length; }
+    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes, hwiBytes]) { img.set(tr, p); p += tr.length; }
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -5225,7 +5443,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: st.fw0150 ? '0.15.0' : st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -5345,6 +5563,11 @@
       h.hwEv = [];
       for (let i = 0; i < m; i++, o += 8) h.hwEv.push({ ev: img[o], byte: img[o + 1], bit: img[o + 2], edge: img[o + 3], gpio: img[o + 4], inv: img[o + 5] & 1, ob: img[o + 7] === 0xFF && img[o + 6] === 0xFF ? 0 : r16(o + 6) });
       t = o;
+    }
+    h.hwi = [];
+    if (img.length >= t + 5 && tag('HWI1')) {
+      for (let i = 0; i < img[t + 4]; i++) { const o = t + 5 + i * 12; h.hwi.push({ id: r16(o), iOff: r16(o + 2), iLen: img[o + 4], qOff: r16(o + 5), qLen: img[o + 7], st: r16(o + 8), rd: img[o + 10], wr: img[o + 11] }); }
+      t += 5 + img[t + 4] * 12;
     }
     return h;
   }
@@ -5987,6 +6210,25 @@
       this.sp = 0; this.sbase = 0; this.lBase = 0; this.lTop = 0; this.diBase = 0; this.depth = 0; this.steps = 0; this.clearSlots(); this.airt = 0;
       try { this.irqPoll(now >>> 0); this.irqService(now >>> 0); return true; } catch (ex) { this.fault = ex.message; return false; }
     }
+    // DPRD_DAT / DPWR_DAT (fw 0.15.0): az eszköz teljes I/O-adata a folyamattükörből / -be. RET_VAL: 0 rendben, 8090 nincs ilyen azonosító,
+    // 80B1 rövid RECORD, 80C0 még nem érkezett adat, 80A0 / 80A1 olvasási / írási hozzáférési hiba (az állapotbájtok szerint).
+    dpBox(k, ops) {
+      const rd = k === 'DPRD_DAT', id = this.rdVal(ops[0], T.UINT), len = this.rdVal(ops[3], T.WORD), loc = ops[2];
+      const ret = (code) => { if (ops[1]) this.wrVal(ops[1], code ? code - 0x10000 : 0, T.INT); return code ? 0 : 1; };
+      const x = ((this.header && this.header.hwi) || []).find((q) => q.id === id), n = x ? (rd ? x.iLen : x.qLen) : 0;
+      if (!n) return ret(0x8090);
+      if (len < n || !loc || !this.isMem(loc.area)) return ret(0x80B1);
+      const [m, o] = this.res(loc.area, loc.off), io = this.mem[rd ? 0 : 1], off = rd ? x.iOff : x.qOff;
+      if (!m || o + n > m.length || off + n > io.length) return ret(0x80B1);
+      if (!rd) io.set(m.slice(o, o + n), off);
+      let code = 0;
+      for (let q = 0; q < 8; q++) if ((rd ? x.rd : x.wr) >> q & 1 && x.st + q < this.mem[0].length) {
+        const v = this.mem[0][x.st + q];
+        if (v === 0xFF) { if (rd && !code) code = 0x80C0; } else if (v) code = rd ? 0x80A0 : 0x80A1;
+      }
+      if (rd && !code) m.set(io.slice(off, off + n), o);
+      return ret(code);
+    }
     irqBox(k, ops, now) {
       const out = (i, v) => { if (ops[i]) this.wrVal(ops[i], v, T.INT); };
       const ret = (i, code) => { out(i, code & 0x8000 ? code - 0x10000 : code); return code & 0x8000 ? 0 : 1; };
@@ -6465,6 +6707,7 @@
       if (b.str) { this.push(this.strBox(k, dt, dt2, ops)); return; }
       if (b.tm) { this.push(this.tmBox(k, dt, dt2, ops, now)); return; }
       if (b.irq) { this.push(this.irqBox(k, ops, now)); return; }
+      if (b.dp) { this.push(this.dpBox(k, ops)); return; }
       switch (k) {
         case 'ADD': case 'SUB': case 'MUL': case 'DIV': case 'MOD': case 'MIN': case 'MAX': {
           // bővíthető (ADD, MUL, MIN, MAX): IN1..INn, OUT – balról jobbra, lépésenként ugyanúgy, mint két bemenetnél
@@ -6904,6 +7147,7 @@
     crc32, crc16, compileProject, readImageHeader, projectSig, compareSig, VM, normalizeProject, layoutVars, layoutIface, IFACE_SECTIONS, ELEM_TYPES, dbAddrText, readOperandValue, formatValue, parseValueFor, encodeValue,
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
+    ensureHwIds, hwConstName, hwConstsOf, libBlockProblem, libBlockFrom, addLibBlock,
     SWITCH_MODELS, switchesOf, createSwitch, switchProblem, wiredMembers, usesIp, fieldStatusCount, SIM_DEVS, SIM_DEV_BITS, SIM_DEV_CAT, simDevice, simDevStep, simDevPdu, mbtLimits,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, busOf, hmisOf, compileHmiOf, hmiRead, hmiWrite, hmiServe, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
