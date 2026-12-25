@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.27.0';
+  const VERSION = '0.27.1';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -472,11 +472,13 @@
     pfail: { name: 'Tápkimaradás-érzékelő', part: 'optocsatoló a 24 V-on', fw: true, desc: 'A 24 V eltűnésekor a PLC azonnal ment, és kikapcsolja a kimeneteket. A láb tápkimaradáskor magas; bekötetlenül a felhúzó miatt folyamatos tápkimaradást jelez.' },
   };
   // Kezeli-e a firmware a bővítőt ezen a lapon. Ethernet: fw 0.16.0-tól az S3-on és a WROOM-on; a C6 / C3 alkalmazás-partíciójába nem fér be.
+  // A felhasználó döntése (2026-12-25): a C6 / C3 lapon az Ethernet nem is vehető fel (kevés a láb); a régi projektben felvett megmarad és eltávolítható.
   const extFw = (t, dev) => { const m = EXT_MODULES[t]; return !!m && m.fw && !(m.noFw || []).includes(dev && dev.profile); };
+  const extOffered = (t, dev) => !((EXT_MODULES[t] || {}).noFw || []).includes(dev && dev.profile);
   // Ajánlott lábak laponként (az RS485-é: MB_DEFAULT_PINS). A csoportok nem ütköznek egymással, így egy lapon mind együtt is felfér.
   const EXT_PINS = {
-    'esp32c3-supermini': { eth: { sclk: 4, miso: 5, mosi: 3, cs: 10 }, i2c: { sda: 0, scl: 1 }, pfail: 20 },
-    'esp32c6-supermini': { eth: { sclk: 14, miso: 0, mosi: 17, cs: 21 }, i2c: { sda: 22, scl: 23 }, pfail: 16 },
+    'esp32c3-supermini': { i2c: { sda: 0, scl: 1 }, pfail: 20 },
+    'esp32c6-supermini': { i2c: { sda: 22, scl: 23 }, pfail: 16 },
     'esp32s3-devkit': { eth: { sclk: 12, miso: 13, mosi: 14, cs: 21 }, i2c: { sda: 8, scl: 9 }, pfail: 16 },
     'esp32-devkit': { eth: { sclk: 18, miso: 19, mosi: 23, cs: 5 }, i2c: { sda: 21, scl: 22 }, pfail: 4 },
   };
@@ -2245,11 +2247,11 @@
       { key: 'esp32c3-supermini', profile: 'esp32c3-supermini', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32-C3 SuperMini', order: 'DEV-ESP32-C3', status: '',
         cores: 1, desc: 'Kis, olcsó ESP32-C3 modul kevés lábbal.',
         specs: [['Processzor', 'ESP32-C3, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '3 DI, 2 DO, 1 AI'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
-        limits: ['Kevés szabad láb (13).', 'Vezetékes Ethernet csak a szimulátorban: a meghajtója ennek a lapnak a firmware-ébe nem fér bele.', 'Egymagos: WiFi mellett a ciklusidő ingadozhat.', 'Analóg bemenet csak ADC1-es lábon (0–4).'] },
+        limits: ['Kevés szabad láb (13), ezért vezetékes Ethernet nem vehető fel hozzá.', 'Egymagos: WiFi mellett a ciklusidő ingadozhat.', 'Analóg bemenet csak ADC1-es lábon (0–4).'] },
       { key: 'esp32c6-supermini', profile: 'esp32c6-supermini', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32-C6 SuperMini', order: 'DEV-ESP32-C6', status: '',
-        cores: 1, desc: 'A Táltos C6C-ben is használt ESP32-C6 modul önmagában, hordozólap nélkül. A bővítőket (RS485, Ethernet, analóg bemenet, I/O-bővítő) az Eszközkonfigurációban veheted fel, ajánlott lábkiosztással.',
-        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '9 DI (%I0.0–%I1.0), 6 DO (%Q0.0–%Q0.5)'], ['Bővítők', 'RS485, Ethernet, analóg bemenet, I/O-bővítő, tápkimaradás-érzékelő'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)']],
-        limits: ['A lábak 3,3 V-os logikai szintűek – közvetlenül nem köthető rájuk 24 V.', 'A bővítők a lábakból vesznek el: RS485-tel 7, Ethernettel is 3 bemenet marad (I/O-bővítővel pótolható).', 'Vezetékes Ethernet csak a szimulátorban: a meghajtója ennek a lapnak a firmware-ébe nem fér bele.', 'Egymagos: bekapcsolt WiFi mellett a ciklusidő néhány ms-ot ingadozhat.'] },
+        cores: 1, desc: 'A Táltos C6C-ben is használt ESP32-C6 modul önmagában, hordozólap nélkül. A bővítőket (RS485, analóg bemenet, I/O-bővítő) az Eszközkonfigurációban veheted fel, ajánlott lábkiosztással.',
+        specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '9 DI (%I0.0–%I1.0), 6 DO (%Q0.0–%Q0.5)'], ['Bővítők', 'RS485, analóg bemenet, I/O-bővítő, tápkimaradás-érzékelő'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)']],
+        limits: ['A lábak 3,3 V-os logikai szintűek – közvetlenül nem köthető rájuk 24 V.', 'A bővítők a lábakból vesznek el: RS485-tel 7 bemenet marad (I/O-bővítővel pótolható).', 'Vezetékes Ethernet nem vehető fel hozzá: kevés a láb.', 'Egymagos: bekapcsolt WiFi mellett a ciklusidő néhány ms-ot ingadozhat.'] },
       { key: 'esp32s3-devkit', profile: 'esp32s3-devkit', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32-S3 DevKitC', order: 'DEV-ESP32-S3', status: '',
         cores: 2, desc: 'ESP32-S3 fejlesztőlap sok szabad lábbal – a tervezett Táltos S3-család alapja (gyors számláló, impulzuskimenet később).',
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz'], ['Alap I/O', '3 DI, 2 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz, Ethernet W5500-zal']],
@@ -2306,7 +2308,7 @@
   // → { pins: { név: gpio }, clash: a lábkiosztás útban lévő sorai, full: nincs több hely }
   function extPlan(dev, t, rtu) {
     const rec = EXT_PINS[dev.profile], prof = PROFILES[dev.profile], bus = busPinsOf(dev, rtu), cur = extsOf(dev, rtu).filter((x) => x.t === t);
-    if (!rec || !isRaw(dev) || cur.length >= (EXT_MODULES[t].max || 1)) return { pins: {}, clash: [], full: true };
+    if (!rec || !isRaw(dev) || !extOffered(t, dev) || cur.length >= (EXT_MODULES[t].max || 1)) return { pins: {}, clash: [], full: true };
     const own = new Set(dev.pins.filter((p) => p.kind !== 'AIX' && !isMcp(p)).map((p) => +p.gpio));
     let want = {};
     if (t === 'rs485') { const m = Object.assign(modbusDefaults(dev.profile), dev.modbus || {}); want = { tx: +m.tx, rx: +m.rx }; if (m.de !== null && m.de !== undefined && m.de !== '' && +m.de >= 0) want.de = +m.de; }
@@ -7325,7 +7327,7 @@
     useTypes, structOf, DTL_MEMBERS, isStructTypeText, checkTypes, flatStruct, stringDesc, formatString, parseStringText,
     DTL_T, CLOCK_DEFAULT_UTC, TZ_DEFAULT, daysFromCivil, civilFromDays, dtlDecode, dtlEncode, parseDtlLiteral, formatDtl, tzIsDst, tzLocal, clockCfgOf, checkClockCfg, tConvOk,
     SPACES, isFictive, fictiveOf, SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, ethPinsOf, ethOnDevice, extFw, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, ethPinsOf, ethOnDevice, extFw, extOffered, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

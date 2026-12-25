@@ -32,7 +32,7 @@ léptetés (SHL, SHR, ROL, ROR), programvezérlés (JMP, JMPN, LABEL, RET).
 - Program a flash-ben, áramszünet után automatikus RUN; hiba esetén kimenetek kikapcsolva
 - Analóg bemenet 0..27648 tartományban (Siemens-konvenció), állapotjelző RGB LED
 - Támogatott lapok: Táltos C6C (prototípus), nyers lapként ESP32-C3 SuperMini, ESP32-C6 SuperMini, ESP32-S3 DevKitC, ESP32 DevKit (WROOM);
-  a nyers lapokhoz bővítők vehetők fel ajánlott lábkiosztással (RS485, analóg bemenet, tápkimaradás-érzékelő; Ethernet és I/O-bővítő egyelőre csak a szimulátorban működik)
+  a nyers lapokhoz bővítők vehetők fel ajánlott lábkiosztással (RS485, analóg bemenet, tápkimaradás-érzékelő; vezetékes Ethernet az ESP32-S3 és a WROOM lapon; az I/O-bővítő egyelőre csak a szimulátorban működik)
 
 ## Kipróbálás böngészőben (telepítés nélkül)
 
