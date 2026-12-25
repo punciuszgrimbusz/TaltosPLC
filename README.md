@@ -55,7 +55,7 @@ Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztik�
 2. A firmware feltöltése az ESP32-re (egyszer): Studio → **PLC → Firmware telepítése…** → *Telepítés*.
    Arduino IDE nem kell; a Studio a lap gyári bootloaderén keresztül írja fel és ellenőrzi (MD5).
    (Haladó út továbbra is: Arduino IDE 2, `firmware/TaltosPLC_Runtime/TaltosPLC_Runtime.ino`, **USB CDC On Boot: Enabled**.)
-3. Studio: *Célrendszer → ESP32 (USB) → Online kapcsolat → Letöltés*.
+3. Studio: induláskor válaszd a **PLC-teret** (a **Gyakorlótér** hardver nélküli: szimulált PLC, Táltos Gyár), majd *Célrendszer → ESP32 (USB) → Online kapcsolat → Letöltés*.
 
 ## Felépítés
 

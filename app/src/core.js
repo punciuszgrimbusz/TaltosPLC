@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.21.0';
+  const VERSION = '0.22.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1964,8 +1964,19 @@
       const base = catalogPlc(p.device.profile) ? p.device.profile : 'esp32c6-supermini';
       p.device.cpu = used && COMM_PAIR[base] ? COMM_PAIR[base] : base;
     }
+    // a projekt tere (0.22.0); régi projektben hiányzik (a UI az éppen választott teret adja neki), de fiktív eszközzel mindig Gyakorlótér
+    if (fictiveOf(sol).length) sol.space = 'sim';
+    else if (!has(SPACES, sol.space)) delete sol.space;
     return sol;
   }
+  // ---- A Studio két tere (0.22.0) ----
+  // 'sim' = Gyakorlótér: minden csak szimulátorban (és a Táltos Gyárral) fut, szimulált PLC-kkel és hálózati eszközökkel;
+  // 'plc' = PLC-tér: valódi PLC-kre tölthető projekt, csak valódi eszközökkel. A projektfájl `space` mezője.
+  const SPACES = { sim: { name: 'Gyakorlótér' }, plc: { name: 'PLC-tér' } };
+  // csak a Gyakorlótérben létező eszköz: szimulált CPU, szimulációs terepi eszköz, switch (valódi CPU-n még nincs vezetékes Ethernet)
+  const isFictive = (d) => (d.type === 'plc' ? isVirtual(d.device) : d.type === 'mbdev' ? has(SIM_DEVS, d.tdd) : d.type === 'netsw');
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const fictiveOf = (sol) => (sol ? sol.devices.filter(isFictive) : []);
   function hostNameFor(name) {
     const s = String(name || 'plc').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
     return 'taltos-' + (s || 'plc');
@@ -6883,7 +6894,7 @@
     VERSION, AREA, AREA_SIZE, AREA_LETTER, T, TYPE_BY_NAME, TYPE_NAME, TYPE_SIZE, OP, BOX, BOX_BY_ID, CONTACTS, COILS, CATALOG,
     useTypes, structOf, DTL_MEMBERS, isStructTypeText, checkTypes, flatStruct, stringDesc, formatString, parseStringText,
     DTL_T, CLOCK_DEFAULT_UTC, TZ_DEFAULT, daysFromCivil, civilFromDays, dtlDecode, dtlEncode, parseDtlLiteral, formatDtl, tzIsDst, tzLocal, clockCfgOf, checkClockCfg, tConvOk,
-    SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
+    SPACES, isFictive, fictiveOf, SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
