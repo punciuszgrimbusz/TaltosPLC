@@ -245,6 +245,8 @@
         apOn: r.length >= 132 ? !!r[131] : r[1] === 3, extended: r.length >= 132,
         // 0.8.0-tól: a beállított IP (DHCP / fix, a projektből zárolva) – TIA: „IP-cím beállítása a projektben / közvetlenül az eszközön”
         ipCfg: r.length >= 146 ? { fixed: r[132] === 1, ip: ip(134), mask: ip(138), gw: r[142] ? ip(142) : '', ipLocked: !!(r[133] & 1), nameLocked: !!(r[133] & 2) } : null,
+        // 0.16.0-tól: vezetékes Ethernet (W5500) – állapot: 0 nincs beállítva, 1 indul, 2 a modul nem válaszol, 3 nincs kábel, 4 cím nélkül, 5 kapcsolódva; 255 a lap firmware-e nem kezeli
+        eth: r.length >= 162 ? { code: r[148], status: ethStatusText(r[148]), primary: !!r[149], ip: ip(150), mac: Array.from(r.slice(154, 160), (x) => x.toString(16).padStart(2, '0')).join(':'), speed: r[160], duplex: !!r[161] } : null,
       };
     }
     // diagnosztikai napló (fw 0.3.4): a „from” sorszámtól legfeljebb 64 bejegyzés; first > from → a köztes elveszett
@@ -403,7 +405,7 @@
     const hi = hello.status === 200 ? parseHello(hello.text) : null;
     if (!hi) throw new NetError('Ezen a címen nem TaltosPLC válaszol (' + base + ')');
     const engMax = hi.engMax;
-    if (!engMax) { const e = new NetError('A PLC-n nincs bekapcsolva a mérnöki hozzáférés WiFin (vagy a firmware régebbi a 0.6.0-snál).'); e.engOff = true; throw e; }
+    if (!engMax) { const e = new NetError('A PLC-n nincs bekapcsolva a mérnöki hozzáférés hálózaton (vagy a firmware régebbi a 0.6.0-snál).'); e.engOff = true; throw e; }
     if (!hi.users) throw new NetError('A PLC-n nincs felhasználó beállítva.');
     let token = '', seq = 0;
     async function login() {
@@ -470,6 +472,9 @@
     return link;
   }
 
+  // vezetékes Ethernet állapota (fw 0.16.0, C_NET_INFO @148)
+  const ethStatusText = (c) => ({ 0: 'nincs beállítva', 1: 'indul', 2: 'a W5500-modul nem válaszol (táp, SPI-vezetékek, CS)', 3: 'nincs kábel', 4: 'kábel rendben, még nincs IP-cím', 5: 'kapcsolódva', 255: 'ennek a lapnak a firmware-e nem kezeli' }[c] || 'állapot ' + c);
+
   // Megbízható gépek kulcsai ezen a gépen (fw 0.7.0): a böngésző (vagy az asztali alkalmazás) saját tárolójában, PLC-nként
   // (a PLC MAC-címe szerint): { id: hex8, key: hex64, name, at }. A kulcsot a Studio véletlenszerűen állítja elő, és USB-n adja
   // át a PLC-nek – hálózaton soha nem utazik. Másik böngésző / az asztali alkalmazás külön gépnek számít.
@@ -495,5 +500,5 @@
     throw lastErr || new PlcError('Nem válaszol a PLC');
   }
 
-  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, signEng, TRUST_CMDS, trustStore, STATUS_TEXT };
+  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, signEng, TRUST_CMDS, trustStore, STATUS_TEXT, ethStatusText };
 });

@@ -1642,4 +1642,28 @@ test('Eszközpaletta és bővítők a nyers lapokon (0.26.0)', () => {
   // más lapra váltva a bővítők és az I2C-lábak nem öröklődnek
   T.setCpu(p, 'esp32c3-supermini'); assert.ok(!d.w5500 && !d.i2c && d.modbus.tx === 6 && !T.extsOf(d).some((x) => x.t !== 'rs485'));
 });
+test('Vezetékes Ethernet a programképben (ETH1, fw 0.16.0)', () => {
+  const T = require('../app/src/core.js'), comp = (s, p) => T.compileProject(p, T.plcContext(s, p));
+  const mk = (k) => { const s = T.createSolution('E'), p = T.createPlc(k, 'PLC_1'); s.devices.push(p); T.normalizeSolution(s); return [s, p]; };
+  for (const k of ['esp32s3-devkit', 'esp32-devkit']) {
+    const [s, p] = mk(k); assert.strictEqual(comp(s, p).eth, null); assert.ok(!T.readImageHeader(comp(s, p).image).eth);
+    assert.ok(T.addExt(s, p, 'eth')); let r = comp(s, p); assert.ok(r.ok, JSON.stringify(r.errors));
+    assert.strictEqual(r.minFirmware, '0.16.0'); assert.ok(!r.warnings.some((w) => /Ethernet/.test(w.msg)), 'nincs figyelmeztetés');
+    assert.deepStrictEqual(T.readImageHeader(r.image).eth, Object.assign({ primary: false }, T.EXT_PINS[k].eth), 'a WiFi-porton él az interfész');
+    p.device.netIf.medium = 'eth'; r = comp(s, p); assert.strictEqual(T.readImageHeader(r.image).eth.primary, true); assert.strictEqual(r.eth.primary, true);
+    // a függelék után a kép pontosan véget ér, és a VM betölti
+    const vm = new T.VM(); vm.load(r.image); vm.scan(0);
+    T.removeExt(p, 'eth'); r = comp(s, p); assert.ok(!T.readImageHeader(r.image).eth && r.minFirmware !== '0.16.0');
+  }
+  // C6, C3: a meghajtó nem fér a firmware-be → nincs függelék, figyelmeztetés van
+  for (const k of ['esp32c6-supermini', 'esp32c3-supermini']) {
+    const [s, p] = mk(k); T.addExt(s, p, 'eth'); p.device.netIf.medium = 'eth'; const r = comp(s, p);
+    assert.ok(r.ok && !T.readImageHeader(r.image).eth && r.warnings.some((w) => /nem fér bele/.test(w.msg))); assert.ok(!T.extFw('eth', p.device) && T.extFw('rs485', p.device));
+  }
+  // S3EC: van ETH-portja, de a végleges lábkiosztásig nem kerül a programképbe
+  { const [s, p] = mk('taltos-s3ec'), r = comp(s, p); assert.ok(r.ok && !r.eth && r.warnings.some((w) => /végleges lábkiosztása/.test(w.msg))); }
+  { const [s, p] = mk('taltos-sim'), r = comp(s, p); assert.ok(r.ok && !r.eth && !r.warnings.some((w) => /Ethernet/.test(w.msg))); }
+  // nem létező láb
+  { const [s, p] = mk('esp32-devkit'); T.addExt(s, p, 'eth'); p.device.w5500.mosi = 34; assert.ok(comp(s, p).errors.some((e) => /MOSI/.test(e.msg))); }
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

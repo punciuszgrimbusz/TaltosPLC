@@ -127,6 +127,8 @@ struct ImageInfo {
   const uint8_t *irqTab, *hwTab; uint8_t irqCount, hwCount;
   // hardverazonosítók (0.15.0) – 'HWI1' függelék: db, db×12 (azonosító u16, I-eltolás u16, I-hossz, Q-eltolás u16, Q-hossz, állapotbájt u16, olvasási / írási állapot-maszk)
   const uint8_t *hwiTab; uint8_t hwiCount;
+  // vezetékes Ethernet (0.16.0, W5500) – 'ETH1' függelék: jelzők (bit0: a TáltosNet-interfész az Ethernet-porton) SCLK MISO MOSI CS
+  const uint8_t *eth;
   uint16_t pinCount, codeLen, traceCount, xSize, mSize;
   uint16_t blockCount, dSize, lSize, mainIdx, startupIdx;
   char name[16];
@@ -180,7 +182,7 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
   h.hpCount = 0; h.hpTimeout = 0; h.hpTab = nullptr;
   h.ptCount = 0; h.ptTab = nullptr;
   h.mbsTab = nullptr; h.mbsCount = 0; h.mbtTab = nullptr; h.mbtParts = h.mbtItems = 0; h.mbtTimeout = 0; h.mbtItemTab = nullptr;
-  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr; h.irqTab = nullptr; h.hwTab = nullptr; h.irqCount = 0; h.hwCount = 0; h.hwiTab = nullptr; h.hwiCount = 0;
+  h.pgcTab = nullptr; h.pgcCount = 0; h.dbdTab = nullptr; h.dbdCount = 0; h.ipc = nullptr; h.tmz = nullptr; h.irqTab = nullptr; h.hwTab = nullptr; h.irqCount = 0; h.hwCount = 0; h.hwiTab = nullptr; h.hwiCount = 0; h.eth = nullptr;
   if (len < need) return 3;
   // függelékek a kód után, sorban: 'RTN1' (remanens), 'AIX1' (külső analóg), 'MBR1' (Modbus RTU), 'HMP1' (HMI-panelek TCP-n), 'HPT1' (panelek változótáblái)
   uint32_t pos = need;
@@ -279,6 +281,7 @@ static inline int parseImage(const uint8_t *img, uint32_t len, ImageInfo &h) {
     if (h.hwiCount > 32 || len - pos < 5u + h.hwiCount * 12u) return 3;
     pos += 5u + h.hwiCount * 12u;
   }
+  if (len - pos >= 9 && tag("ETH1")) { h.eth = img + pos + 4; pos += 9; }
   if (pos != len) return 3;
   if (crc32(img + 36, len - 36) != h.crc) return 4;
   if (h.xSize > SIZE_X || h.traceCount > MAX_TRACE || h.dSize > SIZE_D || h.lSize > SIZE_L) return 5;

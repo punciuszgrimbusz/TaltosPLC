@@ -519,24 +519,24 @@
 
     // ------------------------------------------------------------ hálózat és felhasználók (csak USB-n)
     const ROLES = { 1: 'Megfigyelő (csak néz)', 2: 'Kezelő (kezelhet)', 3: 'Mérnök' };
-    // ---------- Hálózati és biztonsági beállítások – online felület (USB-n, vagy WiFin megbízható gépről) ----------
+    // ---------- Hálózati és biztonsági beállítások – online felület (USB-n, vagy hálózaton megbízható gépről) ----------
     // Élő állapot (1,5 s-onként), módválasztás (Ki / Meglévő hálózat / Saját hálózat / Mindkettő),
     // közeli hálózatok keresése, a HMI-felhasználók kezelése.
     const bars = (rssi) => { const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1; return h('span', { class: 'wf-bars', title: rssi + ' dBm' }, [1, 2, 3, 4].map((i) => h('i', { class: i <= n ? 'on' : '' }))); };
     async function netDialog(tab) {
-      if (!S.link) { toast('A WiFi és a felhasználók beállításához előbb kapcsolódj a PLC-hez (USB-n, vagy megbízható gépről WiFin).', 'err', 6000); return; }
+      if (!S.link) { toast('A WiFi és a felhasználók beállításához előbb kapcsolódj a PLC-hez (USB-n, vagy megbízható gépről hálózaton).', 'err', 6000); return; }
       const viaNet = S.link.kind === 'net';
-      const fw070 = S.plc && !T.versionLess(S.plc.firmware, '0.7.0');   // megbízható gépek: beállítás WiFin is
-      const openMode = !!(S.link.hello && S.link.hello.open);   // védelem nélküli (oktatási) mód: WiFin is minden állítható
+      const fw070 = S.plc && !T.versionLess(S.plc.firmware, '0.7.0');   // megbízható gépek: beállítás hálózaton is
+      const openMode = !!(S.link.hello && S.link.hello.open);   // védelem nélküli (oktatási) mód: hálózaton is minden állítható
       if (viaNet && !(fw070 && (S.link.trusted || openMode))) {
-        // WiFin csak USB-n párosított (megbízható) gépről – mint egy ipari CPU-nál, ahol a hozzáférési szintet helyben kell kiosztani
-        await modal('WiFin csak megbízható gépről', h('div', {},
+        // hálózaton csak USB-n párosított (megbízható) gépről – mint egy ipari CPU-nál, ahol a hozzáférési szintet helyben kell kiosztani
+        await modal('Hálózaton csak megbízható gépről', h('div', {},
           h('p', { style: { marginTop: 0 } }, 'A WiFi, a felhasználók, a hálózatkeresés és a firmware-frissítés hálózaton át csak ', h('b', {}, 'megbízható gépről'), ' állítható – így egy ellopott jelszóval sem lehet kizárni téged a PLC-ből.'),
           fw070 ? h('ol', {},
             h('li', {}, 'Kapcsold a PLC-t USB-n ehhez a géphez (PLC → Online kapcsolat).'),
             h('li', {}, 'PLC → Hálózati és biztonsági beállítások (online) → ', h('b', {}, 'Megbízható gépek'), ' fül → ', h('b', {}, 'Ez a gép legyen megbízható'), '.'),
-            h('li', {}, 'Utána ebből a böngészőből WiFin is minden beállítás elérhető. Visszavonni USB-n vagy egy megbízható gépről lehet.'))
-            : h('p', {}, `Ehhez a PLC-n 0.7.0-s vagy újabb firmware kell (most: ${S.plc ? S.plc.firmware : '?'}). Frissíteni WiFin is lehet: PLC → Firmware-frissítés WiFin; utána egyszer USB-n párosítsd a gépet.`),
+            h('li', {}, 'Utána ebből a böngészőből hálózaton is minden beállítás elérhető. Visszavonni USB-n vagy egy megbízható gépről lehet.'))
+            : h('p', {}, `Ehhez a PLC-n 0.7.0-s vagy újabb firmware kell (most: ${S.plc ? S.plc.firmware : '?'}). Frissíteni hálózaton is lehet: PLC → Firmware-frissítés hálózaton; utána egyszer USB-n párosítsd a gépet.`),
           h('p', { class: 'hint' }, 'A párosítás böngészőnként (és az asztali alkalmazásban külön) érvényes: a kulcs ennek a böngészőnek a tárolójában van.')), [{ label: 'Rendben', value: true, cls: 'pri' }]);
         return;
       }
@@ -544,9 +544,10 @@
       let ni;
       try { ni = await S.link.netInfo(); } catch (e) { toast('Nem sikerült lekérdezni: ' + e.message, 'err'); return; }
       const fw031 = ni.extended;   // keresés és „mindkettő” mód: firmware 0.3.1-től
-      const fw060 = S.plc && !T.versionLess(S.plc.firmware, '0.6.0');   // mérnöki hozzáférés WiFin (programletöltés, OTA)
+      const fw060 = S.plc && !T.versionLess(S.plc.firmware, '0.6.0');   // mérnöki hozzáférés hálózaton (programletöltés, OTA)
       const engCb = h('input', { type: 'checkbox', id: 'net-eng', checked: !!ni.eng, disabled: !fw060 });
       let mode = T.wifiModeOf(ni);
+      const hasEthPort = !!(ni.eth && ni.eth.code !== 255 && (ni.eth.code || T.ethOnDevice(S.project.device)));   // vezetékes Ethernet: a hálózati hozzáférés WiFi nélkül is él
       const ssid = h('input', { value: ni.ssid, id: 'net-ssid', maxlength: 32, placeholder: 'pl. Tanya-WiFi', autocomplete: 'off' });
       const pass = h('input', { type: 'password', id: 'net-pass', maxlength: 64, placeholder: ni.hasPass ? '(változatlan)' : 'WiFi-jelszó', autocomplete: 'new-password' });
       const host = h('input', { value: (ni.host && ni.host !== 'taltosplc') ? ni.host : (S.project.device.host || ni.host || 'taltosplc'), id: 'net-host', maxlength: 32 });
@@ -581,10 +582,12 @@
           : [dot(''), 'Saját hálózat kikapcsolva'];
         const urls = [];
         if (x.statusCode === 2) urls.push(`http://${x.host}.local`, `http://${x.ip}`);
+        if (x.eth && x.eth.code === 5) urls.push(`http://${x.eth.ip}`);
         if (x.apOn) urls.push(`http://${x.apIp}`);
         live.append(
           h('div', { class: 'wf-line', id: 'net-state' }, ...staLine),
           h('div', { class: 'wf-line', id: 'net-apstate' }, ...apLine),
+          x.eth && x.eth.code && x.eth.code !== 255 ? h('div', { class: 'wf-line', id: 'net-ethstate' }, dot(x.eth.code === 5 ? 'run' : 'stop'), 'Ethernet: ', x.eth.status, x.eth.code === 5 ? ` · IP ${x.eth.ip}` : '', x.eth.code >= 4 ? ` · ${x.eth.speed} Mbit/s ${x.eth.duplex ? 'teljes' : 'fél'} duplex` : '', x.eth.code >= 3 ? ` · MAC ${x.eth.mac}` : '') : null,
           h('div', { class: 'wf-line wf-url' }, h('span', {}, 'HMI elérése: '), urls.length ? urls.map((u, i) => h('code', {}, (i ? ' · ' : '') + u)) : h('span', { class: 'muted' }, 'még nincs hálózat')),
           h('div', { class: 'wf-line muted' }, `HMI a PLC-n: ${x.hmi ? 'letöltve' : 'nincs'} · felhasználók: ${x.users}` + (x.users ? '' : ' (felhasználó nélkül a HMI zárva!)') + ` · bejelentkezve: ${x.sessions} · sikertelen belépés: ${x.failedLogins}${x.locked ? ' (zárolva)' : ''} · MAC ${x.mac}`),
           x.open ? h('div', { class: 'wf-line cat-warn', id: 'net-open-warn' }, '⚠ VÉDELEM NÉLKÜL (oktatási mód): a hálózaton bárki jelszó nélkül mérnökként beléphet – Védelem fül.') : null);
@@ -649,7 +652,7 @@
         for (const [k, label] of Object.entries(LEVELS)) levelBox.append(h('button', { class: 'wf-mode' + (level === k ? ' on' : ''), 'data-level': k, disabled: k === 'open' && !fw070, title: k === 'open' && !fw070 ? 'Firmware 0.7.0 kell hozzá' : '', onclick: () => { level = k; drawLevels(); } }, label));
         levelInfo.innerHTML = '';
         levelInfo.append(level === 'full'
-          ? h('div', {}, h('b', {}, 'Teljes védelem: '), 'a hálózati HMI-hez felhasználó és jelszó kell; WiFin programot letölteni csak bekapcsolt mérnöki hozzáféréssel és mérnök felhasználóval lehet; a WiFi, a felhasználók és a firmware-frissítés WiFin csak megbízható (USB-n párosított) gépről állítható.')
+          ? h('div', {}, h('b', {}, 'Teljes védelem: '), 'a hálózati HMI-hez felhasználó és jelszó kell; hálózaton programot letölteni csak bekapcsolt mérnöki hozzáféréssel és mérnök felhasználóval lehet; a WiFi, a felhasználók és a firmware-frissítés hálózaton csak megbízható (USB-n párosított) gépről állítható.')
           : h('div', { class: 'cat-warn' }, h('b', {}, 'Védelem nélkül: '), 'a hálózaton BÁRKI (bármilyen névvel, jelszó nélkül) mérnökként beléphet: programot tölthet le, RUN/STOP-ot válthat, a WiFit, a felhasználókat és a firmware-t is átállíthatja. Csak elszigetelt oktatási hálózaton (pl. a PLC saját WiFi-jén, gyakorló lapon) használd – valódi géphez, otthoni automatizáláshoz soha.'));
         engCb.disabled = !fw060 || level === 'open';
         if (level === 'open') engCb.checked = true;
@@ -658,16 +661,16 @@
         h('div', { class: 'wf-h' }, 'Védelmi szint'), levelBox, levelInfo,
         h('div', { class: 'wf-box', style: { marginTop: '8px' } },
           h('label', { style: { display: 'flex', gap: '8px', alignItems: 'flex-start' }, title: fw060 ? '' : 'Firmware 0.6.0 kell hozzá' }, engCb,
-            h('span', {}, h('b', {}, 'Mérnöki hozzáférés WiFin'), ' – programletöltés, RUN/STOP, megfigyelés a Studióból, USB nélkül. Csak ',
-              h('b', {}, 'mérnök'), ' szerepkörű felhasználóval; a WiFi, a felhasználók és a firmware-frissítés WiFin csak megbízható gépről (lásd: Megbízható gépek fül).' + (fw060 ? '' : ' (Firmware 0.6.0-tól.)')))),
+            h('span', {}, h('b', {}, 'Mérnöki hozzáférés hálózaton'), ' – programletöltés, RUN/STOP, megfigyelés a Studióból, USB nélkül. Csak ',
+              h('b', {}, 'mérnök'), ' szerepkörű felhasználóval; a WiFi, a felhasználók és a firmware-frissítés hálózaton csak megbízható gépről (lásd: Megbízható gépek fül).' + (fw060 ? '' : ' (Firmware 0.6.0-tól.)')))),
         h('div', { class: 'btns' }, h('button', { class: 'btn pri', id: 'net-sec-save', onclick: () => saveNet() }, 'Mentés a PLC-re')),
-        h('p', { class: 'hint' }, 'A védelmi szintet és a mérnöki hozzáférést USB-n, vagy WiFin megbízható gépről lehet állítani. A mentés a WiFi fül beállításait is elküldi.'));
+        h('p', { class: 'hint' }, 'A védelmi szintet és a mérnöki hozzáférést USB-n, vagy hálózaton megbízható gépről lehet állítani. A mentés a WiFi fül beállításait is elküldi.'));
       const userPane = h('div', { class: 'wf-pane', id: 'net-pane-users', style: { display: 'none' } },
         h('p', { class: 'hint', style: { marginTop: 0 } }, 'A PLC csak a jelszavak sóval képzett hash-ét tárolja, a jelszó nem olvasható vissza. Mentéskor a teljes lista felülírja a PLC-n lévőt, és minden bejelentkezés megszűnik. Felhasználó nélkül a hálózati HMI zárva marad.'),
         ulist,
         h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => addUser(null) }, '+ Felhasználó'), h('button', { class: 'btn pri', id: 'net-users-save', onclick: () => saveUsers() }, 'Felhasználók mentése a PLC-re')),
-        h('p', { class: 'hint' }, 'Szerepkörök: a megfigyelő csak néz, a kezelő kezelheti a HMI-t; a mérnök is, és ha a WiFi fülön be van kapcsolva a mérnöki hozzáférés, a Studióból WiFin programot tölthet le és firmware-t frissíthet.'));
-      // ---------- megbízható gépek (fw 0.7.0): párosítás csak USB-n, visszavonás USB-n és megbízható gépről WiFin is
+        h('p', { class: 'hint' }, 'Szerepkörök: a megfigyelő csak néz, a kezelő kezelheti a HMI-t; a mérnök is, és ha a WiFi fülön be van kapcsolva a mérnöki hozzáférés, a Studióból hálózaton programot tölthet le és firmware-t frissíthet.'));
+      // ---------- megbízható gépek (fw 0.7.0): párosítás csak USB-n, visszavonás USB-n és megbízható gépről hálózaton is
       const LK = self.TPLC_LINK;
       const trustPane = h('div', { class: 'wf-pane', id: 'net-pane-trust', style: { display: 'none' } });
       const defaultMachineName = () => {
@@ -679,7 +682,7 @@
       async function drawTrust() {
         trustPane.innerHTML = '';
         if (!fw070) { trustPane.append(h('p', { class: 'cat-warn' }, `A megbízható gépekhez 0.7.0-s vagy újabb firmware kell (most: ${S.plc ? S.plc.firmware : '?'}).`)); return; }
-        trustPane.append(h('p', { class: 'hint', style: { marginTop: 0 } }, 'A megbízható gépről WiFin is állítható a WiFi, a felhasználók, és frissíthető a firmware. Párosítani csak USB-n lehet (fizikai hozzáférés kell hozzá): a Studio egy titkos kulcsot ad át a PLC-nek, és ezzel írja alá a WiFin küldött kéréseket. A kulcs ennek a böngészőnek a tárolójában van – másik böngésző vagy az asztali alkalmazás külön gépnek számít. A mérnöki bejelentkezés továbbra is kell.'));
+        trustPane.append(h('p', { class: 'hint', style: { marginTop: 0 } }, 'A megbízható gépről hálózaton is állítható a WiFi, a felhasználók, és frissíthető a firmware. Párosítani csak USB-n lehet (fizikai hozzáférés kell hozzá): a Studio egy titkos kulcsot ad át a PLC-nek, és ezzel írja alá a hálózaton küldött kéréseket. A kulcs ennek a böngészőnek a tárolójában van – másik böngésző vagy az asztali alkalmazás külön gépnek számít. A mérnöki bejelentkezés továbbra is kell.'));
         const listEl = h('div', { class: 'net-users', id: 'trust-list' }, h('div', { class: 'muted' }, 'Lista lekérdezése…'));
         trustPane.append(listEl);
         const mine = LK.trustStore.get(ni.mac);
@@ -712,14 +715,14 @@
           const old = LK.trustStore.get(ni.mac);
           if (old && old.id !== t.id) { try { await S.link.trustDel(old.id); } catch (e) { /* */ } }   // a régi kulcs ne maradjon érvényes
           LK.trustStore.set(ni.mac, t);
-          toast('Ez a gép mostantól megbízható ezen a PLC-n – WiFin is állíthatsz beállításokat.', 'ok', 6000);
+          toast('Ez a gép mostantól megbízható ezen a PLC-n – hálózaton is állíthatsz beállításokat.', 'ok', 6000);
           log('ok', `Megbízható gép felvéve (${S.project.device.name}): ${name} [${t.id}]`);
         } catch (e) { toast('Nem sikerült: ' + (/Hiba$/.test(e.message) ? 'a lista megtelt (legfeljebb 8 gép) – vonj vissza egyet.' : e.message), 'err', 7000); }
         drawTrust();
       }
       async function revoke(t, isMe) {
-        const q = !t ? 'Minden megbízható gépet visszavonsz? Utána WiFin egyik gépről sem lehet beállítást végezni, amíg USB-n újra nem párosítasz.'
-          : isMe && viaNet ? `Ezt a gépet (${t.name}) vonod vissza? Utána WiFin innen sem állíthatsz beállítást – újra csak USB-n párosíthatod.`
+        const q = !t ? 'Minden megbízható gépet visszavonsz? Utána hálózaton egyik gépről sem lehet beállítást végezni, amíg USB-n újra nem párosítasz.'
+          : isMe && viaNet ? `Ezt a gépet (${t.name}) vonod vissza? Utána hálózaton innen sem állíthatsz beállítást – újra csak USB-n párosíthatod.`
           : `Visszavonod: ${t.name || t.id}?`;
         if (!await modal('Megbízható gép visszavonása', h('p', {}, q), [{ label: 'Mégse', value: false }, { label: 'Visszavonás', value: true, cls: 'pri' }])) return;
         try {
@@ -728,7 +731,7 @@
           if (mine && (!t || t.id === mine.id)) { LK.trustStore.del(ni.mac); if (viaNet) S.link.setTrust(null); }
           log('ok', `Megbízható gép visszavonva (${S.project.device.name}): ${t ? (t.name || t.id) : 'mind'}`);
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
-        if (viaNet && !S.link.trusted) { toast('Ez a gép már nem megbízható – a beállítások WiFin nem érhetők el.', 'err', 6000); }
+        if (viaNet && !S.link.trusted) { toast('Ez a gép már nem megbízható – a beállítások hálózaton nem érhetők el.', 'err', 6000); }
         drawTrust();
       }
       const tabs = h('div', { class: 'wf-tabs' });
@@ -750,15 +753,15 @@
         if (needSta && found && !found.open && !pass.value && !keepsOld) { toast(`A(z) ${found.ssid} jelszóval védett – add meg a WiFi-jelszót.`, 'err'); pass.focus(); return; }
         if (needAp && !(apPass.value.length >= 8 || (ni.hasApPass && !apPass.value))) { toast('A saját hálózat jelszava legalább 8 karakter legyen.', 'err'); return; }
         const cfg = T.netCfgFromMode(mode, { ssid: ssid.value.trim(), pass: pass.value, host: h1, apPass: apPass.value });
-        cfg.eng = fw060 && engCb.checked && mode !== 'off';
-        cfg.open = fw070 && level === 'open' && mode !== 'off';
-        if (cfg.open && !ni.open && !await modal('Védelem nélküli mód', h('div', {}, h('p', { style: { marginTop: 0 } }, h('b', {}, 'Biztosan kikapcsolod a védelmet? '), 'Utána a PLC hálózatán bárki jelszó nélkül beléphet mérnökként, programot tölthet le és átállíthatja a PLC-t.'), h('p', {}, 'Csak oktatási célra, elszigetelt hálózaton. Visszakapcsolni itt, a Védelem fülön lehet (USB-n vagy WiFin).')), [{ label: 'Mégse', value: false }, { label: 'Kikapcsolom a védelmet', value: true, cls: 'pri' }])) return;
+        cfg.eng = fw060 && engCb.checked && (mode !== 'off' || hasEthPort);
+        cfg.open = fw070 && level === 'open' && (mode !== 'off' || hasEthPort);
+        if (cfg.open && !ni.open && !await modal('Védelem nélküli mód', h('div', {}, h('p', { style: { marginTop: 0 } }, h('b', {}, 'Biztosan kikapcsolod a védelmet? '), 'Utána a PLC hálózatán bárki jelszó nélkül beléphet mérnökként, programot tölthet le és átállíthatja a PLC-t.'), h('p', {}, 'Csak oktatási célra, elszigetelt hálózaton. Visszakapcsolni itt, a Védelem fülön lehet (USB-n vagy hálózaton).')), [{ label: 'Mégse', value: false }, { label: 'Kikapcsolom a védelmet', value: true, cls: 'pri' }])) return;
         cfg.keepPass = !pass.value && ni.hasPass && cfg.ssid === ni.ssid && !!cfg.ssid;
         cfg.keepApPass = !apPass.value && ni.hasApPass;
         if (viaNet) {
-          const q = !cfg.eng && !cfg.open ? 'A mérnöki hozzáférést WiFin KIkapcsolod: a mentés után ez a kapcsolat megszakad, és WiFin többé nem érhető el a PLC (csak USB-n kapcsolható vissza). Biztosan?'
-            : 'WiFin módosítod a PLC hálózatát: ha a mód, a hálózat vagy a gépnév változik, a kapcsolat megszakadhat, és a PLC az új hálózaton / címen lesz elérhető. Hibás beállítás esetén csak USB-n tudod javítani. Mented?';
-          if (!await modal('Hálózati beállítás WiFin', h('p', {}, q), [{ label: 'Mégse', value: false }, { label: 'Mentés', value: true, cls: 'pri' }])) return;
+          const q = !cfg.eng && !cfg.open ? 'A mérnöki hozzáférést hálózaton KIkapcsolod: a mentés után ez a kapcsolat megszakad, és hálózaton többé nem érhető el a PLC (csak USB-n kapcsolható vissza). Biztosan?'
+            : 'Hálózaton módosítod a PLC hálózatát: ha a mód, a hálózat vagy a gépnév változik, a kapcsolat megszakadhat, és a PLC az új hálózaton / címen lesz elérhető. Hibás beállítás esetén csak USB-n tudod javítani. Mented?';
+          if (!await modal('Hálózati beállítás módosítása', h('p', {}, q), [{ label: 'Mégse', value: false }, { label: 'Mentés', value: true, cls: 'pri' }])) return;
         }
         try {
           await S.link.netSet(T.encodeNetCfg(cfg));
@@ -766,7 +769,7 @@
           ni.ssid = cfg.ssid; ni.hasPass = cfg.ssid ? (cfg.keepPass || !!pass.value) : false; ni.hasApPass = needAp ? true : ni.hasApPass;
           pass.value = ''; apPass.value = '';
           toast('WiFi-beállítás elmentve – az állapot fent frissül.', 'ok');
-          log('ok', `WiFi (${S.project.device.name}): ${T.WIFI_MODES[mode]}` + (needSta ? `, hálózat: ${cfg.ssid}` : '') + (needAp ? `, saját hálózat: ${apNamePreview()}` : '') + `, gépnév: ${h1}` + (fw060 ? `, mérnöki hozzáférés WiFin: ${cfg.eng ? 'BE' : 'ki'}` : '') + (fw070 ? `, védelmi szint: ${cfg.open ? 'VÉDELEM NÉLKÜL (oktatási mód)' : 'teljes védelem'}` : ''));
+          log('ok', `WiFi (${S.project.device.name}): ${T.WIFI_MODES[mode]}` + (needSta ? `, hálózat: ${cfg.ssid}` : '') + (needAp ? `, saját hálózat: ${apNamePreview()}` : '') + `, gépnév: ${h1}` + (fw060 ? `, mérnöki hozzáférés hálózaton: ${cfg.eng ? 'BE' : 'ki'}` : '') + (fw070 ? `, védelmi szint: ${cfg.open ? 'VÉDELEM NÉLKÜL (oktatási mód)' : 'teljes védelem'}` : ''));
           ni.open = cfg.open; if (viaNet && S.link.hello) S.link.hello.open = cfg.open;
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
       }
@@ -783,8 +786,8 @@
         }
         if (list.length > 8) { toast('Legfeljebb 8 felhasználó lehet.', 'err'); return; }
         if (viaNet) {
-          if (!list.some((u) => u.role === 3)) { toast('WiFin mentéskor legyen legalább egy mérnök felhasználó – különben kizárod magad a WiFis hozzáférésből.', 'err', 7000); return; }
-          if (!await modal('Felhasználók mentése WiFin', h('p', {}, 'Mentéskor minden bejelentkezés megszűnik; a Studio a jelenlegi felhasználóneveddel és jelszavaddal újra bejelentkezik. Ha a saját mérnöki jelszavadat is megváltoztatod, kapcsolódj újra az új jelszóval. Mented?'), [{ label: 'Mégse', value: false }, { label: 'Mentés', value: true, cls: 'pri' }])) return;
+          if (!list.some((u) => u.role === 3)) { toast('Hálózaton mentéskor legyen legalább egy mérnök felhasználó – különben kizárod magad a hálózati hozzáférésből.', 'err', 7000); return; }
+          if (!await modal('Felhasználók mentése hálózaton', h('p', {}, 'Mentéskor minden bejelentkezés megszűnik; a Studio a jelenlegi felhasználóneveddel és jelszavaddal újra bejelentkezik. Ha a saját mérnöki jelszavadat is megváltoztatod, kapcsolódj újra az új jelszóval. Mented?'), [{ label: 'Mégse', value: false }, { label: 'Mentés', value: true, cls: 'pri' }])) return;
         }
         try {
           await S.link.usersSet(T.encodeUsers(list));
@@ -793,7 +796,7 @@
           for (const r of users) r.pass.value = '';
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
       }
-      try { await modal('Hálózati és biztonsági beállítások – ' + S.project.device.name + (viaNet ? ' (WiFin)' : ''), body, [{ label: 'Bezárás', value: true }], { width: '720px' }); }
+      try { await modal('Hálózati és biztonsági beállítások – ' + S.project.device.name + (viaNet ? ' (' + (S.netVia === 'eth' ? 'Ethernet' : 'WiFi') + ')' : ''), body, [{ label: 'Bezárás', value: true }], { width: '720px' }); }
       finally { alive = false; clearInterval(timer); }
     }
 
