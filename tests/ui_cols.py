@@ -1,4 +1,4 @@
-# Húzható oszlopszélességek minden táblázatban (Studio 0.24.1)
+# Húzható oszlopszélességek minden táblázatban (Studio 0.25.1)
 # Futtatás: python3 tests/ui_cols.py [kimeneti_mappa]   (előtte: node tools/build.js)
 import sys, os
 from playwright.sync_api import sync_playwright

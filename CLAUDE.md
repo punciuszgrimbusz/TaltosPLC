@@ -286,7 +286,7 @@ változólistát. Teszt: `tests/ui_layout.py`.
 Studio 0.6.10 (a felhasználó kérésére): a kitöltő fogantyú húzásakor a szerkesztő alja/teteje közelében (vagy azon túl) automatikusan
 görget, a sebesség a távolsággal nő; a tábla végén ideiglenes alsó kitöltés (`#editor` padding-bottom, elengedéskor törlődik) ad helyet.
 
-**Húzható oszlopszélességek** (Studio 0.24.1, a felhasználó kérésére, 2026-12-25): `app/src/colsize.js` (`TPLC_COLS`) – minden egysoros fejlécű `table.grid` / `table.net-tab` oszlophatára húzható, külön bekötés nélkül (dokumentumszintű
+**Húzható oszlopszélességek** (Studio 0.25.1, a felhasználó kérésére, 2026-12-25): `app/src/colsize.js` (`TPLC_COLS`) – minden egysoros fejlécű `table.grid` / `table.net-tab` oszlophatára húzható, külön bekötés nélkül (dokumentumszintű
 egérkezelő + `MutationObserver`, új táblázatnál nincs teendő). Dupla kattintás a határon = a tartalomhoz igazít, jobb klikk a fejlécen = igazítás / eredeti szélességek. `localStorage` `taltosplc.cols.v1`: táblázatfajtánként (a fejléc feliratai),
 oszloponként felirat + sorszám szerint; az első húzáskor minden oszlop a mostani szélességén rögzül (`colgroup.cw-cols`, `table.cw`). `.cw` alatt a szélességet a `colgroup` adja, nem a cellák CSS-e. Teszt: `tests/ui_cols.py`.
 
@@ -880,6 +880,11 @@ funkcióblokkjukkal” (`space: 'sim'` – csak a Gyakorlótérben látszik). K�
 (`isLibBlock`: `b.lib`) és a példány-DB-ik (`isLibInst`) a fában Programblokkok → Rendszerblokkok → Eszközblokkok alatt vannak. Alapból írásvédettek (`isRo`, `activeRo`): a belépési pontok a `roStop()`-pal állnak meg,
 a végső biztosíték a `mutate` – ha a nyitott írásvédett blokk tartalma változna, visszaállítja. Új szerkesztőművelet elejére `roStop()` kell. Feloldás: Projekt → Projektbeállítások… (`projectSettings`, `sol.sysEdit`, `#ps-sysedit`).
 A nyelvváltás (LAD/FBD), megfigyelés, másolás írásvédetten is megy. **Dupla kattintás** egy FB/FC hívásán (`onEditorDblClick`, `openCalled`) megnyitja a blokkot, FB-nél a hívás példánya lesz a megfigyelt.
+
+**Kommunikációs leírás** (Studio 0.25.0 – a felhasználó kérésére, 2026-12-25: „minden ilyen hálózati eszközhöz amit mi tervezünk egy jó kis leírást csinálunk a kommunikációjához, hogy abból saját FB-t
+tudjon felépíteni, de majd kész blokkokat is csinálunk”): `docs/Eszkozkommunikacio_kezikonyv.md` (Súgó; az eszköz tulajdonságainál `#nv-komm-doc`, `DEV_DOC` a ui.js-ben = leíró-azonosító → a fejezet címében szereplő típusnév,
+`openDoc(kulcs, fejezet)`). **Új saját hálózati eszközhöz ide is kerüljön fejezet**: regisztertábla, állapot- és vezérlőszó, hibaviselkedés, mintakeretek, bekötés. A `core.test.js` a leírást a kóddal veti össze (keretek CRC-je és válasza,
+regiszterek, állapotbitek). Az 5. fejezet megoldása a „Fűtésvezérlő saját FB-vel” példa (`sajat-fb`) – a kettő maradjon egyforma. Képei: `tools/docshots_eszkozkomm.py`.
 
 ### Színes projektfa-ikonok (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20)
 A projektfa saját, kétszínű ikonkészletet kap (`TI` a ui.js-ben, `tiSvg`, osztály `tic`; rögzített színek, világos és sötét módban is

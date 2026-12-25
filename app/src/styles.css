@@ -824,7 +824,7 @@ table.vgrid tr.gsel td.num { background: var(--sel); color: #fff; }
 .splitter.sp-v { width: 6px; cursor: col-resize; }
 .splitter.sp-h { height: 6px; cursor: row-resize; }
 .splitter:hover, .splitter.on { background: var(--sel); opacity: .45; }
-/* Húzható oszlopszélességek (colsize.js, Studio 0.24.1) */
+/* Húzható oszlopszélességek (colsize.js, Studio 0.25.1) */
 table.cw { table-layout: fixed; }
 table.cw th, table.cw td { overflow: hidden; text-overflow: ellipsis; }
 table.cw th { white-space: nowrap; }

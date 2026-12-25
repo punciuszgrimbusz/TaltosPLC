@@ -125,7 +125,7 @@
       bg.append(m);
       document.body.append(bg);
       if (opts.onOpen) opts.onOpen(m, close);
-      const f = m.querySelector('input,select,.btn.pri');
+      const f = opts.focus ? m.querySelector(opts.focus) : m.querySelector('input,select,.btn.pri');
       if (f) setTimeout(() => f.focus(), 30);
     });
   }
@@ -416,6 +416,7 @@
         { l: 'Programozási kézikönyv (típusok, példányok, megszakítások, idő)', f: () => openDoc('prog') },
         { l: 'PUT/GET kézikönyv (adatcsere két PLC között)', f: () => openDoc('putget') },
         { l: 'Eszközök funkcióblokkjai (terepi eszköz kész FB-vel)', f: () => openDoc('eszkozblokk') },
+        { l: 'Eszközök kommunikációs leírása (regiszterek, hibakódok, saját FB)', f: () => openDoc('eszkozkomm') },
         { l: 'Névjegy', f: about },
       ] },
     ];
@@ -7554,6 +7555,7 @@
             master ? h('button', { class: 'btn', id: 'nv-fd-assign', title: 'Egyszeri kiosztás: a bemeneti/kimeneti kezdőcímet és a rendszercímeket az első szabad helyre teszi.', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Szabad címek kiosztása most') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
+            tdd && DEV_DOC[tdd.id] ? h('button', { class: 'btn', id: 'nv-komm-doc', title: 'Regiszterek, állapotszó, hibakódok, bekötés, és hogyan írj hozzá saját FB-t', onclick: () => openDoc('eszkozkomm', DEV_DOC[tdd.id]) }, 'Kommunikációs leírás…') : null,
             tdd && tdd.id === 'taltos-io-n' && !practice() ? h('button', { class: 'btn', id: 'nv-io-fw', title: 'A Táltos IO-N firmware az Arduino Unóra / Nanóra, USB-n (Arduino IDE nélkül).', onclick: () => ioFirmware(d) }, 'Firmware feltöltése (USB)…') : null,
             tdd && tdd.id === 'taltos-io-n' && !practice() ? h('button', { class: 'btn', id: 'nv-io-setup', title: 'Slave-cím, sebesség, felügyeleti idő beírása a modulba és élő I/O-próba, USB-n.', onclick: () => ioSetup(d) }, 'Beállítás és I/O-próba (USB)…') : null,
             master ? h('button', { class: 'btn', id: 'nv-fd-unlink', title: 'Az eszköz leválik a PLC RS485-buszáról, de a projektben (a vásznon) megmarad.', onclick: () => disconnectField(d) }, 'Leválasztás a hálózatról') : null,
@@ -8282,7 +8284,10 @@
   // ---------- Kézikönyvek (docs/*.md): a build beágyazza (window.TPLC_DOCS), fejlesztői módban a ../docs/-ból töltődik ----------
   // A képek a GitHubról jönnek (a beágyazott Studio kicsi marad); internet nélkül a kép helyén a felirata látszik.
   const DOCS = { prog: { file: 'Programozas_kezikonyv.md', title: 'Programozási kézikönyv – adattípusok, példányok, megszakítások, idő' }, putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' },
-    eszkozblokk: { file: 'Eszkozblokkok_kezikonyv.md', title: 'Eszközök funkcióblokkjai – terepi eszköz vezérlése kész FB-vel' } };
+    eszkozblokk: { file: 'Eszkozblokkok_kezikonyv.md', title: 'Eszközök funkcióblokkjai – terepi eszköz vezérlése kész FB-vel' },
+    eszkozkomm: { file: 'Eszkozkommunikacio_kezikonyv.md', title: 'Hálózati eszközök kommunikációs leírása – regiszterek, hibakódok, saját FB' } };
+  // az eszközleíró azonosítója → a kommunikációs leírás fejezete (a címsorban szereplő típusnév)
+  const DEV_DOC = Object.assign({ 'xy-md02': 'XY-MD02' }, Object.fromEntries(Object.entries(T.SIM_DEVS).map(([id, k]) => [id, k.model])));
   const DOC_RAW = 'https://raw.githubusercontent.com/punciuszgrimbusz/TaltosPLC/main/docs/';
   const docSlug = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
   // egyszerű Markdown → DOM (címsor, bekezdés, lista, jelölőnégyzet, táblázat, idézet, kép, hivatkozás, kód, kiemelés)
@@ -8716,7 +8721,8 @@
     if (!(await confirmBox('PUT/GET-kapcsolat törlése', `Törlöd a(z) „${x.c.name}” (ID ${T.connIdText(x.c.id)}) kapcsolatot a(z) ${x.plc.device.name} kapcsolattáblájából?` + (users.length ? ` ${users.length} GET/PUT utasítás hivatkozik rá – azok fordítási hibát adnak, amíg másik kapcsolatot nem választasz.` : ''), 'Törlés'))) return;
     mutate(() => { x.plc.device.conns = x.plc.device.conns.filter((c) => c !== x.c); S.netSel = null; });
   }
-  async function openDoc(key) {
+  // chapter: annál a fejezetnél nyílik, amelynek a címében szerepel
+  async function openDoc(key, chapter) {
     const d = DOCS[key];
     let md = window.TPLC_DOCS && window.TPLC_DOCS[key];
     if (!md) { try { const r = await fetch('../docs/' + d.file); if (r.ok) md = await r.text(); } catch (e) { /* nincs */ } }
@@ -8726,8 +8732,8 @@
     const body = mdToDom(md, goAnchor);
     body.id = 'doc-' + key;
     modal(d.title, body, [{ label: 'Megnyitás a GitHubon', value: 'gh' }, { label: 'Bezárás', value: 1, cls: 'pri' }], {
-      width: 'min(980px, 94vw)',
-      onOpen: (m) => { m.style.maxWidth = '980px'; m.classList.add('doc-modal'); scroller = m.querySelector('.mb'); },
+      width: 'min(980px, 94vw)', focus: '.mb',   // nem a szöveg jelölőnégyzetére: az odagörgetné az ablakot
+      onOpen: (m) => { m.style.maxWidth = '980px'; m.classList.add('doc-modal'); scroller = m.querySelector('.mb'); scroller.tabIndex = -1; scroller.style.outline = 'none'; const c = chapter && [...body.querySelectorAll('h3')].find((x) => x.textContent.includes(chapter)); if (c) requestAnimationFrame(() => c.scrollIntoView({ block: 'start' })); },
     }).then((v) => { if (v === 'gh') window.open(REPO + '/blob/main/docs/' + d.file, '_blank'); });
   }
   function diagText(withProject) {
