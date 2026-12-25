@@ -28,7 +28,7 @@ open(binf, 'wb').write(bytes(img))
 errors = []
 
 def connect(pg, user, pw):
-    pg.click('button.tb:has-text("WiFi")'); pg.wait_for_timeout(300)
+    pg.click('button.tb:has-text("Hálózat")'); pg.wait_for_timeout(300)
     pg.fill('#net-addr', '127.0.0.1:%d' % port); pg.fill('#net-user', user); pg.fill('#net-pass2', pw)
     pg.click('.modal .btn.pri:has-text("Kapcsolódás")'); pg.wait_for_timeout(1500)
 
@@ -44,9 +44,9 @@ try:
           window.TaltosStudio.loadProject(p, ''); }""")
         pg.wait_for_timeout(500)
         pg.click('.target button:has-text("ESP32")'); pg.wait_for_timeout(300)
-        ok(pg.locator('button.tb:has-text("WiFi")').count() == 1, 'eszköztár: WiFi-kapcsolódás gomb')
+        ok(pg.locator('button.tb:has-text("Hálózat")').count() == 1, 'eszköztár: hálózati kapcsolódás gomb')
         # elérhető eszközök (0.8.1, TIA „Accessible devices”): a keresés magától indul, a PLC a gépnevével jelenik meg
-        pg.click('button.tb:has-text("WiFi")')
+        pg.click('button.tb:has-text("Hálózat")')
         pg.wait_for_selector('.net-tab tr[data-addr]', timeout=8000)
         row = pg.locator('.net-tab tr[data-addr]').first
         ok('taltos-plc-1' in row.inner_text() and 'SIM-C6' in row.inner_text(), 'elérhető eszközök: gépnév és típus (%s)' % row.inner_text().replace('\n', ' | ')[:120])
@@ -58,6 +58,8 @@ try:
         pg.screenshot(path=os.path.join(out, 'netconn_devices.png'))
         pg.select_option('#net-iface', 'usb'); pg.wait_for_timeout(150)
         ok(pg.locator('#net-usb-part').is_visible() and not pg.locator('#net-wifi-part').is_visible(), 'interfész: USB választható')
+        pg.select_option('#net-iface', 'eth'); pg.wait_for_timeout(150)
+        ok(pg.locator('#net-wifi-part').is_visible() and pg.locator('#net-eth-note').is_visible(), 'interfész: Ethernet választható (0.27.0)')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
         connect(pg, 'mernok', 'rossz')
         ok(pg.locator('.modal .mh:has-text("Nem sikerült")').count() == 1 and 'Hibás' in pg.locator('.modal').inner_text(), 'rossz jelszó: hibaüzenet')
@@ -84,8 +86,8 @@ try:
         ok(r.split('\n')[3] == '1000', '/api/hello: mérnöki hozzáférés jelezve (%s)' % r.replace('\n', '|'))
         # 0.7.0: a WiFi-beállítás és a firmware-frissítés WiFin csak megbízható gépről
         pg.locator('button:has-text("Online eszközök")').first.click(); pg.wait_for_timeout(400)
-        btn = pg.locator('button:visible:has-text("Firmware-frissítés WiFin")')
-        ok(btn.count() >= 1, 'online kártya: Firmware-frissítés WiFin gomb')
+        btn = pg.locator('button:visible:has-text("Firmware-frissítés hálózaton")')
+        ok(btn.count() >= 1, 'online kártya: Firmware-frissítés hálózaton gomb')
         btn.first.click(); pg.wait_for_timeout(500)
         ok(pg.locator('.modal .mh:has-text("csak megbízható gépről")').count() == 1, 'nem párosított gép: OTA WiFin tiltva, magyarázattal')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
@@ -113,7 +115,7 @@ try:
         pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
         if pg.locator('.modal').count(): pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
         # firmware-frissítés WiFin, fájlból (online kártya)
-        btn = pg.locator('button:visible:has-text("Firmware-frissítés WiFin")')
+        btn = pg.locator('button:visible:has-text("Firmware-frissítés hálózaton")')
         btn.first.click(); pg.wait_for_timeout(500)
         pg.set_input_files('#ota-file', binf)
         pg.check('#ota-run')

@@ -34,13 +34,25 @@
 #include "esp_random.h"
 #include "esp_sntp.h"
 #endif
+// Vezetékes Ethernet (W5500 SPI-n, fw 0.16.0). Az Arduino-ESP32 Ethernet-meghajtója kb. 85–95 kB: az S3 és a klasszikus ESP32
+// 1,25 MB-os alkalmazás-partíciójába belefér, a C6-éba és a C3-éba nem (2026-12-25: 105 % és 103 %), ezért ott nincs benne.
+#if TPLC_NET && (defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32))
+#define TPLC_ETH 1
+#include <ETH.h>
+#include "driver/spi_master.h"
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define TPLC_ETH_HOST SPI3_HOST   // VSPI: az ajánlott 18 / 19 / 23 / 5 lábak a saját lábai
+#else
+#define TPLC_ETH_HOST SPI2_HOST
+#endif
+#endif
 #include <sys/time.h>
 // Firmware-frissítés hálózaton (OTA, fw 0.6.0): a másik alkalmazás-partícióba ír (Default partíciós séma: app0/app1)
 #if !defined(TPLC_SIM)
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.15.0"
+#define TPLC_FW_VERSION "0.16.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -197,7 +209,8 @@ static uint8_t mbsTcpClients = 0;
 // FreeRTOS ütemszámláló (ha az esp_timer ugrik, az ütemszámláló független viszonyítás).
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
                         DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14,
-                        DE_ENG = 15 };   // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba, 0.7.0: 5 megbízható gép felvéve, 6 visszavonva – b = 1 hálózatról, c = azonosító)
+                        DE_ENG = 15,    // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba, 0.7.0: 5 megbízható gép felvéve, 6 visszavonva – b = 1 hálózatról, c = azonosító)
+                        DE_ETH = 16 };   // 0.16.0: vezetékes Ethernet (a = EthSt, b = Mbit/s | 0x8000 teljes duplex, c = IP)
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
@@ -831,7 +844,7 @@ static void clockPoll() {
   if (vm.clkWritten) { vm.clkWritten = false; sysTimeSet(vm.clockUtc(monoMs())); clkSrc = 3; }
   if (ntpSynced) { ntpSynced = false; int64_t t = sysTimeGet(); if (t >= CLK_VALID_MIN) { vm.setClock(t, monoMs()); clkSrc = 2; ntpLastMs = millis(); } }
 }
-// NTP-kiszolgálók a programképből ('TMZ1'); a hálózati taszk indítja, ha a WiFi-állomás kapcsolódott
+// NTP-kiszolgálók a programképből ('TMZ1'); a hálózati taszk indítja, ha a WiFi-állomás vagy az Ethernet kapcsolódott
 static char ntpSrv[3][16];
 static uint8_t ntpN = 0; static uint32_t ntpIntS = 10;
 static volatile uint16_t ntpGen = 0;
@@ -920,9 +933,23 @@ struct IpCfg { uint8_t mode, ip[4], mask[4], gw[4]; };
 static IpCfg ipCfg = { 0, { 0 }, { 0 }, { 0 } };
 static uint8_t ipLock = 0;
 static const char *IP_FILE = "/ip.cfg";
-static uint8_t netStatus = 0;   // 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
-// van-e IP-hálózat (WiFi-állomás vagy saját hozzáférési pont) – a vezetékes Ethernet (W5500) majd itt bővíti
-static bool netUp() { return netStatus == 2 || netStatus == 3; }
+static uint8_t netStatus = 0;   // WiFi: 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
+// Vezetékes Ethernet (0.16.0): /eth.cfg 'ETD1' be jelzők SCLK MISO MOSI CS – a programkép 'ETH1' függelékéből letöltéskor íródik ide,
+// ezért program nélkül (MRES, új firmware) is elérhető marad a PLC a kábelen. Jelzők bit0: a TáltosNet-interfész (a projekt
+// IP-címe) az Ethernet-porton él; ilyenkor a WiFi DHCP-vel kap címet, különben az Ethernet.
+struct EthCfg { uint8_t on, flags, sclk, miso, mosi, cs; };
+static EthCfg ethCfg = { 0, 0, 0, 0, 0, 0 };
+static const char *ETH_FILE = "/eth.cfg";
+enum EthSt : uint8_t { ETH_OFF = 0, ETH_START = 1, ETH_NOCHIP = 2, ETH_NOLINK = 3, ETH_NOIP = 4, ETH_UP = 5, ETH_UNSUPPORTED = 255 };
+static volatile uint8_t ethSt = ETH_OFF;
+#if TPLC_ETH || defined(TPLC_SIM)
+static const bool ETH_HW = true;
+#else
+static const bool ETH_HW = false;
+#endif
+static bool ethPrimary() { return ETH_HW && ethCfg.on && (ethCfg.flags & 1); }
+// van-e IP-hálózat (WiFi-állomás, saját hozzáférési pont vagy vezetékes Ethernet)
+static bool netUp() { return netStatus == 2 || netStatus == 3 || ethSt == ETH_UP; }
 // Jelzők (/net.cfg 0. bájt): bit0 WiFi be, bit1 saját hálózat tartaléknak (ha a megadott hálózat nem érhető el),
 // bit4 saját hálózat mindig (0.3.1). Saját hálózat neve: a gépnév, ha nem az alapértelmezett, különben TaltosPLC-xxxx.
 static const uint8_t NF_WIFI = 1, NF_AP_FALLBACK = 2, NF_AP_ALWAYS = 16;
@@ -1009,6 +1036,31 @@ static void netLoadCfg() {
   memset(&ipCfg, 0, sizeof ipCfg);
   uint8_t ib[18]; uint32_t in = 0;
   if (readWholeFile(IP_FILE, ib, sizeof ib - 1, in) && in == 17 && !memcmp(ib, "IPD1", 4)) { ipCfg.mode = ib[4] ? 1 : 0; memcpy(ipCfg.ip, ib + 5, 4); memcpy(ipCfg.mask, ib + 9, 4); memcpy(ipCfg.gw, ib + 13, 4); }
+  memset(&ethCfg, 0, sizeof ethCfg);
+  uint8_t eb[11]; uint32_t en = 0;
+  if (readWholeFile(ETH_FILE, eb, sizeof eb - 1, en) && en == 10 && !memcmp(eb, "ETD1", 4)) memcpy(&ethCfg, eb + 4, 6);
+}
+static bool ethSave() {
+  uint8_t b[10]; memcpy(b, "ETD1", 4); memcpy(b + 4, &ethCfg, 6);
+  File f = LittleFS.open("/eth.tmp", "w");
+  if (!f || f.write(b, sizeof b) != sizeof b) { if (f) f.close(); return false; }
+  f.close();
+  LittleFS.remove(ETH_FILE);
+  return LittleFS.rename("/eth.tmp", ETH_FILE);
+}
+// a négy SPI-láb létezik, különböző, és nem a flash / PSRAM / USB lába (hibás kép ne tehesse indíthatatlanná a lapot)
+static bool ethPinsOk(const uint8_t *g) {
+  for (int i = 0; i < 4; i++) {
+    for (int k = 0; k < i; k++) if (g[k] == g[i]) return false;
+#if TPLC_ETH && defined(CONFIG_IDF_TARGET_ESP32S3)
+    if (g[i] > 48 || (g[i] >= 19 && g[i] <= 20) || (g[i] >= 22 && g[i] <= 37)) return false;
+#elif TPLC_ETH
+    if (g[i] > 39 || (g[i] >= 6 && g[i] <= 11) || (i != 1 && g[i] > 33)) return false;   // 34–39 csak bemenet: csak MISO lehet
+#else
+    if (g[i] > 48) return false;
+#endif
+  }
+  return true;
 }
 // (a függvények a globális példányokat írják – saját típus a szignatúrában az Arduino-prototípusok miatt nem lehet)
 static bool ipSave() {
@@ -1068,6 +1120,16 @@ static void netFromImage(bool reapply) {
     }
   }
   ipLock = lock;
+  // vezetékes Ethernet ('ETH1', 0.16.0): a betöltött program hardverkonfigurációja dönt; program nélkül a régi beállítás marad
+  if (ETH_HW && hasProg) {
+    EthCfg e = { 0, 0, 0, 0, 0, 0 };
+    if (info.eth && ethPinsOk(info.eth + 1)) { e.on = 1; e.flags = info.eth[0] & 1; e.sclk = info.eth[1]; e.miso = info.eth[2]; e.mosi = info.eth[3]; e.cs = info.eth[4]; }
+    if (memcmp(&e, &ethCfg, sizeof e) != 0) { EthCfg old = ethCfg; ethCfg = e; if (!ethSave()) ethCfg = old; else changed = true; }
+#if defined(TPLC_SIM)
+    // PC-s teszt: TPLC_SIM_ETH=1 – a modul válaszol és van kábel, különben a modul nincs a buszon
+    ethSt = !ethCfg.on ? ETH_OFF : getenv("TPLC_SIM_ETH") ? ETH_UP : ETH_NOCHIP;
+#endif
+  }
   if (changed && reapply) netReapply(1500);
 }
 static bool hostOk(const char *h) {
@@ -1251,6 +1313,58 @@ static void webHandle() {
   CRUMB_NET(4);
   web->send(netResp.code, netResp.ctype, String(netResp.body));
 }
+static void webStart() {
+  if (web) return;
+  web = new WebServer(80);
+  static const char *hk[] = { "X-Taltos-Token", "Origin" };
+  web->collectHeaders(hk, 2);
+  web->onNotFound(webHandle);
+  web->begin();
+}
+// ---- Vezetékes Ethernet (W5500, 0.16.0): az Arduino-ESP32 meghajtója, INT láb nélkül (5 ms-os lekérdezés), RST az EN-ről ----
+#if TPLC_ETH
+static bool ethRun = false;          // a meghajtó fut (a modul válaszolt)
+static uint8_t ethPins[4];           // ezekkel a lábakkal indult
+static uint32_t ethTryAt = 0;
+static void ethStop() { ETH.end(); spi_bus_free(TPLC_ETH_HOST); ethRun = false; }
+// fix IP a projektből, ha a TáltosNet-interfész az Ethernet-porton él, különben DHCP
+static void ethIp() {
+  ETH.setHostname(netCfg.host);
+  const IpCfg &c = ipCfg;
+  if (ethPrimary() && c.mode == 1) { IPAddress gw(c.gw[0], c.gw[1], c.gw[2], c.gw[3]); ETH.config(IPAddress(c.ip[0], c.ip[1], c.ip[2], c.ip[3]), gw, IPAddress(c.mask[0], c.mask[1], c.mask[2], c.mask[3]), gw); }
+  else ETH.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
+}
+static void ethApply() {
+  if (ethRun && (!ethCfg.on || memcmp(ethPins, &ethCfg.sclk, 4) != 0)) ethStop();
+  if (ethRun) ethIp();
+  ethTryAt = millis();
+}
+static void ethPoll() {
+  uint8_t st = ETH_OFF;
+  if (ethCfg.on) {
+    if (!ethRun) {
+      if ((int32_t)(millis() - ethTryAt) < 0) return;
+      netMarkBusy();
+      Network.begin();
+      memcpy(ethPins, &ethCfg.sclk, 4);
+      ETH.setPollPeriod(5);
+      // 10 MHz: vezetékes próbabekötéssel is megbízható, és bőven több, mint amennyit a PLC forgalma kíván
+      ethRun = ETH.begin(ETH_PHY_W5500, 1, ethCfg.cs, -1, -1, TPLC_ETH_HOST, ethCfg.sclk, ethCfg.miso, ethCfg.mosi, 10);
+      if (!ethRun) { ethStop(); ethTryAt = millis() + 10000; }
+      else ethIp();
+    }
+    st = !ethRun ? ETH_NOCHIP : !ETH.connected() ? ETH_NOLINK : !ETH.hasIP() ? ETH_NOIP : ETH_UP;
+  }
+  if (st == ethSt) return;
+  if (st == ETH_UP && ethPrimary()) ETH.setDefault();   // a router felé is az Ethernet az út, nem a WiFi
+  IPAddress ip = st == ETH_UP ? ETH.localIP() : IPAddress((uint32_t)0);
+  diagAdd(DE_ETH, st, st >= ETH_NOIP ? (uint16_t)(ETH.linkSpeed() | (ETH.fullDuplex() ? 0x8000 : 0)) : 0, (uint32_t)ip[0] << 24 | (uint32_t)ip[1] << 16 | (uint32_t)ip[2] << 8 | ip[3], 0);
+  ethSt = st;
+}
+#else
+static void ethApply() {}
+static void ethPoll() {}
+#endif
 static void netApply() {
   netMarkBusy();
   diagAdd(DE_WIFI, 8, netCfg.flags, 0, 0);
@@ -1258,24 +1372,20 @@ static void netApply() {
   MDNS.end(); mdnsOn = false;
   WiFi.softAPdisconnect(true); apOn = false;
   WiFi.disconnect(true);
+  ethApply();
   if (!(netCfg.flags & 1)) { WiFi.mode(WIFI_OFF); netStatus = 0; return; }
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(netCfg.host);
   WiFi.setSleep(false);              // nincs modemalvás: az óra-hibánál ez vezetett megszakítás-watchdoghoz (esp-idf #19036)
   WiFi.setTxPower(WIFI_POWER_15dBm); // csökkentett adóteljesítmény (0.3.7): kisebb áramlökések a 3,3 V-on; több felhasználónál ez szüntette meg az óra-hibát
   // 0.8.0: fix IP (a projektből vagy online kiosztva) – különben DHCP (a csupa nulla cím a DHCP-t kapcsolja vissza)
-  if (ipCfg.mode == 1) WiFi.config(IPAddress(ipCfg.ip[0], ipCfg.ip[1], ipCfg.ip[2], ipCfg.ip[3]), IPAddress(ipCfg.gw[0], ipCfg.gw[1], ipCfg.gw[2], ipCfg.gw[3]),
+  // (0.16.0: ha a TáltosNet-interfész az Ethernet-porton él, a cím azé, a WiFi DHCP-t használ)
+  if (ipCfg.mode == 1 && !ethPrimary()) WiFi.config(IPAddress(ipCfg.ip[0], ipCfg.ip[1], ipCfg.ip[2], ipCfg.ip[3]), IPAddress(ipCfg.gw[0], ipCfg.gw[1], ipCfg.gw[2], ipCfg.gw[3]),
                                    IPAddress(ipCfg.mask[0], ipCfg.mask[1], ipCfg.mask[2], ipCfg.mask[3]), IPAddress(ipCfg.gw[0], ipCfg.gw[1], ipCfg.gw[2], ipCfg.gw[3]));
   else WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
   if (netCfg.ssid[0]) WiFi.begin(netCfg.ssid, netCfg.pass);
   netStartMs = millis(); netStatus = 1;
-  if (!web) {
-    web = new WebServer(80);
-    static const char *hk[] = { "X-Taltos-Token", "Origin" };
-    web->collectHeaders(hk, 2);
-    web->onNotFound(webHandle);
-    web->begin();
-  }
+  webStart();
 }
 // Közeli hálózatok keresése (a Studio online WiFi-felületéhez). Keresni csak állomás (STA) módban lehet:
 // kikapcsolt WiFinél ideiglenesen bekapcsoljuk, csak saját hálózatnál AP+STA-ra váltunk, utána visszaállítjuk.
@@ -1315,6 +1425,11 @@ static void netPoll() {
   static uint32_t last = 0;
   if (millis() - last < 500) return;
   last = millis();
+  ethPoll();
+  if (ethSt == ETH_UP) {   // kikapcsolt WiFinél is él a webszerver és a név
+    webStart();
+    if (!mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
+  }
   if (!(netCfg.flags & NF_WIFI) || scanState == 2) return;
   bool sta = netCfg.ssid[0] && WiFi.status() == WL_CONNECTED;
   {
@@ -1336,7 +1451,7 @@ static void netPoll() {
     apOn = WiFi.softAP(ap, netCfg.apPass);
     // 0.8.0: csak saját hálózatnál a PLC fix címe az AP címe is (a többi eszköz ebből a hálózatból kap címet); „Mindkettő”
     // módban az AP marad 192.168.4.1, a fix cím a meglévő hálózaté
-    if (apOn && ipCfg.mode == 1 && !netCfg.ssid[0]) {
+    if (apOn && ipCfg.mode == 1 && !netCfg.ssid[0] && !ethPrimary()) {
       IPAddress ip(ipCfg.ip[0], ipCfg.ip[1], ipCfg.ip[2], ipCfg.ip[3]);
       WiFi.softAPConfig(ip, ip, IPAddress(ipCfg.mask[0], ipCfg.mask[1], ipCfg.mask[2], ipCfg.mask[3]));
     }
@@ -1435,7 +1550,7 @@ static void hpPoll() {
     if (hpc) for (uint8_t i = 0; i < 4; i++) { hpc[i].nextMs = 0; hpc[i].fails = 0; hpc[i].ip = 0; }
   }
   if (!hpN || !hpc) return;
-  bool up = netStatus == 2 || netStatus == 3;
+  bool up = netUp();
   for (uint8_t i = 0; i < hpN; i++) {
     HpConn &h = hpc[i];
     if ((int32_t)(millis() - h.nextMs) < 0) continue;
@@ -1600,7 +1715,7 @@ static TaskHandle_t netTaskH = nullptr;
 static void ntpCb(struct timeval *) { ntpSynced = true; }
 static void ntpPoll() {
   static uint16_t seen = 0xFFFF; static bool started = false;
-  bool want = ntpN && netStatus == 2;
+  bool want = ntpN && (netStatus == 2 || ethSt == ETH_UP);
   if (seen != ntpGen || (started && !want)) { if (started) { esp_sntp_stop(); started = false; } seen = ntpGen; }
   if (want && !started) {
     sntp_set_time_sync_notification_cb(ntpCb);
@@ -2008,7 +2123,9 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
     case C_NET_INFO: {
       // 0.3.1-től 132 bájt: … ssid@60, saját hálózat neve@96 (33), csatlakozott eszközök@129, keresés állapota@130, AP be@131
       // 0.8.0-tól 148 bájt: @132 IP-mód (0 DHCP, 1 fix), @133 zár (bit0 IP, bit1 név a projektből), @134 ip, @138 maszk, @142 router
-      const size_t oN = 148; uint8_t *o = rbuf;
+      // 0.16.0-tól 168 bájt: vezetékes Ethernet: @148 állapot (EthSt), @149 a TáltosNet-interfész az Ethernet-porton, @150 ip, @154 MAC[6],
+      // @160 sebesség (Mbit/s), @161 teljes duplex
+      const size_t oN = 168; uint8_t *o = rbuf;
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = netStatus;
 #if TPLC_NET
@@ -2028,7 +2145,21 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       memcpy(o + 27, netCfg.host, 32); memcpy(o + 60, netCfg.ssid, 32);
       o[132] = ipCfg.mode; o[133] = ipLock; memcpy(o + 134, ipCfg.ip, 4); memcpy(o + 138, ipCfg.mask, 4); memcpy(o + 142, ipCfg.gw, 4);
 #if !TPLC_NET
-      if (ipCfg.mode == 1) { if (netStatus == 2) memcpy(o + 2, ipCfg.ip, 4); else if (netStatus == 3 && !netCfg.ssid[0]) memcpy(o + 6, ipCfg.ip, 4); }
+      if (ipCfg.mode == 1 && !ethPrimary()) { if (netStatus == 2) memcpy(o + 2, ipCfg.ip, 4); else if (netStatus == 3 && !netCfg.ssid[0]) memcpy(o + 6, ipCfg.ip, 4); }
+#endif
+      o[148] = ETH_HW ? (uint8_t)ethSt : (uint8_t)ETH_UNSUPPORTED; o[149] = ethPrimary();
+#if TPLC_ETH
+      if (ethRun) {
+        ETH.macAddress(o + 154);
+        if (ethSt >= ETH_NOIP) { o[160] = (uint8_t)ETH.linkSpeed(); o[161] = ETH.fullDuplex(); }
+        if (ethSt == ETH_UP) { IPAddress ip = ETH.localIP(); for (int i = 0; i < 4; i++) o[150 + i] = ip[i]; }
+      }
+#elif defined(TPLC_SIM)
+      if (ethSt == ETH_UP) {
+        static const uint8_t em[6] = { 0x56, 0x32, 0x04, 0x11, 0xA3, 0xF5 }, dh[4] = { 192, 168, 0, 50 };
+        memcpy(o + 154, em, 6); o[160] = 100; o[161] = 1;
+        memcpy(o + 150, ethPrimary() && ipCfg.mode == 1 ? ipCfg.ip : dh, 4);
+      }
 #endif
       sendFrame(cmd | 0x80, o, oN);
       break;
@@ -2207,7 +2338,7 @@ static void engJob() {
 // a hálózati taszkban fut (a PC-s tesztben a C_NET_SIM-ből): visszatérés a HTTP-kód, out = a válasz szövege
 static int engHandle(const char *tok, const char *hex, size_t hlen, const char *&out) {
   const bool openMode = (netCfg.flags & NF_OPEN) != 0;
-  if (!(netCfg.flags & (NF_ENG | NF_OPEN))) { out = "A mérnöki hozzáférés WiFin ki van kapcsolva – USB-n, a Studio WiFi-beállításában kapcsolható be."; return 403; }
+  if (!(netCfg.flags & (NF_ENG | NF_OPEN))) { out = "A mérnöki hozzáférés hálózaton ki van kapcsolva – USB-n, a Studio Hálózati és biztonsági beállításaiban kapcsolható be."; return 403; }
   tnet::Session *s = netCore.session(tok);
   if (!s) { out = "Bejelentkezés szükséges"; return 401; }
   if (s->role < tnet::R_ADMIN) { out = "Ehhez mérnök szerepkörű felhasználó kell"; return 403; }
@@ -2227,7 +2358,7 @@ static int engHandle(const char *tok, const char *hex, size_t hlen, const char *
   }
   uint8_t lvl = engCmdOk(engReq[0]);
   if (!lvl) { out = "Ez a parancs csak USB-n érhető el"; return 403; }
-  if (lvl == 2 && trustIdx < 0 && !openMode) { out = "Ez a beállítás WiFin csak megbízható gépről érhető el – a gépet egyszer USB-n párosítsd (Hálózati és biztonsági beállítások → Megbízható gépek)."; return 403; }
+  if (lvl == 2 && trustIdx < 0 && !openMode) { out = "Ez a beállítás hálózaton csak megbízható gépről érhető el – a gépet egyszer USB-n párosítsd (Hálózati és biztonsági beállítások → Megbízható gépek)."; return 403; }
   engOutN = 0;
   // 0.8.0: függő IP-/névváltás (letöltés vagy online kiosztás után) csak a mérnöki forgalom elcsendesedése után, hogy a Studio még
   // befejezhesse a letöltést (HMI, aláírások, RUN) a régi címen; utána bont, és az új címen kapcsolódik újra

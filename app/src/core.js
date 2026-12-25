@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.26.0';
+  const VERSION = '0.27.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -466,11 +466,13 @@
   // `fw: false`: beállítható, a fordító ellenőrzi és a szimulátorban él, de a firmware még nem kezeli – valódi lapon nem működik.
   const EXT_MODULES = {
     rs485: { name: 'RS485 (Modbus RTU)', part: 'TTL–RS485 átalakító', fw: true, desc: 'Soros busz terepi eszközökhöz és más PLC-khez. Automatikus irányváltású modulhoz irányvezérlő láb nem kell.' },
-    eth: { name: 'Ethernet', part: 'W5500 (SPI)', fw: false, desc: 'Vezetékes hálózati csatlakozó. Az RST a lap EN lábára megy, az INT szabadon marad.' },
+    eth: { name: 'Ethernet', part: 'W5500 (SPI)', fw: true, noFw: ['esp32c3-supermini', 'esp32c6-supermini'], desc: 'Vezetékes hálózati csatlakozó. Az RST a lap EN lábára megy, az INT szabadon marad.' },
     ai: { name: '4 analóg bemenet', part: 'ADS1115 (I2C)', fw: true, max: 4, desc: 'Négy 0–10 V-os bemenet, csatornánként 47k/10k osztóval.' },
     io: { name: '16 be-/kimenet', part: 'MCP23017 (I2C)', fw: false, max: 8, desc: 'Digitális I/O-bővítő az analóg modullal közös I2C-buszon.' },
     pfail: { name: 'Tápkimaradás-érzékelő', part: 'optocsatoló a 24 V-on', fw: true, desc: 'A 24 V eltűnésekor a PLC azonnal ment, és kikapcsolja a kimeneteket. A láb tápkimaradáskor magas; bekötetlenül a felhúzó miatt folyamatos tápkimaradást jelez.' },
   };
+  // Kezeli-e a firmware a bővítőt ezen a lapon. Ethernet: fw 0.16.0-tól az S3-on és a WROOM-on; a C6 / C3 alkalmazás-partíciójába nem fér be.
+  const extFw = (t, dev) => { const m = EXT_MODULES[t]; return !!m && m.fw && !(m.noFw || []).includes(dev && dev.profile); };
   // Ajánlott lábak laponként (az RS485-é: MB_DEFAULT_PINS). A csoportok nem ütköznek egymással, így egy lapon mind együtt is felfér.
   const EXT_PINS = {
     'esp32c3-supermini': { eth: { sclk: 4, miso: 5, mosi: 3, cs: 10 }, i2c: { sda: 0, scl: 1 }, pfail: 20 },
@@ -2234,7 +2236,7 @@
         cores: 2, desc: 'A következő saját hardver: ESP32-S3 alapú PLC vezetékes Ethernettel (E) és RS485 soros porttal (C). A kieső bemeneteket I2C-s I/O-bővítő pótolja.',
         pins: (prof) => prof.pins.filter((x) => ![8, 3, 12, 13, 14].includes(+x.gpio) && x.kind !== 'PFAIL').map((x, i) => (x.kind === 'DI' ? Object.assign({}, x, { addr: `%I${i >> 3}.${i & 7}` }) : x)), pfail: { addr: '', kind: 'PFAIL', gpio: 9, invert: false, pullup: false, comment: 'Tápkimaradás-érzékelő (a hordozólapon)' },
         specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz, 16 MB flash, 8 MB PSRAM'], ['Digitális bemenet', '9, ebből 4 gyors (H11L1); a többi I/O-bővítőn (MCP23017)'], ['Digitális kimenet', '10 (%Q0.0–%Q1.1)'], ['Analóg bemenet', '4 × 0–10 V (ADS1115)'], ['Ipari kommunikáció', 'RS485 (Modbus RTU)'], ['Hálózat', 'Ethernet (W5500), WiFi 2,4 GHz']],
-        limits: ['Tervezett hardver – a végleges lábkiosztás a kapcsolási rajzzal és a nyáktervvel készül el.', 'A vezetékes Ethernetet és az I/O-bővítőt a firmware még nem kezeli.'] },
+        limits: ['Tervezett hardver – a végleges lábkiosztás a kapcsolási rajzzal és a nyáktervvel készül el.', 'Az I/O-bővítőt a firmware még nem kezeli; a vezetékes Ethernet a végleges lábkiosztással kerül be.'] },
       { key: SIM_CPU, profile: SIM_CPU, comm: true, eth: true, group: 'Szimulált PLC', name: 'Táltos SIM', order: 'TPLC-SIM', status: 'csak szimulátor',
         cores: 2, desc: 'Fiktív, moduláris PLC sok be- és kimenethez. Nincs mögötte valódi lap: a Studio szimulátora futtatja, és élő kapcsolaton a Táltos Gyár nagy gépeit is hajtja. Az I/O-t az Eszközkonfiguráció modulsorában bővítheted.',
         modules: () => ['DI32', 'DI32', 'DQ32', 'DQ32'].map((t, i) => ({ id: newId(), t, at: (i & 1) * 4 })),
@@ -2243,24 +2245,24 @@
       { key: 'esp32c3-supermini', profile: 'esp32c3-supermini', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32-C3 SuperMini', order: 'DEV-ESP32-C3', status: '',
         cores: 1, desc: 'Kis, olcsó ESP32-C3 modul kevés lábbal.',
         specs: [['Processzor', 'ESP32-C3, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '3 DI, 2 DO, 1 AI'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
-        limits: ['Kevés szabad láb (13).', 'Egymagos: WiFi mellett a ciklusidő ingadozhat.', 'Analóg bemenet csak ADC1-es lábon (0–4).'] },
+        limits: ['Kevés szabad láb (13).', 'Vezetékes Ethernet csak a szimulátorban: a meghajtója ennek a lapnak a firmware-ébe nem fér bele.', 'Egymagos: WiFi mellett a ciklusidő ingadozhat.', 'Analóg bemenet csak ADC1-es lábon (0–4).'] },
       { key: 'esp32c6-supermini', profile: 'esp32c6-supermini', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32-C6 SuperMini', order: 'DEV-ESP32-C6', status: '',
         cores: 1, desc: 'A Táltos C6C-ben is használt ESP32-C6 modul önmagában, hordozólap nélkül. A bővítőket (RS485, Ethernet, analóg bemenet, I/O-bővítő) az Eszközkonfigurációban veheted fel, ajánlott lábkiosztással.',
         specs: [['Processzor', 'ESP32-C6, 1 mag, 160 MHz (RISC-V)'], ['Alap I/O', '9 DI (%I0.0–%I1.0), 6 DO (%Q0.0–%Q0.5)'], ['Bővítők', 'RS485, Ethernet, analóg bemenet, I/O-bővítő, tápkimaradás-érzékelő'], ['Remanens adatok', 'igen (M-bájtok és DB-k)'], ['Kommunikáció', 'USB (letöltés, online), WiFi 2,4 GHz (webes HMI)']],
-        limits: ['A lábak 3,3 V-os logikai szintűek – közvetlenül nem köthető rájuk 24 V.', 'A bővítők a lábakból vesznek el: RS485-tel 7, Ethernettel is 3 bemenet marad (I/O-bővítővel pótolható).', 'Egymagos: bekapcsolt WiFi mellett a ciklusidő néhány ms-ot ingadozhat.'] },
+        limits: ['A lábak 3,3 V-os logikai szintűek – közvetlenül nem köthető rájuk 24 V.', 'A bővítők a lábakból vesznek el: RS485-tel 7, Ethernettel is 3 bemenet marad (I/O-bővítővel pótolható).', 'Vezetékes Ethernet csak a szimulátorban: a meghajtója ennek a lapnak a firmware-ébe nem fér bele.', 'Egymagos: bekapcsolt WiFi mellett a ciklusidő néhány ms-ot ingadozhat.'] },
       { key: 'esp32s3-devkit', profile: 'esp32s3-devkit', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32-S3 DevKitC', order: 'DEV-ESP32-S3', status: '',
         cores: 2, desc: 'ESP32-S3 fejlesztőlap sok szabad lábbal – a tervezett Táltos S3-család alapja (gyors számláló, impulzuskimenet később).',
-        specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz'], ['Alap I/O', '3 DI, 2 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz']],
+        specs: [['Processzor', 'ESP32-S3, 2 mag, 240 MHz'], ['Alap I/O', '3 DI, 2 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB, WiFi 2,4 GHz, Ethernet W5500-zal']],
         limits: ['Szabad GPIO-kiosztás – haladó beállítás.', 'Analóg bemenet csak ADC1-es lábon (1–10): az ADC2-t a WiFi lefoglalja.', 'N16R8 változaton a GPIO35–37 a PSRAM-é.', 'Gyors számláló és impulzuskimenet még nincs a firmware-ben.'] },
       { key: 'esp32-devkit', profile: 'esp32-devkit', comm: true, raw: true, group: 'Nyers lapok', name: 'ESP32 DevKit (WROOM)', order: 'DEV-ESP32', status: '',
         cores: 2, desc: 'Általános ESP32 fejlesztőlap szabad GPIO-kiosztással. Kísérletezéshez; a lábkiosztást neked kell összeállítanod.',
-        specs: [['Processzor', 'ESP32, 2 mag, 240 MHz'], ['Alap I/O', '4 DI, 4 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB (soros átalakító), WiFi 2,4 GHz']],
+        specs: [['Processzor', 'ESP32, 2 mag, 240 MHz'], ['Alap I/O', '4 DI, 4 DO, 1 AI (bővíthető)'], ['Analóg bemenet', 'beépített ADC (csak ADC1-es lábak)'], ['Kommunikáció', 'USB (soros átalakító), WiFi 2,4 GHz, Ethernet W5500-zal']],
         limits: ['Szabad GPIO-kiosztás – a foglalt és indításkor jelet adó lábakra figyelni kell.', 'Analóg bemenet csak ADC1-es lábon (32–39): az ADC2-t a WiFi lefoglalja.', 'A beépített ADC pontatlan (nemlineáris, ±5 %), 0–3,3 V.', 'Programletöltés, RUN/STOP csak USB-n.'] },
     ],
     hmi: [
       { key: 'webhmi', group: 'Webes HMI', name: 'Webes HMI (a PLC-n fut)', order: 'TPLC-WEBHMI', status: 'új',
         desc: 'A PLC weboldalként szolgálja ki a kezelőfelületet (mint a WinCC Unified): telefonról, tabletről vagy laptopról böngészővel éred el a helyi hálózaton, külön kijelző nélkül.',
-        specs: [['Fut', 'a kiválasztott PLC-n (WiFi, később Ethernet)'], ['Elérés', 'http://<gépnév>.local vagy IP-cím, böngészőből'], ['Képelemek', 'nyomógomb, lámpa, kijelző, beviteli mező, sáv, csúszka, szöveg, keret, képernyőváltó'], ['Felhasználók', 'max. 8, szerepkörrel (megfigyelő / kezelő / mérnök)'], ['Változók', 'max. 512, képernyőnként 128'], ['Frissítés', 'kb. 0,5 s']],
+        specs: [['Fut', 'a kiválasztott PLC-n (WiFi vagy Ethernet)'], ['Elérés', 'http://<gépnév>.local vagy IP-cím, böngészőből'], ['Képelemek', 'nyomógomb, lámpa, kijelző, beviteli mező, sáv, csúszka, szöveg, keret, képernyőváltó'], ['Felhasználók', 'max. 8, szerepkörrel (megfigyelő / kezelő / mérnök)'], ['Változók', 'max. 512, képernyőnként 128'], ['Frissítés', 'kb. 0,5 s']],
         limits: ['PLC-nként legfeljebb egy webes HMI, és csak annak a PLC-nek a változóit látja.', 'Frissítés kb. 0,5 s – gyors folyamathoz és biztonsági funkcióhoz (vészleállító!) nem való.', 'Írni csak M-memóriába és DB-be lehet; a kimeneteket a program kapcsolja.', 'Nincs titkosítás (https): csak helyi hálózatra, távoli eléréshez VPN; portot nyitni tilos.', 'Felhasználókat és WiFit csak USB-n lehet beállítani; felhasználó nélkül a HMI zárva.', 'Egyszerre legfeljebb 6 bejelentkezett kezelő.', 'Firmware 0.3.0 vagy újabb kell.'],
         hostLimits: (prof, cat) => (cat && cat.cores === 1 ? ['Ezen a CPU-n (1 mag) a WiFi a PLC-ciklussal osztozik: sok néző mellett nőhet a ciklusidő – a ciklusidő-felügyelet (max. ciklusidő) ezt jelzi.'] : []) },
     ],
@@ -2276,6 +2278,10 @@
   const COMM_PAIR = { 'taltos-c6': 'taltos-c6c', 'taltos-s3': 'taltos-s3c' };
   // van-e vezetékes Ethernet-portja: a CPU-típusban, vagy nyers lapon W5500-as bővítőként
   const hasEth = (dev) => { const c = catalogOf(dev); return !!c && !!(c.eth || (c.raw && dev.w5500)); };
+  // a W5500 SPI-lábai: nyers lapon a bővítőé, kész CPU-típusnál a katalógustételé (`ethPins`; az S3EC végleges kiosztásával kerül be)
+  const ethPinsOf = (dev) => { const c = catalogOf(dev); return !c ? null : c.raw ? dev.w5500 || null : c.ethPins || null; };
+  // él-e a vezetékes Ethernet a valódi lapon (fw 0.16.0)
+  const ethOnDevice = (dev) => !!ethPinsOf(dev) && extFw('eth', dev);
   const isRaw = (dev) => !!(catalogOf(dev) || {}).raw;
   // a kommunikáció és a bővítők által használt lábak: GPIO → felirat (rtu: az RS485 akkor is él, ha a kézi Modbus ki van kapcsolva)
   function busPinsOf(dev, rtu) {
@@ -2838,6 +2844,13 @@
     if (ipProj) { t.set(n.ip.split('.').map(Number), 5); t.set(n.mask.split('.').map(Number), 9); if (t[4] & 4) t.set(n.gw.split('.').map(Number), 13); }
     if (n.nameMode === 'project') t.set(new TextEncoder().encode(String(dev.host || '')).slice(0, 32), 17);
     return t;
+  }
+
+  // a programkép 'ETH1' függeléke (fw 0.16.0): jelzők (bit0: a TáltosNet-interfész az Ethernet-porton van, a projekt IP-címe azé) SCLK MISO MOSI CS
+  function ethTrailer(dev) {
+    if (!ethOnDevice(dev)) return new Uint8Array(0);
+    const w = ethPinsOf(dev);
+    return Uint8Array.from([0x45, 0x54, 0x48, 0x31, netIfOf(dev).medium === 'eth' ? 1 : 0, w.sclk & 255, w.miso & 255, w.mosi & 255, w.cs & 255]);
   }
 
   // Pontos idő (Studio 0.14.0, fw 0.12.0; TIA: Eszközkonfiguráció → Pontos idő / Időszinkronizálás)
@@ -4049,7 +4062,7 @@
   function encodeNetCfg(c) {
     const out = new Uint8Array(1 + 33 + 65 + 33 + 65);
     // bit0 WiFi be, bit1 saját hálózat tartaléknak, bit2/3 jelszó változatlan, bit4 saját hálózat mindig (fw 0.3.1),
-    // bit5 mérnöki hozzáférés WiFin: programletöltés, online, firmware-frissítés (fw 0.6.0), bit6 védelem nélküli (oktatási) mód (fw 0.7.0)
+    // bit5 mérnöki hozzáférés hálózaton: programletöltés, online, firmware-frissítés (fw 0.6.0), bit6 védelem nélküli (oktatási) mód (fw 0.7.0)
     out[0] = (c.wifi ? 1 : 0) | (c.apFallback ? 2 : 0) | (c.keepPass ? 4 : 0) | (c.keepApPass ? 8 : 0) | (c.apAlways ? 16 : 0) | (c.eng ? 32 : 0) | (c.open ? 64 : 0);
     const put = (str, at, max) => { const b = new TextEncoder().encode(str || ''); if (b.length > max) throw new Error('Túl hosszú: ' + str); out.set(b, at); };
     put(c.ssid, 1, 32); put(c.pass, 34, 64); put(c.host, 99, 32); put(c.apPass, 132, 64);
@@ -4254,13 +4267,13 @@
       if (+i2c.sda === +i2c.scl) errors.push(Object.assign({ msg: 'Az I2C SDA és SCL lába nem lehet ugyanaz.' }, where));
     }
     if (mcpUsed.size) warnings.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', msg: 'I/O-bővítő (MCP23017): a firmware még nem kezeli. A szimulátorban működik, valódi lapon a be- és kimenetei nem élnek.' });
-    // W5500-as Ethernet-bővítő (nyers lap): lábütközések; a programképbe még nem kerül
+    // W5500-as Ethernet-bővítő (nyers lap): lábütközések (a programképbe az 'ETH1' függelék kerül)
     const w5 = isRaw(dev) && dev.w5500 ? dev.w5500 : null;
     if (w5) {
       const where = { where: 'device', index: -1, block: 'Eszközkonfiguráció', ext: 'eth' }, seen = new Set(), rs = busPinsOf(Object.assign({}, dev, { w5500: null, pins: [] }), masterRtu(ctx, dev));
       for (const [k, n] of ETH_LINES) {
         const g = parseInt(w5[k], 10);
-        if (!(g >= 0 && g <= 48) || prof.reserved[g]) errors.push(Object.assign({ msg: `Ethernet ${n}: a GPIO${isNaN(g) ? '?' : g} nem használható.` }, where));
+        if (!prof.gpios.includes(g) || prof.reserved[g]) errors.push(Object.assign({ msg: `Ethernet ${n}: a GPIO${isNaN(g) ? '?' : g} nem használható.` }, where));
         else if (k !== 'miso' && (prof.inputOnly || []).includes(g)) errors.push(Object.assign({ msg: `Ethernet ${n}: a GPIO${g} csak bemenet lehet.` }, where));
         else if (usedGpio.has(g)) errors.push(Object.assign({ msg: `Ethernet ${n}: a GPIO${g} már a lábkiosztás ${usedGpio.get(g) + 1}. sorában szerepel.` }, where));
         else if (i2c && (g === +i2c.sda || g === +i2c.scl)) errors.push(Object.assign({ msg: `Ethernet ${n}: a GPIO${g} az I2C lába.` }, where));
@@ -4270,7 +4283,9 @@
         seen.add(g);
       }
     }
-    if (!prof.virtual && hasEth(dev)) warnings.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', msg: 'Vezetékes Ethernet (W5500): a firmware még nem kezeli. A szimulátorban működik, valódi lapon addig a WiFi használható.' });
+    if (!prof.virtual && hasEth(dev) && !ethOnDevice(dev)) warnings.push({ where: 'device', index: -1, block: 'Eszközkonfiguráció', msg: ethPinsOf(dev)
+      ? `Vezetékes Ethernet (W5500): az ${prof.chip} firmware-ébe a meghajtója nem fér bele. A szimulátorban működik, valódi lapon ESP32-S3 vagy ESP32 (WROOM) kell hozzá; ezen a lapon a WiFi használható.`
+      : 'Vezetékes Ethernet: ennek a CPU-típusnak még nincs végleges lábkiosztása. A szimulátorban működik, valódi lapon addig a WiFi használható.' });
 
 
     // Modbus RTU master (RS485)
@@ -5573,7 +5588,8 @@
       hwiBytes.set([0x48, 0x57, 0x49, 0x31, list.length], 0);
       list.forEach((x, k) => hwiBytes.set([x.id & 255, x.id >> 8, x.iOff & 255, x.iOff >> 8, Math.min(255, x.iLen), x.qOff & 255, x.qOff >> 8, Math.min(255, x.qLen), x.st & 255, x.st >> 8, x.rd, x.wr], 5 + k * 12));
     }
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length + hwiBytes.length;
+    const ethBytes = ethTrailer(dev);
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length + hwiBytes.length + ethBytes.length;
     const maxImage = maxImageOf(dev);
     if (total > maxImage) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${maxImage}).` });
     const img = new Uint8Array(total);
@@ -5605,7 +5621,7 @@
     img.set(mbTrailer, p); p += mbTrailer.length;
     img.set(hpTrailer, p); p += hpTrailer.length;
     img.set(ptTrailer, p); p += ptTrailer.length;
-    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes, hwiBytes]) { img.set(tr, p); p += tr.length; }
+    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes, hwiBytes, ethBytes]) { img.set(tr, p); p += tr.length; }
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -5613,8 +5629,8 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: st.fw0150 ? '0.15.0' : st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
-      netIf: ipcBytes.length ? netIfOf(dev) : null,
+      minFirmware: ethBytes.length ? '0.16.0' : st.fw0150 ? '0.15.0' : st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      netIf: ipcBytes.length ? netIfOf(dev) : null, eth: ethBytes.length ? Object.assign({ primary: !!(ethBytes[4] & 1) }, ethPinsOf(dev)) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
       ok: errors.length === 0, errors, warnings, image: img, crc, traceMap: st.traceMap, traceCount: st.traceCount,
@@ -5739,6 +5755,7 @@
       for (let i = 0; i < img[t + 4]; i++) { const o = t + 5 + i * 12; h.hwi.push({ id: r16(o), iOff: r16(o + 2), iLen: img[o + 4], qOff: r16(o + 5), qLen: img[o + 7], st: r16(o + 8), rd: img[o + 10], wr: img[o + 11] }); }
       t += 5 + img[t + 4] * 12;
     }
+    if (img.length >= t + 9 && tag('ETH1')) { h.eth = { primary: !!(img[t + 4] & 1), sclk: img[t + 5], miso: img[t + 6], mosi: img[t + 7], cs: img[t + 8] }; t += 9; }
     return h;
   }
 
@@ -7308,7 +7325,7 @@
     useTypes, structOf, DTL_MEMBERS, isStructTypeText, checkTypes, flatStruct, stringDesc, formatString, parseStringText,
     DTL_T, CLOCK_DEFAULT_UTC, TZ_DEFAULT, daysFromCivil, civilFromDays, dtlDecode, dtlEncode, parseDtlLiteral, formatDtl, tzIsDst, tzLocal, clockCfgOf, checkClockCfg, tConvOk,
     SPACES, isFictive, fictiveOf, SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, ethPinsOf, ethOnDevice, extFw, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

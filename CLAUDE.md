@@ -401,7 +401,7 @@ PartitionScheme=huge_app`, lvgl 9.2.2 (+ `lv_conf.h` a könyvtár mellé), Ardui
 `firmware_protocol.test.js` (`TPLC_PANEL_SIM`), `tests/ui_panel.py`.
 
 ### Eszközök közti kommunikáció: TáltosBus / TáltosNet, PUT/GET (Studio 0.6.0, fw 0.5.0 – a felhasználó kérésére, 2026-12-15)
-**Nevek** (a felhasználó döntése): **TáltosBus** = RS485 / Modbus RTU (ihlet: PROFIBUS), **TáltosNet** = WiFi (később W5500-as Ethernet)
+**Nevek** (a felhasználó döntése): **TáltosBus** = RS485 / Modbus RTU (ihlet: PROFIBUS), **TáltosNet** = WiFi vagy Ethernet (W5500)
 / Modbus TCP, 502-es port (ihlet: PROFINET); a gerinc mindkettőnél a Modbus. `COMM_KINDS` `{ rtu, wifi }` – a felületen ezek a nevek.
 **A PLC mint eszköz** (`device.mbServer = { tcp, rtu, unit, putget, wdMs, statusAddr, areas: [{ name, dir 'out'|'in', words, addr, comment }] }`,
 `mbServerOf`, alap: minden ki): átadási területek (PROFINET I-eszköz-szerűen), a regiszterek 0-tól folytonosan a sorrendben
@@ -431,7 +431,7 @@ visszhang kiszűrve; TáltosNet-szerver: `mbsTcpPoll` a hálózati taszkban (WiF
 postafiókon (`mbKind` 2) át fut, foglaltnál 06-os kivétel; TáltosNet-master `mtPoll` (partnerenként kapcsolat, mDNS/fix IP, egy kör
 olvasásai együtt kerülnek a `tcpShadow`-ba, írás csak RUN-ban, felügyelet és 3 időtúllépés után 5 s); PUT/GET: `pgDispatch` (loop) →
 RS485-ön a `tmb::Master` soron kívüli kérése (`jobPut`), TCP-n `pgx` → `pgPoll` (hálózati taszk); letöltés/MRES után a régi
-eredmény eldobva (`pgEpoch`). Az Ethernet (W5500) később a `netUp()`-ot bővíti – a WiFiClient/Server bármely lwIP-interfészen megy.
+eredmény eldobva (`pgEpoch`). Az Ethernet (W5500, fw 0.16.0) a `netUp()`-on át ugyanezt használja – a WiFiClient/Server bármely lwIP-interfészen megy.
 Morzsák: hálózat 7/8/9. `C_INFO` 216 bájt (@180..183 nulla – ott a panel 'THMI' jele): @184 kérések, @188 kivételek, @192 PUT/GET
 kiszolgálva, @212 hibás keret, @196 szerver-jelzők, @197 TCP-kliensek, @198 szerver-felügyelet, @199 partnerek, @200..203 állapotuk,
 @204/@208 saját PUT/GET sikeres/hibás (`link.js` `info().comm`, Diagnosztika). Napló: `DE_MODBUS` a = 0x40|partner.
@@ -525,8 +525,8 @@ olvassa vissza, `compareSig` sorai azonos / eltér / csak offline / csak online.
 
 ### Hálózati nézet: ETH- és WiFi-port, sávos vonalvezetés, Kapcsolatok nézet (Studio 0.10.1 – a felhasználó kérésére, 2026-12-18)
 A PLC-kártyán külön **ETH** (`plceth:<id>`) és **WiFi** (`plcnet:<id>`) port; a TáltosNet-interfész az egyiken él (`netIf.medium`
-'wifi' | 'eth', `plcMedium`/`plcTcpPort`). Vezetékes Ethernet csak `eth: true` katalógustételen – a firmware még nem kezeli a W5500-at,
-ezért egyik CPU sem kapta meg: az ETH-port látszik („ETH –”), de nem köthető. A panel portjai: RS485 / ETH / WiFi (`pnl:<id>:rtu|eth|wifi`,
+'wifi' | 'eth', `plcMedium`/`plcTcpPort`). Vezetékes Ethernet `hasEth(dev)` esetén (lásd „Vezetékes Ethernet: W5500”),
+különben az ETH-port látszik („ETH –”), de nem köthető. A panel portjai: RS485 / ETH / WiFi (`pnl:<id>:rtu|eth|wifi`,
 a `d.conn`-t a húzás kezdőportja adja); hálózati bekötéskor a master PLC alhálózatba kerül (TIA: két interfész összekötése PN/IE-t hoz
 létre), hálózati port az alhálózat zöld vonalára is húzható (`joinSubnet`). **Rajz** (`drawWires`): minden hálózat (alhálózat, RS485-busz,
 régi projekt közvetlen TCP-kapcsolata – `netNetworks`) egy vízszintes sín, a portokból (a kártya széléről) függőleges leágazás;
@@ -851,7 +851,7 @@ hwRise, hwFall }`, **nincs `gpio`** – új kód, ami a lábakat járja be, ezt 
 `tests/ui_simcpu.py`, `tests/ui_gyarlink.py`.
 
 ### Szimulációs eszközök, Ethernet a Táltos SIM-en, switch (Studio 0.21.0 – a felhasználó kérésére, 2026-12-24)
-A `taltos-sim` katalógustételen `eth: true`: az ETH-port köthető, új SIM PLC-n ez az alap (valódi CPU-n továbbra sincs W5500-támogatás). **Terepi eszköz Etherneten**: `mbdev.conn` 'rtu' | 'eth' + `ip`, ha a leíró engedi (`iface.tcp`, `iface.ip`); a fordító
+A `taltos-sim` katalógustételen `eth: true`: az ETH-port köthető, új SIM PLC-n ez az alap (valódi lapon: lásd „Vezetékes Ethernet: W5500”). **Terepi eszköz Etherneten**: `mbdev.conn` 'rtu' | 'eth' + `ip`, ha a leíró engedi (`iface.tcp`, `iface.ip`); a fordító
 az 'MBT1' függelékbe teszi név nélküli partnerként (host ''), eszközönként egy állapotbájttal (`fieldStatusCount`), firmware-csere nincs; `mbtLimits`: szimulált CPU-n 16 partner / 64 tétel, valódin 4 / 16. **Szimulációs eszközök** (`SIM_DEVS`, `BUILTIN_TDD`-ben `sim`): SIM-F, SIM-P, SIM-V;
 a szimulátorban a `simDevTick` futtatja (táp és EN jel a tulajdonságoknál kapcsolható), a `simComm` `devs`-e szolgálja ki; ha a Táltos Gyár hajtja az állapotbájtját (`gyarDrives`), a Studio a sajátját elengedi. **Switch**: `sol.devices` `{ type: 'netsw', model 'sw5'|'sw8'|'sw16', subnet }`
 (`SWITCH_MODELS`, `switchProblem`: 3 vezetékes eszköztől kell, portszám-ellenőrzés – figyelmeztetés). Teszt: `core.test.js`, `tests/ui_simdev.py`.
@@ -895,8 +895,19 @@ nyílnak meg, a kiosztás ugyanaz). Ha egy hardver elkészül: `planned` le, és
 **Bővítők** (`EXT_MODULES`, csak nyers lapon; Eszközkonfiguráció → `#ext-card`, `extSection`): `rs485` (= `device.modbus`), `eth` W5500 (`device.w5500 = { sclk, miso, mosi, cs }`), `ai` ADS1115 (4 `AIX` sor, legfeljebb 4 modul), `io` MCP23017
 (16 sor a `device.pins`-ben: `{ addr, kind DI|DO, mcp: 0x20..0x27, ch: 0..15 }`, **nincs `gpio`** – `isMcp`; legfeljebb 8), `pfail`. Ajánlott lábak: `EXT_PINS` (laponként; a csoportok egymással nem ütköznek, `core.test.js` ellenőrzi), `extPlan` (lábak +
 az útban lévő sorok), `addExt` / `removeExt`, `extsOf`, `busPinsOf` (a buszok lábai), `defaultPins` (alapértelmezés a bővítők megtartásával). MCP23017: a GPA7 / GPB7 az újabb adatlap szerint csak kimenet, a kiosztások (`MCP_LAYOUTS`) ehhez igazodnak.
-**A firmware a W5500-at és az MCP23017-et még nem kezeli** (`fw: false`): egyik sem kerül a programképbe, a szimulátorban élnek, a kártya, a fordító és a letöltés előtti ellenőrzés jelzi. Ha elkészül a firmware-ben: programkép-függelék, `minFirmware`, `fw: true`.
+**A firmware az MCP23017-et még nem kezeli** (`fw: false`): nem kerül a programképbe, a szimulátorban él, a kártya, a fordító és a letöltés előtti ellenőrzés jelzi. Ha elkészül a firmware-ben: programkép-függelék, `minFirmware`, `fw: true`. A W5500 fw 0.16.0-tól él, de nem minden lapon: `extFw(t, dev)` (`noFw`: C3, C6).
 Van-e Ethernet: `hasEth(dev)` (katalógustétel `eth` vagy nyers lap `w5500`-zal) – ne a katalógust nézd. Switch a PLC-térben továbbra sincs (`switchProblem` ott nem jelez). Teszt: `core.test.js`, `tests/ui_ext.py`.
+
+### Vezetékes Ethernet: W5500 (Studio 0.27.0, fw 0.16.0 – a felhasználó kérésére, 2026-12-25)
+Az Arduino-ESP32 `ETH` könyvtárával, **csak ESP32-S3-on és klasszikus ESP32-n** (`TPLC_ETH` a .ino elején): a meghajtó 85–95 kB, és az 1 310 720 bájtos alkalmazás-partícióba a C6-on (105 %) és a C3-on (103 %)
+nem fér be. Mért méretek fw 0.16.0-val: S3 92,8 %, WROOM 96,8 %, C6 97,8 % és C3 96,1 % (Ethernet nélkül) – **a WROOM-on és a C6-on kevés a tartalék**. A C6-hoz új partíciós séma kellene; ez a felhasználó döntése (a LittleFS törlődik, USB-s feltöltés kell).
+**'ETH1'** függelék a HWI1 után, a lánc végén (9 bájt: jelzők bit0 = a TáltosNet-interfész az Ethernet-porton él, `netIf.medium`; SCLK MISO MOSI CS), `ethTrailer`; csak ha `ethOnDevice(dev)` = van lábkiosztás (`ethPinsOf`: nyers lapon `device.w5500`, kész CPU-n a katalógustétel
+`ethPins`-e) és a lap firmware-e kezeli. **Az S3EC-nek a végleges kapcsolási rajz után `ethPins` kell**, addig figyelmeztetést ad. `minFirmware` 0.16.0. Firmware: `/eth.cfg` ('ETD1', letöltéskor íródik; program nélkül és MRES után is megmarad, a modul nélküli program kikapcsolja), `ethPinsOk`,
+`ethApply`/`ethPoll` a hálózati taszkban: nincs INT láb (5 ms-os lekérdezés), RST az EN-ről, 10 MHz SPI (S3: SPI2, WROOM: SPI3/VSPI); ha a modul nem válaszol, 10 s-onként újra. A projekt IP-címe egyszerre egy porté: `ethPrimary()` = az Etherneté, ilyenkor a WiFi DHCP-t használ, különben
+fordítva; elsődlegesként az Ethernet az alapértelmezett útvonal. A `netUp()` az Ethernetet is nézi, így webszerver, HMI, mérnöki hozzáférés, OTA, Modbus TCP, panel, PUT/GET, NTP kikapcsolt WiFi mellett is megy; a hozzáférési szabályok ugyanazok, mint WiFin.
+`C_NET_INFO` 168 bájt: @148 állapot (0 nincs beállítva, 1 indul, 2 a modul nem válaszol, 3 nincs kábel, 4 nincs IP, 5 kapcsolódva, 255 a lap nem tudja), @149 elsődleges, @150 ip, @154 MAC, @160 Mbit/s, @161 duplex; `link.netInfo().eth`, `ethStatusText`. Napló: `DE_ETH` (16). PC-s teszt: `TPLC_SIM_ETH=1`.
+Studio: Eszközkonfiguráció → TáltosNet-interfész „Port” (`data-nif="medium"`), Online kapcsolat → Interfész: Ethernet (`S.netVia`, `viaW()`/`viaN()`), élő állapot a „Hálózati és biztonsági beállítások” ablakban (`#net-ethstate`) és a Diagnosztikában. **Valódi W5500-zal még nem próbált.**
+Szintaxis: `-DCONFIG_IDF_TARGET_ESP32S3` a mock_arduino-val. Teszt: `core.test.js`, `firmware_protocol.test.js`, `tests/ui_ext.py`, `tests/ui_netconn.py`.
 
 ### Színes projektfa-ikonok (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20)
 A projektfa saját, kétszínű ikonkészletet kap (`TI` a ui.js-ben, `tiSvg`, osztály `tic`; rögzített színek, világos és sötét módban is

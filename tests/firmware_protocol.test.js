@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.15.0');
+  assert.strictEqual(info.firmware, '0.16.0');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
 
@@ -835,7 +835,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.15.0');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.16.0');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -884,7 +884,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
     await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
     assert.strictEqual((await L2.netInfo()).users, 3);
-    assert.strictEqual((await NL.info()).firmware, '0.15.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    assert.strictEqual((await NL.info()).firmware, '0.16.0', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
     await NL.trustDel('01020304');
     assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');
@@ -929,6 +929,33 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.ok(calls.includes('/api/logout'));
     f.p.kill('SIGKILL'); await sleep(50);
     console.log('  ok  mérnöki hozzáférés WiFin: bekapcsolás USB-n, csak mérnök, letöltés/RUN/olvasás, USB-s parancsok tiltva, OTA (CRC, ESP-kép, újraindulás); megbízható gépek (párosítás USB-n, aláírás, visszajátszás, titkosítás, visszavonás)');
+  })();
+
+  // ---- Vezetékes Ethernet (fw 0.16.0): 'ETH1' a programképből, /eth.cfg, C_NET_INFO @148 ----
+  await (async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-eth-')), env = { TPLC_FS: dir, TPLC_SIM_ETH: '1' };
+    let f = startFw(env), L = f.link;
+    let ni = await L.netInfo(); assert.deepStrictEqual([ni.eth.code, ni.eth.primary], [0, false], 'alapból nincs beállítva');
+    const s = T.createSolution('E'), p = T.createPlc('esp32s3-devkit', 'PLC_1'); s.devices.push(p); T.normalizeSolution(s);
+    T.addExt(s, p, 'eth'); p.device.pins = []; Object.assign(p.device.netIf, { medium: 'eth', ip: '192.168.7.20' });
+    const comp = () => { const r = T.compileProject(p, T.plcContext(s, p)); assert.ok(r.ok, JSON.stringify(r.errors)); return r; };
+    await L.download(comp().image);
+    ni = await L.netInfo(); assert.deepStrictEqual([ni.eth.code, ni.eth.primary, ni.eth.ip, ni.eth.speed, ni.eth.duplex, ni.wifi], [5, true, '192.168.7.20', 100, true, false], 'WiFi nélkül is él: ' + JSON.stringify(ni.eth));
+    assert.ok(fs.existsSync(path.join(dir, 'eth.cfg')));
+    // újraindulás és MRES után is megmarad (a PLC a kábelen elérhető marad)
+    f.p.kill('SIGKILL'); await sleep(50); f = startFw(env); L = f.link;
+    assert.strictEqual((await L.netInfo()).eth.ip, '192.168.7.20');
+    await L.memReset(); assert.deepStrictEqual([(await L.netInfo()).eth.code, (await L.netInfo()).eth.primary], [5, true], 'MRES után');
+    // a WiFi-porton élő interfésznél az Ethernet DHCP-t használ
+    p.device.netIf.medium = 'wifi'; await L.download(comp().image);
+    ni = await L.netInfo(); assert.deepStrictEqual([ni.eth.primary, ni.eth.ip, ni.ipCfg.ip], [false, '192.168.0.50', '192.168.7.20']);
+    // a modul nélküli program kikapcsolja
+    T.removeExt(p, 'eth'); await L.download(comp().image); assert.strictEqual((await L.netInfo()).eth.code, 0);
+    f.p.kill('SIGKILL'); await sleep(50);
+    f = startFw({ TPLC_FS: dir }); T.addExt(s, p, 'eth'); await f.link.download(comp().image);
+    ni = await f.link.netInfo(); assert.strictEqual(ni.eth.code, 2); assert.ok(/nem válaszol/.test(ni.eth.status), 'a modul nincs a buszon');
+    f.p.kill('SIGKILL'); await sleep(50);
+    console.log('  ok  vezetékes Ethernet: a programképből, WiFi nélkül is, újraindulás és MRES után megmarad, DHCP / projektcím, hiányzó modul');
   })();
 
   // ---- TáltosNet-interfész (fw 0.8.0): IP-cím és eszköznév a projektből, online kiosztás, /proj.sig ----
