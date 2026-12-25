@@ -1561,4 +1561,45 @@ test('Klímavezérlők: szimulációs eszköz RS485-ön és Etherneten, switch (
   // valódi lapon a firmware kerete (4 partner) marad
   assert.deepStrictEqual([T.mbtLimits(plc.device), T.mbtLimits(T.createPlc('taltos-c6c', 'A').device)], [[16, 64], [4, 16]]);
 });
+// ---- Kommunikációs leírás (Studio 0.25.0): a kézikönyv adatai a kóddal egyeznek, a példa FB-je úgy működik, ahogy a leírás állítja ----
+test('Kommunikációs leírás: mintakeretek, regiszterek, állapotszó', () => {
+  const T = require('../app/src/core.js'), md = require('fs').readFileSync(require('path').join(__dirname, '../docs/Eszkozkommunikacio_kezikonyv.md'), 'utf8');
+  const hex = (s) => s.split(' ').map((x) => parseInt(x, 16)), str = (b) => b.map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+  const crc = (b) => { let c = 0xFFFF; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >> 1) ^ 0xA001 : c >> 1; } return [c & 0xFF, c >> 8]; };
+  const rows = [...md.matchAll(/^\| ([^|]+) \| `((?:[0-9A-F]{2} )+[0-9A-F]{2})` \| `((?:[0-9A-F]{2} )+[0-9A-F]{2})` \|$/gm)].map((m) => [m[1], hex(m[2]), hex(m[3])]);
+  assert.strictEqual(rows.length, 7);
+  for (const [n, q, a] of rows) for (const f of [q, a]) assert.deepStrictEqual(f.slice(-2), crc(f.slice(0, -2)), n + ': CRC ' + str(crc(f.slice(0, -2))));
+  // a SIM-F sorai a szimulált eszközön, sorban
+  const d = T.simDevice('taltos-sim-futes'), step = (s, o) => { for (let i = 0; i < s * 10; i++) T.simDevStep(d, 0.1, Object.assign({ power: true, en: true }, o)); }, word = () => { const r = T.simDevPdu(d, [4, 0, 0, 0, 2]); return r[2] << 8 | r[3]; };
+  step(0.1); T.simDevPdu(d, [6, 0, 0, 0, 0]);
+  const sim = rows.filter((r) => r[1][0] === 11); assert.strictEqual(sim.length, 4);
+  for (const [n, q, a] of sim) { assert.strictEqual(str(T.simDevPdu(d, q.slice(1, -2))), str(a.slice(1, -2)), n); step(2.5); }
+  // állapotszó-táblázat
+  const says = (w, t) => assert.ok(new RegExp('^\\| `16#' + w.toString(16).toUpperCase().padStart(4, '0') + '` \\| ' + t, 'm').test(md), t + ' ' + w.toString(16));
+  T.simDevPdu(d, [6, 0, 0, 5, 0xDC]); step(1); says(word(), 'dolgozik'); step(4); says(word(), 'készen áll, de a PLC nem küld alapjelet');
+  T.simDevPdu(d, [6, 0, 0, 0, 0]); says(word(), 'készen áll, engedélyezve'); step(0.1, { en: false }); says(word(), 'készen áll, de hiányzik az EN'); step(0.1, { hot: true }); says(word(), 'túlmelegedett');
+  T.SIM_DEV_BITS.forEach((b, k) => assert.ok(md.includes(`| %In.${k} | \`16#${(1 << (8 + k)).toString(16).padStart(4, '0')}\` | ${b} |`), b));
+  // gyári adatok, minden szimulációs eszköznek és az XY-MD02-nek van fejezete
+  const K = Object.values(T.SIM_DEVS), row = (t, f) => assert.ok(md.includes(`| ${t} | ${K.map(f).join(' | ')} |`), t);
+  row('Névleges érték', (k) => k.rated); row('Mértékegység', (k) => k.unit); row('Gyári slave-cím (RS485)', (k) => k.slave); row('Gyári IP-cím (Ethernet)', (k) => '`' + k.ip + '`'); row('Kész blokk', (k) => '`' + k.fb + '`');
+  for (const m of K.map((k) => k.model).concat('XY-MD02')) assert.ok(new RegExp('^## .*' + m, 'm').test(md), m);
+  const xy = T.BUILTIN_TDD.find((t) => t.id === 'xy-md02'); for (const p of xy.points) assert.ok(md.includes(`| ${p.reg} | 0${p.fc} | ${p.label} |`), p.label);
+  for (const c of ['8090', '80A0', '80A1', '80B1', '80C0']) assert.ok(md.includes('| `16#' + c + '` |'), c);
+});
+test('Példa: Fűtésvezérlő saját FB-vel (a kommunikációs leírás 5. fejezete)', () => {
+  const T = require('../app/src/core.js'); global.TPLC = global.TPLC || T;
+  const vmod = require('vm'), ctx = { self: { TPLC: T } }; vmod.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '../app/src/examples.js'), 'utf8'), ctx);
+  const sol = T.normalizeSolution(JSON.parse(JSON.stringify(ctx.self.TPLC_EXAMPLES.find((x) => x.id === 'sajat-fb').make()))), plc = sol.devices[0], f = sol.devices[1];
+  const c = T.compileProject(plc, T.plcContext(sol, plc)); assert.deepStrictEqual(c.errors.concat(c.warnings).map((e) => e.msg), []);
+  const vm = new T.VM(); vm.load(c.image); const I = vm.mem[0], Q = vm.mem[1], M = vm.mem[2], w = (o) => M[o] << 8 | M[o + 1], set = (v) => { M[200] = v >> 8 & 255; M[201] = v & 255; };
+  const devs = [{ conn: f.conn, slave: f.slave, sim: T.simDevice(f.tdd) }]; let now = 1000;
+  const run = (s, o) => { for (let i = 0; i < s * 10; i++) { now += 100; T.simDevStep(devs[0].sim, 0.1, Object.assign({ power: true, en: true }, o)); T.simComm([{ plc, vm, run: true, devs }], now); I[0] = 1; vm.scan(now * 1000); if (vm.error) throw new Error(vm.error); } };
+  const see = () => [w(204), Q[0] & 1, Q[0] >> 1 & 1, w(202)];   // Teljesitmeny, Uzem, Hiba, HibaKod
+  run(4); assert.deepStrictEqual(see(), [1500, 1, 0, 0]);
+  set(5000); run(4); assert.deepStrictEqual(see(), [3000, 1, 0, 0]);
+  set(-1); run(4); assert.deepStrictEqual(see(), [0, 0, 0, 0]); set(1500); run(4);
+  run(2, { en: false }); assert.deepStrictEqual(see(), [0, 0, 0, 0]);
+  run(8, { power: false }); assert.deepStrictEqual(see(), [0, 0, 1, 0x80A0]);
+  run(8); assert.deepStrictEqual(see(), [1500, 1, 0, 0]);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

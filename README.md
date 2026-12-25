@@ -45,6 +45,9 @@ Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztik�
 
 - [PUT/GET – adatcsere két PLC között TáltosNeten](docs/PUT_GET_kezikonyv.md) – lépésről lépésre: IP-cím a projektben,
   közös alhálózat, kapcsolat, GET/PUT utasítás, letöltés, megfigyelés, hibakeresés. A Studióban: Súgó → **PUT/GET kézikönyv**.
+- [Eszközök funkcióblokkjai](docs/Eszkozblokkok_kezikonyv.md) – terepi eszköz vezérlése kész FB-vel.
+- [Hálózati eszközök kommunikációs leírása](docs/Eszkozkommunikacio_kezikonyv.md) – a klímavezérlők és az XY-MD02 regiszterei,
+  állapotszava, hibakódjai és bekötése, és hogyan írj hozzájuk saját FB-t.
 
 ## Gyors indulás (Windows)
 
