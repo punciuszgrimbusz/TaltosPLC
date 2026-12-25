@@ -824,6 +824,15 @@ table.vgrid tr.gsel td.num { background: var(--sel); color: #fff; }
 .splitter.sp-v { width: 6px; cursor: col-resize; }
 .splitter.sp-h { height: 6px; cursor: row-resize; }
 .splitter:hover, .splitter.on { background: var(--sel); opacity: .45; }
+/* Húzható oszlopszélességek (colsize.js, Studio 0.25.1) */
+table.cw { table-layout: fixed; }
+table.cw th, table.cw td { overflow: hidden; text-overflow: ellipsis; }
+table.cw th { white-space: nowrap; }
+table.cw td:has(> .g-fill) { overflow: visible; }
+table.cw td input, table.cw td select { min-width: 0; max-width: 100%; }
+.cw-host { overflow-x: auto; padding-bottom: 5px; }
+.cw-line { position: fixed; z-index: 1001; width: 2px; background: var(--sel); pointer-events: none; }
+body.cw-over th { cursor: col-resize !important; }
 body.resizing-v, body.resizing-v * { cursor: col-resize !important; user-select: none !important; }
 body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select: none !important; }
 /* TIA „Bemenet beszúrása” jel a bővíthető dobozokon (ADD, MUL, AND, MOVE, MUX, ÉS/VAGY kapu…) */
