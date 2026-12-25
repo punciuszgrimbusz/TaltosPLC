@@ -120,7 +120,7 @@ with sync_playwright() as p:
     if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     names = [t['name'] for t in pg.evaluate('window.TaltosStudio.S.project.tags')]
     ok('FirstScan' in names and 'Clock_1Hz' in names, 'FirstScan, Clock_1Hz … felvéve a PLC-változók közé')
-    pg.locator('.syscard:not(#retain-card):not(#modbus-card):not(#comm-card):not(#netif-card):not(#clock-card)').screenshot(path=f'{out}/move_03_sysmem.png')
+    pg.locator('.syscard:not(#retain-card):not(#modbus-card):not(#comm-card):not(#netif-card):not(#clock-card):not(#ext-card)').screenshot(path=f'{out}/move_03_sysmem.png')
     # 0.5.5: automatikus címzés – saját változó az órajel-bájtra → az órajel-memória magától szabad bájtra kerül, a változói követik
     cb = pg.evaluate('window.TaltosStudio.S.project.device.clockMem.byte')
     pg.evaluate('(b) => { const st = window.TaltosStudio; st.mutate(() => { st.S.project.tags.push({ name: "Sajat_bajt", type: "Byte", addr: "%MB" + b, comment: "" }); }); st.renderAll(); }', cb); pg.wait_for_timeout(300)
@@ -135,8 +135,8 @@ with sync_playwright() as p:
     ok(pg.evaluate('window.TaltosStudio.S.project.device.retainM') == 8, 'remanens M-bájtok: 8')
     pg.locator('#retain-card').screenshot(path=f'{out}/move_07_retain.png')
     # 8. ADS1115 0–10 V analóg bemenet
-    pg.click('#add-aix'); pg.wait_for_timeout(300)
-    ok(pg.locator('select.aix-sel').count() == 1 and pg.locator('#i2c-sda').count() == 1, 'ADS1115-csatorna felvéve, I2C lábak láthatók')
+    pg.click('[data-extadd=ai]'); pg.wait_for_timeout(300)
+    ok(pg.locator('select.aix-sel').count() == 4 and pg.locator('#i2c-sda').count() == 1, 'ADS1115-modul (4 csatorna) felvéve, I2C lábak láthatók')
     ok(pg.locator('#i2c-sda').input_value() == '22' and pg.locator('#i2c-scl').input_value() == '23', 'I2C alap: SDA GPIO22, SCL GPIO23')
     res = pg.evaluate('(() => { const c = window.TPLC.compileProject(JSON.parse(JSON.stringify(window.TaltosStudio.S.project))); return [c.errors.filter((e) => e.where === "device").length, c.minFirmware]; })()')
     ok(res[0] == 0 and res[1] in ('0.2.7', '0.14.0'), 'eszközkonfiguráció hibátlan, minFirmware 0.2.7 (látható időzítő-példánnyal 0.14.0) ' + str(res))

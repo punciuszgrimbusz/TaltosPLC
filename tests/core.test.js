@@ -735,17 +735,17 @@ test('Eszközleírók (.tdd) és terepi eszközök a hálózaton', () => {
   assert.ok(E.plcContext(sol, plc).fieldErrors.some((e) => /4800 baudon/.test(e.msg)));
   plc.device.modbus.baud = 19200; assert.ok(E.compileProject(plc, E.plcContext(sol, plc)).ok, 'az XY-MD02 19200-at is tud');
   // RS485 nélküli CPU (Táltos C6) → a fordító jelzi; régi (típus nélküli) C6-on a GPIO6-os bemenet lábütközés
-  const plc2 = E.createPlc('esp32c6-supermini', 'PLC_2'); sol.devices.push(plc2);
+  const plc2 = E.createPlc('taltos-c6', 'PLC_2'); sol.devices.push(plc2);
   const d3 = E.createFieldDevice(sol, X); d3.master = plc2.id; sol.devices.push(d3); E.assignFieldAddrs(sol, plc2, d3);
   assert.ok(E.compileProject(plc2, E.plcContext(sol, plc2)).errors.some((e) => /Táltos C6 típusnak nincs RS485/.test(e.msg)));
   delete plc2.device.cpu;
   assert.ok(E.compileProject(plc2, E.plcContext(sol, plc2)).errors.some((e) => /Modbus TX: a GPIO6/.test(e.msg)));
-  // migráció: típus nélküli C6, amelyre eszköz van kötve → Táltos C6C; anélkül Táltos C6
+  // migráció: típus nélküli C6, amelyre eszköz van kötve → Táltos C6C; anélkül a nyers lap
   const mig = E.normalizeSolution(JSON.parse(JSON.stringify(sol)));
   assert.strictEqual(E.plcsOf(mig).find((x) => x.id === plc2.id).device.cpu, 'taltos-c6c');
   const lone = E.toSolution(E.createProject()); E.normalizeSolution(lone);
   assert.strictEqual(E.plcsOf(lone)[0].device.cpu, 'esp32c6-supermini');
-  assert.strictEqual(E.catalogOf(E.plcsOf(lone)[0].device).name, 'Táltos C6');
+  assert.strictEqual(E.catalogOf(E.plcsOf(lone)[0].device).name, 'ESP32-C6 SuperMini');
   const s3c = E.createPlc('taltos-s3c', 'S3'); 
   assert.strictEqual(s3c.device.pins.filter((x) => x.kind === 'DI').length, 12); assert.strictEqual(s3c.device.pins.filter((x) => x.kind === 'DO').length, 10);
   assert.ok(E.compileProject(s3c).ok, 'az S3C alapkiosztása hibátlan');
@@ -1601,5 +1601,45 @@ test('Példa: Fűtésvezérlő saját FB-vel (a kommunikációs leírás 5. feje
   run(2, { en: false }); assert.deepStrictEqual(see(), [0, 0, 0, 0]);
   run(8, { power: false }); assert.deepStrictEqual(see(), [0, 0, 1, 0x80A0]);
   run(8); assert.deepStrictEqual(see(), [1500, 1, 0, 0]);
+});
+test('Eszközpaletta és bővítők a nyers lapokon (0.26.0)', () => {
+  const T = require('../app/src/core.js'), C = T.DEVICE_CATALOG.plc, free = C.filter((c) => !c.planned && !T.PROFILES[c.profile].virtual).map((c) => c.key);
+  assert.deepStrictEqual(free, ['taltos-c6c', 'esp32c3-supermini', 'esp32c6-supermini', 'esp32s3-devkit', 'esp32-devkit']);
+  assert.deepStrictEqual(C.filter((c) => c.planned).map((c) => c.key), ['taltos-c6', 'taltos-s3', 'taltos-s3c', 'taltos-s3ec']);
+  const TYPES = Object.keys(T.EXT_MODULES), comp = (sol, p) => T.compileProject(p, T.plcContext(sol, p)), mk = (k) => { const s = T.createSolution('B'), p = T.createPlc(k, 'PLC_1'); s.devices.push(p); T.normalizeSolution(s); return [s, p]; };
+  // tervezett CPU-s régi projekt változatlanul megnyílik
+  { const [s, p] = mk('taltos-s3'), q = T.normalizeSolution(JSON.parse(JSON.stringify(s))).devices[0]; assert.strictEqual(q.device.cpu, 'taltos-s3'); assert.deepStrictEqual(q.device.pins, p.device.pins); }
+  for (const c of C.filter((x) => x.raw)) {
+    // bármilyen sorrendben, akár mind együtt: nincs lábütközés, és minden láb a lapon létezik
+    for (const order of [TYPES, TYPES.slice().reverse()]) {
+      const [s, p] = mk(c.key), d = p.device, prof = T.PROFILES[c.profile];
+      for (const t of order) { assert.ok(T.addExt(s, p, t), c.key + ' ' + t); const r = comp(s, p); assert.ok(r.ok, c.key + ' ' + t + JSON.stringify(r.errors)); }
+      const bus = [...T.busPinsOf(d).keys()]; assert.strictEqual(bus.length, 8); for (const g of bus) assert.ok(prof.gpios.includes(g) && !prof.reserved[g] && !(prof.bootNoise || {})[g], c.key + ' GPIO' + g);
+      for (const [k] of T.ETH_LINES) if (k !== 'cs') assert.ok(!prof.strapping.includes(d.w5500[k]));
+      assert.ok(T.hasEth(d) && !T.extPlan(d, 'ai').full && T.extPlan(d, 'eth').full);
+      // az I/O-bővítő nem kerül a programképbe, a többi láb igen
+      const h = T.readImageHeader(comp(s, p).image); assert.strictEqual((h.tableAt - h.pinsAt) / 5, d.pins.filter((x) => x.gpio !== undefined).length);
+      // mentés–betöltés és az alapértelmezett kiosztás megtartja
+      const q = T.normalizeSolution(JSON.parse(JSON.stringify(s))).devices[0]; assert.deepStrictEqual([q.device.w5500, q.device.i2c, q.device.pins], [d.w5500, d.i2c, d.pins]);
+      const n = T.extsOf(d).length; d.pins = T.defaultPins(d); assert.strictEqual(T.extsOf(d).length, n); assert.ok(comp(s, p).ok);
+      for (const t of TYPES) for (const x of T.extsOf(d).filter((y) => y.t === t)) T.removeExt(p, t, x.adr);
+      assert.deepStrictEqual([T.extsOf(d).length, T.hasEth(d)], [0, false]);
+    }
+  }
+  const [s, p] = mk('esp32c6-supermini'), d = p.device;
+  assert.deepStrictEqual(T.extPlan(d, 'rs485').clash.map((x) => x.addr), ['%I0.6', '%I0.7']);
+  // két analóg modul és nyolc I/O-bővítő: egymás utáni címek; a szimulátorban az I/O-bővítő be- és kimenete él
+  assert.ok(T.addExt(s, p, 'ai') && T.addExt(s, p, 'ai')); assert.deepStrictEqual(T.extsOf(d).map((x) => x.adr), [0x48, 0x49]);
+  assert.ok(T.addExt(s, p, 'io')); const io = d.pins.filter(T.isMcp), i = io.find((x) => x.kind === 'DI'), q = io.find((x) => x.kind === 'DO');
+  p.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: i.addr }, { t: 'O', k: '=', op: q.addr }])];
+  let r = comp(s, p); assert.ok(r.ok && r.warnings.some((w) => /MCP23017/.test(w.msg)));
+  const vm = new T.VM(); vm.load(r.image); const a = T.parseAddress(i.addr), b = T.parseAddress(q.addr); vm.mem[0][a.offset] |= 1 << a.bit; vm.scan(0); assert.ok(vm.mem[1][b.offset] >> b.bit & 1);
+  for (const L of Object.keys(T.MCP_LAYOUTS)) { const rows = T.mcpRows(s, p, 0x20, L); assert.strictEqual(rows.length, 16); assert.ok(!rows.some((x) => x.kind === 'DI' && (x.ch & 7) === 7), 'GPA7 / GPB7 nem bemenet'); assert.strictEqual(new Set(rows.map((x) => x.addr)).size, 16); }
+  // hibák: kézzel átírt, ütköző lábak
+  T.addExt(s, p, 'eth'); d.w5500.cs = 22; assert.ok(comp(s, p).errors.some((e) => /Ethernet CS: a GPIO22 az I2C lába/.test(e.msg)));
+  d.w5500.cs = 15; assert.ok(comp(s, p).errors.some((e) => /Ethernet CS: a GPIO15 már a lábkiosztás/.test(e.msg)));
+  T.addExt(s, p, 'rs485'); d.w5500.cs = 6; assert.ok(comp(s, p).errors.some((e) => /az RS485 lába/.test(e.msg)));
+  // más lapra váltva a bővítők és az I2C-lábak nem öröklődnek
+  T.setCpu(p, 'esp32c3-supermini'); assert.ok(!d.w5500 && !d.i2c && d.modbus.tx === 6 && !T.extsOf(d).some((x) => x.t !== 'rs485'));
 });
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

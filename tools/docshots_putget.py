@@ -8,7 +8,7 @@ out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'docs', 'img', 'p
 os.makedirs(out, exist_ok=True)
 url = 'file://' + os.path.join(root, 'dist', 'TaltosPLC.html')
 PROJ = """() => { const T = window.TPLC; const sol = T.createSolution('PUT_GET_pelda');
-  const k = T.createPlc('taltos-c6c', 'PLC_C6C'), s = T.createPlc('taltos-s3', 'PLC_S3');
+  const k = T.createPlc('taltos-c6c', 'PLC_C6C'), s = T.createPlc('esp32s3-devkit', 'PLC_S3');
   sol.subnets = [{ id: 'sn1', name: 'TaltosNet_1' }];
   k.device.netIf = Object.assign(T.netIfOf(k.device), { ipMode: 'project', ip: '192.168.0.10', mask: '255.255.255.0', subnet: 'sn1' }); k.device.host = 'plc-c6c';
   s.device.netIf = Object.assign(T.netIfOf(s.device), { ipMode: 'project', ip: '192.168.0.20', mask: '255.255.255.0', subnet: 'sn1' }); s.device.host = 'plc-s3';
