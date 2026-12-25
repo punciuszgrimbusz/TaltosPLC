@@ -61,7 +61,7 @@ with sync_playwright() as p:
             if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(200)
         ok(S('return S.compiled.errors.length') == 0 and pg.locator('.ext').count() == len(types), k + ': a bővítők együtt is hibátlanok')
         s3 = k != 'esp32c3-supermini'
-        ok((pg.locator('[data-ext=eth] .ext-plan').count() == 0) == s3 and S('return !!S.compiled.eth') == s3, k + (': az Ethernet a valódi lapon is él' if s3 else ': nincs Ethernet'))
+        ok(pg.locator('[data-ext=eth]').count() == int(s3) and pg.locator('[data-ext=eth] .ext-plan').count() == 0 and S('return !!S.compiled.eth') == s3, k + (': az Ethernet a valódi lapon is él' if s3 else ': nincs Ethernet'))
         if k == 'esp32s3-devkit':
             pg.locator('[data-nif=medium]').select_option('eth'); pg.wait_for_timeout(300)
             ok(S('return S.compiled.eth.primary') and 'ezen a porton' in pg.locator('[data-ext=eth]').inner_text(), 'TáltosNet-interfész az Ethernet-portra téve')
