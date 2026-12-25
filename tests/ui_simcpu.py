@@ -17,7 +17,7 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.goto(url); pg.wait_for_timeout(400)
     pg.evaluate('''() => { const T = TPLC, p = T.createProject(); p.tags = [{ name: 'Be', type: 'Bool', addr: '%I0.0' }, { name: 'Tavoli', type: 'Bool', addr: '%I12.3' }, { name: 'Ki', type: 'Bool', addr: '%Q0.0' }];
-      p.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"Tavoli"' }, { t: 'O', k: '=', op: '"Ki"' }])]; TaltosStudio.loadProject(p, 's.taltos'); }''')
+      p.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"Tavoli"' }, { t: 'O', k: '=', op: '"Ki"' }])]; TaltosStudio.loadProject(p, 's.taltos', null, 'sim'); }''')
     D = lambda e: pg.evaluate('() => { const d = TaltosStudio.S.project.device; return ' + e + '; }')
     pg.click('#tree .ti:has-text("Eszközkonfiguráció")'); pg.wait_for_timeout(200)
     # CPU-váltás: a használt távoli cím is kap modult

@@ -1441,6 +1441,18 @@ test('Szimulált CPU (Táltos SIM): modulsor, címek, CPU-váltás (0.18.0)', ()
   // más CPU-n nem jelenik meg a modulsor
   assert.ok(!T.isVirtual(T.normalizeProject(T.createProject()).device));
 });
+test('A Studio két tere: a projekt tere, fiktív eszközök (0.22.0)', () => {
+  const mk = (cpu, space) => { const s = E.createSolution('P'); if (space) s.space = space; s.devices.push(E.createPlc(cpu, 'PLC_1')); return s; };
+  assert.strictEqual(E.normalizeSolution(mk('taltos-c6c')).space, undefined, 'régi projekt: a UI dönt');
+  assert.strictEqual(E.normalizeSolution(mk('taltos-c6c', 'xyz')).space, undefined);
+  for (const k of ['sim', 'plc']) assert.strictEqual(E.normalizeSolution(mk('taltos-c6c', k)).space, k);
+  // fiktív eszközzel mindig Gyakorlótér, és semmi nem vész el
+  const a = mk('taltos-c6c', 'plc'); a.devices.push(E.createPlc(E.SIM_CPU, 'PLC_2'), E.createSwitch(a, 'sw5'));
+  a.devices.push(E.createFieldDevice(a, E.BUILTIN_TDD.find((t) => t.id === 'taltos-sim-futes'), 'F1'), E.createFieldDevice(a, E.BUILTIN_TDD.find((t) => t.id === 'xy-md02'), 'E1'));
+  const n = E.normalizeSolution(JSON.parse(JSON.stringify(a)));
+  assert.strictEqual(n.space, 'sim'); assert.strictEqual(n.devices.length, 5);
+  assert.deepStrictEqual(E.fictiveOf(n).map((d) => (d.device ? d.device.name : d.name)), ['PLC_2', a.devices[2].name, 'F1']);
+});
 test('Klímavezérlők: szimulációs eszköz RS485-ön és Etherneten, switch (0.21.0)', () => {
   const T = require('../app/src/core.js');
   const sol = T.normalizeSolution(T.createSolution('Klima'));

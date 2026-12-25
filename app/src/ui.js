@@ -45,6 +45,7 @@
     device: svgI('<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
     tags: svgI('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h18M3 14h18M9 4v16"/>'),
     watch: svgI('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    sim: svgI('<path d="M3 21V10l6 4v-4l6 4V4h5v17z"/><path d="M7 17.5h.01M11.5 17.5h.01M16 17.5h.01"/>'),
     hmi: svgI('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><circle cx="8" cy="10.5" r="2"/><path d="M13 9h5M13 12h3"/>'),
     screen: svgI('<rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M7 9h4v4H7zM14 9h3M14 12h3"/>'),
     block: svgI('<path d="M5 3v18M19 3v18M5 8h14M5 16h14"/>'),
@@ -135,6 +136,7 @@
   // Állapot
   // ==================================================================
   const S = {
+    space: null,       // a választott tér (0.22.0): 'sim' = Gyakorlótér, 'plc' = PLC-tér, null = még a térválasztó látszik
     sol: null,         // a teljes projekt (v2: több eszköz)
     project: null,     // az aktív PLC adatai (device, tags, blocks, watch, hmi) – null, ha nincs PLC
     sims: {},          // PLC-nkénti szimulátor (PLCSIM-példány)
@@ -199,11 +201,22 @@
   // Projekt-módosítás, visszavonás, automatikus mentés
   // ==================================================================
   let autosaveTimer = null;
+  // A Studio két tere (0.22.0 – a felhasználó kérésére, 2026-12-25): a nyitott projekt tere, projekt nélkül a kezdőlapon választott
+  const practice = () => (S.sol ? S.sol.space : S.space) === 'sim';
+  const spaceName = (k) => T.SPACES[k].name;
   function snapUndo() { return JSON.stringify({ sol: S.sol, a: S.project ? S.project.id : null }); }
   function restoreUndo(js) {
     const d = JSON.parse(js);
     S.sol = d.sol;
     S.project = plcById(d.a) || plcs()[0] || null;
+    enterSpace();
+  }
+  // a nyitott projekt teréhez igazodás: a Gyakorlótérben nincs kapcsolat valódi PLC-vel
+  function enterSpace() {
+    S.space = S.sol.space;
+    if (!practice()) return;
+    if (S.link) disconnectPlc();
+    S.target = 'sim';
   }
   function mutate(fn, opts) {
     opts = opts || {};
@@ -236,9 +249,19 @@
     S.sel.ids = [];
     afterChange();
   }
+  // terenként külön, hogy a gyakorlás ne írja felül a valódi PLC projektjét
+  const AUTOSAVE = { plc: 'taltosplc.autosave.v1', sim: 'taltosplc.autosave.sim.v1' };
+  function lastWork(space) {
+    try { const d = JSON.parse(localStorage.getItem(AUTOSAVE[space]) || 'null'); return d && d.project && d.project.format === 'taltosplc-project' ? d : null; } catch (e) { return null; }
+  }
+  // a 0.22.0 előtti közös mentés: ha szimulált eszköz van benne, a Gyakorlótéré
+  function migrateAutosave() {
+    const d = lastWork('plc');
+    try { if (d && !lastWork('sim') && Array.isArray(d.project.devices) && d.project.devices.some((x) => x && (x.type !== 'plc' || x.device) && T.isFictive(x))) { localStorage.setItem(AUTOSAVE.sim, localStorage.getItem(AUTOSAVE.plc)); localStorage.removeItem(AUTOSAVE.plc); } } catch (e) { /* */ }
+  }
   function autosave() {
     if (!S.sol) return;
-    try { localStorage.setItem('taltosplc.autosave.v1', JSON.stringify({ project: solData(), fileName: S.fileName, at: new Date().toISOString() })); } catch (e) { /* tele lehet */ }
+    try { localStorage.setItem(AUTOSAVE[S.sol.space], JSON.stringify({ project: solData(), fileName: S.fileName, at: new Date().toISOString() })); } catch (e) { /* tele lehet */ }
   }
 
   // ==================================================================
@@ -290,7 +313,8 @@
 
   // ---------------- Menü ----------------
   function menuDef() {
-    const sim = S.target === 'sim';
+    const sim = S.target === 'sim', real = !practice();
+    const items = (list) => list.filter((x) => x).filter((x, i, a) => x !== '-' || (i > 0 && a[i - 1] !== '-'));
     return [
       { name: 'Projekt', items: [
         { l: 'Új projekt…', k: '', f: newProject },
@@ -298,6 +322,9 @@
         { l: 'Mentés', k: 'Ctrl+S', f: () => saveProject(false) },
         { l: 'Mentés másként…', k: 'Ctrl+Shift+S', f: () => saveProject(true) },
         { l: 'Projekt bezárása (kezdőlap)', f: closeProject },
+        '-',
+        { l: real ? 'Átvitel a Gyakorlótérbe…' : 'Átvitel a PLC-térbe…', f: () => moveToSpace(real ? 'sim' : 'plc') },
+        { l: 'Másik tér választása…', f: () => closeProject(true) },
         '-',
         { l: 'Új eszköz hozzáadása…', f: () => addDeviceDialog() },
         { l: 'Eszközök és hálózatok', f: () => openTab('net') },
@@ -322,17 +349,17 @@
         '-',
         { l: S.theme === 'dark' ? 'Világos mód' : 'Sötét mód', f: toggleTheme },
       ] },
-      { name: 'PLC' + (S.project && multi() ? ' – ' + S.project.device.name : ''), items: !S.project ? [{ l: 'Új PLC hozzáadása…', f: () => addDeviceDialog('plc') }] : [
+      { name: 'PLC' + (S.project && multi() ? ' – ' + S.project.device.name : ''), items: !S.project ? [{ l: 'Új PLC hozzáadása…', f: () => addDeviceDialog('plc') }] : items([
         { l: 'Fordítás', k: 'Ctrl+B', f: compileCmd },
-        { l: 'Letöltés a PLC-be', k: 'Ctrl+L', f: downloadCmd },
+        { l: real ? 'Letöltés a PLC-be' : 'Letöltés a szimulátorba', k: 'Ctrl+L', f: downloadCmd },
         '-',
-        { l: 'Célrendszer: Szimulátor', f: () => setTarget('sim'), dis: sim },
-        { l: 'Célrendszer: ESP32 (USB / WiFi)', f: () => setTarget('plc'), dis: !sim },
-        { l: 'Online kapcsolat USB-n', k: 'Ctrl+K', f: connectPlc, dis: sim || !!S.link },
-        { l: 'Online kapcsolat WiFin (elérhető eszközök)…', k: 'Ctrl+Shift+K', f: () => connectNet(), dis: !!S.link },
-        { l: 'Kapcsolat bontása', f: disconnectPlc, dis: !S.link },
-        { l: 'LED villogtatása (a PLC azonosítása)', f: identifyPlc, dis: !S.link },
-        { l: 'IP-cím és eszköznév kiosztása (online)…', f: assignNetDialog, dis: !S.link },
+        real && { l: 'Célrendszer: Szimulátor', f: () => setTarget('sim'), dis: sim },
+        real && { l: 'Célrendszer: ESP32 (USB / WiFi)', f: () => setTarget('plc'), dis: !sim },
+        real && { l: 'Online kapcsolat USB-n', k: 'Ctrl+K', f: connectPlc, dis: sim || !!S.link },
+        real && { l: 'Online kapcsolat WiFin (elérhető eszközök)…', k: 'Ctrl+Shift+K', f: () => connectNet(), dis: !!S.link },
+        real && { l: 'Kapcsolat bontása', f: disconnectPlc, dis: !S.link },
+        real && { l: 'LED villogtatása (a PLC azonosítása)', f: identifyPlc, dis: !S.link },
+        real && { l: 'IP-cím és eszköznév kiosztása (online)…', f: assignNetDialog, dis: !S.link },
         { l: 'Összehasonlítás: online / offline…', f: compareDialog, dis: sim ? !S.sim.vm : !S.link },
         { l: 'Idő beállítása (online)…', f: timeDialog, dis: sim ? !S.sim.vm : !S.link },
         '-',
@@ -345,14 +372,14 @@
         '-',
         { l: 'Táltos Gyár megnyitása (szimulált gép)…', f: openGyar },
         { l: 'HMI futtatása (előnézet)', f: () => HE.openPreview(), dis: !S.project.hmi },
-        { l: 'Hálózati és biztonsági beállítások (online)…', f: () => HE.netDialog(), dis: !S.link },
-        { l: 'Megbízható gépek (online)…', f: () => HE.netDialog('trust'), dis: !S.link },
-        { l: 'Védelmi szint (online)…', f: () => HE.netDialog('sec'), dis: !S.link },
+        real && { l: 'Hálózati és biztonsági beállítások (online)…', f: () => HE.netDialog(), dis: !S.link },
+        real && { l: 'Megbízható gépek (online)…', f: () => HE.netDialog('trust'), dis: !S.link },
+        real && { l: 'Védelmi szint (online)…', f: () => HE.netDialog('sec'), dis: !S.link },
         { l: 'Diagnosztikai fájl mentése…', f: saveDiagFile },
         '-',
-        { l: 'Firmware telepítése az ESP32-re (USB)…', f: firmwareHelp },
-        { l: 'Firmware-frissítés WiFin…', f: otaDialog, dis: !(S.link && S.link.kind === 'net') },
-      ] },
+        real && { l: 'Firmware telepítése az ESP32-re (USB)…', f: firmwareHelp },
+        real && { l: 'Firmware-frissítés WiFin…', f: otaDialog, dis: !(S.link && S.link.kind === 'net') },
+      ]) },
       { name: 'Eszközök', items: !S.project ? [{ l: 'Nincs aktív PLC', f: () => {}, dis: true }] : [
         { l: 'Kereszthivatkozások', k: 'F11', f: () => openXref('') },
         { l: 'Hívási struktúra', f: () => openProgInfo('calls') },
@@ -374,6 +401,7 @@
     const mb = $('#menubar');
     mb.innerHTML = '';
     mb.append(h('div', { class: 'brand', html: IC.logo + '<span>TaltosPLC <small>Studio</small></span>' }));
+    mb.append(h('span', { class: 'space-tag ' + S.sol.space, id: 'space-tag', title: practice() ? 'Gyakorlótér: minden a szimulátorban fut, valódi PLC-re innen nem lehet letölteni.' : 'PLC-tér: valódi PLC-re tölthető projekt; a szimulátorban és a Táltos Gyárral is kipróbálható.' }, spaceName(S.sol.space)));
     for (const m of menuDef()) {
       const drop = h('div', { class: 'drop' }, m.items.map((it) => it === '-' ? h('hr') :
         h('button', { disabled: it.dis, onclick: (e) => { e.stopPropagation(); closeMenus(); it.f(); } }, h('span', {}, it.l), it.k ? h('kbd', {}, it.k) : null)));
@@ -406,9 +434,9 @@
       tb(IC.redo, '', redo, { dis: !S.redo.length, title: 'Újra (Ctrl+Y)' }),
       h('div', { class: 'tsep' }),
       tb(IC.compile, 'Fordítás', compileCmd, { title: 'Fordítás (Ctrl+B)' }),
-      tb(IC.download, 'Letöltés', downloadCmd, { title: 'Letöltés a PLC-be (Ctrl+L)' }),
+      tb(IC.download, 'Letöltés', downloadCmd, { title: practice() ? 'Letöltés a szimulátorba (Ctrl+L)' : 'Letöltés a PLC-be (Ctrl+L)' }),
       h('div', { class: 'tsep' }),
-      h('div', { class: 'target', title: 'Célrendszer' },
+      practice() ? tb(IC.sim, 'Táltos Gyár', openGyar, { title: 'A Táltos Gyár megnyitása: a gépet ennek a projektnek a szimulált PLC-je vezérli' }) : h('div', { class: 'target', title: 'Célrendszer' },
         h('button', { class: S.target === 'sim' ? 'on' : '', onclick: () => setTarget('sim') }, 'Szimulátor'),
         h('button', { class: S.target === 'plc' ? 'on' : '', onclick: () => setTarget('plc') }, 'ESP32')),
       S.target === 'plc' ? (S.link ? tb(IC.offline, 'Kapcsolat bontása' + (S.link.kind === 'net' ? ' (WiFi)' : ''), disconnectPlc) : tb(IC.online, 'Online kapcsolat', connectPlc, { title: 'Kapcsolódás az ESP32-höz USB-n (Ctrl+K)' })) : null,
@@ -504,7 +532,7 @@
         kids: () => [
           treeItem(k('dev'), TI.device, 'Eszközkonfiguráció', { depth: 2, on: act && S.active === 'device', f: go('device') }),
           treeItem(k('online'), TI.diag, 'Online és diagnosztika', { depth: 2, f: () => { if (!act) activatePlc(p.id); S.card = 'online'; renderCards(); } }),
-          treeItem(k('wifi'), TI.online, 'Hálózat és biztonság (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, vagy WiFin megbízható gépről' }),
+          practice() ? null : treeItem(k('wifi'), TI.online, 'Hálózat és biztonság (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, vagy WiFin megbízható gépről' }),
           treeItem(k('blocks'), TI.folder, 'Programblokkok', { depth: 2, kids: () => [
             treeItem(k('addblk'), TI.add, 'Új blokk hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addBlockDialog(); } }),
             ...blocks.filter((b) => !isSysDb(b)).map((b) => blockNode(b, 3)),
@@ -545,7 +573,7 @@
             })),
           ] }),
           treeItem(k('hmirun'), TI.run, 'HMI futtatása (előnézet)', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.openPreview(null, p); } }),
-          treeItem(k('hminet'), TI.online, 'HMI-felhasználók (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog('users'); }, title: 'A HMI felhasználói – USB-n, online kapcsolatban' }),
+          practice() ? null : treeItem(k('hminet'), TI.online, 'HMI-felhasználók (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog('users'); }, title: 'A HMI felhasználói – USB-n, online kapcsolatban' }),
         ] });
     });
     // HMI-panel (Studio 0.5.13): saját HMI-eszköz saját képernyőkkel – mint a webes HMI, de a panel rajzolja őket.
@@ -3459,7 +3487,7 @@
                 : `Másik lapra váltasz (${c.name}): a ${virt ? 'modulsor megszűnik, és ' : ''}lábkiosztás az új lap alapértelmezésére áll vissza. Folytatod?`, 'Váltás');
               if (!ok) { renderEditor(); return; }
               mutate(() => T.setCpu(S.project, k, ioAddrsOf(S.project)));
-            } }, T.DEVICE_CATALOG.plc.map((c) => h('option', { value: c.key, selected: c.key === T.cpuOf(d) }, c.name + (c.status ? ' – ' + c.status : '')))),
+            } }, cpuCatalog().map((c) => h('option', { value: c.key, selected: c.key === T.cpuOf(d) }, c.name + (c.status ? ' – ' + c.status : '')))),
             h('label', { title: '0 = szabadon futó ciklus: amint egy ciklus kész, indul a következő (S7-1200 alapértelmezés). 1–100 ms: rögzített minimális ciklusidő.' }, 'Min. ciklusidő (ms, 0 = szabadon futó)'),
             h('input', { type: 'number', min: 0, max: 100, value: d.minCycleMs | 0, onchange: (e) => mutate(() => { d.minCycleMs = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0)); }) }),
             h('label', { title: 'Ciklusidő-felügyelet: ha egy ciklus ennél tovább tart, a CPU HIBA állapotba lép és a kimenetek kikapcsolnak (S7-1200 alapérték: 150 ms).' }, 'Max. ciklusidő (ms, felügyelet)'),
@@ -4792,7 +4820,7 @@
       h('div', { class: 'kv', id: 'cpu-kv' }));
     body.append(
       h('div', { class: 'sect' }, h('h4', {}, 'Célrendszer'),
-        h('div', { class: 'target', style: { marginLeft: 0 } },
+        practice() ? h('div', { class: 'hint' }, 'Szimulátor (Gyakorlótér)') : h('div', { class: 'target', style: { marginLeft: 0 } },
           h('button', { class: sim ? 'on' : '', onclick: () => setTarget('sim') }, 'Szimulátor'),
           h('button', { class: !sim ? 'on' : '', onclick: () => setTarget('plc') }, 'ESP32')),
         !sim ? h('div', { style: { marginTop: '8px', display: 'flex', gap: '6px', flexWrap: 'wrap' } },
@@ -4991,9 +5019,10 @@
       growCpu: async (id, addrs) => {
         const plc = plcById(id); if (!plc || !Array.isArray(addrs)) return { ok: false, msg: 'A PLC már nincs a projektben.' };
         const need = addrs.slice(0, 1024).map(String), virt = T.isVirtual(plc.device), c = T.catalogPlc(T.SIM_CPU);
-        if (!virt && !(await confirmBox('Kérés a Táltos Gyárból', `A gép több be- és kimenetet használ, mint amennyi a(z) ${plc.device.name} (${(T.catalogOf(plc.device) || {}).name}) PLC-n van. Átváltasz ${c.name} típusra? Ez szimulált PLC: a program és a címek maradnak, de valódi lapra így nem tölthető le.`, 'Váltás'))) return { ok: false, msg: 'A Studióban nem váltottak CPU-típust.' };
+        if (!virt && !(await confirmBox('Kérés a Táltos Gyárból', `A gép több be- és kimenetet használ, mint amennyi a(z) ${plc.device.name} (${(T.catalogOf(plc.device) || {}).name}) PLC-n van. Átváltasz ${c.name} típusra? Ez szimulált PLC: a program és a címek maradnak, de valódi lapra így nem tölthető le.` + (practice() ? '' : ' Szimulált PLC csak a Gyakorlótérben van, ezért a projekt másolata oda kerül át; a PLC-térben mentett fájl nem változik.'), 'Váltás'))) return { ok: false, msg: 'A Studióban nem váltottak CPU-típust.' };
         if (!virt && S.link && S.project === plc) await disconnectPlc();
-        mutate(() => { if (virt) T.growRack(plc.device, need); else T.setCpu(plc, T.SIM_CPU, [...ioAddrsOf(plc), ...need]); });
+        const moved = !virt && !practice(); if (moved) detachFile();
+        mutate(() => { if (virt) T.growRack(plc.device, need); else T.setCpu(plc, T.SIM_CPU, [...ioAddrsOf(plc), ...need]); if (moved) { S.sol.space = 'sim'; enterSpace(); } });
         if (S.project === plc && S.target !== 'sim') setTarget('sim');
         log('ok', `Táltos Gyár: ${plc.device.name} – ${c.name}, ${plc.device.modules.length} modul. Töltsd le újra a szimulátorba.`);
         return { ok: true, msg: `A Studióban a(z) ${plc.device.name} már ${c.name}, elég be- és kimenettel. Ha a program futott, töltsd le újra (Ctrl+L).` };
@@ -5002,7 +5031,7 @@
         let sol; try { sol = T.normalizeSolution(raw); } catch (e) { return { ok: false, msg: 'A projekt nem nyitható meg: ' + e.message }; }
         if (!(await confirmBox('Projekt a Táltos Gyárból', `A Táltos Gyár átadta a(z) „${sol.name}” projektet. Megnyitod?` + (S.sol && S.dirty ? ' A jelenlegi projekt nem mentett változásai elvesznek.' : ''), 'Megnyitás'))) return { ok: false, msg: 'A Studióban nem nyitották meg a projektet.' };
         if (S.link) await disconnectPlc();
-        loadProject(raw, ''); S.dirty = true; if (S.target !== 'sim') setTarget('sim');
+        loadProject(raw, '', null, 'sim'); S.dirty = true; if (S.target !== 'sim') setTarget('sim');
         S.card = 'online'; renderAll();
         toast('Projekt megnyitva. Letöltés a szimulátorba (Ctrl+L), és a gép elindul.', 'ok', 6000);
         return { ok: true, msg: 'A Studio megnyitotta a projektet. Ott töltsd le a szimulátorba (Ctrl+L).' };
@@ -5235,16 +5264,16 @@
     reconnecting = true;
     const vid = (port.getInfo() || {}).usbVendorId;
     try {
-      for (let i = 0; i < 30 && !S.link; i++) {
+      for (let i = 0; i < 30 && !S.link && !practice(); i++) {
         await new Promise((r) => setTimeout(r, 2000));
-        if (S.link) break;
+        if (S.link || practice()) break;
         if (avrBusy) continue;   // az Arduino-feltöltő / IO-N-beállító használja az USB-t: nem nyúlunk a portokhoz
         // Csak ugyanazt a portot vagy azonos gyártójú lapot próbálunk – más (pl. épp bedugott Arduino) portot nem nyitunk meg
         const p = (await navigator.serial.getPorts()).find((x) => x === port) || (await findPortAgain(vid, true));
         if (!p) continue;
         try { await connectPort(p, true, true); } catch (e) { /* következő próbálkozás */ }
       }
-      if (!S.link) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
+      if (!S.link && !practice()) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
     } finally { reconnecting = false; }
   }
   // a kapcsolódott PLC állapotjelző LED-je 5 s-ig villog (fw 0.6.1) – TIA: „Flash LED”
@@ -5481,12 +5510,12 @@
     renderStatus();
     try {
       const until = Date.now() + (maxMs || 60000);
-      while (!S.link && Date.now() < until) {
+      while (!S.link && !practice() && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 2000));
-        if (S.link) break;
+        if (S.link || practice()) break;
         if (await connectNetWith(netCreds, true)) { log('ok', 'Visszakapcsolódva a PLC-hez WiFin.'); return true; }
       }
-      if (!S.link) log('warn', 'Nem sikerült visszakapcsolódni WiFin – kapcsolódj újra (PLC → Online kapcsolat WiFin).');
+      if (!S.link && !practice()) log('warn', 'Nem sikerült visszakapcsolódni WiFin – kapcsolódj újra (PLC → Online kapcsolat WiFin).');
       return !!S.link;
     } finally { netReconnecting = false; renderStatus(); }
   }
@@ -5911,10 +5940,10 @@
     if (S.monitor && S.target === 'plc' && !S.link) toast('A megfigyeléshez kapcsolódj a PLC-hez (Online kapcsolat).');
     renderAll();
   }
-  // szimulált CPU-nak nincs valódi párja: letöltés, online kapcsolat helyett jelez (true = megállt)
+  // a Gyakorlótérben nincs valódi PLC: letöltés, online kapcsolat helyett jelez (true = megállt)
   function simOnly() {
-    if (!S.project || !T.isVirtual(S.project.device)) return false;
-    toast(`A(z) ${S.project.device.name} szimulált PLC (Táltos SIM): csak a szimulátorban fut. Valódi PLC-hez válassz más CPU-típust az Eszközkonfigurációban.`, 'err', 7000);
+    if (!practice()) return false;
+    toast('A Gyakorlótérben minden a szimulátorban fut. Valódi PLC-hez vidd át a projektet: Projekt → Átvitel a PLC-térbe…', 'err', 7000);
     return true;
   }
   function setTarget(t) {
@@ -5942,7 +5971,7 @@
       h('p', { class: 'hint' }, 'Az új projekt üres: a következő lépésben adhatsz hozzá PLC-t és HMI-t (később bármikor: Projektnavigátor → Új eszköz hozzáadása).')),
       [{ label: 'Mégse', value: false }, { label: 'Létrehozás', value: true, cls: 'pri' }], { enter: true });
     if (!ok) return;
-    setSolution(T.createSolution(name.value.trim() || 'Projekt1'), '', null);
+    setSolution(Object.assign(T.createSolution(name.value.trim() || 'Projekt1'), { space: S.space || 'plc' }), '', null);
     S.tabs = ['net']; S.active = 'net';
     renderAll();
     addDeviceDialog('plc');
@@ -5953,18 +5982,53 @@
     loadProject(p, '');
     toast('Példa betöltve: ' + ex.name, 'ok');
   }
-  function closeProject() {
+  // toChooser: a kezdőlap helyett a térválasztó nyílik meg
+  function closeProject(toChooser) {
     (async () => {
       if (!(await askDiscard('Projekt bezárása'))) return;
       autosave();
       if (S.link) await disconnectPlc();
       S.sol = null; S.project = null; S.sims = {}; S.tabs = []; S.active = null; S.dirty = false; S.undo = []; S.redo = [];
       S.monitor = false;
+      if (toChooser === true) S.space = null;
       renderAll();
     })();
   }
+  // Átvitel a másik térbe: az átvitt projekt új, még nem mentett példány – az eredeti fájl és az előző tér utolsó mentése megmarad
+  function detachFile() { clearTimeout(autosaveTimer); autosave(); S.fileHandle = null; S.fileName = ''; }
+  async function moveToSpace(to) {
+    if (!S.sol || S.sol.space === to) return;
+    const keep = h('p', { class: 'hint' }, 'Az átvitt projekt új példány: a következő mentéskor új fájlt kérek, az eredeti fájl nem változik. Visszavonható (Ctrl+Z).');
+    const buttons = [{ label: 'Mégse', value: false }, { label: 'Átvitel', value: true, cls: 'pri' }];
+    if (to === 'sim') {
+      if (!(await modal('Átvitel a Gyakorlótérbe', h('div', {},
+        h('p', { style: { marginTop: 0 } }, 'A projekt innentől csak a szimulátorban fut, valódi PLC-re nem tölthető. Cserébe szimulált PLC-t és hálózati eszközöket is felvehetsz bele.' + (S.link ? ' Az online kapcsolatot bontom.' : '')), keep), buttons))) return;
+      detachFile();
+      mutate(() => { S.sol.space = 'sim'; enterSpace(); });
+    } else {
+      const fict = T.fictiveOf(S.sol), cpus = fict.filter((d) => d.type === 'plc'), rest = fict.filter((d) => d.type !== 'plc');
+      const real = T.DEVICE_CATALOG.plc.filter((c) => !T.PROFILES[c.profile].virtual), pick = new Map();
+      if (!(await modal('Átvitel a PLC-térbe', h('div', { id: 'move-plc' },
+        h('p', { style: { marginTop: 0 } }, 'A PLC-térben csak valódi eszközök vannak, és a program valódi PLC-re tölthető.'),
+        cpus.length ? h('p', {}, 'A szimulált PLC-k helyett válassz valódi CPU-t. A program, a változók és a címek maradnak; a modulsor helyére a lap lábkiosztása kerül. Amelyik címnek nincs lába, azt neked kell áthelyezned.') : null,
+        cpus.length ? h('div', { class: 'devform' }, cpus.flatMap((p) => { const sel = h('select', { 'data-mvcpu': p.device.name }, real.map((c) => h('option', { value: c.key, selected: c.key === 'taltos-c6c' }, c.name + (c.status ? ' – ' + c.status : '')))); pick.set(p, sel); return [h('label', {}, p.device.name), sel]; })) : null,
+        rest.length ? h('p', {}, 'Ezek kimaradnak, mert nincs valódi párjuk (a PLC-változóik megmaradnak): ', h('b', { id: 'move-drop' }, rest.map((d) => d.name).join(', ')), '.') : null,
+        keep), buttons, { width: '560px' }))) return;
+      detachFile();
+      const gone = new Set(rest);
+      mutate(() => {
+        for (const [p, sel] of pick) { T.setCpu(p, sel.value, []); delete S.sims[p.id]; }
+        S.sol.devices = S.sol.devices.filter((d) => !gone.has(d));
+        S.netSel = null; S.sol.space = 'plc'; enterSpace();
+      });
+      S.snap = null;
+    }
+    log('ok', `A projekt átkerült ide: ${spaceName(to)}.`);
+    toast(`A projekt átkerült ide: ${spaceName(to)}.`, 'ok');
+  }
   function setSolution(sol, fileName, handle) {
     S.sol = sol; S.project = plcs()[0] || null; S.sims = {};
+    enterSpace();
     S.fileName = fileName || ''; S.fileHandle = handle || null; S.dirty = false;
     S.undo = []; S.redo = []; S.sel = { net: -1, ids: [] }; S.selSlot = null;
     S.treeOpen = new Set(['proj']);
@@ -5991,11 +6055,18 @@
     if (!keepRender) renderAll();
     else { renderMenu(); renderToolbar(); renderCards(); renderStatus(); }
   }
-  function loadProject(p, fileName, handle) {
+  // space: a tér, ha a projekt nem mondja meg, és még nincs választva
+  function loadProject(p, fileName, handle, space) {
     if (!p || p.format !== 'taltosplc-project') throw new Error('Ez nem TaltosPLC projektfájl.');
+    const asked = p.space;   // a normalizálás helyben dolgozik
     const sol = T.normalizeSolution(p);
     const msgs = [];
     let changed = false;
+    // a projekt a saját terében nyílik meg; a régi fájl (nincs `space`) ott, ahol a felhasználó épp van
+    const forced = asked !== 'sim' && sol.space === 'sim', from = S.sol ? S.sol.space : S.space;
+    if (!sol.space) sol.space = from || space || 'plc';
+    if (from && from !== sol.space) msgs.push(forced ? `A projektben csak a szimulátorban létező eszköz van (${T.fictiveOf(sol).map((d) => (d.type === 'plc' ? d.device.name : d.name)).join(', ')}), ezért a Gyakorlótérben nyitottam meg. Minden eszköz megmaradt. Valódi PLC-hez: Projekt → Átvitel a PLC-térbe…`
+      : `Ez a projekt ide tartozik: ${spaceName(sol.space)} – ott nyitottam meg.`);
     for (const d of T.plcsOf(sol)) {
       const fixed = T.repairTaps(d);
       if (fixed) { changed = true; msgs.push(`${d.device.name}: ${fixed} doboz-bemenet érvénytelen forráspontját (pl. a saját logikájába kötve) visszaállítottam a bal sínre.`); }
@@ -6058,12 +6129,18 @@
     });
   }
 
+  // a felvehető CPU-típusok: szimulált PLC csak a Gyakorlótérben, ott az első helyen
+  function cpuCatalog() {
+    const v = (c) => !!T.PROFILES[c.profile].virtual, all = T.DEVICE_CATALOG.plc, real = all.filter((c) => !v(c));
+    return practice() ? all.filter(v).concat(real) : real;
+  }
   // ---------- Új eszköz hozzáadása (TIA: Add new device) ----------
   async function addDeviceDialog(kind) {
     if (!S.sol) return;
     const C = T.DEVICE_CATALOG;
     const hosts = () => plcs().filter((p) => !p.hmi);
-    let sel = kind === 'hmi' ? C.hmi[0] : C.plc[0];
+    const CPUS = cpuCatalog();
+    let sel = kind === 'hmi' ? C.hmi[0] : CPUS[0];
     const nameInp = h('input', { maxlength: 24, style: { width: '100%' } });
     const hostSel = h('select', { style: { width: '100%' } });
     const list = h('div', { class: 'cat-list' });
@@ -6085,7 +6162,7 @@
     const isHmi = (c) => C.hmi.indexOf(c) >= 0;
     function drawList() {
       list.innerHTML = '';
-      for (const [title, items, icon] of [['Vezérlők (PLC)', C.plc, IC.plc], ['HMI', C.hmi.concat(PN), IC.hmi], ['Terepi eszközök (Modbus)', FD, IC.sensor], ['Hálózati eszközök', SW, IC.net]]) {
+      for (const [title, items, icon] of [['Vezérlők (PLC)', CPUS, IC.plc], ['HMI', C.hmi.concat(PN), IC.hmi], ['Terepi eszközök (Modbus)', FD, IC.sensor], ...(practice() ? [['Hálózati eszközök', SW, IC.net]] : [])]) {
         list.append(h('div', { class: 'cat-h' }, h('span', { html: icon }), title));
         let grp = null;
         for (const c of items) {
@@ -6192,7 +6269,8 @@
     for (const d of T.BUILTIN_TDD) m.set(d.id, { tdd: d, src: 'beépített' });
     for (const d of tddLibrary()) m.set(d.id, { tdd: d, src: 'telepített' });
     for (const d of (S.sol && S.sol.descriptors) || []) m.set(d.id, { tdd: d, src: m.has(d.id) && m.get(d.id).src !== 'beépített' ? 'telepített' : 'a projektben' });
-    return Array.from(m.values());
+    // szimulációs eszköz csak a Gyakorlótérben van
+    return Array.from(m.values()).filter((c) => practice() || !T.SIM_DEVS[c.tdd.id]);
   }
   function tddToProject(tdd) {
     if (tdd.builtin) return;
@@ -6769,8 +6847,8 @@
       ...Object.entries(T.PANEL_MODELS).map(([k, m]) => h('div', { class: 'nv-cat-it', 'data-pmodel': k, title: m.desc + '\nHúzd a vászonra, vagy kattints duplán.',
         onpointerdown: (e) => startCatDrag(e, { model: m.name, panel: k }), ondblclick: () => newPanel(k) },
         h('span', { class: 'nv-ic-s', html: IC.hmi }), h('span', {}, h('b', {}, m.name), h('small', {}, m.order + ' · ' + m.status)))),
-      h('div', { class: 'nv-cat-g' }, 'Hálózati eszközök'),
-      ...Object.entries(T.SWITCH_MODELS).map(([k, m]) => h('div', { class: 'nv-cat-it', 'data-swmodel': k, title: 'Ethernet-elosztó az alhálózat eszközeinek.\nHúzd a vászonra, vagy kattints duplán.',
+      practice() ? h('div', { class: 'nv-cat-g' }, 'Hálózati eszközök') : null,
+      ...(practice() ? Object.entries(T.SWITCH_MODELS) : []).map(([k, m]) => h('div', { class: 'nv-cat-it', 'data-swmodel': k, title: 'Ethernet-elosztó az alhálózat eszközeinek.\nHúzd a vászonra, vagy kattints duplán.',
         onpointerdown: (e) => startCatDrag(e, { model: m.name, sw: k }), ondblclick: () => newSwitch(k) },
         h('span', { class: 'nv-ic-s', html: IC.net }), h('span', {}, h('b', {}, m.name), h('small', {}, m.order)))),
       h('div', { class: 'nv-cat-g' }, 'Terepi eszközök – Modbus'),
@@ -7316,8 +7394,8 @@
             master ? h('button', { class: 'btn', id: 'nv-fd-assign', title: 'Egyszeri kiosztás: a bemeneti/kimeneti kezdőcímet és a rendszercímeket az első szabad helyre teszi.', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Szabad címek kiosztása most') : null,
             master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
-            tdd && tdd.id === 'taltos-io-n' ? h('button', { class: 'btn', id: 'nv-io-fw', title: 'A Táltos IO-N firmware az Arduino Unóra / Nanóra, USB-n (Arduino IDE nélkül).', onclick: () => ioFirmware(d) }, 'Firmware feltöltése (USB)…') : null,
-            tdd && tdd.id === 'taltos-io-n' ? h('button', { class: 'btn', id: 'nv-io-setup', title: 'Slave-cím, sebesség, felügyeleti idő beírása a modulba és élő I/O-próba, USB-n.', onclick: () => ioSetup(d) }, 'Beállítás és I/O-próba (USB)…') : null,
+            tdd && tdd.id === 'taltos-io-n' && !practice() ? h('button', { class: 'btn', id: 'nv-io-fw', title: 'A Táltos IO-N firmware az Arduino Unóra / Nanóra, USB-n (Arduino IDE nélkül).', onclick: () => ioFirmware(d) }, 'Firmware feltöltése (USB)…') : null,
+            tdd && tdd.id === 'taltos-io-n' && !practice() ? h('button', { class: 'btn', id: 'nv-io-setup', title: 'Slave-cím, sebesség, felügyeleti idő beírása a modulba és élő I/O-próba, USB-n.', onclick: () => ioSetup(d) }, 'Beállítás és I/O-próba (USB)…') : null,
             master ? h('button', { class: 'btn', id: 'nv-fd-unlink', title: 'Az eszköz leválik a PLC RS485-buszáról, de a projektben (a vásznon) megmarad.', onclick: () => disconnectField(d) }, 'Leválasztás a hálózatról') : null,
             h('button', { class: 'btn warn', id: 'nv-fd-del', onclick: () => deleteField(d) }, 'Törlés a projektből…'))),
         tdd ? h('div', {},
@@ -7399,8 +7477,8 @@
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn', style: e.screen ? { cursor: 'pointer' } : null, onclick: e.screen ? () => { activatePlc(master.id, true); openTab('hmi:' + e.screen); } : null }, e.msg))) : master ? h('p', { class: 'ok-line' }, rtu ? `✓ Rendben – a PLC a buszon, ${d.slave}. címen kérdezi a panelt.` : `✓ Rendben – a PLC a(z) ${d.ip || d.host + '.local'} címen keresi a panelt.`) : h('p', { class: 'hint' }, 'Kösd be egy PLC-hez: a panel RS485-portját a PLC RS485-portjára, vagy az ETH / WiFi-portját a PLC hálózati portjára.'),
           !rtu && master ? h('p', { class: 'hint' }, 'A PLC-nek és a panelnek ugyanazon a hálózaton kell lennie: a PLC WiFi-jét a PLC alatti „Hálózat és biztonság (online)”-ban állítod be. A PLC-n nem nyílik Modbus-port – a kapcsolatot mindig a PLC kezdeményezi.') : null,
           h('div', { class: 'nv-btns' },
-            master ? h('button', { class: 'btn pri', id: 'nv-pn-dl', disabled: !(pc && pc.ok), title: 'A panel-projekt (képernyők, változótábla, kapcsolat) és – WiFi-nél – a hálózat beállítása a panelre, USB-n.', onclick: () => downloadToPanel(d) }, 'Letöltés a panelre (USB)…') : null,
-            h('button', { class: 'btn', id: 'nv-pn-fw', title: 'A Táltos HMI-panel firmware-e a panelre (egyszer kell; a Studio USB-n tölti fel, Arduino IDE nélkül).', onclick: () => firmwareHelp('tpanel7') }, 'Panel-firmware telepítése…'),
+            master && !practice() ? h('button', { class: 'btn pri', id: 'nv-pn-dl', disabled: !(pc && pc.ok), title: 'A panel-projekt (képernyők, változótábla, kapcsolat) és – WiFi-nél – a hálózat beállítása a panelre, USB-n.', onclick: () => downloadToPanel(d) }, 'Letöltés a panelre (USB)…') : null,
+            practice() ? null : h('button', { class: 'btn', id: 'nv-pn-fw', title: 'A Táltos HMI-panel firmware-e a panelre (egyszer kell; a Studio USB-n tölti fel, Arduino IDE nélkül).', onclick: () => firmwareHelp('tpanel7') }, 'Panel-firmware telepítése…'),
             master ? h('button', { class: 'btn', id: 'nv-pn-save', disabled: !(pc && pc.ok), title: 'A panel-projekt fájlba (ugyanaz, mint amit a letöltés a panelre küld).', onclick: () => savePanelProject(d) }, 'Panel-projekt mentése…') : null,
             master ? h('button', { class: 'btn', id: 'nv-pn-scr', title: 'A panel saját HMI-képernyői (a fában a panel alatt is)', onclick: () => { activatePlc(master.id, true); openTab('hmi:' + (d.hmi.start || d.hmi.screens[0].id)); } }, 'Panel-képernyők szerkesztése') : null,
             master ? h('button', { class: 'btn', id: 'nv-pn-unlink', title: 'A panel leválik a PLC-ről, de a projektben (a vásznon, a képernyőivel) megmarad.', onclick: () => disconnectPanel(d) }, 'Leválasztás a hálózatról') : null,
@@ -7537,27 +7615,47 @@
     let st = $('#start');
     if (!st) { st = h('div', { id: 'start' }); document.body.append(st); }
     st.innerHTML = '';
-    let last = null;
-    try { const raw = localStorage.getItem('taltosplc.autosave.v1'); if (raw) { const d = JSON.parse(raw); if (d && d.project && d.project.format === 'taltosplc-project') last = d; } } catch (e) { /* */ }
+    if (!S.space) { renderChooser(st); return; }
+    const sim = practice(), last = lastWork(S.space);
     const lastName = last ? (last.project.name || 'Projekt') : '';
     const lastPlcs = last ? (Array.isArray(last.project.devices) ? last.project.devices.length : 1) : 0;
     const act = (icon, title, sub, f, id) => h('button', { class: 'st-act', id, onclick: f }, h('span', { class: 'st-ic', html: icon }), h('span', {}, h('b', {}, title), h('small', {}, sub)));
     st.append(h('div', { class: 'st-box' },
-      h('div', { class: 'st-head' }, h('span', { class: 'st-logo', html: IC.logo }), h('div', {}, h('h1', {}, 'TaltosPLC Studio'), h('div', { class: 'st-ver' }, 'Verzió ' + T.VERSION))),
+      h('div', { class: 'st-head' }, h('span', { class: 'st-logo', html: IC.logo }), h('div', {}, h('h1', {}, 'TaltosPLC Studio'), h('div', { class: 'st-ver' }, 'Verzió ' + T.VERSION)),
+        h('span', { class: 'grow' }), h('span', { class: 'space-tag ' + S.space, id: 'st-space' }, spaceName(S.space)),
+        h('button', { class: 'btn', id: 'st-switch', onclick: () => { S.space = null; renderAll(); } }, 'Másik tér…')),
       h('div', { class: 'st-cols' },
         h('div', { class: 'st-col' },
           h('h2', {}, 'Kezdés'),
           act(IC.open, 'Meglévő projekt megnyitása', '.taltos projektfájl a gépedről', openProject, 'st-open'),
-          act(IC.new, 'Új projekt létrehozása', 'üres projekt – utána PLC-t és HMI-t adhatsz hozzá', newProject, 'st-new'),
-          last ? act(IC.folder, 'Legutóbbi munka folytatása', `${lastName} · ${lastPlcs} PLC` + (last.fileName ? ' · ' + last.fileName : '') + (last.at ? ' · ' + new Date(last.at).toLocaleString('hu-HU', { dateStyle: 'short', timeStyle: 'short' }) : ''), () => { try { loadProject(last.project, last.fileName); log('info', 'Az előző munkamenet projektje visszaállítva.'); } catch (e) { toast('Nem sikerült visszaállítani: ' + e.message, 'err'); } }, 'st-last') : null),
+          act(IC.new, 'Új projekt létrehozása', sim ? 'üres projekt – szimulált PLC-vel, hálózati eszközökkel, HMI-vel' : 'üres projekt – utána PLC-t és HMI-t adhatsz hozzá', newProject, 'st-new'),
+          last ? act(IC.folder, 'Legutóbbi munka folytatása', `${lastName} · ${lastPlcs} PLC` + (last.fileName ? ' · ' + last.fileName : '') + (last.at ? ' · ' + new Date(last.at).toLocaleString('hu-HU', { dateStyle: 'short', timeStyle: 'short' }) : ''), () => { try { loadProject(last.project, last.fileName); log('info', 'Az előző munkamenet projektje visszaállítva.'); } catch (e) { toast('Nem sikerült visszaállítani: ' + e.message, 'err'); } }, 'st-last') : null,
+          sim ? act(IC.sim, 'Táltos Gyár megnyitása', 'szimulált gépek és a gyakorlófal, saját ablakban', openGyar, 'st-gyar') : null),
         h('div', { class: 'st-col' },
           h('h2', {}, 'Példaprojektek'),
           ...EXAMPLES.map((ex) => act(IC.book, ex.name, ex.desc || '', () => loadExample(ex))))),
       h('div', { class: 'st-foot' },
-        h('button', { class: 'btn', onclick: firmwareHelp }, 'Firmware telepítése az ESP32-re…'),
+        sim ? null : h('button', { class: 'btn', onclick: () => firmwareHelp() }, 'Firmware telepítése az ESP32-re…'),
         h('button', { class: 'btn', onclick: gettingStarted }, 'Első lépések'),
         h('button', { class: 'btn', onclick: bugReport }, 'Hibajelentés…'),
         h('span', { class: 'grow' }),
+        h('button', { class: 'btn', onclick: toggleTheme }, S.theme === 'dark' ? 'Világos mód' : 'Sötét mód'))));
+  }
+  // Térválasztó (0.22.0): induláskor ez az első kérdés
+  function renderChooser(st) {
+    const card = (k, icon, desc, list) => {
+      const last = lastWork(k);
+      return h('button', { class: 'sp-card ' + k, id: 'space-' + k, onclick: () => { S.space = k; renderAll(); } },
+        h('span', { class: 'sp-ic', html: icon }), h('b', {}, spaceName(k)), h('span', { class: 'sp-d' }, desc),
+        h('ul', {}, list.map((x) => h('li', {}, x))),
+        h('small', {}, last ? 'Legutóbbi munka: ' + (last.project.name || 'Projekt') : 'Még nincs mentett munka'));
+    };
+    st.append(h('div', { class: 'st-box' },
+      h('div', { class: 'st-head' }, h('span', { class: 'st-logo', html: IC.logo }), h('div', {}, h('h1', {}, 'TaltosPLC Studio'), h('div', { class: 'st-ver' }, 'Verzió ' + T.VERSION + ' · Hol szeretnél dolgozni?'))),
+      h('div', { class: 'sp-cards' },
+        card('sim', IC.sim, 'Tanuláshoz és kísérletezéshez, hardver nélkül.', ['Szimulált PLC (Táltos SIM) és hálózati eszközök', 'Minden a szimulátorban fut, a gépet a Táltos Gyár adja', 'Valódi PLC-re innen nem lehet letölteni']),
+        card('plc', IC.plc, 'Valódi PLC-hez, amelyre fel is töltöd a programot.', ['Csak valódi, fizikai eszközök', 'Letöltés, online kapcsolat és firmware USB-n vagy WiFin', 'A program a szimulátorban és a Táltos Gyárral is kipróbálható'])),
+      h('div', { class: 'st-foot' }, h('span', { class: 'hint' }, 'A tér a projekttel együtt mentődik, és később is átviheted a másikba (Projekt menü).'), h('span', { class: 'grow' }),
         h('button', { class: 'btn', onclick: toggleTheme }, S.theme === 'dark' ? 'Világos mód' : 'Sötét mód'))));
   }
   async function openProject() {
@@ -7994,7 +8092,7 @@
       h('ol', {},
         h('li', {}, 'A jobb oldali ', h('b', {}, 'Utasítások'), ' listából húzz elemeket a hálózatba (vagy jelölj ki egy elemet és használd a Shift+F2/F3/F7/F8 billentyűket).'),
         h('li', {}, 'Kattints az operandus helyére (', h('span', { style: { color: 'var(--err)' } }, '<??.?>'), ') és írd be a változó nevét vagy a címet (pl. ', h('code', {}, '%I0.1'), '). Ismeretlen névnél a Studio felajánlja a változó létrehozását.'),
-        h('li', {}, h('b', {}, 'Letöltés'), ' (Ctrl+L) – a célrendszer lehet a beépített szimulátor vagy az ESP32.'),
+        h('li', {}, h('b', {}, 'Letöltés'), ' (Ctrl+L) – a PLC-térben a célrendszer a beépített szimulátor vagy a valódi PLC, a Gyakorlótérben mindig a szimulátor.'),
         h('li', {}, 'A jobb oldali ', h('b', {}, 'Online eszközök'), ' fülön kapcsolgathatod a szimulált bemeneteket, és láthatod a kimeneteket.'),
         h('li', {}, h('b', {}, 'Megfigyelés'), ' (Ctrl+M) – a hálózatokban zölden látszik az áramút, a dobozok mellett az aktuális értékek.')),
       h('p', { class: 'hint' }, 'Tipp: a Projektnavigátorban a Példaprojektek között kész feladatokat találsz.')), [{ label: 'Kezdjük!', value: 1, cls: 'pri' }], { width: '620px' });
@@ -8610,7 +8708,8 @@
     window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();
     initSplitters();
-    // indításkor a kezdőlap (TIA: portálnézet): megnyitás, új projekt, legutóbbi munka, példák
+    migrateAutosave();
+    // indításkor a térválasztó, utána a kezdőlap (TIA: portálnézet): megnyitás, új projekt, legutóbbi munka, példák
     renderAll();
     const ed = $('#editor');
     ed.addEventListener('click', onEditorClick);
@@ -8638,7 +8737,7 @@
     setInterval(() => { renderStatus(); }, 1000);
     // Korábban engedélyezett port automatikus felajánlása
     if ('serial' in navigator) navigator.serial.addEventListener('disconnect', (e) => { if (S.port && e.target === S.port) onLinkLost(); });
-    window.TaltosStudio = { S, T, renderAll, mutate, loadProject, activatePlc, addDeviceDialog, newProject, closeProject, connectField, newFieldDevice, openTddEditor, installTdd, tddLibrary, timeDialog, get HE() { return HE; } };
+    window.TaltosStudio = { S, T, renderAll, mutate, loadProject, activatePlc, addDeviceDialog, newProject, closeProject, moveToSpace, connectField, newFieldDevice, openTddEditor, installTdd, tddLibrary, timeDialog, get HE() { return HE; } };
   }
   document.addEventListener('DOMContentLoaded', init);
 })();
