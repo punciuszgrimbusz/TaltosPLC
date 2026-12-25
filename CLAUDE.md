@@ -871,6 +871,10 @@ Beépítettek: `simDevBlock` (SIMF_Futes, SIMP_Parasitas, SIMV_Szellozes), `xymd
 Programblokkok közé teszi (`b.lib = { tdd, name, version }`), utána rendes FB-hívás (`insertLibCall`; „Mégse” esetén a blokk is kikerül). UI: Utasítások → „Eszközök funkcióblokkjai” (`#cat-lib`, terenként szűrve), a blokk
 fejlécén `#lib-tag`, leíró-szerkesztőben `#tdd-blocks`. A LADDR-t szándékosan nem töltjük ki magunktól (iparban sem). Bekötetlen vagy más típusú eszközre mutató LADDR: figyelmeztetés. Példa: „Klímavezérlők a saját
 funkcióblokkjukkal” (`space: 'sim'` – csak a Gyakorlótérben látszik). Kézikönyv: `docs/Eszkozblokkok_kezikonyv.md`, képei: `tools/docshots_eszkozblokk.py`. Teszt: `core.test.js`, `cross_check.js` (`randDp`), `tests/ui_devblocks.py`.
+**Rendszerblokkok, írásvédelem, dupla kattintás** (Studio 0.24.0 – a felhasználó kérésére, 2026-12-25; döntése: a leíró és a blokk egy fájlban maradhat, ez vállalt egyszerűsítés a TIA-hoz képest): az eszközblokkok
+(`isLibBlock`: `b.lib`) és a példány-DB-ik (`isLibInst`) a fában Programblokkok → Rendszerblokkok → Eszközblokkok alatt vannak. Alapból írásvédettek (`isRo`, `activeRo`): a belépési pontok a `roStop()`-pal állnak meg,
+a végső biztosíték a `mutate` – ha a nyitott írásvédett blokk tartalma változna, visszaállítja. Új szerkesztőművelet elejére `roStop()` kell. Feloldás: Projekt → Projektbeállítások… (`projectSettings`, `sol.sysEdit`, `#ps-sysedit`).
+A nyelvváltás (LAD/FBD), megfigyelés, másolás írásvédetten is megy. **Dupla kattintás** egy FB/FC hívásán (`onEditorDblClick`, `openCalled`) megnyitja a blokkot, FB-nél a hívás példánya lesz a megfigyelt.
 
 ### Színes projektfa-ikonok (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20)
 A projektfa saját, kétszínű ikonkészletet kap (`TI` a ui.js-ben, `tiSvg`, osztály `tic`; rögzített színek, világos és sötét módban is

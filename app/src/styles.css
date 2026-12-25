@@ -104,6 +104,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .blockhead { padding: 10px 14px 4px; }
 .blockhead h2 { margin: 0; font-size: 15px; color: var(--heading); }
 .lib-tag { font-weight: 400; font-size: 11px; margin-left: 10px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); }
+.ro-tag { background: var(--panel2); font: inherit; font-weight: 400; font-size: 11px; cursor: pointer; }
+.blockhead :disabled, .iface :disabled, .network :disabled { opacity: 1; color: inherit; cursor: default; }
 .blockhead textarea { width: 100%; border: 1px solid transparent; background: transparent; resize: none; color: var(--muted); padding: 2px 4px; border-radius: 4px; }
 .blockhead textarea:hover, .blockhead textarea:focus { border-color: var(--line); background: var(--input); }
 .mon-banner { margin: 6px 14px; padding: 6px 10px; border-radius: 6px; background: var(--banner-bg); border: 1px solid var(--banner-line); color: var(--banner); }

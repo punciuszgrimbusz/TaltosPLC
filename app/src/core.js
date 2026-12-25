@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.23.0';
+  const VERSION = '0.24.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -1974,6 +1974,7 @@
       p.device.cpu = used && COMM_PAIR[base] ? COMM_PAIR[base] : base;
     }
     ensureHwIds(sol);
+    if (sol.sysEdit !== true) delete sol.sysEdit;   // Projektbeállítások: az eszközblokkok szerkeszthetők (0.24.0), alapból nem
     // a projekt tere (0.22.0); régi projektben hiányzik (a UI az éppen választott teret adja neki), de fiktív eszközzel mindig Gyakorlótér
     if (fictiveOf(sol).length) sol.space = 'sim';
     else if (!has(SPACES, sol.space)) delete sol.space;
