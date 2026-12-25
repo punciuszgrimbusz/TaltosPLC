@@ -8887,6 +8887,7 @@
     HE = window.TPLC_HMIED({ h, $, $$, S, T, H: window.TPLC_HMI, mutate, toast, modal, withSuggest, openTab, log,
       renderEditor: () => { renderEditor(); }, renderInsp: () => renderInsp(), symCtx: () => symCtxFor(null) });
     G = window.TPLC_GRID({ h, S, T, mutate, toast, ctxMenu, undo, redo });
+    window.TPLC_COLS({ h, ctxMenu });   // húzható oszlopszélességek (colsize.js)
     window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
     window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();
