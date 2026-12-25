@@ -6932,7 +6932,7 @@
   // ---- Eszközök és hálózatok: portok (Studio 0.10.1 – a felhasználó kérésére, 2026-12-18) ----
   // A PLC-nek külön vezetékes Ethernet- (ETH) és WiFi-portja van; a TáltosNet-interfész (IP-cím) egyszerre az egyiken
   // él (`netIf.medium`). Vezetékes Ethernet: `T.hasEth` (a szimulált PLC, vagy nyers lapon W5500-as bővítő; a
-  // firmware az S3-on és a WROOM-on kezeli, a C6-on és a C3-on a fordító és a letöltés figyelmeztet). A rajzon a WiFi szaggatott, az Ethernet folytonos vonal.
+  // firmware az S3-on és a WROOM-on kezeli, a C6-ra és a C3-ra nem vehető fel). A rajzon a WiFi szaggatott, az Ethernet folytonos vonal.
   const IC_WIFI = '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 6.2a8.5 8.5 0 0 1 12 0M4.3 8.8a5.2 5.2 0 0 1 7.4 0M6.5 11.3a2.1 2.1 0 0 1 3 0"/><circle cx="8" cy="13.3" r=".9" fill="currentColor" stroke="none"/></svg>';
   const plcHasEth = (dev) => T.hasEth(dev);
   const plcMedium = (p) => (plcHasEth(p.device) && T.netIfOf(p.device).medium === 'eth' ? 'eth' : 'wifi');
@@ -6942,7 +6942,7 @@
     const tcpUsed = !!T.netIfOf(p.device).subnet || pnls.concat(fieldDevs()).some((d) => d.master === p.id && d.conn !== 'rtu') || lk.some((x) => x.conn === 'wifi');
     return [
       eth ? h('span', { class: 'nv-port eth' + (tcpUsed && med === 'eth' ? ' used' : ''), 'data-port': 'plceth:' + p.id, title: 'Ethernet (TáltosNet, Modbus TCP) – húzd egy másik PLC, HMI-panel vagy terepi eszköz ETH-portjára, egy switchre, vagy egy alhálózat zöld vonalára' }, h('i'), 'ETH')
-        : h('span', { class: 'nv-port eth none', 'data-port': 'plceth:' + p.id, title: 'Vezetékes Ethernet: ennek a PLC-nek nincs. ' + (T.isRaw(p.device) ? 'Az Eszközkonfiguráció „Bővítők” részében vehetsz fel Ethernet-modult.' : 'Használd a WiFi-portot.') }, h('i'), 'ETH –'),
+        : h('span', { class: 'nv-port eth none', 'data-port': 'plceth:' + p.id, title: 'Vezetékes Ethernet: ennek a PLC-nek nincs. ' + (T.isRaw(p.device) && T.extOffered('eth', p.device) ? 'Az Eszközkonfiguráció „Bővítők” részében vehetsz fel Ethernet-modult.' : 'Használd a WiFi-portot.') }, h('i'), 'ETH –'),
       h('span', { class: 'nv-port wifi' + (tcpUsed && med === 'wifi' ? ' used' : ''), 'data-port': 'plcnet:' + p.id, title: 'WiFi (TáltosNet, Modbus TCP) – webes HMI; húzd egy másik PLC vagy egy HMI-panel hálózati portjára (innen húzva ez a PLC lesz a master), vagy egy alhálózat zöld vonalára' }, h('i', { html: IC_WIFI }), 'WiFi'),
       T.hasRs485(p.device) ? h('span', { class: 'nv-port rs' + (nDev || lk.some((x) => x.conn === 'rtu') ? ' used' : ''), 'data-port': 'plc:' + p.id, title: (T.mbServerOf(p.device).rtu ? 'RS485 (TáltosBus-eszköz: Modbus RTU slave)' : 'RS485 (TáltosBus, Modbus RTU master)') + ' – húzd ide egy eszköz portját; egy másik PLC RS485-portjára húzva ez a PLC lesz a master' }, h('i'), 'RS485')
         : h('span', { class: 'nv-port none', 'data-port': 'plc:' + p.id, title: 'Ennek a CPU-nak nincs RS485-portja – ha ide kötsz egy eszközt, felajánlja a „C” (ipari kommunikációs) változatot.' }, 'RS485 –')];
@@ -7357,7 +7357,7 @@
   function startWireDrag(e, port) {
     e.preventDefault(); e.stopPropagation();
     const k1 = port.dataset.port || '';
-    if (k1.startsWith('plceth:') && port.classList.contains('none')) { toast('Ennek a CPU-nak nincs vezetékes Ethernet-portja. Nyers lapon az Eszközkonfiguráció „Bővítők” részében vehetsz fel W5500-as modult, különben a WiFi-portot használd.', 'info', 6000); return; }
+    if (k1.startsWith('plceth:') && port.classList.contains('none')) { toast('Ennek a CPU-nak nincs vezetékes Ethernet-portja. ESP32-S3 és ESP32 (WROOM) nyers lapon az Eszközkonfiguráció „Bővítők” részében vehetsz fel W5500-as modult, különben a WiFi-portot használd.', 'info', 6000); return; }
     const a = canvasPt(e);
     // hálózati port (Ethernet / WiFi, Modbus TCP): zöld húzott vonal, RS485: lila
     const tcp = (k) => /^plcnet:|^plceth:|^sw:|^(pnl|dev):.*:(eth|wifi|net)$/.test(k);

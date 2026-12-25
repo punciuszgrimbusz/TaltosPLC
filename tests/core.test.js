@@ -1611,12 +1611,13 @@ test('Eszközpaletta és bővítők a nyers lapokon (0.26.0)', () => {
   { const [s, p] = mk('taltos-s3'), q = T.normalizeSolution(JSON.parse(JSON.stringify(s))).devices[0]; assert.strictEqual(q.device.cpu, 'taltos-s3'); assert.deepStrictEqual(q.device.pins, p.device.pins); }
   for (const c of C.filter((x) => x.raw)) {
     // bármilyen sorrendben, akár mind együtt: nincs lábütközés, és minden láb a lapon létezik
-    for (const order of [TYPES, TYPES.slice().reverse()]) {
+    const eth = T.extOffered('eth', { profile: c.profile }), types = TYPES.filter((t) => t !== 'eth' || eth);
+    for (const order of [types, types.slice().reverse()]) {
       const [s, p] = mk(c.key), d = p.device, prof = T.PROFILES[c.profile];
       for (const t of order) { assert.ok(T.addExt(s, p, t), c.key + ' ' + t); const r = comp(s, p); assert.ok(r.ok, c.key + ' ' + t + JSON.stringify(r.errors)); }
-      const bus = [...T.busPinsOf(d).keys()]; assert.strictEqual(bus.length, 8); for (const g of bus) assert.ok(prof.gpios.includes(g) && !prof.reserved[g] && !(prof.bootNoise || {})[g], c.key + ' GPIO' + g);
-      for (const [k] of T.ETH_LINES) if (k !== 'cs') assert.ok(!prof.strapping.includes(d.w5500[k]));
-      assert.ok(T.hasEth(d) && !T.extPlan(d, 'ai').full && T.extPlan(d, 'eth').full);
+      const bus = [...T.busPinsOf(d).keys()]; assert.strictEqual(bus.length, eth ? 8 : 4); for (const g of bus) assert.ok(prof.gpios.includes(g) && !prof.reserved[g] && !(prof.bootNoise || {})[g], c.key + ' GPIO' + g);
+      if (eth) for (const [k] of T.ETH_LINES) if (k !== 'cs') assert.ok(!prof.strapping.includes(d.w5500[k]));
+      assert.ok(T.hasEth(d) === eth && !T.extPlan(d, 'ai').full && T.extPlan(d, 'eth').full);
       // az I/O-bővítő nem kerül a programképbe, a többi láb igen
       const h = T.readImageHeader(comp(s, p).image); assert.strictEqual((h.tableAt - h.pinsAt) / 5, d.pins.filter((x) => x.gpio !== undefined).length);
       // mentés–betöltés és az alapértelmezett kiosztás megtartja
@@ -1636,7 +1637,7 @@ test('Eszközpaletta és bővítők a nyers lapokon (0.26.0)', () => {
   const vm = new T.VM(); vm.load(r.image); const a = T.parseAddress(i.addr), b = T.parseAddress(q.addr); vm.mem[0][a.offset] |= 1 << a.bit; vm.scan(0); assert.ok(vm.mem[1][b.offset] >> b.bit & 1);
   for (const L of Object.keys(T.MCP_LAYOUTS)) { const rows = T.mcpRows(s, p, 0x20, L); assert.strictEqual(rows.length, 16); assert.ok(!rows.some((x) => x.kind === 'DI' && (x.ch & 7) === 7), 'GPA7 / GPB7 nem bemenet'); assert.strictEqual(new Set(rows.map((x) => x.addr)).size, 16); }
   // hibák: kézzel átírt, ütköző lábak
-  T.addExt(s, p, 'eth'); d.w5500.cs = 22; assert.ok(comp(s, p).errors.some((e) => /Ethernet CS: a GPIO22 az I2C lába/.test(e.msg)));
+  d.pins = d.pins.filter((x) => ![14, 0, 17, 21].includes(x.gpio)); d.w5500 = { sclk: 14, miso: 0, mosi: 17, cs: 22 }; assert.ok(comp(s, p).errors.some((e) => /Ethernet CS: a GPIO22 az I2C lába/.test(e.msg)));
   d.w5500.cs = 15; assert.ok(comp(s, p).errors.some((e) => /Ethernet CS: a GPIO15 már a lábkiosztás/.test(e.msg)));
   T.addExt(s, p, 'rs485'); d.w5500.cs = 6; assert.ok(comp(s, p).errors.some((e) => /az RS485 lába/.test(e.msg)));
   // más lapra váltva a bővítők és az I2C-lábak nem öröklődnek
@@ -1655,10 +1656,14 @@ test('Vezetékes Ethernet a programképben (ETH1, fw 0.16.0)', () => {
     const vm = new T.VM(); vm.load(r.image); vm.scan(0);
     T.removeExt(p, 'eth'); r = comp(s, p); assert.ok(!T.readImageHeader(r.image).eth && r.minFirmware !== '0.16.0');
   }
-  // C6, C3: a meghajtó nem fér a firmware-be → nincs függelék, figyelmeztetés van
-  for (const k of ['esp32c6-supermini', 'esp32c3-supermini']) {
-    const [s, p] = mk(k); T.addExt(s, p, 'eth'); p.device.netIf.medium = 'eth'; const r = comp(s, p);
+  // C6, C3: nem vehető fel; a 0.27.0-s projektben felvett megmarad (nincs függelék, figyelmeztetés van) és eltávolítható
+  for (const [k, w] of [['esp32c6-supermini', { sclk: 14, miso: 0, mosi: 17, cs: 21 }], ['esp32c3-supermini', { sclk: 4, miso: 5, mosi: 3, cs: 10 }]]) {
+    let [s, p] = mk(k); assert.strictEqual(T.addExt(s, p, 'eth'), false); assert.ok(!T.hasEth(p.device) && !T.EXT_PINS[k].eth);
+    p.device.pins = p.device.pins.filter((x) => !Object.values(w).includes(x.gpio)); p.device.w5500 = w; p.device.netIf.medium = 'eth';
+    s = T.normalizeSolution(JSON.parse(JSON.stringify(s))); p = s.devices[0]; assert.deepStrictEqual([p.device.w5500, p.device.netIf.medium], [w, 'eth']);
+    const r = comp(s, p);
     assert.ok(r.ok && !T.readImageHeader(r.image).eth && r.warnings.some((w) => /nem fér bele/.test(w.msg))); assert.ok(!T.extFw('eth', p.device) && T.extFw('rs485', p.device));
+    T.removeExt(p, 'eth'); assert.ok(!T.hasEth(p.device) && p.device.netIf.medium === 'wifi' && T.extPlan(p.device, 'eth').full);
   }
   // S3EC: van ETH-portja, de a végleges lábkiosztásig nem kerül a programképbe
   { const [s, p] = mk('taltos-s3ec'), r = comp(s, p); assert.ok(r.ok && !r.eth && r.warnings.some((w) => /végleges lábkiosztása/.test(w.msg))); }
