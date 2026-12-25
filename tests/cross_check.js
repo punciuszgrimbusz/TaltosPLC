@@ -32,6 +32,11 @@ const wordOp = () => pick(['%MW' + (90 + 2 * ri(0, 4)), '16#' + ri(0, 65535).toS
 const wordOut = () => '%MW' + (90 + 2 * ri(0, 4));
 
 let instN = 0, AI = 0;
+// DPRD_DAT / DPWR_DAT (fw 0.15.0): 256 olvasható és írható, 257 csak olvasható, minden más azonosító ismeretlen
+function randDp() {
+  const rd = rnd() < 0.5, rec = rd ? [`P#M${ri(20, 90)}.0 BYTE ${ri(4, 8)}`, '%MD40', '"Nt".d0', '"Nt".x1'] : [`P#M${ri(20, 90)}.0 BYTE ${ri(2, 6)}`, '%MW42', '"Nt".w0', '"Nt".x1'];
+  return { t: 'B', k: rd ? 'DPRD_DAT' : 'DPWR_DAT', dt: '', dt2: '', inst: '', pins: { LADDR: pick(['256', '256', rd ? '"XY~IO"' : '"Dev~IO"', '%MW20', '"Nt".w0']), RET_VAL: pick(['', intOut(), wordOut()]), RECORD: pick(rec) } };
+}
 function randBox() {
   const kind = pick(['TON', 'TOF', 'TP', 'TONR', 'CTU', 'CTD', 'CTUD', 'SR', 'RS', 'R_TRIG', 'F_TRIG', 'P_TRIG', 'N_TRIG',
     'ADD', 'SUB', 'MUL', 'DIV', 'MOD', 'NEG', 'ABS', 'INC', 'DEC', 'MIN', 'MAX', 'LIMIT', 'MOVE', 'ADDR', 'MULR', 'DIVR', 'SQRT', 'SQR',
@@ -345,7 +350,7 @@ const host = path.join(__dirname, 'vm_host');
 const N = parseInt(process.argv[2] || '300', 10);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-'));
 const hexs = (a, n) => Array.from(a.slice(0, n)).map((x) => x.toString(16).padStart(2, '0')).join('');
-let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0, withIrqN = 0, withInst = 0;
+let ok = 0, skipped = 0, withCalls = 0, newInstr = 0, withArr = 0, newTypes = 0, withTime = 0, withIrqN = 0, withInst = 0, withDp = 0;
 const seen = {};
 for (let k = 0; k < N; k++) {
   const p = E.createProject();
@@ -413,7 +418,9 @@ for (let k = 0; k < N; k++) {
   }
   // bemenet-logika forrása néha a fő sor egy korábbi pontja (megcsapolás)
   for (const net of p.blocks[0].networks) net.root.items.forEach((it, k) => { for (const [, ps] of E.pinSeriesList(it)) if (rnd() < 0.5) ps.tap = { s: net.root.id, i: ri(0, k) }; });
-  const r = E.compileProject(p, { pgConns: [{ id: 1, kind: 0, unit: 1, ip: '', host: 'loop', tmo: 1000 }, { id: 3, kind: 1, unit: 5, ip: '', host: '', tmo: 1000 }] });
+  if (rnd() < 0.6) for (let q = ri(1, 4); q > 0; q--) p.blocks[0].networks.push(E.newNetwork((rnd() < 0.5 ? [{ t: 'C', k: 'NO', op: '%I0.' + ri(0, 7) }] : []).concat([randDp(), { t: 'O', k: '=', op: '%Q7.' + ri(0, 7) }])));
+  const hw = [{ id: 256, name: 'Dev~IO', devName: 'Dev', iOff: 8, iLen: 4, qOff: 4, qLen: 2, st: 40, rd: 1, wr: 2 }, { id: 257, name: 'XY~IO', devName: 'XY', iOff: 12, iLen: 3, qOff: 0, qLen: 0, st: 42, rd: 3, wr: 0 }];
+  const r = E.compileProject(p, { hw, pgConns: [{ id: 1, kind: 0, unit: 1, ip: '', host: 'loop', tmo: 1000 }, { id: 3, kind: 1, unit: 5, ip: '', host: '', tmo: 1000 }] });
   if (!r.ok) { skipped++; if (skipped < 6 || process.env.SHOWALL) console.log('kihagyva:', r.errors[0].msg); continue; }
   if (withBlocks) withCalls++;
   const fwv = (v) => v.split('.').map(Number).reduce((a, x) => a * 1000 + x, 0);
@@ -422,9 +429,10 @@ for (let k = 0; k < N; k++) {
   if (fwv(r.minFirmware) >= fwv('0.12.0')) withTime++;
   if (fwv(r.minFirmware) >= fwv('0.13.0')) withIrqN++;
   if (fwv(r.minFirmware) >= fwv('0.14.0')) withInst++;
+  if (r.minFirmware === '0.15.0') withDp++;
   if (r.minFirmware === '0.4.1') withArr++;
   const js = JSON.stringify(p);
-  for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
+  for (const kw of ['CALCULATE', 'JMP_LIST', 'SWITCH', '"RT"', 'MOVE_BLK', '".Q"', 'STP', '"GET"', '"PUT"', '"DPRD_DAT"', '"DPWR_DAT"']) if (js.indexOf(kw) >= 0) seen[kw] = (seen[kw] || 0) + 1;
   const vm = new E.VM(); vm.load(r.image);
   const lines = [];
   const expect = [];
@@ -437,6 +445,11 @@ for (let k = 0; k < N; k++) {
     if (rnd() < 0.2) for (let w = 0; w < 4; w++) writes.push([2, ri(20, 59), ri(0, 255)]);
     if (rnd() < 0.1) { const f = new Float32Array([ri(-20000, 20000) / pick([1, 3, 7, 0.5])]); const b = new Uint8Array(f.buffer); const off = 64 + 4 * ri(0, 4); for (let q = 0; q < 4; q++) writes.push([2, off + q, b[3 - q]]); }
     for (const [a, off, v] of writes) { vm.mem[a][off] = v; lines.push(`W ${a} ${off} ${v}`); }
+    if (r.minFirmware === '0.15.0') {
+      if (rnd() < 0.5) lines.push(...[8, 9, 10, 11, 12, 13, 14].map((off) => { const v = vm.mem[0][off] = ri(0, 255); return `W 0 ${off} ${v}`; }));
+      for (const off of [40, 41, 42, 43]) if (rnd() < 0.4) { const v = vm.mem[0][off] = pick([0, 0, 0, 1, 2, 0x82, 0xFF]); lines.push(`W 0 ${off} ${v}`); }
+      if (rnd() < 0.2) { vm.mem[2][20] = 1; vm.mem[2][21] = ri(0, 2); lines.push('W 2 20 1', `W 2 21 ${vm.mem[2][21]}`); }
+    }
     now = (now + ri(0, 300)) >>> 0;
     if (rnd() < 0.5) { lines.push('J'); loopbackJobs(vm); }
     lines.push(`${s === 0 ? 'R' : 'S'} ${now}`);
@@ -458,5 +471,5 @@ for (let k = 0; k < N; k++) {
   }
   ok++;
 }
-console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással, ${withIrqN} megszakítás-OB-val, ${withInst} látható példánnyal / multipéldánnyal (${skipped} kihagyva fordítási hiba miatt).`);
+console.log(`Keresztellenőrzés: ${ok} véletlen program egyezik, ebből ${withCalls} FC/FB/DB hívásokkal, ${newInstr} 0.4.0-s utasításokkal, ${withArr} változó indexű tömbelemmel, ${withDp} DPRD_DAT / DPWR_DAT-tal, ${newTypes} új elemi típussal, ${withTime} dátum-/időutasítással, ${withIrqN} megszakítás-OB-val, ${withInst} látható példánnyal / multipéldánnyal (${skipped} kihagyva fordítási hiba miatt).`);
 if (process.env.SHOWALL) console.log(seen);

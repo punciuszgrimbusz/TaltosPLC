@@ -459,7 +459,9 @@
     const right = [{ flow: true, n: b.flowOut }].concat(b.out.map((p) => ({ n: p.n, pin: p })));
     const rows = Math.max(left.length, right.length);
     const titleW = Math.max(textW(b.title, 8) + 30, textW(dtLabel(el, b), 6) + 24, el.k === 'CALCULATE' ? textW(calcText(el), 6) + 76 : 0);
-    const BW = Math.max(96, titleW);
+    // egymás melletti hosszú lábnevek (blokkhívás): a be- és a kimenet neve ne érjen össze
+    const pairW = b.isCall ? Math.max(0, ...(b.in || []).map((p, i) => ((b.out || [])[i] ? textW(p.n, 6) + textW(b.out[i].n, 6) + 24 : 0))) : 0;
+    const BW = Math.max(96, titleW, pairW);
     return { b, left, right, rows, BW };
   }
 

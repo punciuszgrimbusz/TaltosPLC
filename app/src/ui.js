@@ -185,7 +185,7 @@
   // Operandus-értelmezési környezet: globális változók, DB-k és a blokk lokális változói
   function symCtxFor(b) {
     const c = S.compiled;
-    const base = c && c.symCtx ? c.symCtx : { map: T.buildSymbols(S.project.tags).map, dbs: new Map(), dbByNum: new Map() };
+    const base = c && c.symCtx ? c.symCtx : { map: T.buildSymbols(S.project.tags).map, dbs: new Map(), dbByNum: new Map(), hw: new Map(T.hwConstsOf(S.sol, S.project).map((x) => [x.name.toLowerCase(), x])) };
     const ifc = c && b && c.ifaces && c.ifaces[b.id];
     // időzítő/számláló példányok ("Példány".Q, .ET …): FB-ben a saját, egyébként a globális példányok
     return Object.assign({}, base, { locals: ifc ? ifc.locals : new Map(), insts: (ifc && ifc.insts) || base.insts });
@@ -329,7 +329,7 @@
         { l: 'Új eszköz hozzáadása…', f: () => addDeviceDialog() },
         { l: 'Eszközök és hálózatok', f: () => openTab('net') },
         '-',
-        ...EXAMPLES.map((ex) => ({ l: 'Példa: ' + ex.name, f: () => loadExample(ex) })),
+        ...EXAMPLES.filter((ex) => !ex.space || ex.space === (S.sol ? S.sol.space : S.space)).map((ex) => ({ l: 'Példa: ' + ex.name, f: () => loadExample(ex) })),
       ] },
       { name: 'Szerkesztés', items: [
         { l: 'Visszavonás', k: 'Ctrl+Z', f: undo, dis: !S.undo.length },
@@ -393,6 +393,7 @@
         { l: 'Első lépések', f: gettingStarted },
         { l: 'Programozási kézikönyv (típusok, példányok, megszakítások, idő)', f: () => openDoc('prog') },
         { l: 'PUT/GET kézikönyv (adatcsere két PLC között)', f: () => openDoc('putget') },
+        { l: 'Eszközök funkcióblokkjai (terepi eszköz kész FB-vel)', f: () => openDoc('eszkozblokk') },
         { l: 'Névjegy', f: about },
       ] },
     ];
@@ -824,8 +825,10 @@
       return h('label', { class: 'hint', style: { marginLeft: '14px' } }, 'Megfigyelt példány: ',
         list.length ? h('select', { onchange: (e) => { S.monInst[b.id] = e.target.value; refreshEditorLive(true); updateValueCells(); } }, list.map((d) => h('option', { value: d.name, selected: S.monInst && S.monInst[b.id] === d.name }, d.name))) : h('i', {}, 'nincs példány-DB'));
     })() : null;
+    const libT = b.lib && tddCatalog().find((c) => c.tdd.id === b.lib.tdd);
     const head = h('div', { class: 'blockhead' },
-      h('h2', {}, blockLabel(b), h('span', { style: { fontWeight: 400, color: 'var(--muted)', fontSize: '12px', marginLeft: '10px' } }, kindText), instSel),
+      h('h2', {}, blockLabel(b), h('span', { style: { fontWeight: 400, color: 'var(--muted)', fontSize: '12px', marginLeft: '10px' } }, kindText),
+        b.lib ? h('span', { class: 'lib-tag', id: 'lib-tag', title: `Az eszközleíróval érkezett (${b.lib.name} ${b.lib.version}). A másolat a tiéd: megnézheted és módosíthatod, a leírót ez nem változtatja meg.` }, `eszközblokk: ${libT ? libT.tdd.model : b.lib.tdd}`) : null, instSel),
       h('textarea', { rows: 1, placeholder: 'Blokk megjegyzés…', onchange: (e) => mutate(() => { b.comment = e.target.value; }, { keepEditor: true }) }, b.comment || ''));
     ed.append(bar, head);
     if (obk && T.OB_KINDS[obk].code) ed.append(obPropsBar(b, obk));
@@ -859,6 +862,7 @@
     const pt = T.parseVarType(cur);
     const isArr = !!(pt && pt.arr) || /^\s*array\s*\[/i.test(String(cur || ''));
     const opts = T.ELEM_TYPES.map((t) => h('option', { value: t, selected: t === cur }, t));
+    opts.push(h('option', { value: 'HW_IO', selected: cur === 'HW_IO', title: 'Egy terepi eszköz hardverazonosítója (rendszerállandó)' }, 'HW_IO (hardverazonosító)'));
     if (allowArr) {
       opts.push(h('option', { value: 'DTL', selected: cur === 'DTL' }, 'DTL (dátum és idő)'));
       opts.push(h('option', { value: 'Struct', selected: /^\s*struct\s*$/i.test(cur || '') }, 'Struct (struktúra)'));
@@ -1158,6 +1162,14 @@
       });
     }
     if (!onlyBlock) for (const w of S.project.watch) for (const r of w.rows) r.op = fn(r.op);
+  }
+  // terepi eszköz átnevezése: a rendszerállandója ("Név~IO") minden PLC programjában követi (az azonosító nem változik)
+  function renameHwConst(oldName, newName) {
+    const re = new RegExp('"' + reEsc(oldName) + '~IO"', 'gi'), to = '"' + newName + '~IO"', fix = (o, k) => { if (o && typeof o[k] === 'string' && o[k]) o[k] = o[k].replace(re, () => to); };
+    for (const p of plcs()) {
+      for (const bl of p.blocks) for (const net of bl.networks || []) T.walk(net.root, (el) => { fix(el, 'op'); fix(el, 'mem'); for (const k in el.pins || {}) fix(el.pins, k); });
+      for (const w of p.watch || []) for (const r of w.rows) fix(r, 'op');
+    }
   }
   const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function ifaceSet(b, sn, i, f, v) {
@@ -1683,8 +1695,20 @@
   async function insertCall(ni, cb, where) {
     if (cb.id === block().id) { toast('Egy blokk nem hívhatja önmagát.', 'err'); return; }
     let inst = '';
-    if (cb.type === 'FB') { inst = await chooseInstance(cb); if (!inst) return; }
+    if (cb.type === 'FB') { inst = await chooseInstance(cb); if (!inst) return false; }
     insertElement(ni, { t: 'B', k: 'CALL', block: cb.name, inst, pins: {} }, where);
+    return true;
+  }
+  // eszközleíró funkcióblokkja (0.23.0): első használatkor a másolata a Programblokkok közé kerül, utána rendes FB-hívás.
+  // Ha a hívási beállításokat elvetik, a most behozott blokk sem marad a projektben.
+  async function insertLibCall(ni, lib, where) {
+    const have = S.project.blocks.find((b) => b.lib && b.lib.tdd === lib.tdd.id && b.lib.name === lib.def.name);
+    let cb = have;
+    if (!have) mutate(() => { cb = T.addLibBlock(S.project, lib.tdd, lib.def.name).block; }, { render: false });
+    const ok = await insertCall(ni, cb, where);
+    if (have) return;
+    if (ok === true) { log('ok', `${cb.name} [${cb.type}${cb.number}] a(z) ${lib.tdd.model} eszközleírójából bemásolva a programblokkok közé.`); return; }
+    mutate(() => { S.project.blocks = S.project.blocks.filter((b) => b !== cb); });
   }
 
   function renderNetworkBox(net, ni, ctx) {
@@ -2150,7 +2174,7 @@
   // ------------------------------------------------------------------
   // Operandus-választó (TIA-szerű legördülő lista: lokális, PLC-változók, adatblokkok)
   // ------------------------------------------------------------------
-  function operandCandidates() {
+  function operandCandidates(want) {
     const out = [];
     const b = S.project && activeBlock();
     if (b && b.iface) {
@@ -2169,6 +2193,8 @@
       const sys = T.isSysTag(S.project, t);
       out.push({ text: '"' + t.name + '"', name: t.name, type: t.type, detail: t.addr || '', comment: t.comment || '', group: 1, sys, head: sys ? 'Rendszer- és órajel-memória' : undefined });
     }
+    // rendszerállandók: a PLC-hez kötött terepi eszközök hardverazonosítói – csak ahol azonosító kell
+    if (want === 'HW_IO' || want === 'UInt' || want === 'Word') for (const x of T.hwConstsOf(S.sol, S.project)) out.push({ text: '"' + x.name + '"', name: x.name, type: 'HW_IO', detail: String(x.id), comment: `${x.devName} (${x.model})`, group: 1, sys: true, head: 'Rendszerállandók' });
     if (S.compiled && S.compiled.dbs) {
       for (const d of S.compiled.dbs.values()) {
         const src = S.project.blocks.find((x) => x.type === 'DB' && x.name === d.name);
@@ -2190,6 +2216,7 @@
     if (ints.includes(want) && ints.includes(have)) return true;
     if (bits.includes(want) && bits.includes(have)) return true;
     if (want === 'Time' && have === 'DInt') return true;
+    if (want === 'HW_IO' && have === 'UInt' || have === 'HW_IO' && (want === 'UInt' || want === 'Word')) return true;
     return false;
   }
   // egyszerű mezőkhöz (tulajdonságok, megfigyelőtábla): kiválasztáskor change esemény
@@ -2242,7 +2269,7 @@
     const dbBlocks = () => (S.compiled && S.compiled.dbs ? Array.from(S.compiled.dbs.values()) : []);
     const refresh = (showAll) => {
       const raw = input.value.trim();
-      const all = operandCandidates().map((c) => Object.assign(c, { fits: typeFits(opts.want, c.type) }));
+      const all = operandCandidates(opts.want).map((c) => Object.assign(c, { fits: typeFits(opts.want, c.type) }));
       const byName = (a, b) => a.name.localeCompare(b.name, 'hu');
       // egy adatblokk belseje: "DB". vagy "DB".részlet
       const inDb = /^"([^"]+)"\.(.*)$/.exec(raw);
@@ -2350,6 +2377,7 @@
     if (tag) return '"' + tag.name + '"';
     const dbv = cands.filter((c) => c.group === 2);
     if (dbv.length === 1) return dbv[0].text;
+    if (/~IO$/i.test(s)) { const x = T.hwConstsOf(S.sol, S.project).find((q) => q.name.toLowerCase() === lc); return '"' + (x ? x.name : s) + '"'; }
     const a = T.parseAddress(s);
     if (a) return a.text;
     if (/^(t|time)#/i.test(s) || T.isBareDuration(s)) {
@@ -2489,7 +2517,7 @@
     const gdbs = S.project.blocks.filter((x) => x.type === 'DB' && !x.instanceOf);
     let dest = inFb ? 'static' : 'M';
     const nameI = h('input', { value: name });
-    const typeS = h('select', {}, Object.keys(T.TYPE_BY_NAME).map((t) => h('option', { value: t, selected: t === type }, t)));
+    const typeS = h('select', {}, Object.keys(T.TYPE_BY_NAME).filter((t) => t !== 'HW_IO').map((t) => h('option', { value: t, selected: t === type }, t)));
     const addrI = h('input', { id: 'def-addr', value: '' });
     const fixC = h('input', { type: 'checkbox', id: 'def-fix' });
     const fixL = h('label', { class: 'chk', title: 'Alapból a Studio adja az első szabad belső memóriacímet; bejelölve kézzel adhatod meg.' }, fixC, ' Fix cím');
@@ -3183,6 +3211,10 @@
       const b = blockById(k.slice(4));
       return b ? { ready: true, call: b, name: b.name } : null;
     }
+    if (k.startsWith('lib:')) {
+      const [, id, nm] = k.split(':'), c = tddCatalog().find((x) => x.tdd.id === id), def = c && (c.tdd.blocks || []).find((x) => x.name === nm);
+      return def ? { ready: true, lib: { tdd: c.tdd, def }, name: nm } : null;
+    }
     const [c, i] = k.split(':').map(Number);
     return T.CATALOG[c] && T.CATALOG[c].items[i];
   }
@@ -3215,8 +3247,8 @@
     }
     const it = catalogItemFromKey(dragItem);
     endDrag();
-    if (!it || !it.ready || (!it.mk && !it.call)) return;
-    const put = (ni, where) => (it.call ? insertCall(ni, it.call, where) : insertElement(ni, it.mk(), where));
+    if (!it || !it.ready || (!it.mk && !it.call && !it.lib)) return;
+    const put = (ni, where) => (it.lib ? insertLibCall(ni, it.lib, where) : it.call ? insertCall(ni, it.call, where) : insertElement(ni, it.mk(), where));
     if (e.target.closest('.drop-new')) {
       if (it.call && it.call.id === block().id) { toast('Egy blokk nem hívhatja önmagát.', 'err'); return; }
       mutate(() => { block().networks.push(T.newNetwork([])); }, { render: false });
@@ -3227,7 +3259,7 @@
     if (!netBox) return;
     const ni = +netBox.dataset.net;
     const pslot = e.target.closest('[data-pinslot]');
-    if (pslot && !it.call) { const [eid, pn] = pslot.getAttribute('data-pinslot').split('|'); insertPinLogic(ni, eid, pn, it.mk()); return; }
+    if (pslot && !it.call && !it.lib) { const [eid, pn] = pslot.getAttribute('data-pinslot').split('|'); insertPinLogic(ni, eid, pn, it.mk()); return; }
     const slot = e.target.closest('[data-slot]');
     if (slot) { const [sid, idx] = slot.getAttribute('data-slot').split('|'); put(ni, { slot: { seriesId: sid, index: +idx } }); return; }
     const ref = e.target.closest('[data-id]');
@@ -3243,9 +3275,30 @@
     if (S.compiled) S.compiled.errors.forEach((e) => { if (e.where === 'tag') m.set(e.index, e.msg); });
     return m;
   }
+  // PLC-változók | Rendszerállandók fülek
+  function tagTabs() {
+    const n = T.hwConstsOf(S.sol, S.project).length, on = S.tagsTab === 'sys' ? 'sys' : 'tags';
+    const b = (k, id, t) => h('button', { class: on === k ? 'on' : '', id, onclick: () => { S.tagsTab = k; renderEditor(); } }, t);
+    return h('div', { class: 'seg', style: { marginRight: '10px' } }, b('tags', 'tab-tags', 'Változók'), b('sys', 'tab-sysc', `Rendszerállandók (${n})`));
+  }
+  // a rendszerállandókat a Studio adja: minden bekötött terepi eszköznek egy hardverazonosítója van (csak olvasható)
+  function renderSysConsts(ed) {
+    const list = T.hwConstsOf(S.sol, S.project);
+    const io = (L, off, len) => (len ? `%${L}B${off}…%${L}B${off + len - 1} (${len} bájt)` : '–');
+    ed.append(
+      h('div', { class: 'edbar' }, tagTabs(), h('span', { class: 'hint' }, 'A hozzá kötött terepi eszközök hardverazonosítói. A funkcióblokkok LADDR bemenetére és a DPRD_DAT / DPWR_DAT utasításhoz valók; a nevük az eszköz nevét követi.')),
+      h('div', { class: 'tblwrap' }, list.length ? h('table', { class: 'grid', id: 'sysc-tab' },
+        h('thead', {}, h('tr', {}, ['Név', 'Adattípus', 'Érték', 'Eszköz', 'Bemenetek', 'Kimenetek'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, list.map((x) => h('tr', { 'data-hw': x.name },
+          h('td', { class: 'mono' }, x.name), h('td', {}, 'HW_IO'), h('td', { class: 'mono' }, String(x.id)),
+          h('td', {}, h('button', { class: 'linkbtn', onclick: () => { S.netSel = { kind: 'dev', id: x.dev }; openTab('net'); } }, `${x.devName} (${x.model})`)),
+          h('td', { class: 'mono' }, io('I', x.iOff, x.iLen)), h('td', { class: 'mono' }, io('Q', x.qOff, x.qLen))))))
+        : h('p', { class: 'hint', style: { padding: '12px' } }, 'Ehhez a PLC-hez még nincs terepi eszköz kötve. Eszközt az „Eszközök és hálózatok” nézetben tudsz felvenni és bekötni.')));
+  }
   function renderTagEditor(ed) {
     const errs = tagErrors();
-    const types = Object.keys(T.TYPE_BY_NAME);
+    const types = Object.keys(T.TYPE_BY_NAME).filter((t) => t !== 'HW_IO');
+    if (S.tagsTab === 'sys') { renderSysConsts(ed); return; }
     // a rendszer- és órajel-memória változói rejtve (az operandus-választóban látszanak), ha nem kérik a megjelenítésüket
     const sysN = S.project.tags.filter((t) => T.isSysTag(S.project, t)).length;
     const hideSys = !S.showSysTags;
@@ -3270,7 +3323,7 @@
       h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Cím'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
       h('tbody', {}, rows, newRow));
     ed.append(
-      h('div', { class: 'edbar' }, h('b', { style: { color: 'var(--heading)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
+      h('div', { class: 'edbar' }, tagTabs(), h('b', { style: { color: 'var(--heading)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
         h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)'),
         h('div', { class: 'grow' }), G.toolbar('tags')),
       sysN ? h('div', { class: 'sys-note hint' }, `${sysN} rendszerváltozó (rendszer- és órajel-memória: FirstScan, Clock_1Hz …) ${hideSys ? 'rejtve – a programban a változóválasztóban érhetők el.' : 'látható.'} `,
@@ -4436,7 +4489,7 @@
   function gotoMessage(e) {
     if (e.where === 'hmi') { if (e.screen) openTab('hmi:' + e.screen); return; }
     if (e.where === 'udt' && e.udtId) { openTab('udt:' + e.udtId); return; }
-    if (e.where === 'tag') { openTab('tags'); setTimeout(() => { const r = $(`#editor tr[data-row="${e.index}"] input`); if (r) r.focus(); }, 30); return; }
+    if (e.where === 'tag') { S.tagsTab = 'tags'; openTab('tags'); setTimeout(() => { const r = $(`#editor tr[data-row="${e.index}"] input`); if (r) r.focus(); }, 30); return; }
     if (e.where === 'device') { openTab('device'); return; }
     if (e.blockId && !(e.network !== undefined)) { const b = blockById(e.blockId); if (b) openTab(blockTab(b)); return; }
     if (e.network !== undefined) {
@@ -4785,6 +4838,16 @@
             ondragstart: (e) => startDrag(e, ci + ':' + ii), ondragend: endDrag, ondblclick: () => it.ready && clickInsert(ci + ':' + ii) },
           h('span', { class: 'n' }, fbd && it.fbd ? it.fbd : it.name), h('span', { class: 'd' }, it.desc))) : null));
       });
+      // az eszközleírókkal szállított funkcióblokkok, eszközönként
+      const libs = tddCatalog().map((c) => [c.tdd, (c.tdd.blocks || []).filter((b) => !q || (b.name + ' ' + c.tdd.model + ' ' + c.tdd.name + ' ' + (b.title || '')).toLowerCase().includes(q))]).filter(([, l]) => l.length);
+      if (libs.length || !q) {
+        const lopen = q || !S.catOpen.has('lib-closed');
+        cats.append(h('div', { class: 'cat', id: 'cat-lib' },
+          h('div', { class: 'ch', title: 'Az eszközleírókkal (.tdd) érkező blokkok – használatkor a másolatuk a Programblokkok közé kerül', onclick: () => { if (S.catOpen.has('lib-closed')) S.catOpen.delete('lib-closed'); else S.catOpen.add('lib-closed'); drawCats(); } }, h('span', { class: 'tw' }, lopen ? '▾' : '▸'), 'Eszközök funkcióblokkjai'),
+          lopen ? (libs.length ? libs.flatMap(([t, l]) => l.map((b) => { const k = `lib:${t.id}:${b.name}`; return h('div', { class: 'ci', 'data-lib': k, draggable: 'true', title: `${b.title || b.name}${b.comment ? ' – ' + b.comment : ''} Húzd a hálózatba, vagy dupla kattintás.`,
+            ondragstart: (e) => startDrag(e, k), ondragend: endDrag, ondblclick: () => clickInsert(k) }, h('span', { class: 'n' }, b.name), h('span', { class: 'd' }, `${t.model} – ${b.title || t.name}`)); }))
+            : h('div', { class: 'ci na', style: { cursor: 'default' } }, h('span', { class: 'd' }, 'A katalógus eszközleíróiban nincs blokk.'))) : null));
+      }
     }
     drawCats();
     body.append(h('div', { class: 'search' }, search), favs, cats);
@@ -4792,9 +4855,10 @@
   function clickInsert(k) {
     if (k === 'openbranch') { openBranchCmd(); return; }
     const it = catalogItemFromKey(k);
-    if (!it || !it.ready || (!it.mk && !it.call)) return;
+    if (!it || !it.ready || (!it.mk && !it.call && !it.lib)) return;
     if (!S.active || !S.active.startsWith('block:') || (activeBlock() && activeBlock().type === 'DB')) openTab(mainTab());
-    if (it.call) insertCall(targetNet(), it.call, {});
+    if (it.lib) insertLibCall(targetNet(), it.lib, {});
+    else if (it.call) insertCall(targetNet(), it.call, {});
     else insertElement(targetNet(), it.mk());
   }
 
@@ -6203,6 +6267,7 @@
           hmi ? (hs.length ? hostSel : h('span', { class: 'cat-warn' }, plcs().length ? 'Minden PLC-n fut már HMI (PLC-nként egy lehet).' : 'Előbb adj hozzá egy PLC-t – a webes HMI a PLC-n fut.')) : null),
         h('p', {}, sel.desc),
         h('div', { class: 'kv cat-specs' }, sel.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])),
+        sel.tdd && (sel.tdd.blocks || []).length ? h('p', { class: 'hint' }, h('b', {}, 'Funkcióblokk: '), sel.tdd.blocks.map((b) => `${b.name} – ${b.title}`).join(', ')) : null,
         h('div', { class: 'cat-lim-h' }, 'Korlátok – ezzel jár'),
         h('ul', { class: 'cat-lim' }, limits.map((l) => h('li', {}, l))));
       if (addBtn.el) addBtn.el.disabled = blocked;
@@ -7365,7 +7430,8 @@
       h('div', { class: 'nv-pcols' },
         h('div', {},
           h('div', { class: 'devform' },
-            h('label', {}, 'Név'), h('input', { 'data-fdp': 'name', value: d.name, maxlength: 24, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } set('name', n); } }),
+            h('label', {}, 'Név'), h('input', { 'data-fdp': 'name', value: d.name, maxlength: 24, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } mutate(() => { renameHwConst(d.name, n); d.name = n; if (master) syncFieldScale(d, master); }); } }),
+            h('label', { title: 'A programban ezzel az azonosítóval hivatkozol az eszközre (rendszerállandó, HW_IO).' }, 'Hardverazonosító'), h('span', { id: 'nv-hwid' }, h('span', { class: 'mono' }, `${d.hwId || '–'}`), master ? h('button', { class: 'linkbtn', title: 'A PLC-változók Rendszerállandók füle', onclick: () => { activatePlc(master.id, true); S.tagsTab = 'sys'; openTab('tags'); } }, `"${T.hwConstName(d)}"`) : h('span', { class: 'hint' }, ' – a rendszerállandó bekötés után használható')),
             h('label', {}, 'Típus'), h('span', {}, tdd ? `${tdd.model}${tdd.vendor ? ' (' + tdd.vendor + ')' : ''} · leíró: ${tdd.id}` : d.tdd),
             h('label', {}, 'Hálózat'), h('select', { 'data-fdp': 'master', onchange: (e) => { const [id, c] = e.target.value.split('|'); if (id) connectField(d, plcById(id), c || 'rtu'); else disconnectField(d); } },
               h('option', { value: '', selected: !master }, 'nincs bekötve'), plcs().flatMap((p) => [h('option', { value: p.id, selected: master === p && !eth }, `${p.device.name} – RS485 (Modbus RTU)`)].concat(tdd && tdd.iface.tcp ? [h('option', { value: p.id + '|eth', selected: master === p && eth }, `${p.device.name} – Ethernet (Modbus TCP)`)] : []))),
@@ -7424,6 +7490,7 @@
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'power', checked: simx.power, onchange: (e) => { simx.power = e.target.checked; } }), ' 24 V táp'),
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'en', checked: simx.en, onchange: (e) => { simx.en = e.target.checked; } }), ' Engedélyező jel (EN)'),
             h('span', { 'data-simdev': d.id }, '')) : null,
+          (tdd.blocks || []).length ? h('p', { class: 'hint', id: 'nv-blocks' }, h('b', {}, 'Funkcióblokk: '), tdd.blocks.map((b) => b.name).join(', '), ' – az Utasítások kártya „Eszközök funkcióblokkjai” csoportjából húzhatod a programba.') : null,
           h('div', { class: 'nv-frames' }, h('b', {}, 'A PLC így kérdezi le: '), T.tddRequests(tdd).map((r) => eth ? h('code', { title: 'Modbus TCP: 2 bájt sorszám, 2 bájt protokoll (0), 2 bájt hossz, egységazonosító, utána ugyanaz a kérés, mint RS485-ön, CRC nélkül' }, '00 01 00 00 00 06 ' + T.modbusFrameHex(1, r.fc, r.reg, r.write ? 0 : r.qty).slice(0, -6)) : h('code', { title: `${d.slave} = slave-cím · ${String(r.fc).padStart(2, '0')} = funkció · ${r.reg} = kezdőregiszter · ${r.write ? 'érték' : r.qty + ' regiszter'} · utolsó két bájt = CRC` }, T.modbusFrameHex(d.slave, r.fc, r.reg, r.write ? 0 : r.qty)))),
           tdd.specs.length ? h('div', { class: 'kv cat-specs' }, tdd.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])) : null) : null));
     return box;
@@ -7510,6 +7577,25 @@
     }
     openTab('tdd');
   }
+  // 4. kártya: a leíróval szállított funkcióblokkok – a nyitott projekt FB-iből / FC-iből
+  function tddBlocksCard(d, upd) {
+    const list = d.blocks || [], cand = plcs().flatMap((p) => p.blocks.filter((b) => (b.type === 'FB' || b.type === 'FC') && b.networks).map((b) => ({ p, b })));
+    const sel = h('select', { id: 'tdd-blk-sel', onchange: (e) => {
+      const c = cand[+e.target.value]; if (!c || e.target.value === '') return;
+      const copy = T.libBlockFrom(c.b), why = T.libBlockProblem(copy);
+      if (why) { modal('A blokk nem tehető a leíróba', h('p', {}, `${c.b.name}: ${why}`), [{ label: 'Bezárás', value: 1, cls: 'pri' }]); e.target.value = ''; return; }
+      upd(() => { d.blocks = list.filter((x) => x.name.toLowerCase() !== copy.name.toLowerCase()).concat([copy]); });
+      toast(`${copy.name} a leíróba másolva. A telepítés vagy a mentés után az eszközzel együtt jár.`, 'ok');
+    } }, h('option', { value: '' }, cand.length ? 'Blokk hozzáadása a projektből…' : 'Nincs FB vagy FC a nyitott projektben'), cand.map((c, i) => h('option', { value: i }, `${c.p.device.name}: ${c.b.name} [${c.b.type}${c.b.number}]`)));
+    return h('div', { class: 'syscard', id: 'tdd-blocks' }, h('h4', {}, 'Funkcióblokkok'),
+      list.length ? h('table', { class: 'grid' }, h('tbody', {}, list.map((b, i) => h('tr', { 'data-tb': b.name }, h('td', {}, `${b.name} [${b.type}]`),
+        h('td', {}, h('input', { value: b.title || '', placeholder: 'Rövid leírás', onchange: (e) => upd(() => { b.title = e.target.value; }) })),
+        h('td', { style: { width: '56px' } }, h('input', { value: b.version || '1.0', title: 'A blokk verziója', onchange: (e) => upd(() => { b.version = e.target.value.trim() || '1.0'; }) })),
+        h('td', { class: 'act' }, h('button', { class: 'del', title: 'Törlés a leíróból', onclick: () => upd(() => { list.splice(i, 1); if (!list.length) delete d.blocks; }) }, '✕'))))))
+        : h('p', { class: 'hint' }, 'Nem kötelező. Az itt lévő blokkok az eszközzel együtt járnak, és az Utasítások kártyáról húzhatók a programba.'),
+      h('div', { style: { marginTop: '8px' } }, sel),
+      h('p', { class: 'hint' }, 'A blokk csak a saját (#) változóit használhatja; az eszközt a LADDR (HW_IO) bemenetén kapja meg, az adatait a DPRD_DAT és a DPWR_DAT utasítás viszi át.'));
+  }
   const SPEC_TEXT = (specs) => specs.map(([k, v]) => k + ': ' + v).join('\n');
   function renderTddEditor(ed) {
     const d = S.tddDraft || (S.tddDraft = emptyTdd());
@@ -7573,6 +7659,7 @@
               h('button', { class: 'btn', id: 'tdd-addpt', onclick: () => upd(() => { const last = d.points[d.points.length - 1]; d.points.push({ name: 'Ertek' + (d.points.length + 1), label: '', fc: last ? last.fc : 4, reg: last ? last.reg + (T.TDD_TYPES[last.type] || 1) : 0, type: 'Int', scale: 1, unit: '', comment: '' }); }) }, '+ Adatpont')),
             h('p', { class: 'hint' }, 'Funkció: a 04 a csak olvasható bemeneti regiszter (adatlapon gyakran 3xxxx), a 03 a tartóregiszter (4xxxx) olvasása, a 06 egy tartóregiszter írása (pl. alapjel, relé). Regiszter: a protokollban küldött cím 0-tól – a 30001/40001 formát magától átszámolja. A 2 regiszteres típusoknál (DInt, Real) a felső szó jön először. Az egymás utáni regisztereket a PLC egyetlen kéréssel olvassa – ezért érdemes az adatlap sorrendjében felvenni őket.'))),
         h('div', { class: 'tdd-side' },
+          tddBlocksCard(d, upd),
           h('div', { class: 'syscard' }, h('h4', {}, 'Ellenőrzés'),
             r.ok ? h('p', { class: 'ok-line', id: 'tdd-ok' }, '✓ A leíró rendben – telepíthető és fájlba menthető.') : h('ul', { class: 'nv-errs', id: 'tdd-errs' }, r.errors.map((x) => h('li', { class: 'err' }, x)))),
           h('div', { class: 'syscard' }, h('h4', {}, 'Így kérdezi le a PLC'),
@@ -7633,7 +7720,7 @@
           sim ? act(IC.sim, 'Táltos Gyár megnyitása', 'szimulált gépek és a gyakorlófal, saját ablakban', openGyar, 'st-gyar') : null),
         h('div', { class: 'st-col' },
           h('h2', {}, 'Példaprojektek'),
-          ...EXAMPLES.map((ex) => act(IC.book, ex.name, ex.desc || '', () => loadExample(ex))))),
+          ...EXAMPLES.filter((ex) => !ex.space || ex.space === S.space).map((ex) => act(IC.book, ex.name, ex.desc || '', () => loadExample(ex))))),
       h('div', { class: 'st-foot' },
         sim ? null : h('button', { class: 'btn', onclick: () => firmwareHelp() }, 'Firmware telepítése az ESP32-re…'),
         h('button', { class: 'btn', onclick: gettingStarted }, 'Első lépések'),
@@ -8100,7 +8187,8 @@
   const REPO = 'https://github.com/punciuszgrimbusz/TaltosPLC';
   // ---------- Kézikönyvek (docs/*.md): a build beágyazza (window.TPLC_DOCS), fejlesztői módban a ../docs/-ból töltődik ----------
   // A képek a GitHubról jönnek (a beágyazott Studio kicsi marad); internet nélkül a kép helyén a felirata látszik.
-  const DOCS = { prog: { file: 'Programozas_kezikonyv.md', title: 'Programozási kézikönyv – adattípusok, példányok, megszakítások, idő' }, putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' } };
+  const DOCS = { prog: { file: 'Programozas_kezikonyv.md', title: 'Programozási kézikönyv – adattípusok, példányok, megszakítások, idő' }, putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' },
+    eszkozblokk: { file: 'Eszkozblokkok_kezikonyv.md', title: 'Eszközök funkcióblokkjai – terepi eszköz vezérlése kész FB-vel' } };
   const DOC_RAW = 'https://raw.githubusercontent.com/punciuszgrimbusz/TaltosPLC/main/docs/';
   const docSlug = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
   // egyszerű Markdown → DOM (címsor, bekezdés, lista, jelölőnégyzet, táblázat, idézet, kép, hivatkozás, kód, kiemelés)

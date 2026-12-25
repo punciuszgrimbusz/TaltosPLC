@@ -103,6 +103,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ib svg { width: 26px; height: 20px; }
 .blockhead { padding: 10px 14px 4px; }
 .blockhead h2 { margin: 0; font-size: 15px; color: var(--heading); }
+.lib-tag { font-weight: 400; font-size: 11px; margin-left: 10px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); }
 .blockhead textarea { width: 100%; border: 1px solid transparent; background: transparent; resize: none; color: var(--muted); padding: 2px 4px; border-radius: 4px; }
 .blockhead textarea:hover, .blockhead textarea:focus { border-color: var(--line); background: var(--input); }
 .mon-banner { margin: 6px 14px; padding: 6px 10px; border-radius: 6px; background: var(--banner-bg); border: 1px solid var(--banner-line); color: var(--banner); }
@@ -201,7 +202,7 @@ body.dragging .net-svg .slot.hot { fill: rgba(227,169,43,.7); }
 .cat > .ch:hover { background: var(--panel2); }
 .cat .ci { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 28px; cursor: grab; user-select: none; }
 .cat .ci:hover { background: var(--sel-bg); }
-.cat .ci .n { font-family: var(--mono); font-size: 12px; min-width: 86px; font-weight: 600; }
+.cat .ci .n { font-family: var(--mono); font-size: 12px; min-width: 86px; flex-shrink: 0; font-weight: 600; }
 .cat .ci .d { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat .ci.na { cursor: default; opacity: .5; }
 .cat .ci.na .n::after { content: " ⏳"; font-weight: 400; }

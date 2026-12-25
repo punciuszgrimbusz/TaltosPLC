@@ -1441,6 +1441,62 @@ test('Szimulált CPU (Táltos SIM): modulsor, címek, CPU-váltás (0.18.0)', ()
   // más CPU-n nem jelenik meg a modulsor
   assert.ok(!T.isVirtual(T.normalizeProject(T.createProject()).device));
 });
+test('Eszközök funkcióblokkjai: hardverazonosító, DPRD_DAT / DPWR_DAT, leíróból jövő FB (0.23.0, fw 0.15.0)', () => {
+  const T = require('../app/src/core.js');
+  const sol = T.normalizeSolution(T.createSolution('FB')); const plc = T.createPlc(T.SIM_CPU, 'PLC_1'); sol.devices.push(plc);
+  const add = (id, conn) => { const d = T.createFieldDevice(sol, T.findTdd(sol, id)); d.conn = conn; d.ip = conn === 'eth' ? T.SIM_DEVS[id].ip : ''; d.master = plc.id; sol.devices.push(d); T.assignFieldAddrs(sol, plc, d); return d; };
+  const f = add('taltos-sim-futes', 'eth'), p = add('taltos-sim-para', 'rtu'), xy = add('xy-md02', 'rtu');
+  const hw = T.hwConstsOf(sol, plc);
+  assert.deepStrictEqual(hw.map((h) => [h.name, h.id, h.iLen, h.qLen, h.rd, h.wr]), [[f.name + '~IO', 256, 4, 2, 1, 1], [p.name + '~IO', 257, 4, 2, 1, 2], [xy.name + '~IO', 258, 4, 0, 1, 0]]);
+  xy.scaleAddr = '%MD100';
+  // az azonosító átnevezéskor marad, másolatnál (azonos azonosító) új lesz
+  assert.strictEqual(T.normalizeSolution(JSON.parse(JSON.stringify(sol))).devices.find((d) => d.id === p.id).hwId, 257);
+  // minden beépített leíró blokkja érvényes és önálló
+  for (const t of T.BUILTIN_TDD) { const v = T.validateTdd(JSON.parse(JSON.stringify(t))); assert.deepStrictEqual(v.errors || v, [], t.id); }
+  const tdd = (d) => T.findTdd(sol, d.tdd);
+  const b1 = T.addLibBlock(plc, tdd(f), 'SIMF_Futes'), b2 = T.addLibBlock(plc, tdd(p), 'SIMP_Parasitas'), b3 = T.addLibBlock(plc, tdd(xy), 'XYMD02_Homero');
+  assert.ok(b1.added && !T.addLibBlock(plc, tdd(f), 'SIMF_Futes').added); assert.deepStrictEqual(b1.block.lib, { tdd: 'taltos-sim-futes', name: 'SIMF_Futes', version: '1.0' });
+  const ob = plc.blocks.find((b) => b.type === 'OB');
+  const db = (name, fb, number) => plc.blocks.push({ id: T.newId(), type: 'DB', name, number, instanceOf: fb.id, vars: [] });
+  const ref = (fb) => fb.block.name;
+  db('D1', b1.block, 11); db('D2', b2.block, 12); db('D3', b3.block, 13);
+  plc.blocks.filter((b) => b.instanceOf).forEach((b) => { b.instanceOf = plc.blocks.find((x) => x.id === b.instanceOf).name; });
+  const call = (fb, inst, pins) => T.newNetwork([{ t: 'B', k: 'CALL', id: T.newId(), dt: '', block: ref(fb), inst, pins }]);
+  ob.networks = [call(b1, 'D1', { LADDR: `"${f.name}~IO"`, Enged: '%M0.0', Alapjel: '%MD10', Teljesitmeny: '%MD20', Allapot: '%MW30', DiagId: '%MW32', Uzem: '%M1.0', Hiba: '%M1.1' }),
+    call(b2, 'D2', { LADDR: `"${p.name}~IO"`, Enged: '%M0.0', Alapjel: '50.0', Teljesitmeny: '%MD24', Allapot: '%MW34' }),
+    call(b3, 'D3', { LADDR: `"${xy.name}~IO"`, Homerseklet: '%MD40', Paratartalom: '%MD44', Ervenyes: '%M1.2', Hiba: '%M1.3', DiagId: '%MW48' })];
+  const c = T.compileProject(plc, T.plcContext(sol, plc));
+  assert.deepStrictEqual(c.errors.map((e) => e.msg), []); assert.strictEqual(c.minFirmware, '0.15.0');
+  const vm = new T.VM(); vm.load(c.image); assert.strictEqual(vm.header.hwi.length, 3);
+  const M = vm.mem[2], w = (o) => M[o] << 8 | M[o + 1], rl = (o) => new DataView(M.buffer, M.byteOffset).getFloat32(o);
+  const devs = [f, p].map((d) => ({ conn: d.conn, slave: d.slave, ip: d.ip, sim: T.simDevice(d.tdd) }));
+  let now = 1000; const run = (s, o) => { for (let i = 0; i < s * 10; i++) { now += 100; for (const d of devs) T.simDevStep(d.sim, 0.1, Object.assign({ power: true, en: true }, o)); T.simComm([{ plc, vm, run: true, devs }], now); vm.scan(now * 1000); if (vm.error) throw new Error(vm.error); } };
+  vm.mem[0][T.parseAddress(f.statusAddr).offset] = 0xFF;
+  vm.scan(now * 1000); assert.deepStrictEqual([w(30), w(32), M[1] & 2], [0x7002, 0x80C0, 0]);     // még nincs adat
+  M[0] = 1; new DataView(M.buffer, M.byteOffset).setFloat32(10, 150);                                 // 150 % → 100 %
+  run(3); assert.deepStrictEqual([rl(20), rl(24), w(30), w(32), M[1] & 3], [3000, 1000, 0x7002, 0, 1]);
+  run(2, { en: false }); assert.deepStrictEqual([rl(20), w(30), M[1] & 2], [0, 0x8402, 0]);
+  run(8, { power: false }); assert.deepStrictEqual([w(30), w(32), M[1] & 2], [0x8600, 0x80A0, 2]);
+  run(8); assert.strictEqual(w(30), 0x7002); M[0] = 0; run(5); assert.strictEqual(rl(20), 0);
+  // XY-MD02: skálázás, hiba esetén az utolsó érték marad
+  const xi = T.parseAddress(xy.iAddr).offset, xs = T.parseAddress(xy.statusAddr).offset;
+  const set = (st) => { vm.mem[0].set([0xFF, 0xCE, 1, 0xC4], xi); vm.mem[0][xs] = st; vm.scan(now * 1000); };
+  set(0); assert.ok(Math.abs(rl(40) + 5) < 1e-5 && Math.abs(rl(44) - 45.2) < 1e-4); assert.strictEqual(M[1] & 12, 4);
+  set(1); assert.ok(Math.abs(rl(44) - 45.2) < 1e-4); assert.deepStrictEqual([M[1] & 12, w(48)], [8, 0x80A0]);
+  // hibák és figyelmeztetések
+  const comp = (nets) => { ob.networks = nets; return T.compileProject(plc, T.plcContext(sol, plc)); };
+  const dp = (k, pins) => comp([T.newNetwork([{ t: 'B', k, id: T.newId(), dt: '', pins }])]).errors.map((e) => e.msg).join('|');
+  assert.ok(comp([call(b1, 'D1', {})]).warnings.some((x) => /hardverazonosító/.test(x.msg)));
+  assert.ok(comp([call(b1, 'D1', { LADDR: `"${p.name}~IO"` })]).warnings.some((x) => /SIM-F eszközhöz készült/.test(x.msg)));
+  assert.ok(/rövidebb/.test(dp('DPRD_DAT', { LADDR: `"${f.name}~IO"`, RECORD: '%MW50' })));
+  assert.ok(/nincs kimeneti adata/.test(dp('DPWR_DAT', { LADDR: `"${xy.name}~IO"`, RECORD: '%MD50' })));
+  assert.ok(/nincs 999 hardver/.test(dp('DPRD_DAT', { LADDR: '999', RECORD: '%MD50' })));
+  assert.ok(/nincs bekötve/.test(dp('DPRD_DAT', {}))); assert.ok(/rendszerállandó/.test(dp('DPRD_DAT', { LADDR: '"Nincs~IO"', RECORD: '%MD50' })));
+  assert.strictEqual(dp('DPRD_DAT', { LADDR: `"${f.name}~IO"`, RECORD: 'P#M50.0 BYTE 4' }), '');
+  // leíróba tehető blokk: csak önálló lehet
+  assert.strictEqual(T.libBlockProblem(T.libBlockFrom(b1.block)), ''); assert.ok(/csak a saját/.test(T.libBlockProblem({ name: 'x', networks: [T.newNetwork([{ t: 'C', k: 'NO', op: '%M0.0' }])] })));
+  assert.ok(T.crossRefs(plc, c).length > 0);
+});
 test('A Studio két tere: a projekt tere, fiktív eszközök (0.22.0)', () => {
   const mk = (cpu, space) => { const s = E.createSolution('P'); if (space) s.space = space; s.devices.push(E.createPlc(cpu, 'PLC_1')); return s; };
   assert.strictEqual(E.normalizeSolution(mk('taltos-c6c')).space, undefined, 'régi projekt: a UI dönt');
