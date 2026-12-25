@@ -36,7 +36,7 @@ szimulált fűtésvezérlőt (**SIM-F**) kapcsolod így, a végén pedig a sajá
 
 Az iparban a leírófájl (GSD, GSDML) **csak az eszközt írja le**, a blokkot a gyártó külön könyvtárban vagy támogatási
 csomagban adja. A Studióban a kettő egy fájlban utazik, hogy ne kelljen külön könyvtárat keresni. A használat ettől
-ugyanaz: a blokk másolata a *Programblokkok* közé kerül, és a hardverazonosítóval címzed az eszközt.
+ugyanaz: a blokk másolata a *Rendszerblokkok* közé kerül, és a hardverazonosítóval címzed az eszközt.
 
 ## 2. Az eszköz bekötése
 
@@ -50,7 +50,12 @@ Bekötés után az eszköz tulajdonságainál látszik a **hardverazonosítója*
 Nyisd meg a *Main [OB1]* blokkot, és az *Utasítások* kártya alján, az **Eszközök funkcióblokkjai** csoportból húzd a
 hálózatba a `SIMF_Futes` blokkot. A *Hívási beállítások* ablakban fogadd el a felajánlott példány-DB-t.
 
-- A `SIMF_Futes` FB bekerül a *Programblokkok* közé. Ez már a tiéd: megnyithatod, tanulmányozhatod, átírhatod.
+- A `SIMF_Futes` FB és a példány-DB-je a *Programblokkok* → *Rendszerblokkok* → **Eszközblokkok** mappába kerül, így nem
+  keveredik a saját blokkjaiddal.
+- **Dupla kattintás a hívás dobozán** megnyitja a blokkot. Megfigyelés közben annak a példánynak az értékeit látod,
+  amelyik hívásról megnyitottad. Ez minden FB és FC hívásán működik.
+- Az eszközblokk **írásvédett**: megnyithatod, megfigyelheted, másolhatsz belőle, de nem módosíthatod. Ha át akarod írni, a
+  *Projekt* → **Projektbeállítások…** ablakban pipáld be az *Eszközblokkok szerkesztésének engedélyezése* jelölőt.
 - Több egyforma eszköznél az FB csak egyszer kerül be, de **minden eszköznek külön példány kell**.
 
 ## 4. A hardverazonosító
@@ -146,4 +151,5 @@ mert azok a másik projektben nincsenek meg.
 | Allapot `16#8600` | nézd meg az eszköz tápját, címét és a kábelt |
 | Allapot `16#8402` | kapcsold be az EN jelet; szimulátorban az eszköz tulajdonságainál |
 | Kesz = 1, de nem dolgozik | az Enged láb 0, vagy az Alapjel 0 |
+| „Írásvédett rendszerblokk” üzenet | a szerkesztést a *Projektbeállítások…* ablakban engedélyezheted |
 | A letöltés firmware-frissítést kér | valódi PLC-n legalább 0.15.0-s firmware kell |

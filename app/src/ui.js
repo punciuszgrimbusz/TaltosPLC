@@ -179,6 +179,21 @@
   const block = () => { const b = activeBlock(); return b && b.type !== 'DB' ? b : mainBlock(); };
   const inCodeEditor = () => { const b = activeBlock(); return !!b && b.type !== 'DB'; };
   const blockLabel = (b) => `${b.name} [${b.type}${b.number}]`;
+  // Az eszközleíróval érkezett blokkok (0.24.0 – a felhasználó kérésére, 2026-12-25): a Rendszerblokkok között vannak, alapból
+  // írásvédettek; a szerkesztésüket a Projektbeállítások engedi meg (sol.sysEdit).
+  const isLibBlock = (b) => !!(b && b.lib && b.type !== 'DB');
+  const isLibInst = (b, list) => !!(b && b.type === 'DB' && b.instanceOf && (list || S.project.blocks).some((x) => isLibBlock(x) && x.type === 'FB' && x.name.toLowerCase() === b.instanceOf.toLowerCase()));
+  const isRo = (b) => isLibBlock(b) && !S.sol.sysEdit;
+  const activeRo = () => { const b = S.project ? activeBlock() : null; return isRo(b) ? b : null; };
+  // a nyelv (LAD/FBD) csak nézet, az váltható
+  const roContent = (b) => JSON.stringify(b, (k, v) => (k === 'lang' ? undefined : v));
+  let roToastAt = 0;
+  const roToast = () => {   // sűrű próbálkozásnál se halmozódjon az üzenet
+    if (Date.now() - roToastAt < 3000) return;
+    roToastAt = Date.now();
+    toast('Írásvédett rendszerblokk. Szerkeszteni a Projekt → Projektbeállítások… ablakban engedélyezheted.', 'err');
+  };
+  const roStop = () => { if (!activeRo()) return false; roToast(); return true; };
   const findBlockByName = (n) => S.project.blocks.find((b) => b.name.toLowerCase() === String(n || '').toLowerCase());
   const TYPE_ORDER = { OB: 0, FB: 1, FC: 2, DB: 3 };
   const sortedBlocks = () => S.project.blocks.slice().sort((a, b) => (TYPE_ORDER[a.type] - TYPE_ORDER[b.type]) || (a.number - b.number));
@@ -220,10 +235,16 @@
   }
   function mutate(fn, opts) {
     opts = opts || {};
+    // írásvédett blokk szerkesztése közben: bármelyik úton jönne módosítás, a tartalma nem változhat
+    const ro = activeRo(), was = ro && roContent(ro);
     S.undo.push(snapUndo());
     if (S.undo.length > 200) S.undo.shift();
     S.redo = [];
     fn();
+    if (ro) {
+      const now = S.project && blockById(ro.id);
+      if (now && roContent(now) !== was) { restoreUndo(S.undo.pop()); S.sel.ids = []; recompile(); renderAll(); roToast(); return; }
+    }
     afterChange(opts);
   }
   function afterChange(opts) {
@@ -323,6 +344,7 @@
         { l: 'Mentés másként…', k: 'Ctrl+Shift+S', f: () => saveProject(true) },
         { l: 'Projekt bezárása (kezdőlap)', f: closeProject },
         '-',
+        { l: 'Projektbeállítások…', f: projectSettings },
         { l: real ? 'Átvitel a Gyakorlótérbe…' : 'Átvitel a PLC-térbe…', f: () => moveToSpace(real ? 'sim' : 'plc') },
         { l: 'Másik tér választása…', f: () => closeProject(true) },
         '-',
@@ -518,6 +540,7 @@
       const go = (tab) => () => { if (!act) activatePlc(p.id); openTab(tab); };
       const errN = S.errCount[p.id] || 0;
       const blocks = (act ? sortedBlocks() : p.blocks.slice().sort((a, b) => (TYPE_ORDER[a.type] - TYPE_ORDER[b.type]) || (a.number - b.number)));
+      const inLib = (b) => isLibBlock(b) || isLibInst(b, p.blocks);
       const blockNode = (b, depth) => {
         const n = act && S.compiled ? S.compiled.errors.filter((e) => e.blockId === b.id).length : 0;
         return treeItem(k('b-' + b.id), blockIcon(b), blockLabel(b), {
@@ -536,10 +559,12 @@
           practice() ? null : treeItem(k('wifi'), TI.online, 'Hálózat és biztonság (online)…', { depth: 2, f: () => { if (!act) activatePlc(p.id); HE.netDialog(); }, title: 'WiFi-mód, közeli hálózatok keresése, élő állapot – USB-n, vagy WiFin megbízható gépről' }),
           treeItem(k('blocks'), TI.folder, 'Programblokkok', { depth: 2, kids: () => [
             treeItem(k('addblk'), TI.add, 'Új blokk hozzáadása', { depth: 3, f: () => { if (!act) activatePlc(p.id); addBlockDialog(); } }),
-            ...blocks.filter((b) => !isSysDb(b)).map((b) => blockNode(b, 3)),
+            ...blocks.filter((b) => !isSysDb(b) && !inLib(b)).map((b) => blockNode(b, 3)),
             // TIA: Programblokkok → Rendszerblokkok → Programerőforrások (az időzítők, számlálók, élek példány-DB-i)
-            ...(blocks.some(isSysDb) ? [treeItem(k('sysF'), TI.folder, 'Rendszerblokkok', { depth: 3, kids: () => [
-              treeItem(k('resF'), TI.folder, 'Programerőforrások', { depth: 4, kids: () => blocks.filter(isSysDb).map((b) => blockNode(b, 5)) }),
+            // Rendszerblokkok → Eszközblokkok: az eszközleírókkal érkezett FB-k és a példány-DB-ik (0.24.0)
+            ...(blocks.some((b) => isSysDb(b) || inLib(b)) ? [treeItem(k('sysF'), TI.folder, 'Rendszerblokkok', { depth: 3, kids: () => [
+              blocks.some(inLib) ? treeItem(k('libF'), TI.folder, 'Eszközblokkok', { depth: 4, title: 'Az eszközleírókkal érkezett blokkok és a példányaik', kids: () => blocks.filter(inLib).map((b) => blockNode(b, 5)) }) : null,
+              blocks.some(isSysDb) ? treeItem(k('resF'), TI.folder, 'Programerőforrások', { depth: 4, kids: () => blocks.filter(isSysDb).map((b) => blockNode(b, 5)) }) : null,
             ] })] : []),
           ] }),
           treeItem(k('udtF'), TI.folder, 'PLC-adattípusok', { depth: 2, kids: () => [
@@ -601,7 +626,7 @@
         ] });
     }
     const body = h('div', { class: 'body' },
-      treeItem('proj', TI.project, sol.name || 'Projekt', { ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Projekt átnevezése…', f: renameProject }]), kids: () => [
+      treeItem('proj', TI.project, sol.name || 'Projekt', { ctx: (e) => ctxMenu(e.clientX, e.clientY, [{ l: 'Projekt átnevezése…', f: renameProject }, { l: 'Projektbeállítások…', f: projectSettings }]), kids: () => [
         treeItem('adddev', TI.add, 'Új eszköz hozzáadása', { depth: 1, f: () => addDeviceDialog() }),
         treeItem('net', TI.net, 'Eszközök és hálózatok', { depth: 1, on: S.active === 'net', f: () => openTab('net') }),
         ...plcNodes, ...hmiNodes,
@@ -787,13 +812,13 @@
   const boxPins = (el) => { const b = boxDefOf(el); return b.isCall ? b.in.concat(b.out) : T.boxOperandPins(b); };
 
   function renderBlockEditor(ed) {
-    const b = block();
+    const b = block(), ro = isRo(b);
     ed.classList.toggle('toggle-mode', !!S.toggleMode);
     const bar = h('div', { class: 'edbar' },
       h('div', { class: 'seg', title: 'Programozási nyelv' },
         h('button', { class: b.lang === 'LAD' ? 'on' : '', onclick: () => setLang('LAD') }, 'LAD'),
         h('button', { class: b.lang === 'FBD' ? 'on' : '', onclick: () => setLang('FBD') }, 'FBD')),
-      ...(b.lang === 'LAD' ? [
+      ...(ro ? [] : b.lang === 'LAD' ? [
         edBtn(LADI.NO, 'Záróérintkező (Shift+F2)', () => quickInsert('NO')),
         edBtn(LADI.NC, 'Nyitóérintkező (Shift+F3)', () => quickInsert('NC')),
         edBtn(LADI.COIL, 'Tekercs (Shift+F7)', () => quickInsert('COIL')),
@@ -807,9 +832,9 @@
         edBtn(LADI.ASSIGN, 'Hozzárendelés (Shift+F7)', () => quickInsert('COIL')),
         edBtn(LADI.BOX, 'Üres doboz – válassz utasítást', () => quickInsert('BOX')),
       ]),
-      h('div', { class: 'tsep' }),
-      edBtn(LADI.NET, 'Új hálózat beszúrása', addNetwork),
-      edBtn(LADI.DEL, 'Kijelölt elem vagy hálózat törlése (Del)', deleteSel),
+      ...(ro ? [] : [h('div', { class: 'tsep' }),
+        edBtn(LADI.NET, 'Új hálózat beszúrása', addNetwork),
+        edBtn(LADI.DEL, 'Kijelölt elem vagy hálózat törlése (Del)', deleteSel)]),
       h('div', { class: 'tsep' }),
       h('button', { class: 'ib', title: 'Kicsinyítés', html: IC.zout, onclick: () => zoom(-0.1) }),
       h('span', { style: { minWidth: '40px', textAlign: 'center', color: 'var(--muted)' } }, Math.round(S.zoom * 100) + '%'),
@@ -828,7 +853,8 @@
     const libT = b.lib && tddCatalog().find((c) => c.tdd.id === b.lib.tdd);
     const head = h('div', { class: 'blockhead' },
       h('h2', {}, blockLabel(b), h('span', { style: { fontWeight: 400, color: 'var(--muted)', fontSize: '12px', marginLeft: '10px' } }, kindText),
-        b.lib ? h('span', { class: 'lib-tag', id: 'lib-tag', title: `Az eszközleíróval érkezett (${b.lib.name} ${b.lib.version}). A másolat a tiéd: megnézheted és módosíthatod, a leírót ez nem változtatja meg.` }, `eszközblokk: ${libT ? libT.tdd.model : b.lib.tdd}`) : null, instSel),
+        b.lib ? h('span', { class: 'lib-tag', id: 'lib-tag', title: `Az eszközleíróval érkezett (${b.lib.name} ${b.lib.version}). ${ro ? 'Megnyithatod és megfigyelheted, de írásvédett.' : 'A projektbeli másolat szerkeszthető, a leírót ez nem változtatja meg.'}` }, `eszközblokk: ${libT ? libT.tdd.model : b.lib.tdd}`) : null,
+        ro ? h('button', { class: 'lib-tag ro-tag', id: 'ro-tag', title: 'A szerkesztés a Projektbeállításokban engedélyezhető – kattints a megnyitásához', onclick: projectSettings }, '🔒 írásvédett') : null, instSel),
       h('textarea', { rows: 1, placeholder: 'Blokk megjegyzés…', onchange: (e) => mutate(() => { b.comment = e.target.value; }, { keepEditor: true }) }, b.comment || ''));
     ed.append(bar, head);
     if (obk && T.OB_KINDS[obk].code) ed.append(obPropsBar(b, obk));
@@ -842,7 +868,13 @@
     }
     const ctx = edCtx();
     b.networks.forEach((net, ni) => ed.append(renderNetworkBox(net, ni, ctx)));
+    if (ro) { roFields(ed); return; }
     ed.append(h('div', { class: 'drop-new', 'data-newnet': '1', onclick: addNetworkEnd }, '+ Új hálózat (vagy húzz ide egy utasítást)'));
+  }
+  // írásvédett blokk: a mezők csak olvashatók, a hozzáadó / törlő gombok nem látszanak; lenyitni, megfigyelni lehet
+  function roFields(root) {
+    for (const x of root.querySelectorAll('.blockhead textarea, .iface input, .iface select, .iface .arr-type, .network input, .network textarea')) x.disabled = true;
+    for (const x of root.querySelectorAll('.iface .addrow, .iface .del, .iface .g-tb')) x.remove();
   }
   function edBtn(svg, title, f) { return h('button', { class: 'ib', title, html: svg, onclick: f }); }
 
@@ -1141,7 +1173,7 @@
       h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), isFB ? h('th', {}, 'Alapérték') : null, h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
       h('tbody', {}, rows));
     wrap.append(table);
-    for (const sn of secs) G.attach(table, ifaceGridSpec(b.id, sn));
+    if (!isRo(b)) for (const sn of secs) G.attach(table, ifaceGridSpec(b.id, sn));
     return wrap;
   }
   function newVarName(b, sn) {
@@ -1586,8 +1618,8 @@
   function blockContextMenu(e, b) {
     const items = [{ head: blockLabel(b) }, { l: 'Megnyitás', f: () => openTab(blockTab(b)) }];
     if (!(b.type === 'OB' && b.number === 1)) {
-      items.push({ l: 'Átnevezés…', f: () => renameBlock(b) });
-      items.push({ l: 'Szám módosítása…', f: () => renumberBlock(b) });
+      items.push({ l: 'Átnevezés…', f: () => renameBlock(b), dis: isRo(b) });
+      items.push({ l: 'Szám módosítása…', f: () => renumberBlock(b), dis: isRo(b) });
     }
     if (b.type === 'FB') items.push({ l: 'Új példány-DB…', f: () => createInstanceDb(b).then((d) => d && openTab(blockTab(d))) });
     if (b.type !== 'DB') items.push({ l: 'Nyelv: ' + (b.lang === 'LAD' ? 'váltás FBD-re' : 'váltás LAD-ra'), f: () => mutate(() => { b.lang = b.lang === 'LAD' ? 'FBD' : 'LAD'; }) });
@@ -1693,21 +1725,23 @@
     return nm;
   }
   async function insertCall(ni, cb, where) {
+    if (roStop()) return false;
     if (cb.id === block().id) { toast('Egy blokk nem hívhatja önmagát.', 'err'); return; }
     let inst = '';
     if (cb.type === 'FB') { inst = await chooseInstance(cb); if (!inst) return false; }
     insertElement(ni, { t: 'B', k: 'CALL', block: cb.name, inst, pins: {} }, where);
     return true;
   }
-  // eszközleíró funkcióblokkja (0.23.0): első használatkor a másolata a Programblokkok közé kerül, utána rendes FB-hívás.
+  // eszközleíró funkcióblokkja (0.23.0): első használatkor a másolata a Rendszerblokkok → Eszközblokkok közé kerül, utána rendes FB-hívás.
   // Ha a hívási beállításokat elvetik, a most behozott blokk sem marad a projektben.
   async function insertLibCall(ni, lib, where) {
+    if (roStop()) return;
     const have = S.project.blocks.find((b) => b.lib && b.lib.tdd === lib.tdd.id && b.lib.name === lib.def.name);
     let cb = have;
     if (!have) mutate(() => { cb = T.addLibBlock(S.project, lib.tdd, lib.def.name).block; }, { render: false });
     const ok = await insertCall(ni, cb, where);
     if (have) return;
-    if (ok === true) { log('ok', `${cb.name} [${cb.type}${cb.number}] a(z) ${lib.tdd.model} eszközleírójából bemásolva a programblokkok közé.`); return; }
+    if (ok === true) { for (const k of ['sysF', 'libF']) S.treeOpen.add(S.project.id + ':' + k); renderTree(); log('ok', `${cb.name} [${cb.type}${cb.number}] a(z) ${lib.tdd.model} eszközleírójából bemásolva: Programblokkok → Rendszerblokkok → Eszközblokkok.`); return; }
     mutate(() => { S.project.blocks = S.project.blocks.filter((b) => b !== cb); });
   }
 
@@ -1851,7 +1885,7 @@
     if (e.target.closest('input,textarea,button')) { if (netBox) { const ni = +netBox.dataset.net; if (S.sel.net !== ni) { S.sel = { net: ni, ids: [] }; markSelection(); } } return; }
     if (!netBox) return;
     const ni = +netBox.dataset.net;
-    const slotEl = e.target.closest('[data-slot]');
+    const slotEl = !activeRo() && e.target.closest('[data-slot]');
     if (slotEl && !elEl) {
       const [sid, idx] = slotEl.getAttribute('data-slot').split('|');
       S.selSlot = { net: ni, sid, idx: +idx };
@@ -1868,11 +1902,29 @@
       else S.sel = { net: ni, ids: [id] };
     } else selectNet(ni);
     markSelection();
-    if (opEl && !e.shiftKey && !e.ctrlKey) {
+    if (opEl && !e.shiftKey && !e.ctrlKey && !activeRo()) {
       const key = opEl.dataset.op;
       if (key.endsWith('|dt')) openDtPopup(ni, key, opEl);
       else startOpEdit(ni, key, opEl);
     }
+  }
+  // Dupla kattintás egy FB/FC hívásán: a hívott blokk megnyitása (mint az iparban); FB-nél a megfigyelt példány a hívásé lesz.
+  // A lábak operandusain a dupla kattintás továbbra is szerkeszt.
+  function onEditorDblClick(e) {
+    if (!inCodeEditor() || e.target.closest('input,textarea,button,select')) return;
+    const hit = e.target.closest('[data-id]'), box = e.target.closest('.network');
+    if (!hit || !box) return;
+    if (e.target.closest('[data-op]')) { roStop(); return; }
+    const el = T.findNode(block().networks[+box.dataset.net].root, hit.getAttribute('data-id'));
+    if (!el || el.t !== 'B' || el.k !== 'CALL') return;
+    e.preventDefault();
+    openCalled(el);
+  }
+  function openCalled(el) {
+    const cb = findBlockByName(el.block);
+    if (!cb) { toast(`Nincs "${el.block || '?'}" nevű blokk a programban.`, 'err'); return; }
+    if (cb.type === 'FB' && fbInstances(cb).some((d) => lcName(d.name) === lcName(el.inst))) { S.monInst = S.monInst || {}; S.monInst[cb.id] = findBlockByName(el.inst).name; }
+    openTab(blockTab(cb));
   }
   function markSelection() {
     $$('#editor .network').forEach((b) => b.classList.toggle('on', +b.dataset.net === S.sel.net));
@@ -1961,6 +2013,7 @@
     setTimeout(() => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nc.id + '|op')}"]`); if (a) startOpEdit(ni, nc.id + '|op', a); }, 30);
   }
   function addPinClick(ni, key) {
+    if (roStop()) return;
     const [a, b] = key.split('|');
     if (a === 'and' || a === 'or') { addGateInput(ni, a, b); return; }
     insertVarPinUI(ni, a, +b);
@@ -2019,6 +2072,13 @@
     closeOpEditor();
     const ni = +netBox.dataset.net;
     const net = block().networks[ni];
+    if (activeRo()) {
+      const hit = e.target.closest('[data-id]'), el = hit && T.findNode(net.root, hit.getAttribute('data-id'));
+      if (!(el && S.sel.net === ni && S.sel.ids.includes(el.id))) S.sel = { net: ni, ids: el ? [el.id] : [] };
+      markSelection();
+      ctxMenu(e.clientX, e.clientY, [{ head: 'Írásvédett rendszerblokk' }, { l: el ? 'Másolás' : 'Hálózat másolása', k: 'Ctrl+C', f: copySel }, '-', { l: 'Projektbeállítások…', f: projectSettings }]);
+      return;
+    }
     const oh = e.target.closest('[data-bh^="open|"]');
     if (oh) {
       const [, pid, bid] = oh.dataset.bh.split('|');
@@ -2074,7 +2134,7 @@
     } else if (el && el.t === 'B' && el.k === 'CALL') {
       const cb = findBlockByName(el.block);
       items.push({ head: 'Blokkhívás: ' + (el.block || '?') });
-      if (cb) items.push({ l: `${blockLabel(cb)} megnyitása`, f: () => openTab(blockTab(cb)) });
+      if (cb) items.push({ l: `${blockLabel(cb)} megnyitása`, k: 'Dupla kattintás', f: () => openCalled(el) });
       if (cb && cb.type === 'FB') {
         items.push({ l: 'Példány-DB módosítása…', f: async () => { const nm = await chooseInstance(cb); if (nm) mutate(() => { el.inst = nm; }); } });
         const d = findBlockByName(el.inst);
@@ -2389,6 +2449,7 @@
     return s;
   }
   function startOpEdit(ni, key, anchor) {
+    if (roStop()) return;
     closeOpEditor();
     const [id, field] = splitKey(key);
     const net = block().networks[ni];
@@ -2575,6 +2636,7 @@
 
   // Adattípus választó a dobozokhoz
   function openDtPopup(ni, key, anchor) {
+    if (roStop()) return;
     closeOpEditor();
     const [id] = splitKey(key);
     const el = T.findNode(block().networks[ni].root, id);
@@ -2729,6 +2791,7 @@
   }
   // Elem beszúrása: slot = {seriesId, index} vagy ref elem id, vagy kijelölés alapján
   function insertElement(ni, el, where) {
+    if (roStop()) return;
     where = where || {};
     // kijelölt csomópont (kattintással): oda kerül az új elem (TIA: a vezeték egy pontjának kijelölése)
     if (!where.slot && !where.ref && S.selSlot && S.selSlot.net === ni) { where = { slot: { seriesId: S.selSlot.sid, index: S.selSlot.idx } }; S.selSlot = null; }
@@ -2776,6 +2839,7 @@
   }
   // Doboz Bool bemenete elé logika (TIA: érintkező a doboz R/R1/S1/… bemenete elé)
   function insertPinLogic(ni, elId, pinName, newEl) {
+    if (roStop()) return;
     if (!T.isLogicLeaf(newEl)) { toast('A doboz bemenete elé csak érintkező vagy összehasonlító kerülhet (ágat utána nyithatsz).', 'err'); return; }
     prepareNew(newEl);
     const net = block().networks[ni];
@@ -2802,6 +2866,7 @@
     return block().networks.length - 1;
   }
   function quickInsert(kind) {
+    if (roStop()) return;
     if (!inCodeEditor()) openTab(mainTab());
     const ni = targetNet();
     if (kind === 'BOX') { boxPicker(ni); return; }
@@ -2827,6 +2892,7 @@
     modal('Utasítás kiválasztása', h('div', {}, inp, ul), [{ label: 'Mégse', value: null }], { onOpen: (m, c) => { closeFn = c; } });
   }
   function openBranch() {
+    if (roStop()) return;
     if (S.sel.net < 0 || !S.sel.ids.length) { toast('Jelöld ki azt az elemet (vagy Shift+kattintással több egymás utánit), amely köré a párhuzamos ág kerül.'); return; }
     const ni = S.sel.net;
     const net = block().networks[ni];
@@ -2849,6 +2915,7 @@
   }
   // Leágazás nyitása (TIA „Ág nyitása”): a kijelölt elem elé, kijelölés nélkül a sor elejére (bal sín)
   function openBranchCmd() {
+    if (roStop()) return;
     if (!inCodeEditor()) openTab(mainTab());
     if (block().lang === 'FBD') { toast('Leágazást LAD nézetben lehet nyitni.'); return; }
     const ni = targetNet();
@@ -2861,6 +2928,7 @@
     openBranchAtUI(ni, sid, idx);
   }
   function openBranchAtUI(ni, sid, idx) {
+    if (roStop()) return;
     let res = null;
     mutate(() => { res = T.openBranchAt(block().networks[ni].root, sid, idx); });
     if (!res) { undo(); S.redo.pop(); toast('Ide nem nyitható leágazás (a sor végén nincs mit leágaztatni – oda tegyél párhuzamos ágat).', 'err'); return; }
@@ -2872,6 +2940,7 @@
     toast('Leágazás nyitva (kék „ide” jel): Shift+F2/F3/F7, Ctrl+V vagy húzz rá elemeket, majd a végén lévő nyilat egy áramút pontjára vagy egy doboz bemenetére (tekerccsel a végén párhuzamos kimenet).', 'ok', 7000);
   }
   function addNetwork() {
+    if (roStop()) return;
     const at = S.sel.net >= 0 ? S.sel.net + 1 : block().networks.length;
     mutate(() => { block().networks.splice(at, 0, T.newNetwork([])); });
     S.sel = { net: at, ids: [] };
@@ -2880,12 +2949,14 @@
     if (nb) nb.scrollIntoView({ block: 'nearest' });
   }
   function addNetworkEnd() {
+    if (roStop()) return;
     mutate(() => { block().networks.push(T.newNetwork([])); });
     S.sel = { net: block().networks.length - 1, ids: [] };
     markSelection();
     const ed = $('#editor'); ed.scrollTop = ed.scrollHeight;
   }
   async function deleteSel() {
+    if (roStop()) return;
     if (!inCodeEditor()) return;
     const ni = S.sel.net;
     const net = block().networks[ni];
@@ -2927,7 +2998,7 @@
   }
   function reId(node) { return T.reIdTree(node); }
   function pasteSel() {
-    if (!S.clipboard || !inCodeEditor()) return;
+    if (!S.clipboard || !inCodeEditor() || roStop()) return;
     if (S.clipboard.kind === 'net') {
       const n = T.cloneTree(S.clipboard.data);
       n.id = T.newId(); reId(n.root);
@@ -2980,6 +3051,7 @@
   function onEditorMouseDown(e) {
     if (e.button !== 0 || S.toggleMode || !inCodeEditor() || e.target.closest('input,textarea,button')) return;
     if (e.target.closest('[data-addpin],[data-pgcfg]')) { e.preventDefault(); return; }
+    if (activeRo()) { if (e.target.closest('.network .net-body') && !e.target.closest('[data-id]')) startLasso(e); return; }
     const bh = e.target.closest('[data-bh]');
     const sl = !bh && e.target.closest('[data-slot]');
     if (!bh && !sl) {
@@ -3236,6 +3308,7 @@
   function onEditorDrop(e) {
     if (!dragItem) return;
     e.preventDefault();
+    if (activeRo()) { endDrag(); roToast(); return; }
     if (dragItem === 'openbranch') {
       endDrag();
       const netBox = e.target.closest('.network');
@@ -4456,7 +4529,10 @@
       h('button', { class: S.insp === 'info' ? 'on' : '', onclick: () => { S.insp = 'info'; renderInsp(); } }, `Info${errs ? ' (' + errs + ' hiba)' : ''}`),
       h('button', { class: S.insp === 'diag' ? 'on' : '', onclick: () => { S.insp = 'diag'; renderInsp(); } }, 'Diagnosztika'));
     const body = h('div', { class: 'ibody' });
-    if (S.insp === 'props') body.append(S.project ? propsPanel() : h('div', { class: 'hint' }, 'Nincs kijelölés.'));
+    if (S.insp === 'props') {
+      body.append(S.project ? propsPanel() : h('div', { class: 'hint' }, 'Nincs kijelölés.'));
+      if (activeRo()) for (const x of body.querySelectorAll('input, select, textarea')) x.disabled = true;
+    }
     else if (S.insp === 'info') {
       for (const e of S.solErrs) body.append(h('div', { class: 'msg err', onclick: () => { if (e.plc) { activatePlc(e.plc); openTab('device'); } } }, h('span', { class: 'ic' }, '✕'), h('span', { class: 't' }, 'Projekt'), h('span', {}, e.msg)));
       if (!S.project) body.append(h('div', { class: 'msg info' }, h('span', { class: 'ic' }, 'i'), h('span', {}, plcs().length ? 'Válassz ki egy PLC-t a projektnavigátorban.' : 'A projektben még nincs eszköz – Új eszköz hozzáadása.')));
@@ -4821,7 +4897,9 @@
     function drawCats() {
       cats.innerHTML = '';
       const q = S.search.trim().toLowerCase();
-      const callables = sortedBlocks().filter((b) => (b.type === 'FC' || b.type === 'FB') && (!q || b.name.toLowerCase().includes(q)));
+      // az eszközblokkok lent, az eszközüknél vannak (itt csak akkor, ha a leírójuk nincs a katalógusban)
+      const inCat = (b) => isLibBlock(b) && tddCatalog().some((c) => c.tdd.id === b.lib.tdd && (c.tdd.blocks || []).some((x) => x.name === b.lib.name));
+      const callables = sortedBlocks().filter((b) => (b.type === 'FC' || b.type === 'FB') && !inCat(b) && (!q || b.name.toLowerCase().includes(q)));
       const bopen = q || !S.catOpen.has('blk-closed');
       cats.append(h('div', { class: 'cat' },
         h('div', { class: 'ch', onclick: () => { if (S.catOpen.has('blk-closed')) S.catOpen.delete('blk-closed'); else S.catOpen.add('blk-closed'); drawCats(); } }, h('span', { class: 'tw' }, bopen ? '▾' : '▸'), 'Projekt blokkjai (FC / FB)'),
@@ -4843,7 +4921,7 @@
       if (libs.length || !q) {
         const lopen = q || !S.catOpen.has('lib-closed');
         cats.append(h('div', { class: 'cat', id: 'cat-lib' },
-          h('div', { class: 'ch', title: 'Az eszközleírókkal (.tdd) érkező blokkok – használatkor a másolatuk a Programblokkok közé kerül', onclick: () => { if (S.catOpen.has('lib-closed')) S.catOpen.delete('lib-closed'); else S.catOpen.add('lib-closed'); drawCats(); } }, h('span', { class: 'tw' }, lopen ? '▾' : '▸'), 'Eszközök funkcióblokkjai'),
+          h('div', { class: 'ch', title: 'Az eszközleírókkal (.tdd) érkező blokkok – használatkor a másolatuk a Rendszerblokkok → Eszközblokkok mappába kerül', onclick: () => { if (S.catOpen.has('lib-closed')) S.catOpen.delete('lib-closed'); else S.catOpen.add('lib-closed'); drawCats(); } }, h('span', { class: 'tw' }, lopen ? '▾' : '▸'), 'Eszközök funkcióblokkjai'),
           lopen ? (libs.length ? libs.flatMap(([t, l]) => l.map((b) => { const k = `lib:${t.id}:${b.name}`; return h('div', { class: 'ci', 'data-lib': k, draggable: 'true', title: `${b.title || b.name}${b.comment ? ' – ' + b.comment : ''} Húzd a hálózatba, vagy dupla kattintás.`,
             ondragstart: (e) => startDrag(e, k), ondragend: endDrag, ondblclick: () => clickInsert(k) }, h('span', { class: 'n' }, b.name), h('span', { class: 'd' }, `${t.model} – ${b.title || t.name}`)); }))
             : h('div', { class: 'ci na', style: { cursor: 'default' } }, h('span', { class: 'd' }, 'A katalógus eszközleíróiban nincs blokk.'))) : null));
@@ -6148,6 +6226,22 @@
     msgs.forEach((m, i) => { log('info', m); setTimeout(() => toast(m, 'ok', 9000), 300 + i * 150); });
     renderAll();
     autosave();
+  }
+  async function projectSettings() {
+    const nameI = h('input', { id: 'ps-name', value: S.sol.name, maxlength: 60 });
+    const edit = h('input', { type: 'checkbox', id: 'ps-sysedit', checked: !!S.sol.sysEdit });
+    const n = plcs().reduce((a, p) => a + p.blocks.filter(isLibBlock).length, 0);
+    if (!(await modal('Projektbeállítások', h('div', { id: 'proj-settings' },
+      h('div', { class: 'row' }, h('label', {}, 'Projekt neve'), nameI),
+      h('div', { class: 'row' }, h('label', {}, 'Tér'), h('span', {}, spaceName(S.sol.space))),
+      h('h3', {}, 'Rendszerblokkok'),
+      h('label', { class: 'chk' }, edit, ' Eszközblokkok szerkesztésének engedélyezése'),
+      h('p', { class: 'hint' }, `Az eszközleíróval érkezett blokkok (a projektben most ${n}) alapból írásvédettek: megnyithatók és megfigyelhetők, de nem módosíthatók. Engedélyezés után a projektbeli másolatuk átírható, az eszközleíró nem változik.`),
+      h('p', { class: 'hint' }, 'Az időzítők, számlálók és élek példány-DB-inek szerkezete ettől függetlenül rögzített.')),
+    [{ label: 'Mégse', value: false }, { label: 'OK', value: true, cls: 'pri' }], { enter: true, width: '520px' }))) return;
+    const nm = nameI.value.trim() || S.sol.name, on = edit.checked;
+    if (nm === S.sol.name && on === !!S.sol.sysEdit) return;
+    mutate(() => { S.sol.name = nm; if (on) S.sol.sysEdit = true; else delete S.sol.sysEdit; });
   }
   async function renameProject() {
     const inp = h('input', { value: S.sol.name, style: { width: '100%' }, maxlength: 60 });
@@ -8312,6 +8406,7 @@
     return r;
   }
   function pgParamsDialog(el, tab) {
+    if (roStop()) return;
     const isGet = el.k === 'GET';
     const ni = S.sel.net;
     const me = S.project, dev = me.device;
@@ -8801,6 +8896,7 @@
     renderAll();
     const ed = $('#editor');
     ed.addEventListener('click', onEditorClick);
+    ed.addEventListener('dblclick', onEditorDblClick);
     ed.addEventListener('mousedown', onEditorMouseDown);
     ed.addEventListener('dragover', onEditorDragOver);
     ed.addEventListener('drop', onEditorDrop);
