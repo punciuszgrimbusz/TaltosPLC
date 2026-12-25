@@ -225,6 +225,51 @@
         return sol;
       },
     },
+    {
+      // a kommunikációs leírás (docs/Eszkozkommunikacio_kezikonyv.md) 5. fejezetének megoldása – a kettő maradjon egyforma
+      id: 'sajat-fb', space: 'sim', name: 'Fűtésvezérlő saját FB-vel',
+      desc: 'A SIM-F regisztertáblájából megírt, saját funkcióblokk RS485-ön – a kommunikációs leírás gyakorlata.',
+      make: () => {
+        const sol = T.createSolution('Sajat_FB'), plc = T.createPlc(T.SIM_CPU, 'PLC_1'), v = (name, type, comment, x) => Object.assign({ name, type, comment }, x);
+        sol.space = 'sim'; sol.devices.push(plc); plc.device.netPos = { x: 40, y: 24 };
+        const d = T.createFieldDevice(sol, T.findTdd(sol, 'taltos-sim-futes'));
+        Object.assign(d, { master: plc.id, pos: { x: 40, y: 300 } }); sol.devices.push(d); T.assignFieldAddrs(sol, plc, d);
+        const zero = (b) => BX('CMP_EQ', { IN1: b, IN2: '0' }, { dt: 'Word' }), mov = (a, b, dt) => BX('MOVE', { IN: a, OUT1: b }, { dt });
+        plc.blocks.push({ id: T.newId(), type: 'FB', name: 'Sajat_Futes', number: 1, lang: 'LAD', title: 'SIM-F fűtésvezérlő, saját blokk',
+          comment: 'A kommunikációs leírás regisztertáblája alapján. Minden ciklusban hívd meg, eszközönként saját példánnyal.',
+          iface: {
+            Input: [v('LADDR', 'HW_IO', 'Melyik eszköz (hardverazonosító)'), v('Start', 'Bool', '1 = fűtés'), v('Watt', 'Int', 'Kívánt teljesítmény [W]')],
+            Output: [v('Uzem', 'Bool', 'Az eszköz dolgozik'), v('Hiba', 'Bool', 'Bármilyen hiba'), v('HibaKod', 'Word', 'A hibás adatcsere kódja'), v('Teljesitmeny', 'Int', 'Pillanatnyi teljesítmény [W]')],
+            InOut: [],
+            Static: [v('Be', 'Struct', 'Bemeneti adat (4 bájt)', { members: ['Kesz', 'Uzem', 'Engedely', 'Hiba', 'Idotullepes'].map((n, i) => v(n, 'Bool', `Állapotszó, ${i}. bit`)).concat([v('Teljesitmeny', 'Int', '1. regiszter [W]')]) }),
+              v('Ki', 'Struct', 'Kimeneti adat (2 bájt)', { members: [v('Alapjel', 'Int', 'Teljesítmény-alapjel [W]')] }),
+              v('RetBe', 'Word', 'Az olvasás eredménye'), v('RetKi', 'Word', 'Az írás eredménye'), v('KommRendben', 'Bool', 'Az olvasás sikerült')],
+            Temp: [],
+          },
+          networks: [
+            net('Bemeneti adatok olvasása', '', [BX('DPRD_DAT', { LADDR: '#LADDR', RET_VAL: '#RetBe', RECORD: '#Be' })]),
+            net('Sikerült az olvasás?', '', [zero('#RetBe'), CO('=', '#KommRendben')]),
+            net('Alapállapot', 'Ha a következő hálózat feltételei nem teljesülnek, 0 megy ki.', [mov('0', '#Ki.Alapjel', 'Int'), mov('0', '#Teljesitmeny', 'Int')]),
+            net('Alapjel', 'A határolás miatt negatív szám soha nem jut el az eszközhöz.', [NO('#Start'), NO('#KommRendben'), NO('#Be.Kesz'), BX('LIMIT', { MN: '0', IN: '#Watt', MX: '3000', OUT: '#Ki.Alapjel' }, { dt: 'Int' })]),
+            net('Kimeneti adatok írása', 'Feltétel nélkül: a leállító 0-t is el kell küldeni.', [BX('DPWR_DAT', { LADDR: '#LADDR', RECORD: '#Ki', RET_VAL: '#RetKi' })]),
+            net('Üzem', '', [NO('#KommRendben'), NO('#Be.Uzem'), CO('=', '#Uzem')]),
+            net('Pillanatnyi teljesítmény', '', [NO('#KommRendben'), mov('#Be.Teljesitmeny', '#Teljesitmeny', 'Int')]),
+            net('Hibajelzés', 'Olvasási hiba, az eszköz saját hibája vagy írási hiba.', [PAR([NC('#KommRendben')], [NO('#Be.Hiba')], [BX('CMP_NE', { IN1: '#RetKi', IN2: '0' }, { dt: 'Word' })]), CO('=', '#Hiba')]),
+            net('Hibakód: olvasás', '', [mov('#RetBe', '#HibaKod', 'Word')]),
+            net('Hibakód: írás', 'Csak akkor, ha az olvasás rendben volt.', [zero('#RetBe'), mov('#RetKi', '#HibaKod', 'Word')]),
+          ] });
+        plc.blocks.push({ id: T.newId(), type: 'DB', name: 'Sajat_Futes_DB', number: 1, instanceOf: 'Sajat_Futes' });
+        const pins = { LADDR: `"${T.hwConstName(d)}"` };
+        for (const [pin, type, addr, comment] of [['Start', 'Bool', '%I0.0', 'Fűtés indítása'], ['Watt', 'Int', '%MW200', 'Kívánt teljesítmény [W]'], ['Uzem', 'Bool', '%Q0.0', 'A fűtés működik'], ['Hiba', 'Bool', '%Q0.1', 'Hibajelzés'], ['HibaKod', 'Word', '%MW202', '0 = nincs hiba'], ['Teljesitmeny', 'Int', '%MW204', 'Pillanatnyi teljesítmény [W]']]) {
+          plc.tags.push({ name: 'Futes_' + pin, type, addr, comment }); pins[pin] = `"Futes_${pin}"`;
+        }
+        plc.tags.push({ name: 'Alapjel_beirva', type: 'Bool', addr: '%M210.0', comment: 'Az induló alapjel már bekerült' });
+        plc.blocks[0].networks = [net('Induló alapjel', '1500 W, a megfigyelőtáblából átírható.', [NC('"Alapjel_beirva"'), mov('1500', '"Futes_Watt"', 'Int'), CO('S', '"Alapjel_beirva"')]),
+          net('Fűtés a saját blokkal', '', [{ t: 'B', k: 'CALL', dt: '', block: 'Sajat_Futes', inst: 'Sajat_Futes_DB', pins }])];
+        plc.watch = [{ name: 'Futes', rows: ['Start', 'Watt', 'Teljesitmeny', 'Uzem', 'Hiba', 'HibaKod'].map((x) => ({ op: `"Futes_${x}"`, fmt: x === 'HibaKod' ? 'HEX' : 'DEC', modify: '' })) }];
+        return sol;
+      },
+    },
   ];
   for (const e of EXAMPLES) {
     const orig = e.make;

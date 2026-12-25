@@ -876,6 +876,11 @@ funkcióblokkjukkal” (`space: 'sim'` – csak a Gyakorlótérben látszik). K�
 a végső biztosíték a `mutate` – ha a nyitott írásvédett blokk tartalma változna, visszaállítja. Új szerkesztőművelet elejére `roStop()` kell. Feloldás: Projekt → Projektbeállítások… (`projectSettings`, `sol.sysEdit`, `#ps-sysedit`).
 A nyelvváltás (LAD/FBD), megfigyelés, másolás írásvédetten is megy. **Dupla kattintás** egy FB/FC hívásán (`onEditorDblClick`, `openCalled`) megnyitja a blokkot, FB-nél a hívás példánya lesz a megfigyelt.
 
+**Kommunikációs leírás** (Studio 0.25.0 – a felhasználó kérésére, 2026-12-25: „minden ilyen hálózati eszközhöz amit mi tervezünk egy jó kis leírást csinálunk a kommunikációjához, hogy abból saját FB-t
+tudjon felépíteni, de majd kész blokkokat is csinálunk”): `docs/Eszkozkommunikacio_kezikonyv.md` (Súgó; az eszköz tulajdonságainál `#nv-komm-doc`, `DEV_DOC` a ui.js-ben = leíró-azonosító → a fejezet címében szereplő típusnév,
+`openDoc(kulcs, fejezet)`). **Új saját hálózati eszközhöz ide is kerüljön fejezet**: regisztertábla, állapot- és vezérlőszó, hibaviselkedés, mintakeretek, bekötés. A `core.test.js` a leírást a kóddal veti össze (keretek CRC-je és válasza,
+regiszterek, állapotbitek). Az 5. fejezet megoldása a „Fűtésvezérlő saját FB-vel” példa (`sajat-fb`) – a kettő maradjon egyforma. Képei: `tools/docshots_eszkozkomm.py`.
+
 ### Színes projektfa-ikonok (Studio 0.16.1 – a felhasználó kérésére, 2026-12-20)
 A projektfa saját, kétszínű ikonkészletet kap (`TI` a ui.js-ben, `tiSvg`, osztály `tic`; rögzített színek, világos és sötét módban is
 olvashatók): projekt, mappa (nyitva `folderOpen` – a `treeItem` cseréli), „Új …” zöld plusz, PLC, eszközkonfiguráció, diagnosztika, online,
