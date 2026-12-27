@@ -13,7 +13,7 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
 #bar button{background:#33414f;color:#e8edf3;border:0;border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
 .led{width:10px;height:10px;border-radius:50%;background:#888;display:inline-block}
 .led.run{background:#2ecc71}.led.stop{background:#f1c40f}.led.err{background:#e74c3c}
-#conn{font-size:12px;color:#f39c12}
+#conn,#open{font-size:12px;color:#f39c12}#open{display:none}
 #root{position:fixed;left:0;right:0;top:38px;bottom:0;overflow:hidden}
 #login{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#1d2733;z-index:10}
 #login form{background:#fff;border-radius:12px;padding:24px;width:min(320px,86vw);display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
@@ -25,7 +25,7 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
 </style>
 </head>
 <body>
-<div id="bar"><span class="led" id="led"></span><b id="plc">TaltosPLC</b><span id="scr"></span><span class="grow"></span><span id="conn"></span><span id="who"></span><button id="out" type="button">Kilépés</button></div>
+<div id="bar"><span class="led" id="led"></span><b id="plc">TaltosPLC</b><span id="scr"></span><span class="grow"></span><span id="conn"></span><span id="open">Védelem nélkül</span><span id="who"></span><button id="out" type="button">Kilépés</button></div>
 <div id="root"></div>
 <div id="login"><form id="lf" autocomplete="on">
   <h1>TaltosPLC – bejelentkezés</h1>
@@ -51,7 +51,35 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
     $('login').style.display = 'flex'; $('lm').textContent = msg || ''; $('lp').value = '';
     setTimeout(function () { ($('lu').value ? $('lp') : $('lu')).focus(); }, 0);
   }
-  var backend = H.httpBackend(function () { return token; }, function () { showLogin('A munkamenet lejárt – jelentkezz be újra.'); });
+  // Védelem nélküli (oktatási / kísérleti) módban (a /api/hello 8. sora) a PLC név és jelszó nélkül beenged: az oldal magától belép, és a PLC
+  // újraindulása után is folytatja. Ha 10 s-on belül újra kiesik (6-nál több képernyő egymást lökné ki), megáll a belépő oldalnál.
+  var autoAt = -1e9, entering = false;
+  function setOpen(o) { $('open').style.display = o ? 'inline' : 'none'; $('lu').required = $('lp').required = !o; }
+  async function enter(msg) {
+    if (entering) return;
+    entering = true;
+    if (view) { view.destroy(); view = null; }
+    token = ''; save();
+    try {
+      var h = (await H.timed('/api/hello', { cache: 'no-store' })).text.split('\n'), open = h[7] === '1', t = performance.now();
+      setOpen(open);
+      if (open && t - autoAt > 10000) {
+        autoAt = t;
+        var r = await post('/api/login', 'hmi\n-\n-');
+        if (r.ok) { entering = false; entered(r.text); return; }
+        msg = r.text;
+      } else if (open) msg = 'Nem kell név és jelszó: nyomd meg a Belépést. Egyszerre legfeljebb 6 képernyő lehet bejelentkezve.';
+    } catch (e) { /* a belépő oldal marad */ }
+    entering = false;
+    showLogin(msg);
+  }
+  var backend = H.httpBackend(function () { return token; }, function () { enter('A munkamenet lejárt – jelentkezz be újra.'); });
+  function entered(text) {
+    var x = text.split('\n'); token = x[0]; role = +x[1]; save();
+    $('who').textContent = x[2] + ' (' + (ROLE[role] || '?') + ')';
+    $('login').style.display = 'none';
+    start();
+  }
   async function post(path, body) {
     var x = await H.timed(path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: body });
     return { ok: x.r.ok, code: x.r.status, text: x.text };
@@ -66,17 +94,14 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
       var parts = n.text.split('\n');
       var r = await post('/api/login', u + '\n' + parts[0] + '\n' + H.loginResponse(parts[0], parts[1], p));
       if (!r.ok) { $('lm').textContent = r.text; return; }
-      var x = r.text.split('\n'); token = x[0]; role = +x[1]; save();
-      $('who').textContent = x[2] + ' (' + (ROLE[role] || '?') + ')';
-      $('login').style.display = 'none';
-      start();
+      entered(r.text);
     } catch (e) { $('lm').textContent = 'Nem érhető el a PLC.'; }
   });
   $('out').addEventListener('click', async function () { try { await backend.call('/api/logout', ''); } catch (e) { /* */ } showLogin(''); });
   async function start() {
     try {
       var r = await fetch('/hmi.json', { headers: { 'X-Taltos-Token': token }, cache: 'no-store' });
-      if (r.status === 401) { showLogin(''); return; }
+      if (r.status === 401) { enter(''); return; }
       if (!r.ok) { $('root').innerHTML = '<p style="color:#fff;padding:20px">' + (await r.text()) + '</p>'; return; }
       model = await r.json();
     } catch (e) { showLogin('Nem érhető el a PLC.'); return; }
@@ -106,8 +131,9 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
     try {
       var h = (await (await fetch('/api/hello', { cache: 'no-store' })).text()).split('\n');
       if (h[1] !== '1') { $('login').style.display = 'flex'; $('lf').innerHTML = '<h1>TaltosPLC</h1><p>A hálózati HMI-hez még nincs felhasználó beállítva. A TaltosPLC Studióban, USB-kapcsolaton át add meg (PLC → Hálózat és felhasználók).</p>'; return; }
+      setOpen(h[7] === '1');
     } catch (e) { /* */ }
-    if (token) { $('who').textContent = ROLE[role] || ''; start(); } else showLogin('');
+    if (token) { $('who').textContent = ROLE[role] || ''; start(); } else enter('');
   })();
 })();
 </script>

@@ -523,6 +523,44 @@
     // Élő állapot (1,5 s-onként), módválasztás (Ki / Meglévő hálózat / Saját hálózat / Mindkettő),
     // közeli hálózatok keresése, a HMI-felhasználók kezelése.
     const bars = (rssi) => { const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1; return h('span', { class: 'wf-bars', title: rssi + ' dBm' }, [1, 2, 3, 4].map((i) => h('i', { class: i <= n ? 'on' : '' }))); };
+    // A védelem megváltozott a PLC-n: az állapotsor kövesse, és ha hálózaton kapcsoltuk vissza a teljes védelmet, a jelszó nélküli
+    // munkamenet megszűnt – bontunk, különben a háttérben futó újrabelépések hibás próbának számítanának (5 után 60 s zár).
+    async function openChanged(was, now) {
+      const l = S.link;
+      if (!l || was === now) return;
+      if (l.hello) l.hello.open = now;
+      if (l.ni) l.ni.open = now;
+      env.renderStatus();
+      if (!now && l.kind === 'net') { await env.disconnect(); log('info', 'A teljes védelem visszakapcsolva – hálózaton mostantól újra jelszóval kapcsolódj.'); }
+    }
+    // Kísérleti mód (0.29.0, a felhasználó kérésére, 2026-12-27: „hogy a jelszavak minél kevesebbet hátráltassanak”): a 0.7.0-s
+    // „védelem nélküli” szint egy gombbal. A WiFi, a jelszavak és a felhasználók a PLC-n maradnak, visszakapcsoláskor újra élnek.
+    async function trialDialog() {
+      if (!S.link) { toast('Előbb kapcsolódj a PLC-hez.', 'err'); return; }
+      if (S.plc && T.versionLess(S.plc.firmware, '0.7.0')) { toast(`A kísérleti módhoz 0.7.0-s vagy újabb firmware kell (most: ${S.plc.firmware}).`, 'err', 7000); return; }
+      const viaNet = S.link.kind === 'net', link = S.link;
+      if (viaNet && !S.link.trusted && !(S.link.hello && S.link.hello.open)) { netDialog('sec'); return; }   // a párosítás lépéseit mutatja
+      let ni;
+      try { ni = await link.netInfo(); } catch (e) { toast('Nem sikerült lekérdezni: ' + e.message, 'err'); return; }
+      const on = !ni.open, name = S.project.device.name;
+      if (on && !ni.wifi && !(ni.eth && ni.eth.code !== 255 && ni.eth.code)) { toast('Ezen a PLC-n ki van kapcsolva a hálózat – előbb állítsd be a WiFit (Hálózati és biztonsági beállítások).', 'err', 7000); return; }
+      const body = on ? h('div', { id: 'trial-dlg' },
+        h('p', { style: { marginTop: 0 } }, 'Bekapcsolva ', h('b', {}, 'nem kell jelszó'), ' ehhez a PLC-hez: sem a webes HMI-hez, sem a Studio hálózati kapcsolatához, sem a hálózati firmware-frissítéshez. A beállított WiFi, a jelszavak és a felhasználók megmaradnak, és kikapcsolás után újra érvényesek.'),
+        h('div', { class: 'cat-warn' }, 'Közben a hálózaton BÁRKI programot tölthet le, RUN/STOP-ot válthat és átállíthatja a PLC-t. Csak tesztlapon használd, ne legyen rákötve valódi gép, és a tesztek végén kapcsold ki. A PLC újraindítás után is ebben a módban marad.'),
+        h('p', { class: 'hint' }, 'A webes HMI akkor lép be magától, ha a HMI-t a Studio 0.29.0-s vagy újabb változatával töltötted le a PLC-re.'))
+        : h('div', { id: 'trial-dlg' }, h('p', { style: { marginTop: 0 } }, 'A kísérleti mód ', h('b', {}, 'be van kapcsolva'), ' ezen a PLC-n. Kikapcsolva visszaáll a teljes védelem: a HMI-hez és a hálózati kapcsolathoz újra a PLC-n tárolt felhasználók jelszava kell.'),
+          !ni.users ? h('div', { class: 'cat-warn' }, 'Ezen a PLC-n nincs felhasználó: kikapcsolás után a webes HMI és a hálózati kapcsolat zárva lesz, amíg USB-n fel nem veszel egyet (HMI-felhasználók).') : null,
+          !ni.eng ? h('div', { class: 'cat-warn' }, 'A mérnöki hozzáférés hálózaton ki van kapcsolva: kikapcsolás után a Studio csak USB-n éri el ezt a PLC-t.') : null,
+          viaNet ? h('p', {}, 'Ez a hálózati kapcsolat megszakad, utána jelszóval kapcsolódhatsz újra.') : null);
+      if (!await modal('Kísérleti mód – ' + name, body, [{ label: 'Mégse', value: false }, { label: on ? 'Kísérleti mód bekapcsolása' : 'Vissza a teljes védelemre', value: true, cls: 'pri' }], { width: '600px' })) return;
+      if (S.link !== link) { toast('A kapcsolat közben megszakadt – kapcsolódj újra.', 'err'); return; }
+      try {
+        await link.netSet(T.encodeNetCfg({ wifi: ni.wifi, apFallback: ni.apFallback, apAlways: ni.apAlways, eng: ni.eng, open: on, ssid: ni.ssid, pass: '', host: ni.host, apPass: '', keepPass: ni.hasPass, keepApPass: ni.hasApPass }));
+        log(on ? 'warn' : 'ok', on ? `Kísérleti mód BE (${name}): a PLC a hálózaton jelszó nélkül elérhető.` : `Kísérleti mód ki (${name}): teljes védelem.`);
+        toast(on ? 'Kísérleti mód bekapcsolva – a hálózaton nem kell jelszó.' : 'Teljes védelem visszakapcsolva.', 'ok', 5000);
+        await openChanged(ni.open, on);
+      } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
+    }
     async function netDialog(tab) {
       if (!S.link) { toast('A WiFi és a felhasználók beállításához előbb kapcsolódj a PLC-hez (USB-n, vagy megbízható gépről hálózaton).', 'err', 6000); return; }
       const viaNet = S.link.kind === 'net';
@@ -646,7 +684,7 @@
         h('div', { class: 'btns' }, h('button', { class: 'btn pri', id: 'net-save', onclick: () => saveNet() }, 'Mentés a PLC-re')),
         h('p', { class: 'hint' }, 'Biztonság: a PLC-t ne tedd ki közvetlenül az internetre (port-továbbítás). Távoli eléréshez VPN-t használj (pl. a router WireGuard-szervere). Mérnöki hozzáférés nélkül programot letölteni és RUN/STOP-ot váltani csak USB-n lehet; bekapcsolva csak erős jelszavú mérnök felhasználóval, megbízható hálózaton használd.'));
       // ---------- védelem (fw 0.7.0, mint az ipari CPU-k hozzáférési szintjei): alapból teljes védelem; oktatási célra védelem nélkül
-      const LEVELS = { full: 'Teljes védelem (ajánlott, alapértelmezés)', open: 'Védelem nélkül – oktatási mód' };
+      const LEVELS = { full: 'Teljes védelem (ajánlott, alapértelmezés)', open: 'Védelem nélkül – oktatási / kísérleti mód' };
       let level = ni.open ? 'open' : 'full';
       const levelBox = h('div', { class: 'wf-modes', id: 'net-levels' });
       const levelInfo = h('div', { class: 'hint', id: 'net-level-info' });
@@ -773,7 +811,8 @@
           pass.value = ''; apPass.value = '';
           toast('WiFi-beállítás elmentve – az állapot fent frissül.', 'ok');
           log('ok', `WiFi (${S.project.device.name}): ${T.WIFI_MODES[mode]}` + (needSta ? `, hálózat: ${cfg.ssid}` : '') + (needAp ? `, saját hálózat: ${apNamePreview()}` : '') + `, gépnév: ${h1}` + (fw060 ? `, mérnöki hozzáférés hálózaton: ${cfg.eng ? 'BE' : 'ki'}` : '') + (fw070 ? `, védelmi szint: ${cfg.open ? 'VÉDELEM NÉLKÜL (oktatási mód)' : 'teljes védelem'}` : ''));
-          ni.open = cfg.open; if (viaNet && S.link.hello) S.link.hello.open = cfg.open;
+          const wasOpen = ni.open; ni.open = cfg.open;
+          await openChanged(wasOpen, cfg.open);
         } catch (e) { toast('Nem sikerült: ' + e.message, 'err'); }
       }
       async function saveUsers() {
@@ -803,6 +842,6 @@
       finally { alive = false; clearInterval(timer); }
     }
 
-    return { renderScreenEditor, renderPalette, addObject, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, compiled, ownerOfScreen, get selected() { return st.sel; } };
+    return { renderScreenEditor, renderPalette, addObject, onKey, addScreen, renameScreen, deleteScreen, openPreview, closePreview, downloadHmi, netDialog, trialDialog, compiled, ownerOfScreen, get selected() { return st.sel; } };
   };
 })(typeof self !== 'undefined' ? self : this);

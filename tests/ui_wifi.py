@@ -101,6 +101,17 @@ try:
         pg.screenshot(path=f'{out}/wifi_01c_open.png')
         pg.click('#net-levels .wf-mode[data-level="full"]'); pg.click('#net-sec-save'); pg.wait_for_timeout(2200)
         ok(not pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).open'), 'vissza teljes védelemre')
+        # kísérleti mód egy gombbal (0.29.0): a WiFi, a jelszavak és a mérnöki hozzáférés megmarad
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        NI = "async () => { const n = await window.TaltosStudio.S.link.netInfo(); return [n.wifi, n.apAlways, n.apFallback, n.ssid, n.host, n.hasPass, n.hasApPass, n.eng, n.users]; }"
+        was = pg.evaluate(NI)
+        for want, btn in ((True, 'Kísérleti mód bekapcsolása'), (False, 'Vissza a teljes védelemre')):
+            pg.evaluate('() => { window.TaltosStudio.HE.trialDialog(); }'); pg.wait_for_selector('#trial-dlg')
+            pg.screenshot(path=f'{out}/wifi_01d_trial_{int(want)}.png')
+            pg.click(f'.modal .btn.pri:has-text("{btn}")'); pg.wait_for_timeout(1200)
+            ok(pg.evaluate('async () => (await window.TaltosStudio.S.link.netInfo()).open') is want and pg.evaluate(NI) == was, 'kísérleti mód %s, a többi beállítás változatlan' % ('be' if want else 'ki'))
+            ok(('VÉDELEM NÉLKÜL' in pg.locator('#status').inner_text()) is want, 'állapotsor USB-n: %s' % ('VÉDELEM NÉLKÜL' if want else 'nincs jelzés'))
+        pg.evaluate("() => { window.TaltosStudio.HE.netDialog(); }"); pg.wait_for_timeout(700)
         pg.click('.wf-tabs button[data-t="wifi"]'); pg.wait_for_timeout(150)
 
         # meglévő hálózat a keresésből

@@ -397,6 +397,7 @@
         real && { l: 'Hálózati és biztonsági beállítások (online)…', f: () => HE.netDialog(), dis: !S.link },
         real && { l: 'Megbízható gépek (online)…', f: () => HE.netDialog('trust'), dis: !S.link },
         real && { l: 'Védelmi szint (online)…', f: () => HE.netDialog('sec'), dis: !S.link },
+        real && { l: (linkOpen() ? '✓ ' : '') + 'Kísérleti mód – jelszó nélkül (online)…', f: () => HE.trialDialog(), dis: !S.link },
         { l: 'Diagnosztikai fájl mentése…', f: saveDiagFile },
         '-',
         real && { l: 'Firmware telepítése az ESP32-re (USB)…', f: firmwareHelp },
@@ -5198,7 +5199,7 @@
       h('span', {}, 'Projekt: ' + (S.sol.name || '') + (S.dirty ? ' *' : '') + (S.fileName ? '  (' + S.fileName + ')' : '')),
       S.project ? h('span', {}, 'Aktív: ' + S.project.device.name) : null,
       h('span', { class: 'sp' }),
-      h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ` – ● Online, ${viaW()}: ` + S.link.base.replace(/^https?:\/\//, '') + (S.link.hello && S.link.hello.open ? ' · VÉDELEM NÉLKÜL' : S.link.trusted ? ' · megbízható gép' : '') : ' – ● Online, USB' + (S.plc && S.plc.chip ? ': ' + S.plc.chip : '')) : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
+      h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ` – ● Online, ${viaW()}: ` + S.link.base.replace(/^https?:\/\//, '') + (linkOpen() ? ' · VÉDELEM NÉLKÜL' : S.link.trusted ? ' · megbízható gép' : '') : ' – ● Online, USB' + (S.plc && S.plc.chip ? ': ' + S.plc.chip : '') + (linkOpen() ? ' · VÉDELEM NÉLKÜL' : '')) : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
       st ? h('span', {}, 'CPU: ' + st) : null,
       (S.target === 'sim' ? S.sim.vm : S.plc) ? h('span', {}, match ? 'Online ≡ offline ✓' : 'Online ≠ offline') : null,
       S.project && gyarLink() ? h('span', { id: 'st-gyar', style: { color: '#ffc861' }, title: 'A bemeneteket a Táltos Gyár gépe adja, a kimenetek azt mozgatják' }, '● Táltos Gyár: ' + gyarLink().scene) : null,
@@ -5515,7 +5516,7 @@
     try {
       const info = await LINK.waitForPlc(link, 16);
       let mac = null;
-      if (!T.versionLess(info.firmware, '0.3.0')) { try { mac = (await link.netInfo()).mac; } catch (e) { /* nem olvasható */ } }
+      if (!T.versionLess(info.firmware, '0.3.0')) { try { link.ni = await link.netInfo(); mac = link.ni.mac; } catch (e) { /* nem olvasható */ } }
       if (!/[1-9a-f]/.test(mac || '')) mac = null;
       tryLink = null;
       if (link.cancelled || S.link) { await link.close(); return; }   // közben kézi vagy hálózati kapcsolódás indult
@@ -5639,6 +5640,8 @@
   // beállítása) csak USB-n lehetséges – a hálózatról senki nem nyithat új kaput.
   // ==================================================================
   const NET_KEY = 'taltosplc.net.v1';
+  // védelem nélküli (oktatási / kísérleti) módban van-e a kapcsolódott PLC: hálózaton jelszó, megbízható gép nélkül is minden elérhető
+  const linkOpen = () => !!(S.link && ((S.link.hello && S.link.hello.open) || (S.link.ni && S.link.ni.open)));
   let netCreds = null;   // { addr, user, pass } – csak a memóriában (a jelszót nem mentjük)
   const netSaved = () => { try { return JSON.parse(localStorage.getItem(NET_KEY) || '{}'); } catch (e) { return {}; } };
   const netKeyOf = () => (S.sol && S.sol.name ? S.sol.name : '') + '/' + (S.project ? S.project.device.name : '');
@@ -5712,8 +5715,12 @@
     const lna = await lnaState();
     let picked = null, scanning = null, closeFn = null;
     const rowsOf = () => netFound;
+    // védelem nélküli (oktatási / kísérleti) módban lévő PLC-hez nem kell név és jelszó
+    const openNote = h('p', { class: 'cat-warn', id: 'net-open-note', style: { display: 'none' } }, 'Ez a PLC védelem nélküli (oktatási / kísérleti) módban van: név és jelszó nélkül is kapcsolódhatsz.');
+    const showOpen = () => { const o = !!(picked && picked.open && picked.addr === addr.value.trim()); user.disabled = pass.disabled = o; openNote.style.display = o ? '' : 'none'; };
+    addr.addEventListener('input', showOpen);
     function pick(r) {
-      picked = r; addr.value = r.addr; identBtn.disabled = false;
+      picked = r; addr.value = r.addr; identBtn.disabled = false; showOpen();
       for (const tr of tbody.children) tr.classList.toggle('sel', tr.dataset.addr === r.addr);
     }
     function drawRows() {
@@ -5729,7 +5736,7 @@
           h('td', {}, r.chip || 'TaltosPLC'),
           h('td', {}, h('code', {}, r.base.replace(/^https?:\/\//, ''))),
           h('td', {}, r.firmware || '< 0.6.1'),
-          h('td', {}, r.engMax ? 'be' : h('span', { style: { color: 'var(--warn, #c77700)' } }, 'ki')),
+          h('td', {}, r.open ? 'be, jelszó nélkül' : r.engMax ? 'be' : h('span', { style: { color: 'var(--warn, #c77700)' } }, 'ki')),
           h('td', {}, pd ? pd.device.name + (pd === S.project ? ' (aktív)' : '') : h('span', { class: 'muted' }, '—')));
         tbody.append(tr);
       }
@@ -5785,6 +5792,7 @@
         tbody)),
       scanInfo,
       h('div', { class: 'net-grid', style: { marginTop: '10px' } }, h('span', {}, 'A PLC címe'), addr, h('span', {}, 'Felhasználó (mérnök)'), user, h('span', {}, 'Jelszó'), pass),
+      openNote,
       h('p', { class: 'hint' }, 'A projektben ez a PLC: ', h('b', {}, S.project.device.name), ' (gépnév: ', h('code', {}, myHost), '). Saját hálózatnál (AP) előbb csatlakozz a PLC WiFi-jéhez – ott a cím 192.168.4.1. Az első alkalommal a mérnöki hozzáférést USB-n kell bekapcsolni (Hálózati és biztonsági beállítások → Védelem).'),
       lna === 'denied' ? h('div', { class: 'cat-warn' }, 'A böngésző letiltotta a helyi hálózat elérését ennél az oldalnál. Engedélyezd: lakat ikon a címsorban → Webhelybeállítások → Helyi hálózat.') : null,
       h('p', { class: 'hint' }, 'Biztonság: a jelszót a Studio nem menti el; a bejelentkezés kihívás–válasz (a jelszó nem megy át a hálózaton). A PLC-t ne tedd ki az internetre.'));
@@ -5864,7 +5872,7 @@
       renderStatus();
     };
     const t = await trustMigrate(link, mac);
-    if (!t) { if (!silent) log('info', 'Ez a gép nincs párosítva a PLC-vel: hálózaton programot tölthetsz le, de a WiFi, a felhasználók és a firmware-frissítés csak USB-n párosított (megbízható) gépről állítható.'); return; }
+    if (!t) { if (!silent && !(link.hello && link.hello.open)) log('info', 'Ez a gép nincs párosítva a PLC-vel: hálózaton programot tölthetsz le, de a WiFi, a felhasználók és a firmware-frissítés csak USB-n párosított (megbízható) gépről állítható.'); return; }
     link.setTrust(t);
     try { await link.trustList(); if (!silent) log('ok', `Megbízható gép: ${t.name || t.id} – hálózaton is minden beállítás elérhető.`); } catch (e) { /* visszavont kulcsnál az onTrustLost jelzi */ }
   }
@@ -5888,7 +5896,7 @@
   // ellenőrzés után cserélődik – megszakadt átvitelnél a PLC a régi firmware-rel indul tovább.
   async function otaDialog() {
     if (!S.link || S.link.kind !== 'net') { toast('A hálózati firmware-frissítéshez hálózaton kell kapcsolódni (USB-n: Firmware telepítése).', 'err', 6000); return; }
-    if (S.plc && !T.versionLess(S.plc.firmware, '0.7.0') && !S.link.trusted) {
+    if (S.plc && !T.versionLess(S.plc.firmware, '0.7.0') && !S.link.trusted && !linkOpen()) {
       await modal('Firmware-frissítés hálózaton – csak megbízható gépről', h('div', {},
         h('p', { style: { marginTop: 0 } }, 'A 0.7.0-s firmware-től hálózaton csak USB-n párosított (megbízható) gépről lehet firmware-t frissíteni – így egy ellopott jelszóval sem lehet idegen firmware-t a PLC-re tölteni.'),
         h('ol', {}, h('li', {}, 'Kapcsold a PLC-t USB-n ehhez a géphez.'), h('li', {}, 'PLC → Hálózati és biztonsági beállítások (online) → Megbízható gépek → ', h('b', {}, 'Ez a gép legyen megbízható'), '.'), h('li', {}, 'Utána ebből a böngészőből hálózaton is frissíthetsz.'))),
@@ -9123,7 +9131,7 @@
   let G = null;   // változótáblák táblázatszerű szerkesztése (vargrid.js)
   function init() {
     HE = window.TPLC_HMIED({ h, $, $$, S, T, H: window.TPLC_HMI, mutate, toast, modal, withSuggest, openTab, log,
-      renderEditor: () => { renderEditor(); }, renderInsp: () => renderInsp(), symCtx: () => symCtxFor(null) });
+      renderEditor: () => { renderEditor(); }, renderInsp: () => renderInsp(), symCtx: () => symCtxFor(null), disconnect: () => disconnectPlc(), renderStatus: () => renderStatus() });
     G = window.TPLC_GRID({ h, S, T, mutate, toast, ctxMenu, undo, redo });
     window.TPLC_COLS({ h, ctxMenu });   // húzható oszlopszélességek (colsize.js)
     window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
