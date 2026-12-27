@@ -5403,18 +5403,42 @@
     }
     await connectPort(port);
   }
+  // Egyszerre egy USB-s kapcsolódás futhat. A kézi elsőbbséget élvez: a háttérben futó visszakapcsolódás félbeszakad és elengedi a
+  // portot – addig a kézi „The port is already open” hibát kapott (2026-12-27).
+  let connecting = null, tryLink = null, yielding = 0;
+  // a futó visszakapcsolódási próbálkozás leállítása; visszatéréskor a port szabad
+  async function stopTrying() {
+    yielding++;
+    try {
+      while (connecting) {
+        if (tryLink) { tryLink.cancelled = true; tryLink.close(); }
+        await connecting;
+      }
+    } finally { yielding--; }
+  }
   async function connectPort(port, retried, silent) {
+    if (silent && (connecting || yielding)) return;
+    await stopTrying();
+    if (S.link) return;
+    connecting = connectPortNow(port, retried, silent).catch((e) => { log('err', 'USB-kapcsolódás: ' + e.message); });
+    try { await connecting; } finally { connecting = null; }
+  }
+  async function connectPortNow(port, retried, silent) {
     if (!retried) toast('Kapcsolódás az ESP32-höz…');
     let link;
     try {
-      link = await LINK.openWebSerial(port, (ev) => { if (ev === 'lost') onLinkLost(); });
+      link = await LINK.openWebSerial(port, (ev) => { if (ev === 'lost' && S.link === link) onLinkLost(); });
     } catch (e) {
       if (silent) return;
+      if (e.stuck) { toast(e.message, 'err', 12000); log('err', e.message); return; }
       toast('Nem sikerült megnyitni a portot: ' + e.message + ' (Nyitva van máshol, pl. Arduino soros monitorban?)', 'err', 9000);
       return;
     }
+    if (silent) { if (yielding) { await link.close(); return; } tryLink = link; }
     try {
       const info = await LINK.waitForPlc(link, 16);
+      tryLink = null;
+      if (S.link) { await link.close(); return; }   // közben hálózaton már kapcsolódtunk
       S.link = link; S.port = port; S.plc = info; S.forces = new Map(); S.linkPlc = S.project ? S.project.id : null;
       log('ok', `Kapcsolódva: ${info.chip}, firmware ${info.firmware}, CPU ${info.state}.`);
       if (silent) {
@@ -5425,16 +5449,17 @@
       pollLoop();
       renderAll(true);
     } catch (e) {
+      tryLink = null;
       if (!retried && window.TPLC_FLASH) {
         // Lehet, hogy a lap bootloader (letöltési) módban ragadt, pl. firmware-telepítés után: újraindítás normál módba
         log('info', 'A PLC nem válaszol – újraindítom a lapot és újrapróbálom…');
         toast('Nincs válasz – a lap újraindítása…');
         const vid = (port.getInfo() || {}).usbVendorId;
-        try { await window.TPLC_FLASH.rebootPort(port); } catch (e2) { /* */ }
+        try { await Promise.race([window.TPLC_FLASH.rebootPort(port), new Promise((r) => setTimeout(r, 4000))]); } catch (e2) { /* */ }
         await link.close();
         await new Promise((r) => setTimeout(r, 1800));
         const again = (await findPortAgain(vid)) || port;
-        return connectPort(again, true);
+        return connectPortNow(again, true);
       }
       await link.close();
       if (silent) return;
@@ -5470,17 +5495,17 @@
     reconnecting = true;
     const vid = (port.getInfo() || {}).usbVendorId;
     try {
-      for (let i = 0; i < 30 && !S.link && !practice(); i++) {
+      for (const end = Date.now() + 60000; Date.now() < end && !S.link && !practice();) {
         await new Promise((r) => setTimeout(r, 2000));
         if (S.link || practice()) break;
-        if (avrBusy) continue;   // az Arduino-feltöltő / IO-N-beállító használja az USB-t: nem nyúlunk a portokhoz
+        if (avrBusy || connecting) continue;   // az Arduino-feltöltő / IO-N-beállító / firmware-telepítő vagy egy kézi kapcsolódás használja az USB-t: nem nyúlunk a portokhoz
         // Csak ugyanazt a portot vagy azonos gyártójú lapot próbálunk – más (pl. épp bedugott Arduino) portot nem nyitunk meg
         const p = (await navigator.serial.getPorts()).find((x) => x === port) || (await findPortAgain(vid, true));
         if (!p) continue;
         try { await connectPort(p, true, true); } catch (e) { /* következő próbálkozás */ }
       }
       if (!S.link && !practice()) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
-    } finally { reconnecting = false; }
+    } finally { reconnecting = false; renderStatus(); }
   }
   // a kapcsolódott PLC állapotjelző LED-je 5 s-ig villog (fw 0.6.1) – TIA: „Flash LED”
   async function identifyPlc() {
@@ -8288,6 +8313,7 @@
       } catch (e) { addLog('Hiba: ' + e.message); return; }
 
       setBusy(true); done = false; connBtn.style.display = 'none'; goBtn.className = 'btn pri';
+      avrBusy++;   // közben az automatikus visszakapcsolódás nem nyúl a portokhoz
       try {
         // a panel külön eszköz: soha nem a PLC portjára (és a PLC-kapcsolat sem bomlik miatta)
         if (S.link && !isPanel) { addLog('Az online kapcsolatot bontom (a port kell a feltöltéshez).'); await disconnectPlc(); }
@@ -8299,6 +8325,7 @@
         if (isPanel && S.link && port === S.port) { addLog('Ez a PLC portja – a panelt a saját USB-kábelén csatlakoztasd.'); return; }
         const vid = port.getInfo().usbVendorId;
         addLog(`Port: USB ${vid ? vid.toString(16).padStart(4, '0') : '?'} · ${label} (${img.length} bájt)`);
+        await stopTrying(); await LINK.freePort(port);   // egy félbemaradt visszakapcsolódás még foghatja
         const r = await FL.flashWebSerial(port, img, { expectChip, manualBoot: manual.checked, offset: 0, log: addLog, onProgress: progress });
         progress(1, 'Kész!');
         addLog(`Siker: ${r.chip}, ${img.length} bájt felírva és ellenőrizve. ` + (isPanel ? 'A panelen tárolt panel-projekt megmaradt. Új projektet az Eszközök és hálózatok nézetben, a panel „Letöltés a panelre (USB)…” gombjával töltesz rá.' : 'A korábban letöltött PLC-program megmaradt.'));
@@ -8313,7 +8340,7 @@
         addLog('HIBA: ' + e.message);
         if (/Failed to open|already open|InvalidState/i.test(e.message)) addLog('A port foglalt – zárd be az Arduino soros monitort vagy a másik Studio-ablakot.');
         log('err', 'Firmware-telepítés: ' + e.message);
-      } finally { setBusy(false); }
+      } finally { avrBusy = Math.max(0, avrBusy - 1); setBusy(false); }
     };
     goBtn.onclick = run;
     closeBtn.onclick = () => { if (!busy && closeFn) closeFn(null); };

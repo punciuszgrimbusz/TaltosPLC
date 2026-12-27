@@ -24,6 +24,7 @@ jobs:
           node tests/blocks.test.js
           node tests/flasher.test.js
           node tests/avrflash.test.js
+          node tests/link_serial.test.js
           node tests/arduino_order.test.js
       - name: Táltos Gyár – fizika, érzékelők, válogatószalag a PLC-programmal
         run: |

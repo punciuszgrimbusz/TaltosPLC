@@ -283,33 +283,79 @@
 
   // --- Web Serial szállítóréteg (Chrome / Edge / Electron) ---
   async function releaseLines(port) { await port.setSignals({ requestToSend: false }); await port.setSignals({ dataTerminalReady: false }); }
+  // A soros port egyetlen hívása sem várhat örökké: ha az USB-eszköz beragadt vagy épp újraindul, a böngésző open / setSignals / cancel /
+  // close hívása sosem tér vissza. 2026-12-27: emiatt a visszakapcsolódás megállt, a port pedig nyitva maradt („The port is already open”),
+  // és csak a Studio újraindítása segített.
+  const LATE = {};
+  function limit(pr, ms) {
+    let t;
+    return Promise.race([pr, new Promise((r) => { t = setTimeout(() => r(LATE), ms); })]).finally(() => clearTimeout(t));
+  }
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  // port → a rajta élő kapcsolat; egy új megnyitás ebből engedi el azt, amelyik még fogja a portot
+  const holders = new WeakMap();
+  // A port felszabadítása: a rajta lévő (akár félbemaradt) kapcsolat bontása
+  async function freePort(port) { const l = holders.get(port); if (l) await l.close(); }
+  async function closePort(port) {
+    for (let i = 0; i < 5; i++) {
+      try { return (await limit(port.close(), 3000)) !== LATE; } catch (e) {
+        if (!port.readable && !port.writable) return true;   // már zárva volt
+        await pause(100);                                    // még zárolt folyam: az olvasó ciklus mindjárt elengedi
+      }
+    }
+    return false;
+  }
+  async function openPort(port, options) {
+    await freePort(port);
+    const tryOpen = async () => {
+      const op = port.open(options);
+      if ((await limit(op, 8000)) === LATE) {
+        op.then(() => closePort(port)).catch(() => {});      // ha később mégis megnyílik, ne maradjon gazdátlanul nyitva
+        throw new PlcError('A port megnyitása nem fejeződött be. Húzd ki és dugd vissza az USB-kábelt, majd próbáld újra.');
+      }
+    };
+    try { await tryOpen(); } catch (e) {
+      if (!e || e.name !== 'InvalidStateError') throw e;
+      // ez az oldal hagyta nyitva: bezárjuk és újranyitjuk
+      if (await closePort(port)) { try { await tryOpen(); return; } catch (e2) { if (!e2 || e2.name !== 'InvalidStateError') throw e2; } }
+      const se = new PlcError('Az USB-port beragadt. Húzd ki az USB-kábelt, várj pár másodpercet, dugd vissza, majd kapcsolódj újra.'); se.stuck = true; throw se;
+    }
+  }
   async function openWebSerial(port, onStatus) {
-    await port.open({ baudRate: 115200, bufferSize: 8192 });
+    await openPort(port, { baudRate: 115200, bufferSize: 8192 });
     // DTR/RTS elengedése, hogy ne maradjon reset/boot módban (ESP32 automatikus reset áramkör)
     // Sorrend: előbb RTS, utána DTR. Így soha nem áll elő DTR=0/RTS=1 (= reset az ESP32 USB-JTAG-on), és
     // Windows alatt (usbser.sys) a DTR-hívás küldi ki az RTS-t is. Közös hívásnál a Chrome előbb a DTR-t
     // állítja, ami épp resetben tarthatná a lapot.
-    try { await releaseLines(port); } catch (e) { /* nem minden port támogatja */ }
-    const writer = port.writable.getWriter();
+    try { await limit(releaseLines(port), 2000); } catch (e) { /* nem minden port támogatja */ }
+    let writer;
+    try { writer = port.writable.getWriter(); } catch (e) { await closePort(port); throw new PlcError('A port megnyitás közben megszakadt'); }
     let reader = null;
     let link = null;
-    let stopped = false, loopDone = null;
+    let stopped = false, loopDone = null, writing = 0, closing = null;
+    const doClose = async () => {
+      stopped = true;
+      // Függő írásnál (a lap nem veszi át az adatot) az írást meg kell szakítani, különben a port.close() arra várna
+      if (writing) writer.abort().catch(() => {});
+      try { writer.releaseLock(); } catch (e) { /* */ }
+      try { if (reader) await limit(reader.cancel(), 1500); } catch (e) { /* */ }
+      // Az olvasó ciklusnak el kell engednie a zárat, különben a port.close() hibát dob és a port nyitva marad
+      // (2026-12-15: utána az Arduino-feltöltés „foglalt” portot látott).
+      if (loopDone) await limit(loopDone.catch(() => {}), 1000);
+      try { if (reader) reader.releaseLock(); } catch (e) { /* */ }
+      if (await closePort(port) && holders.get(port) === link) holders.delete(port);
+    };
     const transport = {
-      write: (b) => writer.write(b),
-      close: async () => {
-        stopped = true;
-        try { if (reader) await reader.cancel(); } catch (e) { /* */ }
-        try { writer.releaseLock(); } catch (e) { /* */ }
-        // Az olvasó ciklusnak el kell engednie a zárat, különben a port.close() hibát dob és a port nyitva marad
-        // (2026-12-15: utána az Arduino-feltöltés „foglalt” portot látott).
-        if (loopDone) await Promise.race([loopDone.catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
-        try { await port.close(); } catch (e) {
-          await new Promise((r) => setTimeout(r, 100));
-          try { await port.close(); } catch (e2) { /* */ }
-        }
+      write: async (b) => { writing++; try { await writer.write(b); } finally { writing--; } },
+      close: () => {
+        if (closing) return closing;
+        // sikertelen bezárás után (a port még a miénk) a következő hívás újra megpróbálja
+        closing = doClose().finally(() => { if (holders.get(port) === link) closing = null; });
+        return closing;
       },
     };
     link = new PlcLink(transport);
+    holders.set(port, link);
     loopDone = (async () => {
       while (!stopped && port.readable) {
         reader = port.readable.getReader();
@@ -494,11 +540,11 @@
   // Kapcsolódás után megvárjuk, amíg a PLC válaszol (az ESP újraindulhat a port megnyitásakor)
   async function waitForPlc(link, tries) {
     let lastErr = null;
-    for (let i = 0; i < (tries || 12); i++) {
+    for (let i = 0; i < (tries || 12) && !link.cancelled; i++) {   // cancelled: közben új kapcsolódás indult
       try { return await link.info(400); } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 250)); }
     }
     throw lastErr || new PlcError('Nem válaszol a PLC');
   }
 
-  return { PlcLink, PlcError, NetError, openWebSerial, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, signEng, TRUST_CMDS, trustStore, STATUS_TEXT, ethStatusText };
+  return { PlcLink, PlcError, NetError, openWebSerial, freePort, openHttp, probe, identify, parseHello, netBase, releaseLines, waitForPlc, signEng, TRUST_CMDS, trustStore, STATUS_TEXT, ethStatusText };
 });
