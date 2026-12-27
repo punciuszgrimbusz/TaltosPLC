@@ -17,6 +17,7 @@ img = bytes(img)
 with open(os.path.join(site, 'firmware', 'TaltosPLC-esp32c6.bin'), 'wb') as f: f.write(img)
 manifest = {'name': 'TaltosPLC Runtime', 'version': '9.9.9', 'rev': 'teszt', 'boards': {
     'esp32c6': {'chip': 'ESP32-C6', 'profiles': ['esp32c6-supermini'], 'file': 'TaltosPLC-esp32c6.bin', 'offset': 0, 'size': len(img), 'md5': hashlib.md5(img).hexdigest()},
+    'esp32s3': {'chip': 'ESP32-S3', 'profiles': ['esp32s3-devkit'], 'file': 'TaltosPLC-esp32c6.bin', 'offset': 0, 'size': len(img), 'md5': hashlib.md5(img).hexdigest()},
     'esp32': {'chip': 'ESP32', 'profiles': ['esp32-devkit'], 'file': 'TaltosPLC-esp32c6.bin', 'offset': 0, 'size': len(img), 'md5': hashlib.md5(img).hexdigest()}}}
 with open(os.path.join(site, 'firmware', 'manifest.json'), 'w') as f: json.dump(manifest, f)
 
@@ -66,10 +67,10 @@ FAKE = r"""
     getInfo() { return { usbVendorId: 0x303A, usbProductId: 0x1001 }; }
     async open() { this.readable = new ReadableStream({ start: (c) => { rom.ctrl = c; } }); this.writable = new WritableStream({ write: (ch) => feed(ch) }); rom.opened = (rom.opened || 0) + 1; }
     async close() { rom.ctrl = null; this.readable = null; this.writable = null; }
-    async setSignals(s) { if (s.dataTerminalReady === true) rom.sawDtr = true; if (s.requestToSend === false && rom.sawDtr) rom.inBoot = true; }
+    async setSignals(s) { if (s.dataTerminalReady === true) rom.sawDtr = true; if (s.requestToSend === false && rom.sawDtr) { rom.inBoot = true; rom.sawDtr = false; rom.boots = (rom.boots || 0) + 1; } else if (s.requestToSend === false && rom.rts && rom.inBoot) { rom.inBoot = false; rom.appStarts = (rom.appStarts || 0) + 1; } if (s.requestToSend !== undefined) rom.rts = s.requestToSend; }
   }
   const port = new FakePort();
-  Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port], addEventListener() {} }, configurable: true });
+  Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => { rom.asked = (rom.asked || 0) + 1; return port; }, getPorts: async () => [port], addEventListener() {} }, configurable: true });
 })();
 """
 
@@ -110,9 +111,19 @@ with sync_playwright() as p:
     pg.click('.modal .btn:has-text("Telepítés")')
     pg.wait_for_function('() => /Siker|HIBA/.test(document.querySelector(".fw-log").textContent)', timeout=30000)
     ok('ESP32-C6, de a kiválasztott firmware ESP32' in pg.inner_text('.fw-log'), 'eltérő lapka felismerve, nincs írás')
+    ok(pg.evaluate('() => window.__rom.inBoot') is False and 'újraindítottam' in pg.inner_text('.fw-log'), 'eltérő lapkánál a lap magától visszatér letöltő módból')
+    ok(pg.evaluate('() => window.__rom.asked') == 2, 'minden telepítés külön kéri a portot')
     pg.screenshot(path=f'{out}/flash_03_rossz_lap.png')
     pg.click('.modal button:has-text("Bezárás")')
     ok(pg.locator('.modal').count() == 0, 'ablak bezárható')
+    # hordozólapos S3 az aktív PLC (a profilja nincs a manifestben): a lapkája szerinti firmware az ajánlott
+    pg.evaluate("() => { const p = window.TPLC.createProject(); window.TPLC.setCpu ? window.TPLC.setCpu(p, 'taltos-s3c', []) : 0; p.device.profile = 'taltos-s3'; p.device.cpu = 'taltos-s3c'; window.TaltosStudio.loadProject(p, ''); }"); pg.wait_for_timeout(300)
+    pg.click('#menubar .menu > button:has-text("PLC")')
+    pg.click('#menubar .drop button:has-text("Firmware telepítése")')
+    pg.wait_for_timeout(700)
+    ok(pg.eval_on_selector('.modal select', 'e => e.value') == 'esp32s3', 'Táltos S3 PLC-hez az S3 firmware van kiválasztva')
+    pg.screenshot(path=f'{out}/flash_04_s3.png')
+    pg.click('.modal button:has-text("Bezárás")')
     b.close()
 srv.shutdown()
 shutil.rmtree(site, ignore_errors=True)

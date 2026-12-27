@@ -290,10 +290,10 @@
       await readLoop.catch(() => {});
       try { await port.close(); } catch (e) { /* */ }
     };
+    let synced = false, writing = false;
     try {
       progress(0, 'Bootloader indítása…');
       log(usbJtag ? 'Beépített USB (USB-Serial-JTAG) – automatikus újraindítás letöltési módba.' : 'USB-UART híd – automatikus újraindítás letöltési módba.');
-      let synced = false;
       for (let attempt = 0; attempt < 3 && !synced; attempt++) {
         if (!opts.manualBoot) await fl.resetToBootloader(usbJtag);
         try { await fl.sync(6); synced = true; } catch (e) { log('Nincs válasz, újrapróbálom…'); }
@@ -304,11 +304,19 @@
       if (opts.expectChip && chip.name !== opts.expectChip) throw new FlashError(`A csatlakoztatott lapka ${chip.name}, de a kiválasztott firmware ${opts.expectChip}-hez készült.`);
       await fl.spiAttach();
       await fl.setFlashParams(opts.flashSize || 4 * 1024 * 1024);
+      writing = true;
       const r = await fl.writeFlash(image, opts.offset || 0, (f, phase) => progress(f, phase));
       progress(1, 'Újraindítás…');
       await fl.hardReset(usbJtag);
       log('Kész – az ESP újraindult.');
       return Object.assign({ chip: chip.name }, r);
+    } catch (e) {
+      // az írás előtt álltunk le (pl. másik lapka): a lapon a régi firmware ép, ne maradjon letöltő módban. Kézi módnál, ha a lap nem
+      // válaszolt, nem nyúlunk hozzá; megkezdett írás után a lap maradjon letöltő módban, hogy a feltöltés megismételhető legyen.
+      if (!writing && (synced || !opts.manualBoot)) {
+        try { await fl.hardReset(usbJtag); if (synced) log('A lapra nem írtam semmit, újraindítottam: a rajta lévő firmware fut tovább.'); } catch (e2) { /* a port már nem él */ }
+      }
+      throw e;
     } finally {
       await cleanup();
     }
