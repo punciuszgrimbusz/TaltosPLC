@@ -40,7 +40,7 @@ function createWindow() {
   ses.on('select-serial-port', (event, portList, webContents, callback) => {
     event.preventDefault();
     const known = portList.filter((p) => KNOWN_VIDS.has(String(p.vendorId || '').toLowerCase()));
-    if (known.length === 1) { callback(known[0].portId); return; }
+    // egyetlen portnál is a felhasználó választ: ha a keresett lap eltűnt, a megmaradt port egy másik lapé (2026-12-27)
     if (pendingPort) pendingPort('');
     pendingPort = callback;
     const list = (known.length ? known : portList).map((p) => ({ portId: p.portId, portName: p.portName, displayName: p.displayName || p.portName }));

@@ -5152,7 +5152,7 @@
       h('span', {}, 'Projekt: ' + (S.sol.name || '') + (S.dirty ? ' *' : '') + (S.fileName ? '  (' + S.fileName + ')' : '')),
       S.project ? h('span', {}, 'Aktív: ' + S.project.device.name) : null,
       h('span', { class: 'sp' }),
-      h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ` – ● Online, ${viaW()}: ` + S.link.base.replace(/^https?:\/\//, '') + (S.link.hello && S.link.hello.open ? ' · VÉDELEM NÉLKÜL' : S.link.trusted ? ' · megbízható gép' : '') : ' – ● Online, USB') : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
+      h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ` – ● Online, ${viaW()}: ` + S.link.base.replace(/^https?:\/\//, '') + (S.link.hello && S.link.hello.open ? ' · VÉDELEM NÉLKÜL' : S.link.trusted ? ' · megbízható gép' : '') : ' – ● Online, USB' + (S.plc && S.plc.chip ? ': ' + S.plc.chip : '')) : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
       st ? h('span', {}, 'CPU: ' + st) : null,
       (S.target === 'sim' ? S.sim.vm : S.plc) ? h('span', {}, match ? 'Online ≡ offline ✓' : 'Online ≠ offline') : null,
       S.project && gyarLink() ? h('span', { id: 'st-gyar', style: { color: '#ffc861' }, title: 'A bemeneteket a Táltos Gyár gépe adja, a kimenetek azt mozgatják' }, '● Táltos Gyár: ' + gyarLink().scene) : null,
@@ -5416,14 +5416,45 @@
       }
     } finally { yielding--; }
   }
-  async function connectPort(port, retried, silent) {
+  // A kiválasztott lap. Web Serialon a port csak a gyártót és a típust árulja el, ami két ESP32-nél azonos, ezért megjegyezzük a
+  // választáskor jelen lévő többi portot (azok biztosan mások), kapcsolódás után pedig a lap MAC-címét és a lapkát. 2026-12-27: a
+  // választott C6C nem válaszolt, és a Studio magától a másik lapra (S3) kapcsolódott – a letöltés rossz lapra ment volna.
+  let usbSel = null;   // { port, vid, pid, others: Set, mac, chip }
+  const serialPorts = async () => { try { return await navigator.serial.getPorts(); } catch (e) { return []; } };
+  async function chooseUsb(port) {
+    const i = port.getInfo() || {};
+    const same = usbSel && usbSel.port === port ? usbSel : null;
+    const others = new Set((await serialPorts()).filter((p) => p !== port));
+    usbSel = { port, vid: i.usbVendorId, pid: i.usbProductId, others, mac: same ? same.mac : null, chip: same ? same.chip : null };
+    return usbSel;
+  }
+  // A kiválasztott lap portja most: ugyanaz a port, vagy (újraindulás után) az újonnan megjelent, azonos típusú. Ha nem dönthető el,
+  // melyik az, akkor null – másik lapot nem nyitunk meg helyette.
+  async function findUsb(u) {
+    const ports = await serialPorts();
+    if (ports.includes(u.port)) return u.port;
+    const cand = ports.filter((p) => { const i = p.getInfo() || {}; return !u.others.has(p) && i.usbVendorId === u.vid && i.usbProductId === u.pid; });
+    if (u.mac) return cand[0] || null;   // megnyitás után a MAC-cím dönt
+    return cand.length === 1 && [...u.others].every((p) => ports.includes(p)) ? cand[0] : null;
+  }
+  async function waitUsb(u, ms) {
+    for (const end = Date.now() + ms; ;) {
+      const p = await findUsb(u);
+      if (p || Date.now() > end) return p;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  const chipNorm = (x) => String(x || '').toUpperCase().replace(/^SIM-/, 'ESP32-');
+
+  async function connectPort(port, silent, sel) {
     if (silent && (connecting || yielding)) return;
     await stopTrying();
     if (S.link) return;
-    connecting = connectPortNow(port, retried, silent).catch((e) => { log('err', 'USB-kapcsolódás: ' + e.message); });
+    if (!sel) sel = await chooseUsb(port);
+    connecting = connectPortNow(port, sel, silent, silent).catch((e) => { log('err', 'USB-kapcsolódás: ' + e.message); });
     try { await connecting; } finally { connecting = null; }
   }
-  async function connectPortNow(port, retried, silent) {
+  async function connectPortNow(port, sel, retried, silent) {
     if (!retried) toast('Kapcsolódás az ESP32-höz…');
     let link;
     try {
@@ -5437,8 +5468,29 @@
     if (silent) { if (yielding) { await link.close(); return; } tryLink = link; }
     try {
       const info = await LINK.waitForPlc(link, 16);
+      let mac = null;
+      if (!T.versionLess(info.firmware, '0.3.0')) { try { mac = (await link.netInfo()).mac; } catch (e) { /* nem olvasható */ } }
+      if (!/[1-9a-f]/.test(mac || '')) mac = null;
       tryLink = null;
-      if (S.link) { await link.close(); return; }   // közben hálózaton már kapcsolódtunk
+      if (link.cancelled || S.link) { await link.close(); return; }   // közben kézi vagy hálózati kapcsolódás indult
+      // nem a kézzel választott port: csak akkor jó, ha bizonyítottan ugyanaz a lap
+      if (silent || port !== sel.port) {
+        const other = (sel.mac && mac && sel.mac !== mac) || (sel.chip && sel.chip !== info.chip);
+        if (other || (sel.mac && !mac && port !== sel.port)) {
+          await link.close();
+          if (other) { sel.others.add(port); log('warn', `A megjelent USB-port másik lap (${info.chip}${mac ? ', ' + mac : ''}), nem az, amelyikkel dolgoztál – nem kapcsolódom rá.`); }
+          if (!silent) usbMissing();
+          return;
+        }
+      }
+      const prof = S.project ? T.PROFILES[S.project.device.profile] || {} : {};
+      if (!silent && prof.chip && chipNorm(prof.chip) !== chipNorm(info.chip)) {
+        const msg = `Az aktív PLC (${S.project.device.name}) lapkája ${prof.chip}, a választott porton viszont ${info.chip} van – ez nem erre a lapra készült projekt.`;
+        log('warn', msg);
+        const go = await modal('Nem ez a lap tartozik a projekthez', h('div', {}, msg), [{ label: 'Kapcsolódás így is', value: true }, { label: 'Mégse', value: false, cls: 'pri' }]);
+        if (!go || S.link) { await link.close(); return; }
+      }
+      sel.port = port; sel.mac = mac || sel.mac; sel.chip = info.chip;
       S.link = link; S.port = port; S.plc = info; S.forces = new Map(); S.linkPlc = S.project ? S.project.id : null;
       log('ok', `Kapcsolódva: ${info.chip}, firmware ${info.firmware}, CPU ${info.state}.`);
       if (silent) {
@@ -5454,25 +5506,32 @@
         // Lehet, hogy a lap bootloader (letöltési) módban ragadt, pl. firmware-telepítés után: újraindítás normál módba
         log('info', 'A PLC nem válaszol – újraindítom a lapot és újrapróbálom…');
         toast('Nincs válasz – a lap újraindítása…');
-        const vid = (port.getInfo() || {}).usbVendorId;
         try { await Promise.race([window.TPLC_FLASH.rebootPort(port), new Promise((r) => setTimeout(r, 4000))]); } catch (e2) { /* */ }
         await link.close();
         await new Promise((r) => setTimeout(r, 1800));
-        const again = (await findPortAgain(vid)) || port;
-        return connectPortNow(again, true);
+        const again = await waitUsb(sel, 6000);
+        if (!again) { usbMissing(); return; }
+        return connectPortNow(again, sel, true);
       }
       await link.close();
       if (silent) return;
       modal('A PLC nem válaszol', h('div', {},
-        h('p', {}, 'A port megnyílt, de nem jött válasz a TaltosPLC firmware-től.'),
+        h('p', {}, 'A port megnyílt, de a kiválasztott lapról nem jött válasz a TaltosPLC firmware-től. Másik lapra nem kapcsolódtam helyette.'),
         h('ul', {}, h('li', {}, 'Fel van töltve a TaltosPLC Runtime firmware az ESP32-re? Ha nem: PLC → Firmware telepítése… (egy gombnyomás).'),
           h('li', {}, 'Nyomd meg a RESET gombot a lapon, és próbáld újra.'))), [{ label: 'Firmware telepítése…', value: 'fw' }, { label: 'OK', value: 1, cls: 'pri' }])
         .then((v) => { if (v === 'fw') { S.port = port; firmwareHelp(); } });
     }
   }
+  function usbMissing() {
+    log('err', 'A kiválasztott lap USB-portja eltűnt – nincs kapcsolat.');
+    modal('A kiválasztott lap eltűnt', h('div', {},
+      h('p', {}, 'A lap nem válaszolt, és az újraindítása után az USB-portja nem jött vissza (vagy nem dönthető el, melyik az). Másik lapra nem kapcsolódtam helyette.'),
+      h('ul', {}, h('li', {}, 'Húzd ki és dugd vissza a lap USB-kábelét, vagy nyomd meg rajta a RESET gombot.'),
+        h('li', {}, 'Utána kapcsolódj újra, és válaszd ki a portját a listából.'))), [{ label: 'OK', value: 1, cls: 'pri' }]);
+  }
   function onLinkLost() {
     if (!S.link) return;
-    const l = S.link, port = S.port;
+    const l = S.link;
     S.link = null; S.plc = null; S.snap = S.target === 'plc' ? null : S.snap;
     try { l.close(); } catch (e) { /* */ }
     if (l.kind === 'net') {
@@ -5485,27 +5544,26 @@
     log('err', 'Megszakadt a kapcsolat a PLC-vel (újraindult vagy kihúzták?) – visszakapcsolódás…');
     toast('Megszakadt a kapcsolat a PLC-vel – visszakapcsolódás…', 'err', 6000);
     renderAll(true);
-    autoReconnect(port);
+    autoReconnect(usbSel);
   }
-  // A PLC újraindulása után (watchdog, reset gomb) az USB-port újra megjelenik: 60 s-ig próbáljuk ugyanazt a portot.
+  // A PLC újraindulása után (watchdog, reset gomb) az USB-port újra megjelenik: 60 s-ig próbáljuk ugyanazt a lapot (findUsb, MAC-cím).
   // Visszakapcsolódás után a diagnosztikai napló az újraindulás okát és az előző futás utolsó szakaszait is beolvassa.
-  let reconnecting = false;
-  async function autoReconnect(port) {
-    if (reconnecting || !port || !('serial' in navigator)) return;
-    reconnecting = true;
-    const vid = (port.getInfo() || {}).usbVendorId;
+  let reconnecting = null;   // a lap (usbSel), amelyre várunk
+  async function autoReconnect(sel) {
+    if (!sel || reconnecting === sel || !('serial' in navigator)) return;
+    reconnecting = sel;
+    const live = () => reconnecting === sel && usbSel === sel && !S.link && !practice();   // másik lap kézi választása is leállítja
     try {
-      for (const end = Date.now() + 60000; Date.now() < end && !S.link && !practice();) {
+      for (const end = Date.now() + 60000; Date.now() < end && live();) {
         await new Promise((r) => setTimeout(r, 2000));
-        if (S.link || practice()) break;
+        if (!live()) break;
         if (avrBusy || connecting) continue;   // az Arduino-feltöltő / IO-N-beállító / firmware-telepítő vagy egy kézi kapcsolódás használja az USB-t: nem nyúlunk a portokhoz
-        // Csak ugyanazt a portot vagy azonos gyártójú lapot próbálunk – más (pl. épp bedugott Arduino) portot nem nyitunk meg
-        const p = (await navigator.serial.getPorts()).find((x) => x === port) || (await findPortAgain(vid, true));
+        const p = await findUsb(sel);
         if (!p) continue;
-        try { await connectPort(p, true, true); } catch (e) { /* következő próbálkozás */ }
+        try { await connectPort(p, true, sel); } catch (e) { /* következő próbálkozás */ }
       }
-      if (!S.link && !practice()) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
-    } finally { reconnecting = false; renderStatus(); }
+      if (live()) log('warn', 'Nem sikerült visszakapcsolódni a PLC-hez – csatlakozz újra (PLC → Kapcsolódás).');
+    } finally { if (reconnecting === sel) reconnecting = null; renderStatus(); }
   }
   // a kapcsolódott PLC állapotjelző LED-je 5 s-ig villog (fw 0.6.1) – TIA: „Flash LED”
   async function identifyPlc() {
@@ -6008,8 +6066,7 @@
     const rows = [], d = S.project.device, n = T.netIfOf(d);
     let block = false, newIp = '';
     const prof = T.PROFILES[d.profile] || {}, cat = T.catalogOf(d);
-    const norm = (x) => String(x || '').toUpperCase().replace(/^SIM-/, 'ESP32-');
-    const want = norm(prof.chip), got = norm(S.plc && S.plc.chip);
+    const want = chipNorm(prof.chip), got = chipNorm(S.plc && S.plc.chip);
     if (want && got && want !== got) { block = true; rows.push({ k: 'chip', st: 'err', what: 'CPU / lapka', msg: `A projektben ${cat ? cat.name : d.profile} (${prof.chip}) van, a vonalon ${S.plc.chip} – a letöltés nem lehetséges. Válaszd ki a megfelelő CPU-típust (Eszközkonfiguráció), vagy kapcsolódj a jó PLC-hez.` }); }
     else rows.push({ k: 'chip', st: 'ok', what: 'CPU / lapka', msg: `${cat ? cat.name : d.profile} · ${S.plc.chip} · firmware ${S.plc.firmware}` });
     // a PLC-n eddig futó projekt aláírásai (fw 0.8.0): CPU-típus (pl. C6 ↔ C6C) és a projekt neve
@@ -8018,9 +8075,6 @@
     while (end > 0 && img[end - 1] === 0xFF) end--;
     return img.subarray(0, Math.min(img.length, Math.ceil(end / 4096) * 4096));
   }
-  async function findPortAgain(vid, strict) {
-    try { const ports = await navigator.serial.getPorts(); return ports.find((p) => (p.getInfo().usbVendorId || 0) === vid) || (strict ? null : ports[0]) || null; } catch (e) { return null; }
-  }
   // ==================================================================
   // Táltos IO-N (Arduino Uno / Nano): firmware feltöltése és beállítás USB-n (avrflash.js)
   // ==================================================================
@@ -8262,7 +8316,7 @@
     const FL = window.TPLC_FLASH;
     if (typeof preselect !== 'string') preselect = null;   // menüből: esemény jön paraméterként
     const prof = preselect ? {} : T.PROFILES[S.project && S.project.device.profile] || {};
-    let man = null, busy = false, closeFn = null, lastPort = null, done = false;
+    let man = null, busy = false, closeFn = null, flashed = null, done = false;
     const sel = h('select', { style: { minWidth: '260px' } }, h('option', { value: '' }, 'Firmware-lista betöltése…'));
     const custom = h('input', { type: 'file', accept: '.bin', style: { display: 'none' } });
     const manual = h('input', { type: 'checkbox' });
@@ -8326,11 +8380,12 @@
         const vid = port.getInfo().usbVendorId;
         addLog(`Port: USB ${vid ? vid.toString(16).padStart(4, '0') : '?'} · ${label} (${img.length} bájt)`);
         await stopTrying(); await LINK.freePort(port);   // egy félbemaradt visszakapcsolódás még foghatja
+        if (!isPanel) flashed = await chooseUsb(port);   // a feltöltés utáni újraindulás előtt, hogy a „Kapcsolódás most” ezt a lapot találja meg
         const r = await FL.flashWebSerial(port, img, { expectChip, manualBoot: manual.checked, offset: 0, log: addLog, onProgress: progress });
         progress(1, 'Kész!');
         addLog(`Siker: ${r.chip}, ${img.length} bájt felírva és ellenőrizve. ` + (isPanel ? 'A panelen tárolt panel-projekt megmaradt. Új projektet az Eszközök és hálózatok nézetben, a panel „Letöltés a panelre (USB)…” gombjával töltesz rá.' : 'A korábban letöltött PLC-program megmaradt.'));
         log('ok', `Firmware telepítve: ${label} → ${r.chip}`);
-        done = true; lastPort = vid;
+        done = true;
         if (isPanel) { toast('A panel firmware-e telepítve.', 'ok'); return; }
         S.port = port;
         connBtn.style.display = ''; connBtn.className = 'btn pri'; goBtn.className = 'btn';
@@ -8349,8 +8404,8 @@
       setTarget('plc');
       toast('Várakozás az újraindult PLC-re…');
       await new Promise((r) => setTimeout(r, 1500));
-      const p = (await findPortAgain(lastPort)) || S.port;
-      if (p) await connectPort(p); else connectPlc();
+      const p = await waitUsb(flashed, 10000);
+      if (p) await connectPort(p, false, flashed); else usbMissing();
     };
 
     const body = h('div', {},
@@ -8927,8 +8982,8 @@
     const D = window.taltosDesktop;
     if (!D || !D.onChoosePort) return;
     D.onChoosePort((ports) => {
-      const body = h('div', {}, h('p', {}, 'Válaszd ki az ESP32 soros portját:'),
-        ports.length ? ports.map((p) => h('div', { class: 'msg', onclick: () => { D.choosePort(p.portId); closeFn(null); } }, h('b', {}, p.displayName || p.portName), h('span', { class: 't' }, p.portName))) : h('p', { class: 'hint' }, 'Nem található soros port. Csatlakoztasd az ESP32-t USB-n.'));
+      const body = h('div', {}, h('p', {}, 'Válaszd ki a lap soros portját:'),
+        ports.length ? ports.map((p) => h('div', { class: 'msg', onclick: () => { D.choosePort(p.portId); closeFn(null); } }, h('b', {}, p.displayName || p.portName), h('span', { class: 't' }, p.portName))) : h('p', { class: 'hint' }, 'Nem található soros port. Csatlakoztasd a lapot USB-n.'));
       let closeFn = null;
       modal('Soros port kiválasztása', body, [{ label: 'Mégse', value: null }], { onOpen: (m, c) => { closeFn = c; } }).then((v) => { if (v === null) D.choosePort(''); });
     });
