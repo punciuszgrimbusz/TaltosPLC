@@ -564,19 +564,28 @@
           late = 0;
           return t;
         } catch (e) {
-          if (!e.late) throw e;
-          late = Math.min(late + 1, 4);
+          if (e.status) throw e;
+          if (e.late) late = Math.min(late + 1, 4);
           if (!again--) throw e;
         }
       }
     }
-    // Az ismétlődő lekérdezések egymás után mennek: egy képernyő egy kapcsolatot tart nyitva (a PLC-nek összesen 5–7 van)
+    // Egy képernyő egy kapcsolatot tart nyitva: a kérések egymás után mennek. A PLC-n összesen 5–7 kapcsolat lehet; ha betelik, a legrégebben
+    // használtat zárja, és az éppen azon induló kérés elvész. A következő kérés legfeljebb a türelmi időig vár az előzőre.
     let lane = Promise.resolve();
-    const inTurn = (fn) => { const p = lane.then(fn); lane = p.catch(() => {}); return p; };
+    function inTurn(fn) {
+      const p = lane.then(fn);
+      lane = lane.then(() => { let t; return Promise.race([p.catch(() => {}), new Promise((ok) => { t = setTimeout(ok, patience()); })]).then(() => clearTimeout(t)); });
+      return p;
+    }
+    // Lezárt kapcsolat miatt azonnal elbukott írás: a PLC nem kapta meg, egyszer újra küldjük (késésnél nem, mert akkor már végrehajthatta)
+    async function send(path, body) {
+      try { return await call(path, body); } catch (e) { if (e.status || e.late) throw e; return call(path, body); }
+    }
     return {
       canWrite: true,
       async read(idx) { const t = await inTurn(() => ask('/api/read', idx.join(','), 1)); return t ? t.split(',').map(unhex) : []; },
-      async write(i, bytes) { await call('/api/write', i + '=' + hex(bytes)); },
+      async write(i, bytes) { await inTurn(() => send('/api/write', i + '=' + hex(bytes))); },
       state: () => inTurn(() => ask('/api/state', null, 0)),
       call,
     };
