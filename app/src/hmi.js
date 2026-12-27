@@ -535,30 +535,49 @@
 
   // ------------------------------------------------------------------ háttér a PLC webes API-jához (a futtató oldal használja)
   // Időkorlát (0.28.0): elveszett kapcsolatnál a böngésző percekig várna, és addig a kijelzés állna; így néhány s múlva új kérés megy
-  const HTTP_MS = 6000, READ_MS = 2000;
+  const HTTP_MS = 6000;
   async function timed(path, opts, ms) {
     const ac = typeof AbortController === 'undefined' ? null : new AbortController();
     const t = ac && setTimeout(() => ac.abort(), ms || HTTP_MS);
     try { const r = await fetch(path, Object.assign({ cache: 'no-store' }, opts, ac ? { signal: ac.signal } : {})); return { r, text: await r.text() }; }
-    catch (e) { throw ac && ac.signal.aborted ? new Error('a PLC nem válaszol') : e; } finally { clearTimeout(t); }
+    catch (e) { throw ac && ac.signal.aborted ? Object.assign(new Error('a PLC nem válaszol'), { late: true }) : e; } finally { clearTimeout(t); }
   }
   function httpBackend(getToken, onAuth) {
     async function call(path, body, ms) {
-      const { r, text: t } = await timed(path, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Taltos-Token': getToken() || '' }, body }, ms);
+      const tok = { 'X-Taltos-Token': getToken() || '' };
+      const { r, text: t } = await timed(path, body === null ? { headers: tok } : { method: 'POST', headers: Object.assign({ 'Content-Type': 'text/plain' }, tok), body }, ms);
       if (r.status === 401 && onAuth) onAuth();
       if (!r.ok) { const err = new Error(t || 'HTTP ' + r.status); err.status = r.status; throw err; }
       return t;
     }
-    // Az olvasás bármikor megismételhető, ezért elveszett válasz után már 2 s múlva új kérés megy; lassú PLC-nél a türelem hibánként nő
-    let readMs = READ_MS;
-    async function readText(idx) {
-      try { const t = await call('/api/read', idx.join(','), readMs); readMs = READ_MS; return t; }
-      catch (e) { if (!e.status) readMs = Math.min(HTTP_MS, readMs * 2); throw e; }
+    // Elveszett válasz (0.28.1): a PLC TCP-je csak 1–3 s múlva küldi újra az elveszett csomagot (az lwIP rögzített, durva időzítője), addig a
+    // képernyő állna. Az olvasás bármikor megismételhető, ezért a szokásos válaszidőhöz mért türelem után új kapcsolaton azonnal újra kérdezünk.
+    // A türelem a mért válaszidőt követi (átlag + 4 × átlagos eltérés, mint a TCP-nél), így a lassú PLC nem kap fölösleges kérést; késésnél duplázódik.
+    let avg = null, dev = 0, late = 0;
+    const patience = () => Math.min(HTTP_MS, Math.max(400, Math.min(2000, avg === null ? 2000 : avg + 4 * dev)) * 2 ** late);
+    async function ask(path, body, again) {
+      for (;;) {
+        const t0 = Date.now();
+        try {
+          const t = await call(path, body, patience()), ms = Date.now() - t0;
+          if (avg === null) { avg = ms; dev = ms / 2; } else { dev += (Math.abs(ms - avg) - dev) / 4; avg += (ms - avg) / 8; }
+          late = 0;
+          return t;
+        } catch (e) {
+          if (!e.late) throw e;
+          late = Math.min(late + 1, 4);
+          if (!again--) throw e;
+        }
+      }
     }
+    // Az ismétlődő lekérdezések egymás után mennek: egy képernyő egy kapcsolatot tart nyitva (a PLC-nek összesen 5–7 van)
+    let lane = Promise.resolve();
+    const inTurn = (fn) => { const p = lane.then(fn); lane = p.catch(() => {}); return p; };
     return {
       canWrite: true,
-      async read(idx) { const t = await readText(idx); return t ? t.split(',').map(unhex) : []; },
+      async read(idx) { const t = await inTurn(() => ask('/api/read', idx.join(','), 1)); return t ? t.split(',').map(unhex) : []; },
       async write(i, bytes) { await call('/api/write', i + '=' + hex(bytes)); },
+      state: () => inTurn(() => ask('/api/state', null, 0)),
       call,
     };
   }

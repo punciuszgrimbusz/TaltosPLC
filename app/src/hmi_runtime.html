@@ -95,9 +95,7 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
     if (!token || !view || busy || document.hidden) return;
     busy = true;
     try {
-      var x = await H.timed('/api/state', { headers: { 'X-Taltos-Token': token } });
-      if (!x.r.ok) { busy = false; return; }
-      var s = x.text.split('\n');
+      var s = (await backend.state()).split('\n');
       $('led').className = 'led ' + ({ RUN: 'run', STOP: 'stop', HIBA: 'err' }[s[0]] || '');
       $('led').title = 'CPU: ' + s[0] + (s[3] ? ' – ' + s[3] : '');
     } catch (e) { /* */ }
