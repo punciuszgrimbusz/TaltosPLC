@@ -20,17 +20,19 @@ FAKE_SERIAL = """
     getInfo() { return { usbVendorId: 0x303A, usbProductId: 0x1001 }; }
     async open() {
       if (window.__serialDown) throw new Error('A port nem érhető el');
-      this.alive = true;
+      if (this.alive) throw Object.assign(new Error("Failed to execute 'open' on 'SerialPort': The port is already open."), { name: 'InvalidStateError' });
+      this.alive = true; window.__opens = (window.__opens || 0) + 1;
       this.readable = new ReadableStream({ start: (c) => {
         const pump = async () => { while (this.alive) { try { const r = new Uint8Array(await (await fetch('/r')).arrayBuffer()); if (r.length) c.enqueue(r); } catch (e) { /* */ } await new Promise((ok) => setTimeout(ok, 10)); } };
         pump();
       } });
-      this.writable = new WritableStream({ write: (ch) => { if (window.__serialDown) throw new Error('error writing data'); return fetch('/w', { method: 'POST', body: ch }); } });
+      this.writable = new WritableStream({ write: (ch) => { if (window.__serialDown) throw new Error('error writing data'); if (window.__serialMute) return; return fetch('/w', { method: 'POST', body: ch }); } });
     }
-    async close() { this.alive = false; this.readable = null; this.writable = null; }
-    async setSignals() {}
+    async close() { if (this.readable && this.readable.locked || this.writable && this.writable.locked) throw new TypeError('Cannot cancel a locked stream'); this.alive = false; this.readable = null; this.writable = null; }
+    get isOpen() { return !!this.alive; }
+    async setSignals() { if (window.__serialHang) await new Promise(() => {}); }
   }
-  const port = new BridgePort();
+  const port = window.__port = new BridgePort();
   Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port], addEventListener() {} }, configurable: true });
 })();
 """
@@ -161,6 +163,23 @@ try:
         ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), 'a port visszatérése után magától visszakapcsolódott')
         logt = pg.evaluate("() => window.TaltosStudio.S.log.map((l) => l.msg).join(' | ')")
         ok('Visszakapcsolódva a PLC-hez' in logt and 'Utolsó indulás oka' in logt, 'napló: visszakapcsolódás és az indulás oka')
+
+        # a lap néma (nem válaszol), de a port megnyílik: a háttérbeli visszakapcsolódás közben a kézi kapcsolódásnak is mennie kell
+        # (2026-12-27: „The port is already open”, csak a Studio újraindítása segített)
+        errs = lambda: pg.evaluate("() => window.__toasts.join(' | ')")
+        pg.evaluate("""() => { window.__toasts = []; new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.classList && n.classList.contains('toast')) window.__toasts.push(n.innerText); }))).observe(document.body, { childList: true, subtree: true }); }""")
+        for flag, name in (('__serialMute', 'néma lap'), ('__serialHang', 'beragadt DTR/RTS-vezérlés')):
+            pg.evaluate("(f) => { window.__serialMute = true; window[f] = true; window.__o = window.__opens; }", flag)
+            pg.wait_for_function('() => !window.TaltosStudio.S.link', timeout=20000)
+            pg.wait_for_function('() => window.__opens > window.__o && window.__port.isOpen', timeout=20000)
+            pg.wait_for_timeout(300)
+            pg.evaluate("() => { window.__serialMute = false; window.__serialHang = false; }")
+            pg.keyboard.press('Control+k')
+            try: pg.wait_for_function('() => !!window.TaltosStudio.S.link', timeout=9000); up = True
+            except Exception: up = False
+            ok(up and 'already open' not in errs(), name + ': a kézi kapcsolódás átveszi a portot a háttérbeli próbálkozástól (%s)' % errs())
+            pg.wait_for_timeout(800)
+            ok(pg.evaluate('() => !!window.TaltosStudio.S.link'), name + ': a kapcsolat él marad')
         b.close()
 finally:
     br.kill()

@@ -139,6 +139,11 @@ Studio: Diagnosztika „Utolsó indulás oka”, diagnosztikai fájl `inditasOka
 `disconnect` esemény nem mindig jön, ezért a `pollLoop` 4 egymás utáni (vagy írási) hiba után megszakadtnak veszi a kapcsolatot
 (nem mutat elavult RUN-t), és az `autoReconnect` 60 s-ig próbál visszakapcsolódni (csendben, `connectPort(…, silent)`), utána
 naplózza az indulás okát. Teszt: `ui_wifi.py` (`window.__serialDown`).
+**Beragadt USB-port** (Studio 0.27.3, 2026-12-27: „visszakapcsolódás…”, majd „The port is already open”, csak a Studio újraindítása segített): a
+háttérbeli visszakapcsolódás néma lapnál körönként ~10 s-ig fogta a portot, a kézi kapcsolódás ezért hibázott; egy beragadt `setSignals` / `reader.cancel`
+pedig örökre megállította. Most a `link.js` minden soros hívása időkorlátos (`limit`), a portot fogó kapcsolatot a `holders` tartja nyilván (`freePort`,
+új megnyitás előtt felszabadít), a UI-ban egyszerre egy kapcsolódás fut, és a kézi félbeszakítja a háttérbelit (`stopTrying`). Új, portot nyitó kód előtt is
+`stopTrying()` + `LINK.freePort(port)` kell. Teszt: `tests/link_serial.test.js`, `ui_wifi.py` (`__serialMute`, `__serialHang`).
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.
@@ -1052,7 +1057,7 @@ Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.tes
 ## Tesztek (minden változtatás után)
 ```
 (cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tests/gyar_hmi.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots && python3 tests/ui_gyar_hmi.py /tmp/shots && python3 tests/ui_gyar_klima.py /tmp/shots && python3 tests/ui_gyar_vezerlok.py /tmp/shots     # Táltos Gyár
-node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
+node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/link_serial.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
