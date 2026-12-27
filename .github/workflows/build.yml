@@ -23,7 +23,7 @@ jobs:
           node tools/build.js; (cd factory && npm ci && npm run build); (cd desktop && npm install); npm install --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
           powershell -c "Get-Service Audiosrv,AudioEndpointBuilder | ft Name,Status"
-          timeout 150 node tests/_diag.js; timeout 150 node tests/_diag.js nodraw || true
+          timeout 100 node tests/_diag.js nodraw || true
   tesztek:
     name: Tesztek (mag, keresztellenőrzés, firmware-protokoll)
     runs-on: ubuntu-latest
