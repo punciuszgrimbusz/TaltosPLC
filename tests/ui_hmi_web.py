@@ -75,8 +75,17 @@ try:
         pg.route('**/api/read', swallow); pg.wait_for_timeout(3000)
         gap = pg.evaluate('() => window.__gap')
         ok(lost and gap['max'] < 1000 and not pg.locator('#conn').inner_text(), 'elveszett válasz: a kijelzés legfeljebb %d ms-ig állt' % gap['max'])
-        ok(gap['par'] == 1, 'egyszerre egy olvasás fut (%d)' % gap['par'])
+        pg.evaluate('() => { window.__gap.par = 0; }'); pg.wait_for_timeout(1500)
+        ok(gap['par'] == 2 and pg.evaluate('() => window.__gap.par') == 1, 'késésnél legfeljebb két olvasás fut (%d), egyébként egy' % gap['par'])
         pg.unroute('**/api/read')
+        # ingadozó WiFi (0.28.2): az első válasz késik (600 ms), a közben küldött második elvész – a késő válasz is számít
+        pg.evaluate('''() => { const f = window.fetch, g = window.__gap; let k = 0; g.max = 0; g.last = performance.now();
+          window.fetch = (u, o) => { if (!String(u).includes('/api/read') || ++k > 2) return f(u, o);
+            return new Promise((ok, no) => { const s = o.signal; s.addEventListener('abort', () => no(new DOMException('', 'AbortError')));
+              if (k === 1) setTimeout(() => f(u, o).then(ok, no), 600); }); }; }''')
+        pg.wait_for_timeout(2500)
+        gap = pg.evaluate('() => window.__gap')
+        ok(500 < gap['max'] < 1000 and not pg.locator('#conn').inner_text(), 'ingadozó WiFi: a késő válasz nem vész el, a kijelzés %d ms-ig állt' % gap['max'])
         pg.wait_for_timeout(2200)
         ok('run' in pg.locator('#led').get_attribute('class'), 'CPU-állapot a fejlécben: RUN')
         pg.screenshot(path=f'{out}/hmi_web_01_operator.png')
