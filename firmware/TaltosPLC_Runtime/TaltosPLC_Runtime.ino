@@ -53,7 +53,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.16.2"
+#define TPLC_FW_VERSION "0.16.3"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -551,7 +551,16 @@ static void retainDone() {
   if (retainJob != RJ_DONE) return;
   __sync_synchronize();
   if (rjOk) { retainLastCrc = rjCrc; retainDirtyKnown = true; }
-  diagAdd(DE_RETAIN, rjOk ? 0 : 1, rjForce ? 1 : 2, rjUs, rjLen);   // b: 1 azonnali (a ciklus megvárta), 2 a háttérben
+  // b: 1 azonnali (a ciklus megvárta), 2 a háttérben. A 10 s-onkénti háttérmentés önmagában megtöltötte volna a naplót (0.16.3):
+  // csak a hiba, az első, az eddiginél hosszabb, különben 5 percenként egy kerül be (az időszak leghosszabbja)
+  static uint32_t maxUs = 0, winUs = 0, lastLog = 0; static bool logged = false;
+  uint32_t ms = millis();
+  if (rjUs > winUs) winUs = rjUs;
+  if (rjForce || !rjOk || !logged || rjUs > maxUs || ms - lastLog >= 300000) {
+    bool own = rjForce || !rjOk;
+    diagAdd(DE_RETAIN, rjOk ? 0 : 1, rjForce ? 1 : 2, own ? rjUs : winUs, rjLen);
+    if (!own) { logged = true; lastLog = ms; winUs = 0; if (rjUs > maxUs) maxUs = rjUs; }
+  }
   retainJob = RJ_IDLE;
 }
 #if TPLC_NET
@@ -2690,10 +2699,16 @@ void loop() {
       uint8_t clients = 0;
 #if TPLC_NET
       if (apOn) clients = netSnap.clients;
+      // memória és taszkok (0.16.3): 5 percenként, vagy ha a legkisebb szabad memória 2 kB-tal csökkent – így egy hosszú teszt eleje sem esik ki
+      static uint32_t lastMem = 0, seenMin = 0; static bool memLogged = false;
+      uint32_t minHeap = ESP.getMinFreeHeap();
+      if (!memLogged || ms - lastMem >= 300000 || minHeap + 2048 <= seenMin) {
+      memLogged = true; lastMem = ms; seenMin = minHeap;
       diagAdd(DE_HEAP, (uint8_t)(netStatus == 2 ? netSnap.rssi : 0), netCore.sessionCount(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
       // taszkok (0.3.8): a hálózati taszk utolsó életjele, a loop és a hálózati taszk legkevesebb szabad verme (bájt)
       { uint32_t age = netBeatMs ? (millis() - netBeatMs) / 1000 : 0;
         diagAdd(DE_TASKS, 0, (uint16_t)(age > 0xFFFF ? 0xFFFF : age), uxTaskGetStackHighWaterMark(nullptr), netTaskH ? uxTaskGetStackHighWaterMark(netTaskH) : 0); }
+      }
 #endif
       diagAdd(DE_STATS, state, (uint16_t)(netStatus | (clients << 8)), scanCount - lastScans, diagWinMaxUs);
       lastScans = scanCount; diagWinMaxUs = 0;

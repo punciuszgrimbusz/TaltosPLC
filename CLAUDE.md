@@ -159,6 +159,8 @@ párosítási kulcsot a `trustMigrate` viszi át). Néma lapot a Studio csak fir
 **Remanens mentés a háttérben**: a LittleFS metaadat-naplója mentésenként nő, és betelve tömörít – C6C-n 29 → 58, majd 246 ms, addig a ciklus állt. Az időközönkénti mentés most külön taszkban fut (`retainTask`, prioritás 1, csak ha van remanens adat), a `retainBuf`
 közben azé; STOP, letöltés, PFAIL és MRES előtt `retainWait()`, a kényszerített mentés helyben fut. Csere előtt a régi fájlt nem töröljük. Háttérmentés alatti ciklusidő-túllépés 1 s-ig csak számolódik (mint a WiFi-átkapcsolásnál). Napló: `DE_RETAIN` b = 1 azonnali, 2 háttér;
 `DE_LONGCYC` / `DE_LOOPGAP` a = 3 mentés közben. PC-s teszt: `TPLC_RETAIN_MS` (a mentés tartama). **Valódi lapon még ellenőrizni kell.**
+**Naplósűrűség** (fw 0.16.3): a 128 bejegyzést a szokásos tételek (30 s-onként 3, remanens mentésenként 1) kb. 10 perc alatt megtöltötték. A háttérmentésből csak a hiba, az első, az új leghosszabb és 5 percenként egy kerül be (a leghosszabb), a memória / taszkok 5 percenként
+vagy 2 kB-os csökkenéskor; a 30 s-os statisztika marad. Új, rendszeres naplóbejegyzésnél ezzel számolj.
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.
