@@ -63,6 +63,9 @@ typedef struct { int x; } portMUX_TYPE;
 inline void taskENTER_CRITICAL(portMUX_TYPE *) {}
 inline void taskEXIT_CRITICAL(portMUX_TYPE *) {}
 inline SemaphoreHandle_t xSemaphoreCreateBinary() { return nullptr; }
+inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutex() { return nullptr; }
+inline BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t, uint32_t) { return 1; }
+inline BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t) { return 1; }
 inline BaseType_t xSemaphoreTake(SemaphoreHandle_t, uint32_t) { return 1; }
 inline BaseType_t xSemaphoreGive(SemaphoreHandle_t) { return 1; }
 inline void vTaskDelay(uint32_t) {}

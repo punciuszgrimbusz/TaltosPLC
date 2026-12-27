@@ -63,6 +63,16 @@ try:
         pg.evaluate("() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); }")
         pg.wait_for_timeout(800); n2 = len(reads)
         ok(n1 == n0 and n2 > n1, 'háttérben nincs lekérdezés (%d → %d), visszatéréskor folytatódik (%d)' % (n0, n1, n2))
+        # elveszett válasz (0.28.0): egy soha meg nem válaszolt olvasás nem állíthatja meg a kijelzést
+        lost = []
+        def swallow(route):
+            if lost: route.fallback()
+            else: lost.append(route)
+        pg.route('**/api/read', swallow); pg.wait_for_timeout(1500); n3 = len(reads)
+        ok(lost and '⚠' not in pg.locator('#conn').inner_text(), 'elveszett válasz: még vár')
+        pg.wait_for_timeout(2500); n4 = len(reads)
+        ok(n4 > n3 + 3 and not pg.locator('#conn').inner_text(), 'elveszett válasz után kb. 2 s-mal újra kérdez (%d → %d)' % (n3, n4))
+        pg.unroute('**/api/read')
         pg.wait_for_timeout(2200)
         ok('run' in pg.locator('#led').get_attribute('class'), 'CPU-állapot a fejlécben: RUN')
         pg.screenshot(path=f'{out}/hmi_web_01_operator.png')

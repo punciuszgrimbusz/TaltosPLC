@@ -166,6 +166,10 @@ A 0.16.4-től a hosszú ciklus és a loop-szünet (`peakLog`) is: az első, a le
 **Kommunikációs terhelés beállítása** (Studio 0.27.9, fw 0.16.5 – a felhasználó jóváhagyásával, 2026-12-27; ipari minta: a CPU „Communication load” tulajdonsága): az addigi, ciklusonként legfeljebb 1 ms-os hálózati idő hosszú ciklusnál kevés volt (C6C-n 78 ms-os ciklusnál
 a webkérések többsége időtúllépés). Most a ciklusok közti szünet = futásidő × p / (100 − p) (`commPlan`/`commPause`, csak egymagos lapkán: `commShared`); alatta a loop 1 ms-onként körbejár (postafiók, Modbus, megszakítás-OB-k, PFAIL), csak új ciklust nem indít. Kikapcsolt hálózatnál (`netUp()`) legfeljebb 1 ms;
 a ciklusidő-felügyeletbe nem számít bele. `device.commLoad` 15..50 %, alap 20 (`commLoadOf`, `singleCore`), Eszközkonfiguráció → `#comm-load`; csak az eltérő érték kerül a képbe: **'COM1'** függelék az ETH1 után, a lánc végén (1 bájt), `minFirmware` 0.16.5. PC-s teszt: `TPLC_SIM_UNICORE=1`, `TPLC_SIM_SCAN_MS` (a program futásideje). **Valódi lapon még ellenőrizni kell.**
+**Webszerver: esp_http_server** (Studio 0.28.0, fw 0.17.0 – a felhasználó megfigyelése nyomán, 2026-12-27: két telefonnal és három böngészővel a HMI frissítése akadozott): az Arduino `WebServer` egyszerre egy kapcsolatot szolgált ki, üres vagy félbemaradt kérésre 5 s-ig várt, és minden kérés
+új TCP-kapcsolat volt. Most az ESP-IDF komponense fut saját taszkban (`webStart`, `webHandle` → `webServe`; prioritás 1, kétmagoson a 0. mag), nyitva tartott kapcsolatokkal (egymagoson legfeljebb 5, kétmagoson 7; `webCapWant`: a 16 lwIP-foglalatból a Modbus TCP-nek is jut), betelve a legrégebben használt zárul.
+A `netCore` és a postafiók közös a hálózati taszkkal: **mindkettőhöz `netLock` kell** (rekurzív; a `mailboxRun` maga fogja). Félbemaradt kérés még mindig feltarthatja a többit, de csak 1–2 s-ig (nagy mérnöki kérésnél darabonként legfeljebb 5 s). A válasz egy darabban megy (`webBuf`). A morzsák HTTP-útvonala csak a kiszolgálás alatti összeomlásnál nem nulla.
+A HMI-oldal kérései időkorlátosak (`H.timed`, 6 s; olvasásnál 2 s, hibánként duplázva 6 s-ig) – brownoutnál félbemaradt kérés 300 s-ig lógott. PC-n csak a szintaxis ellenőrizhető (`tests/mock_arduino/esp_http_server.h`), a mag (`tplc_net.h`) a régi tesztekkel. **Valódi lapon még ellenőrizni kell.**
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.
@@ -634,7 +638,7 @@ Objektumok (`hmi.js` `TYPES`): button (push/toggle/set/reset, `fb` visszajelzés
 max. 128 változó/képernyő, 512 összesen. Feltöltés USB-n fájlként (`C_FILE_BEGIN/DATA/END/DEL` 0x30–0x33, CRC32):
 `/hmi.json`, `/hmi.tags`, `/hmi.html.gz` (a build `window.TPLC_HMI_PAGE_GZ`-ként beágyazza). Letöltéskor a program után megy,
 ha a firmware ≥ 0.3.0. Firmware: WiFi (STA, 30 s sikertelenség után WPA2-es AP „TaltosPLC-XXXX”), mDNS (`<gépnév>.local`),
-`WebServer` külön FreeRTOS-taszkban; a VM-et csak a `loop()` éri el: postafiók (`serviceMailbox`) a ciklushatáron → konzisztens kép.
+`esp_http_server` külön FreeRTOS-taszkban (0.17.0-tól); a VM-et csak a `loop()` éri el: postafiók (`serviceMailbox`) a ciklushatáron → konzisztens kép.
 HTTP API: `GET /`, `GET /api/hello`, `POST /api/nonce`, `POST /api/login`; tokennel (`X-Taltos-Token`): `/api/logout`,
 `/hmi.json`, `/api/state`, `/api/read` („3,5,12” → hex), `/api/write` („idx=hex”).
 **Biztonság** (ezt ne gyengítsd): felhasználó nélkül a hálózati HMI zárva; felhasználó és WiFi **csak USB-n** (fw 0.7.0-tól WiFin megbízható gépről is) állítható

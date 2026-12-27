@@ -22,8 +22,10 @@ FAKE_SERIAL = """
       if (window.__serialDown) throw new Error('A port nem érhető el');
       if (this.alive) throw Object.assign(new Error("Failed to execute 'open' on 'SerialPort': The port is already open."), { name: 'InvalidStateError' });
       this.alive = true; window.__opens = (window.__opens || 0) + 1;
+      // gyors bezárás–újranyitás után az előző nyitás olvasója ne egye meg az új kapcsolat válaszait
+      const gen = this.gen = (this.gen || 0) + 1;
       this.readable = new ReadableStream({ start: (c) => {
-        const pump = async () => { while (this.alive) { try { const r = new Uint8Array(await (await fetch('/r')).arrayBuffer()); if (r.length) c.enqueue(r); } catch (e) { /* */ } await new Promise((ok) => setTimeout(ok, 10)); } };
+        const pump = async () => { while (this.alive && this.gen === gen) { try { const r = new Uint8Array(await (await fetch('/r')).arrayBuffer()); if (r.length) c.enqueue(r); } catch (e) { /* */ } await new Promise((ok) => setTimeout(ok, 10)); } };
         pump();
       } });
       this.writable = new WritableStream({ write: (ch) => { if (window.__serialDown) throw new Error('error writing data'); if (window.__serialMute) return; return fetch('/w', { method: 'POST', body: ch }); } });

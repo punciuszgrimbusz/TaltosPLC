@@ -53,8 +53,8 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
   }
   var backend = H.httpBackend(function () { return token; }, function () { showLogin('A munkamenet lejárt – jelentkezz be újra.'); });
   async function post(path, body) {
-    var r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: body, cache: 'no-store' });
-    return { ok: r.ok, code: r.status, text: await r.text() };
+    var x = await H.timed(path, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: body });
+    return { ok: x.r.ok, code: x.r.status, text: x.text };
   }
   $('lf').addEventListener('submit', async function (ev) {
     ev.preventDefault();
@@ -90,15 +90,18 @@ html,body{margin:0;height:100%;background:#1d2733;font-family:system-ui,-apple-s
       onStatus: function (ok, msg) { $('conn').textContent = ok ? '' : '⚠ ' + (msg || 'nincs kapcsolat'); },
     });
   }
+  var busy = false;
   async function state() {
-    if (!token || !view) return;
+    if (!token || !view || busy || document.hidden) return;
+    busy = true;
     try {
-      var r = await fetch('/api/state', { headers: { 'X-Taltos-Token': token }, cache: 'no-store' });
-      if (!r.ok) return;
-      var s = (await r.text()).split('\n');
+      var x = await H.timed('/api/state', { headers: { 'X-Taltos-Token': token } });
+      if (!x.r.ok) { busy = false; return; }
+      var s = x.text.split('\n');
       $('led').className = 'led ' + ({ RUN: 'run', STOP: 'stop', HIBA: 'err' }[s[0]] || '');
       $('led').title = 'CPU: ' + s[0] + (s[3] ? ' – ' + s[3] : '');
     } catch (e) { /* */ }
+    busy = false;
   }
   setInterval(state, 2000);
   (async function () {
