@@ -20,7 +20,7 @@ jobs:
       - shell: bash
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
         run: |
-          node tools/build.js; npm ci --prefix factory; npm run build --prefix factory; npm install --prefix desktop; npm install --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          node tools/build.js; (cd factory && npm ci && npm run build); (cd desktop && npm install); npm install --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
           powershell -c "Get-Service Audiosrv,AudioEndpointBuilder | ft Name,Status"
           node tests/_diag.js; node tests/_diag.js --disable-audio-output; node tests/ui_desktop.js "$RUNNER_TEMP/s" || true
