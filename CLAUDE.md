@@ -161,6 +161,8 @@ közben azé; STOP, letöltés, PFAIL és MRES előtt `retainWait()`, a kénysze
 `DE_LONGCYC` / `DE_LOOPGAP` a = 3 mentés közben. PC-s teszt: `TPLC_RETAIN_MS` (a mentés tartama). **Valódi lapon még ellenőrizni kell.**
 **Naplósűrűség** (fw 0.16.3): a 128 bejegyzést a szokásos tételek (30 s-onként 3, remanens mentésenként 1) kb. 10 perc alatt megtöltötték. A háttérmentésből csak a hiba, az első, az új leghosszabb és 5 percenként egy kerül be (a leghosszabb), a memória / taszkok 5 percenként
 vagy 2 kB-os csökkenéskor; a 30 s-os statisztika marad. Új, rendszeres naplóbejegyzésnél ezzel számolj.
+A 0.16.4-től a hosszú ciklus és a loop-szünet (`peakLog`) is: az első, a legutóbbinál 10 %-kal hosszabb, a max. ciklusidőt először túllépő, és 5 percenként az időszak leghosszabbja.
+**DB módosítása a megfigyelőtáblából** (fw 0.16.4): a `C_WRITE` addig csak az I/Q/M/X területet fogadta el, a DB-re „Hibás paraméter” jött (a bitírás ment); régi firmware-nél a Studio megmondja, hogy frissíteni kell.
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.

@@ -53,7 +53,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.16.3"
+#define TPLC_FW_VERSION "0.16.4"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -230,6 +230,7 @@ struct Crumbs { uint32_t magic; uint8_t loopSt, netSt, path, pad; uint32_t loopM
 static const uint32_t CRUMB_MAGIC = 0x434D5242;
 struct DiagRec { uint32_t ms, tick; uint8_t type, a; uint16_t b; uint32_t c, d; };   // 20 bájt
 struct DiagRate { uint32_t at; uint8_t n; };   // gyakoriság-korlát (lásd diagRateOk)
+struct PeakLog { uint32_t top, pend, at; uint8_t pendWhy; bool over; };   // ismétlődő hosszú idők ritkított naplózása (lásd peakLog)
 static const uint32_t DIAG_N = 128;
 static DiagRec *diagBuf = nullptr;
 #ifndef RTC_NOINIT_ATTR
@@ -270,6 +271,19 @@ static void diagAdd(uint8_t type, uint8_t a, uint16_t b, uint32_t c, uint32_t d)
   taskEXIT_CRITICAL(&diagMux);
 #endif
 }
+// Hosszú ciklusok és loop-szünetek a naplóban (fw 0.16.4): egy tartósan 20 ms fölötti program minden ciklusa bejegyzést adna, és percek
+// alatt kiszorítana minden mást. Ezért csak az első, a legutóbb naplózottnál több mint 10 %-kal hosszabb, a határt először túllépő, és
+// 5 percenként az időszak leghosszabbja kerül be. a = ok (0, 1 WiFi-átkapcsolás, 2 időhiba-OB, 3 remanens mentés), b = hálózati állapot.
+static void peakLog(PeakLog &p, uint8_t ev, uint32_t us, uint8_t why, uint8_t net, uint32_t limit) {
+  uint32_t ms = millis();
+  if (us > p.pend) { p.pend = us; p.pendWhy = why; }
+  bool due = p.top && ms - p.at >= 300000;
+  if (p.top && us <= p.top + p.top / 10 && !(limit && us > limit && !p.over) && !due) return;
+  if (due) { us = p.pend; why = p.pendWhy; }
+  diagAdd(ev, why, net, us, limit);
+  p.top = us; p.pend = 0; p.at = ms; p.over = limit && us > limit;
+}
+static PeakLog cycLog = { 0, 0, 0, 0, false }, gapLog = { 0, 0, 0, 0, false };
 
 // a TáltosNet-master adatai (loop ↔ hálózati taszk) – 0.5.0
 #if TPLC_NET
@@ -998,6 +1012,7 @@ static bool goRun() {
   state = ST_RUN;
   firstScan = true;
   cycleMaxUs = 0; cycleMaxAtMs = 0; cycleMaxNet = false;
+  cycLog = { 0, 0, 0, 0, false };
   lastCycleMs = monoMs() - minCycleMs;
   return true;
 }
@@ -2026,7 +2041,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       uint16_t off = p[1] | (p[2] << 8), len = p[3] | (p[4] << 8);
       uint16_t size;
       uint8_t *dst = vm.areaPtr(area, size);
-      if (!dst || area > A_X || off + len > size || n < 5 + len) { reply(cmd, S_BADARG); break; }
+      if (!dst || (area > A_X && area != A_D) || off + len > size || n < 5 + len) { reply(cmd, S_BADARG); break; }
       memcpy(dst + off, p + 5, len);
       reply(cmd, S_OK);
       break;
@@ -2600,8 +2615,7 @@ void loop() {
   static uint64_t loopEndUs = 0;
   { // a loop két köre közötti szünet (más taszk foglalta a processzort, vagy flash-művelet)
     uint64_t t = monoUs();
-    static DiagRate rl = { 0, 0 };
-    if (loopEndUs && t - loopEndUs > 30000 && diagRateOk(rl)) diagAdd(DE_LOOPGAP, netBusyNow() ? 1 : retainBusy() ? 3 : 0, netStatus, (uint32_t)(t - loopEndUs), 0);
+    if (loopEndUs && t - loopEndUs > 30000) peakLog(gapLog, DE_LOOPGAP, (uint32_t)(t - loopEndUs), netBusyNow() ? 1 : retainBusy() ? 3 : 0, netStatus, 0);
   }
   CRUMB_LOOP(1); pollSerial();
   CRUMB_LOOP(2); serviceMailbox();
@@ -2634,6 +2648,7 @@ void loop() {
       cycleLastUs = (uint32_t)(t1 - t0);
       uint32_t wdUs = (uint32_t)(t1 - wdStartUs);   // RE_TRIGR után csak az újraindítás óta eltelt idő számít
       bool netBusy = busy0 || netBusyNow();
+      bool timeErr = false;
       bool saving = save0 || retainBusy();         // a háttérben futó remanens mentés flash-művelete megállíthatta a ciklust
       // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak – kivéve, ha a WiFi-rádió indítása vagy a remanens mentés
       // foglalta a processzort (és a ciklus 1 s alatt maradt): ezt csak számoljuk
@@ -2641,7 +2656,7 @@ void loop() {
         if ((netBusy || saving) && cycleLastUs < NETBUSY_MAX_US) sysOverruns++;
         // időhiba-OB (OB80, fw 0.13.0): az első túllépésnél a CPU RUN-ban marad és az OB80 fut; a kétszeres
         // ciklusidőn túl (az iparban is) mindenképp leáll
-        else if (vm.hasTimeErrOb() && wdUs <= (uint32_t)maxCycleMs * 2000u) { vm.timeError(1, 1); timeErrs++; diagAdd(DE_LONGCYC, 2, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u); }
+        else if (vm.hasTimeErrOb() && wdUs <= (uint32_t)maxCycleMs * 2000u) { vm.timeError(1, 1); timeErrs++; timeErr = true; }
         else {
           ok = false;
           snprintf(vm.fault, sizeof vm.fault, "Ciklusido-tullepes: %lu ms > %u ms", (unsigned long)(cycleLastUs / 1000), (unsigned)maxCycleMs);
@@ -2660,9 +2675,7 @@ void loop() {
       }
       if (cycleLastUs > cycleMaxUs) { cycleMaxUs = cycleLastUs; cycleMaxAtMs = millis(); cycleMaxNet = netBusy; }
       if (cycleLastUs > diagWinMaxUs) diagWinMaxUs = cycleLastUs;
-      // 20 ms fölötti ciklus a naplóba (legfeljebb 5/s): a = 1 WiFi-átkapcsolás, 3 remanens mentés közben, b = hálózati állapot
-      static DiagRate rc = { 0, 0 };
-      if (cycleLastUs > 20000 && diagRateOk(rc)) diagAdd(DE_LONGCYC, netBusy ? 1 : saving ? 3 : 0, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u);
+      if (cycleLastUs > 20000 || timeErr) peakLog(cycLog, DE_LONGCYC, cycleLastUs, timeErr ? 2 : netBusy ? 1 : saving ? 3 : 0, netStatus, (uint32_t)maxCycleMs * 1000u);
       scanCount++;
       if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
     }
