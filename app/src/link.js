@@ -79,6 +79,8 @@
           if (this.pending && this.pending.timer === timer) this.pending = null;
           reject(new PlcError('Nem válaszol a PLC (időtúllépés)'));
         }, Math.max(timeoutMs || 1500, this.minTimeout));
+        // egyszerre egy kérés fut: ami még a pufferben van, egy korábbi, csonkán érkezett válasz – különben elnyelné a következőket is
+        this.parser.reset();
         this.pending = { cmd, resolve, reject, timer };
         // a szállítóréteg is megkapja az időkorlátot (HTTP: a kérés ennyi után megszakad, így nem foglal le kapcsolatot)
         Promise.resolve(this.t.write(frame(cmd, payload || []), Math.max(timeoutMs || 1500, this.minTimeout))).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });

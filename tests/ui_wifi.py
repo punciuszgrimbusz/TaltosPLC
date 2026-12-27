@@ -130,6 +130,9 @@ try:
         # ki
         pg.click('.wf-mode[data-mode="off"]'); pg.click('#net-save'); pg.wait_for_timeout(2200)
         ok('WiFi kikapcsolva' in live(), 'kikapcsolás')
+        ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')
+        ok(not ni['wifi'] and ni['ssid'] == 'Tanya-WiFi' and ni['hasPass'] and ni['hasApPass'], 'kikapcsolva is megmarad a hálózat neve és a jelszó')
+        ok('null' not in live() and '00:00:00:00:00:00' not in live(), 'az élő állapotban nincs „null” sor és üres MAC')
 
         # felhasználók fül
         pg.click('#net-tab-users'); pg.wait_for_timeout(150)

@@ -20,8 +20,9 @@ inline uint32_t millis() { return 0; }
 inline uint32_t micros() { return 0; }
 inline void delay(uint32_t) {}
 inline void rgbLedWrite(uint8_t, uint8_t, uint8_t, uint8_t) {}
-struct SerialC { void begin(unsigned long) {} size_t setRxBufferSize(size_t n) { return n; } int available() { return 0; } int read() { return -1; } size_t write(const uint8_t *, size_t n) { return n; } };
+struct SerialC { void begin(unsigned long) {} void flush() {} int availableForWrite() { return 0; } size_t setTxBufferSize(size_t n) { return n; } size_t setRxBufferSize(size_t n) { return n; } int available() { return 0; } int read() { return -1; } size_t write(const uint8_t *, size_t n) { return n; } };
 extern SerialC Serial;
+struct HWCDC { static bool isPlugged() { return true; } };
 // Modbus RTU (Serial1, RS485 félduplex mód)
 #define SERIAL_8N1 0x800001c
 #define SERIAL_8E1 0x800001e

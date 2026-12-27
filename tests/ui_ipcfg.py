@@ -108,6 +108,8 @@ try:
         ok(pg.locator('#dl-checks tr[data-dlchk="chip"].dl-ok').count() == 1, 'CPU / lapka egyezik')
         ok(pg.locator('#dl-checks tr[data-dlchk="ip"]').count() == 1 and '192.168.0.1' in txt, 'IP-cím sor: a projektbeli 192.168.0.1 lesz')
         ok(pg.locator('#dl-checks tr[data-dlchk="name"]').count() == 1 and 'taltos-plc-1' in txt, 'eszköznév sor')
+        gap = pg.evaluate("() => { const t = document.querySelector('#dl-checks'); return t.tBodies[0].rows[0].getBoundingClientRect().top - t.tHead.rows[0].cells[0].getBoundingClientRect().bottom; }")
+        ok(gap > -1.5, 'a táblázat fejléce nem lóg az első sorra (%s px)' % gap)
         pg.screenshot(path=f'{out}/ipcfg_03_preview.png')
         pg.click('.modal .btn.pri:has-text("Betöltés")'); pg.wait_for_timeout(3500)
         ni = pg.evaluate('async () => window.TaltosStudio.S.link.netInfo()')

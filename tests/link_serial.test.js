@@ -81,6 +81,15 @@ class FakePort {
     p.finishOpen(); await sleep(50);
     ok(!p.isOpen, 'a későn befejeződő megnyitás után a port bezárul');
   }
+  { // 2026-12-27, S3: az USB-s soros port egy hosszú válasznak csak az elejét adta át – a következő kérések válasza nem veszhet bele
+    const p = new FakePort(), l = await LINK.openWebSerial(p);
+    p.answer = false;
+    const half = l.info(300).catch((e) => e); await sleep(50); p.ctl.enqueue(TPLC.frame(0x81, new Uint8Array(216)).slice(0, 100)); await half;
+    p.answer = true;
+    const n = await within(l.info(300), 1000);
+    ok(!!n.v && n.v.state === 'STOP', 'félbemaradt válasz után a következő kérés már sikerül' + (n.e ? ' – ' + n.e.message : ''));
+    await l.close();
+  }
   console.log('\n' + (fails ? fails + ' HIBA' : 'MINDEN RENDBEN'));
   process.exit(fails ? 1 : 0);
 })();

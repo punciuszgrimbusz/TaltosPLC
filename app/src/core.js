@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.27.4';
+  const VERSION = '0.27.5';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -3174,7 +3174,7 @@
         const ps = mbServerOf(pp.device);
         host = pp.device.host || hostNameFor(pp.device.name); unit = +ps.unit || 1;
         if (c.conn === 'wifi') { pip = plcIpOf(pp.device); if (!pip) E(`a partner (${pp.device.name}) IP-címe nincs a projektben – a gépneve (${host}.local) alapján keresi. Állítsd be az IP-címét: Eszközkonfiguráció → TáltosNet-interfész.`, true); }
-        if (!ps.putget) E(`a partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés – a kérések hibával (STATUS 4) térnek vissza.`, true);
+        if (!ps.putget) E(`a partneren (${pp.device.name}) nincs engedélyezve a PUT/GET-hozzáférés – a kérések hibával (STATUS 2) térnek vissza.`, true);
         if (c.conn === 'rtu' && !ps.rtu) E(`a partneren (${pp.device.name}) nincs bekapcsolva a ${c.conn === 'rtu' ? 'TáltosBus-eszköz mód (RS485 slave)' : 'TáltosNet-szerver (Modbus TCP)'}.`, true);
       }
       if (c.conn === 'wifi') {
@@ -4049,7 +4049,7 @@
   function netCfgFromMode(mode, o) {
     return Object.assign({}, o, {
       wifi: mode !== 'off',
-      ssid: mode === 'sta' || mode === 'both' ? o.ssid : '',
+      ssid: mode !== 'ap' ? o.ssid : '',   // kikapcsolva is megmarad a hálózat (a jelszóval együtt), hogy visszakapcsoláskor ne kelljen újra beírni
       // nincs automatikus (30 s utáni) tartalék: a mód mindig kifejezetten választott. A bit1 csak a „Saját hálózat”
       // módban kerül be, hogy a 0.3.0-s firmware is azonnal AP-t indítson.
       apFallback: mode === 'ap',
@@ -7302,6 +7302,7 @@
   }
   class FrameParser {
     constructor(onFrame) { this.buf = []; this.onFrame = onFrame; }
+    reset() { this.buf = []; }
     push(bytes) {
       for (const b of bytes) this.buf.push(b);
       for (;;) {
