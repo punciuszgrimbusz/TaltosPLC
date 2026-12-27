@@ -11,6 +11,19 @@ permissions:
   contents: write
 
 jobs:
+  diag:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - shell: bash
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+        run: |
+          node tools/build.js; npm ci --prefix factory; npm run build --prefix factory; npm install --prefix desktop; npm install --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          powershell -c "Get-Service Audiosrv,AudioEndpointBuilder | ft Name,Status"
+          node tests/_diag.js; node tests/_diag.js --disable-audio-output; node tests/ui_desktop.js "$RUNNER_TEMP/s" || true
   tesztek:
     name: Tesztek (mag, keresztellenőrzés, firmware-protokoll)
     runs-on: ubuntu-latest
