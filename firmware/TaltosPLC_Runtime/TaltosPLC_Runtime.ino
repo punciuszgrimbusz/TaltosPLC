@@ -29,6 +29,7 @@
 #if !defined(TPLC_SIM) && !defined(TPLC_NO_NET)
 #define TPLC_NET 1
 #include <WiFi.h>
+#include "esp_mac.h"
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include "esp_random.h"
@@ -52,10 +53,17 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.16.0"
+#define TPLC_FW_VERSION "0.16.1"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
+#endif
+
+// a soros port a lapka beépített USB Serial/JTAG egysége (C6, C3, S3)
+#if !defined(TPLC_SIM) && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT && defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE
+#define TPLC_HWCDC 1
+#else
+#define TPLC_HWCDC 0
 #endif
 
 using namespace tplc;
@@ -210,7 +218,8 @@ static uint8_t mbsTcpClients = 0;
 enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4, DE_LOOPGAP = 5, DE_WIFI = 6, DE_RETAIN = 7,
                         DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14,
                         DE_ENG = 15,    // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba, 0.7.0: 5 megbízható gép felvéve, 6 visszavonva – b = 1 hálózatról, c = azonosító)
-                        DE_ETH = 16 };   // 0.16.0: vezetékes Ethernet (a = EthSt, b = Mbit/s | 0x8000 teljes duplex, c = IP)
+                        DE_ETH = 16,    // 0.16.0: vezetékes Ethernet (a = EthSt, b = Mbit/s | 0x8000 teljes duplex, c = IP)
+                        DE_USB = 17 };   // 0.16.1: USB-kapcsolat (a = 1 válasz eldobva: b parancs, c hossz, d szabad hely; 2 félbemaradt kérés eldobva: b parancs, c megjött, d várt bájt; 3 nincs USB-jel a géptől; 4 újra van, c = kiesés ms)
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
 // 3 analóg (I2C), 4 PLC-ciklus, 5 diagnosztika, 6 átadás a hálózatnak; hálózat: 1 WiFi-kezelés, 2 webszerver, 3 kérés
@@ -933,6 +942,10 @@ struct IpCfg { uint8_t mode, ip[4], mask[4], gw[4]; };
 static IpCfg ipCfg = { 0, { 0 }, { 0 }, { 0 } };
 static uint8_t ipLock = 0;
 static const char *IP_FILE = "/ip.cfg";
+// A WiFi adatai a loop taszknak (0.16.1): a WiFi-könyvtárat csak a hálózati taszk hívja. Közvetlen hívásnál a C_NET_INFO épp a rádió
+// leállítása közben is belenyúlhatott, kikapcsolt állomásnál (csak saját hálózat) pedig csupa nulla MAC jött vissza.
+struct NetSnap { uint8_t ip[4], apIp[4], mac[6], clients; int8_t rssi; };
+static NetSnap netSnap = { { 0 }, { 0 }, { 0 }, 0, 0 };
 static uint8_t netStatus = 0;   // WiFi: 0 ki, 1 kapcsolódik, 2 kapcsolódva (állomás), 3 saját hozzáférési pont
 // Vezetékes Ethernet (0.16.0): /eth.cfg 'ETD1' be jelzők SCLK MISO MOSI CS – a programkép 'ETH1' függelékéből letöltéskor íródik ide,
 // ezért program nélkül (MRES, új firmware) is elérhető marad a PLC a kábelen. Jelzők bit0: a TáltosNet-interfész (a projekt
@@ -1365,12 +1378,19 @@ static void ethPoll() {
 static void ethApply() {}
 static void ethPoll() {}
 #endif
+static void netSnapshot(bool sta) {
+  IPAddress a = sta ? WiFi.localIP() : IPAddress((uint32_t)0), b = apOn ? WiFi.softAPIP() : IPAddress((uint32_t)0);
+  for (int i = 0; i < 4; i++) { netSnap.ip[i] = a[i]; netSnap.apIp[i] = b[i]; }
+  netSnap.rssi = sta ? (int8_t)WiFi.RSSI() : 0;
+  netSnap.clients = apOn ? WiFi.softAPgetStationNum() : 0;
+}
 static void netApply() {
   netMarkBusy();
   diagAdd(DE_WIFI, 8, netCfg.flags, 0, 0);
   WiFi.persistent(false);   // a beállítás a /net.cfg-ben van: a WiFi-könyvtár ne írjon NVS-be (flash-írás = minden áll)
   MDNS.end(); mdnsOn = false;
-  WiFi.softAPdisconnect(true); apOn = false;
+  netStatus = 0; apOn = false; netSnapshot(false);
+  WiFi.softAPdisconnect(true);
   WiFi.disconnect(true);
   ethApply();
   if (!(netCfg.flags & 1)) { WiFi.mode(WIFI_OFF); netStatus = 0; return; }
@@ -1435,7 +1455,8 @@ static void netPoll() {
   {
     static bool prevSta = false; static uint8_t prevClients = 0;
     if (sta != prevSta) { prevSta = sta; IPAddress ip = WiFi.localIP(); diagAdd(DE_WIFI, sta ? 1 : 2, (uint16_t)(int8_t)(sta ? WiFi.RSSI() : 0), sta ? ((uint32_t)ip[0] << 24 | (uint32_t)ip[1] << 16 | (uint32_t)ip[2] << 8 | ip[3]) : 0, 0); }
-    uint8_t cl = apOn ? WiFi.softAPgetStationNum() : 0;
+    netSnapshot(sta);
+    uint8_t cl = netSnap.clients;
     if (cl != prevClients) { prevClients = cl; diagAdd(DE_WIFI, 5, cl, 0, 0); }
   }
   bool apOk = strlen(netCfg.apPass) >= 8;
@@ -1445,8 +1466,7 @@ static void netPoll() {
   static uint32_t apFailMs = 0;   // sikertelen indítás után legfeljebb 10 s-onként próbáljuk újra (0.3.8)
   if (!apOn && wantAp && (!apFailMs || millis() - apFailMs > 10000)) {
     netMarkBusy();
-    uint8_t mac[6]; WiFi.macAddress(mac);
-    char ap[33]; apNameOf(ap, sizeof ap, mac);
+    char ap[33]; apNameOf(ap, sizeof ap, netSnap.mac);
     WiFi.mode(netCfg.ssid[0] ? WIFI_AP_STA : WIFI_AP);
     apOn = WiFi.softAP(ap, netCfg.apPass);
     // 0.8.0: csak saját hálózatnál a PLC fix címe az AP címe is (a többi eszköz ebből a hálózatból kap címet); „Mindkettő”
@@ -1460,6 +1480,7 @@ static void netPoll() {
     apFailMs = apOn ? 0 : (millis() | 1);
   }
   if ((sta || apOn) && !mdnsOn) { mdnsOn = MDNS.begin(netCfg.host); if (mdnsOn) MDNS.addService("http", "tcp", 80); }
+  netSnapshot(sta);
   netStatus = sta ? 2 : apOn ? 3 : 1;
 }
 // ---------------- HMI-panelek TCP-n (0.4.2): a PLC a kliens, a panel a Modbus TCP szerver ----------------
@@ -1780,6 +1801,13 @@ static void sendFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   if (n) memcpy(tx + 5, p, n);
   uint16_t c = crc16(tx + 4, len);
   tx[4 + len] = c & 0xFF; tx[5 + len] = c >> 8;
+#if TPLC_HWCDC
+  // A PLC-ciklus nem várhat az USB-re: ha a gép nem olvas, a meghajtó 2 s-ig is blokkolna. A flush (legfeljebb kb. 0,1 s) megmozdítja
+  // vagy kiüríti az elakadt sort; ha így sincs hely az egész keretnek, inkább ez a válasz marad el, mint hogy csonkán menjen ki.
+  if (Serial.availableForWrite() < 6 + len) Serial.flush();
+  int room = Serial.availableForWrite();
+  if (room < 6 + len) { static DiagRate rl = { 0, 0 }; if (diagRateOk(rl)) diagAdd(DE_USB, 1, cmd & 0x7F, len, (uint32_t)room); return; }
+#endif
   Serial.write(tx, 6 + len);
 }
 static void reply(uint8_t cmd, uint8_t st) { sendFrame(cmd | 0x80, &st, 1); }
@@ -2113,7 +2141,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       { bool wasOpen = netCore.open; netSecApply(); if (wasOpen && !netCore.open) netCore.clearSessions(); }   // a védelem visszakapcsolásakor a nyitott munkamenetek megszűnnek
       netSetIdent();
       if (!(c.flags & (NF_ENG | NF_OPEN))) netCore.clearSessions();   // kikapcsoláskor a meglévő mérnöki munkamenetek is megszűnnek
-      netApplyReq = true;
+      netReapply(300);   // a válasz előbb menjen ki, csak utána áll le a rádió
 #if !TPLC_NET
       netStatus = !(c.flags & NF_WIFI) ? 0 : (!c.ssid[0] || (c.flags & NF_AP_ALWAYS)) ? 3 : 1;   // a PC-s tesztben: ki / AP / kapcsolódik
 #endif
@@ -2129,9 +2157,9 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = netStatus;
 #if TPLC_NET
-      if (netStatus == 2) { IPAddress ip = WiFi.localIP(); for (int i = 0; i < 4; i++) o[2 + i] = ip[i]; o[10] = (uint8_t)(int8_t)WiFi.RSSI(); }
-      if (apOn) { IPAddress ip = WiFi.softAPIP(); for (int i = 0; i < 4; i++) o[6 + i] = ip[i]; o[129] = WiFi.softAPgetStationNum(); }
-      WiFi.macAddress(o + 11);
+      if (netStatus == 2) { memcpy(o + 2, netSnap.ip, 4); o[10] = (uint8_t)netSnap.rssi; }
+      if (apOn) { memcpy(o + 6, netSnap.apIp, 4); o[129] = netSnap.clients; }
+      memcpy(o + 11, netSnap.mac, 6);
       o[131] = apOn;
 #else
       { static const uint8_t fm[6] = { 0x54, 0x32, 0x04, 0x11, 0xA3, 0xF2 }; memcpy(o + 11, fm, 6); }
@@ -2377,9 +2405,24 @@ static int engHandle(const char *tok, const char *hex, size_t hlen, const char *
 
 static void pollSerial() {
   int avail;
+  // egy elveszett bájt miatt félbemaradt keret ne nyelje el a következő kéréseket: 300 ms csend után újrakezdjük (0.16.1)
+  static uint32_t rxMs = 0;
+  if (rxLen && Serial.available() <= 0 && millis() - rxMs > 300) {
+    static DiagRate rl = { 0, 0 };
+    if (rxLen >= 4 && diagRateOk(rl)) diagAdd(DE_USB, 2, rxLen > 4 ? rx[4] : 0, rxLen, (uint32_t)(rx[2] | (rx[3] << 8)) + 6);
+    rxLen = 0;
+  }
+#if TPLC_HWCDC
+  { // tartós (> 0,5 s) USB-jelkiesés a naplóba
+    static uint32_t seenMs = 0; static bool seen = false, lost = false;
+    if (HWCDC::isPlugged()) { if (lost) { lost = false; diagAdd(DE_USB, 4, 0, millis() - seenMs, 0); } seen = true; seenMs = millis(); }
+    else if (seen && !lost && millis() - seenMs > 500) { lost = true; diagAdd(DE_USB, 3, 0, 0, 0); }
+  }
+#endif
   while ((avail = Serial.available()) > 0) {
     int c = Serial.read();
     if (c < 0) break;
+    rxMs = millis();
     if (rxLen >= sizeof rx) rxLen = 0;
     rx[rxLen++] = (uint8_t)c;
     // szinkronizálás az A5 5A fejlécre
@@ -2409,6 +2452,11 @@ void setup() {
   vm.irqHook = irqHookFw; vm.hwImageEdges = false;   // megszakítás-OB-k (fw 0.13.0): a lábak élei közvetlenül, nem a tükörből
   clockInit();
   Serial.setRxBufferSize(2048);
+#if TPLC_HWCDC
+  // Egy teljes válaszkeret férjen el (0.16.1). Az alap 256 bájtnál a meghajtó, ha épp „nem csatlakozottnak” látja a gépet (pár ms-os
+  // jelkiesésnél is), a hosszabb válasznak csak az első 256 bájtját küldi ki, a Studio pedig a csonka keret végére vár.
+  Serial.setTxBufferSize(3072);
+#endif
   Serial.begin(115200);
   // Ha a lap watchdog vagy összeomlás miatt indult újra, NEM indulunk magától RUN-ba:
   // a kimenetek kikapcsolva maradnak, a CPU HIBA állapotban vár (mint egy ipari PLC diagnosztikai esemény után).
@@ -2443,6 +2491,7 @@ void setup() {
   netFromImage(false);
 #if TPLC_NET
   mbSem = xSemaphoreCreateBinary();
+  esp_read_mac(netSnap.mac, ESP_MAC_WIFI_STA);   // a lap gyári címe, a WiFi állapotától függetlenül
   netApplyReq = true;
 #if CONFIG_FREERTOS_UNICORE
   vTaskPrioritySet(nullptr, 2);   // a PLC-ciklus (loop) a webszerver fölött – lásd a kommunikációs terhelést a loop végén
@@ -2566,8 +2615,8 @@ void loop() {
       lastStat = ms;
       uint8_t clients = 0;
 #if TPLC_NET
-      if (apOn) clients = WiFi.softAPgetStationNum();
-      diagAdd(DE_HEAP, (uint8_t)(int8_t)(netStatus == 2 ? WiFi.RSSI() : 0), netCore.sessionCount(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
+      if (apOn) clients = netSnap.clients;
+      diagAdd(DE_HEAP, (uint8_t)(netStatus == 2 ? netSnap.rssi : 0), netCore.sessionCount(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
       // taszkok (0.3.8): a hálózati taszk utolsó életjele, a loop és a hálózati taszk legkevesebb szabad verme (bájt)
       { uint32_t age = netBeatMs ? (millis() - netBeatMs) / 1000 : 0;
         diagAdd(DE_TASKS, 0, (uint16_t)(age > 0xFFFF ? 0xFFFF : age), uxTaskGetStackHighWaterMark(nullptr), netTaskH ? uxTaskGetStackHighWaterMark(netTaskH) : 0); }

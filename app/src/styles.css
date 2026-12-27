@@ -243,7 +243,9 @@ body.dragging .net-svg .slot.hot { fill: rgba(227,169,43,.7); }
 /* Táblázatok */
 .tblwrap { padding: 10px 14px; }
 table.grid { border-collapse: collapse; width: 100%; background: var(--panel); }
-table.grid th { text-align: left; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); padding: 5px 6px; color: var(--heading); position: sticky; top: 38px; z-index: 2; }
+table.grid th { text-align: left; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); padding: 5px 6px; color: var(--heading); position: sticky; top: 0; z-index: 2; }
+#editor table.grid th { top: var(--edbar-h, 0px); } /* a szerkesztő ragadós eszközsora alatt (mért magasság, keskeny ablakban több soros); ablakban és panelben nincs ilyen sor */
+#editor .rack-ch table.grid th, #editor .tdd-wrap table.grid th { top: 0; } /* saját görgetősáv */
 table.grid td { border: 1px solid var(--line2); padding: 0; height: 28px; }
 table.grid td.num { text-align: center; color: var(--muted); width: 34px; padding: 0 4px; }
 table.grid td input, table.grid td select { width: 100%; border: 0; padding: 4px 6px; background: transparent; height: 27px; }
@@ -862,6 +864,7 @@ body.resizing-h, body.resizing-h * { cursor: row-resize !important; user-select:
 @media print { .net-svg .addpin { display: none; } }
 
 /* Letöltés előnézete: ellenőrzések (0.10.0) */
+.dl-checks td:not(.dl-ic), .cmp-tab td:not(.cmp-ic) { padding: 4px 6px; }
 .dl-checks td.dl-ic { width: 22px; text-align: center; font-weight: 700; }
 .dl-checks tr.dl-ok td.dl-ic { color: #1f9d55; }
 .dl-checks tr.dl-warn td.dl-ic { color: #d08a00; }

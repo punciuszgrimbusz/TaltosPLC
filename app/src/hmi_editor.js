@@ -568,6 +568,9 @@
         staBox.style.display = mode === 'sta' || mode === 'both' ? '' : 'none';
         apBox.style.display = mode === 'ap' || mode === 'both' ? '' : 'none';
         apNameEl.textContent = apNamePreview();
+        // csak saját hálózatnál a PLC fix IP-címe az AP címe is (kivéve, ha az Ethernet-porté); „Mindkettő” módban az AP marad 192.168.4.1
+        const ic = ni.ipCfg, own = mode === 'ap' && ic && ic.fixed && !(ni.eth && ni.eth.primary);
+        const el = apBox.querySelector('#net-apaddr'); if (el) el.textContent = 'http://' + (own ? ic.ip : '192.168.4.1');
       }
       host.oninput = () => { apNameEl.textContent = apNamePreview(); };
       // élő állapot
@@ -584,20 +587,20 @@
         if (x.statusCode === 2) urls.push(`http://${x.host}.local`, `http://${x.ip}`);
         if (x.eth && x.eth.code === 5) urls.push(`http://${x.eth.ip}`);
         if (x.apOn) urls.push(`http://${x.apIp}`);
-        live.append(
+        live.append(...[
           h('div', { class: 'wf-line', id: 'net-state' }, ...staLine),
           h('div', { class: 'wf-line', id: 'net-apstate' }, ...apLine),
           x.eth && x.eth.code && x.eth.code !== 255 ? h('div', { class: 'wf-line', id: 'net-ethstate' }, dot(x.eth.code === 5 ? 'run' : 'stop'), 'Ethernet: ', x.eth.status, x.eth.code === 5 ? ` · IP ${x.eth.ip}` : '', x.eth.code >= 4 ? ` · ${x.eth.speed} Mbit/s ${x.eth.duplex ? 'teljes' : 'fél'} duplex` : '', x.eth.code >= 3 ? ` · MAC ${x.eth.mac}` : '') : null,
           h('div', { class: 'wf-line wf-url' }, h('span', {}, 'HMI elérése: '), urls.length ? urls.map((u, i) => h('code', {}, (i ? ' · ' : '') + u)) : h('span', { class: 'muted' }, 'még nincs hálózat')),
-          h('div', { class: 'wf-line muted' }, `HMI a PLC-n: ${x.hmi ? 'letöltve' : 'nincs'} · felhasználók: ${x.users}` + (x.users ? '' : ' (felhasználó nélkül a HMI zárva!)') + ` · bejelentkezve: ${x.sessions} · sikertelen belépés: ${x.failedLogins}${x.locked ? ' (zárolva)' : ''} · MAC ${x.mac}`),
-          x.open ? h('div', { class: 'wf-line cat-warn', id: 'net-open-warn' }, '⚠ VÉDELEM NÉLKÜL (oktatási mód): a hálózaton bárki jelszó nélkül mérnökként beléphet – Védelem fül.') : null);
+          h('div', { class: 'wf-line muted' }, `HMI a PLC-n: ${x.hmi ? 'letöltve' : 'nincs'} · felhasználók: ${x.users}` + (x.users ? '' : ' (felhasználó nélkül a HMI zárva!)') + ` · bejelentkezve: ${x.sessions} · sikertelen belépés: ${x.failedLogins}${x.locked ? ' (zárolva)' : ''}` + (/[1-9a-f]/.test(x.mac) ? ` · MAC ${x.mac}` : '')),
+          x.open ? h('div', { class: 'wf-line cat-warn', id: 'net-open-warn' }, '⚠ VÉDELEM NÉLKÜL (oktatási mód): a hálózaton bárki jelszó nélkül mérnökként beléphet – Védelem fül.') : null].filter(Boolean));
       }
       drawLive(ni);
       let alive = true, busy = false;
       const timer = setInterval(async () => {
         if (!alive || busy || !S.link || !document.getElementById('net-live')) return;
         busy = true;
-        try { const x = await S.link.netInfo(); ni = Object.assign(ni, { apName: x.apName }); drawLive(x); } catch (e) { /* kapcsolat bontva */ }
+        try { const x = await S.link.netInfo(); ni = Object.assign(ni, { apName: x.apName, ipCfg: x.ipCfg, eth: x.eth }); drawLive(x); } catch (e) { /* kapcsolat bontva */ }
         busy = false;
       }, 1500);
       // közeli hálózatok keresése
@@ -627,7 +630,7 @@
         h('span', {}, ''), scanList, h('span', {}, 'Jelszó'), pass));
       apBox.append(
         h('div', { class: 'wf-h' }, 'Saját hálózat (hozzáférési pont)'),
-        h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve'), h('span', {}, apNameEl, h('span', { class: 'muted' }, '  – a gépnévből; telefonon ezt keresd')), h('span', {}, 'Jelszó (WPA2)'), apPass, h('span', {}, 'Cím'), h('span', {}, 'http://192.168.4.1')));
+        h('div', { class: 'net-grid' }, h('span', {}, 'Hálózat neve'), h('span', {}, apNameEl, h('span', { class: 'muted' }, '  – a gépnévből; telefonon ezt keresd')), h('span', {}, 'Jelszó (WPA2)'), apPass, h('span', {}, 'Cím'), h('span', { id: 'net-apaddr' }, 'http://192.168.4.1')));
       // felhasználók
       const users = [];
       const ulist = h('div', { class: 'net-users' });

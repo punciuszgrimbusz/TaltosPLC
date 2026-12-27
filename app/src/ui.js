@@ -730,11 +730,20 @@
     const key = (S.project ? S.project.id : '') + '~' + (S.active || '');
     const saved = ed.dataset.view === key ? saveScrolls(ed) : null;
     renderEditorBody(ed);
+    watchEdBar(ed);
     ed.dataset.view = key;
     if (!saved || !saved.length) return;
     const restore = () => { if (ed.dataset.view === key) restoreScrolls(ed, saved); };
     restore();
     requestAnimationFrame(restore);   // a hálózati vászon mérete csak a rajzolás után áll be
+  }
+  // a táblázatok ragadós fejléce az eszközsor alatt áll meg, akkor is, ha az több sorba törik
+  let edBarObs = null;
+  function watchEdBar(ed) {
+    if (edBarObs) edBarObs.disconnect();
+    const bar = ed.querySelector('.edbar'), set = () => ed.style.setProperty('--edbar-h', (bar ? Math.floor(bar.getBoundingClientRect().height) : 0) + 'px');
+    set();
+    if (bar && window.ResizeObserver) { edBarObs = new ResizeObserver(set); edBarObs.observe(bar); }
   }
   function renderEditorBody(ed) {
     closeOpEditor();
@@ -4755,7 +4764,19 @@
   // ---------- Diagnosztikai napló (tesztüzem, fw 0.3.4) ----------
   // Online kapcsolat alatt a Studio másodpercenként mintát vesz (ciklusidő, állapot, ugrások…), 2 s-onként letölti
   // a PLC eseménynaplóját, és mindezt egy JSON-fájlba menti, amiből a hibák utólag elemezhetők.
-  const DG = { events: [], samples: [], nextSeq: null, lost: 0, start: null, lastFetch: 0, reboots: 0, lastUp: 0 };
+  // Laponként külön gyűjtés (MAC-cím, régi firmware-nél lapka + gépnév szerint): két felváltva csatlakoztatott PLC eseményei ne keveredjenek.
+  const newDg = () => ({ events: [], samples: [], nextSeq: null, lost: 0, start: null, lastFetch: 0, reboots: 0, lastUp: 0, board: null });
+  const DGS = new Map();
+  let DG = newDg();   // a most (vagy legutóbb) csatlakoztatott lapé
+  async function dgSelect(link, info) {
+    let ni = null;
+    if (!T.versionLess(info.firmware, '0.3.0')) { try { ni = await link.netInfo(); } catch (e) { /* nem olvasható: a lapka típusa dönt */ } }
+    const mac = ni && /[1-9a-f]/.test(ni.mac) ? ni.mac : null;
+    const key = mac || info.chip + '|' + (ni ? ni.host : '');
+    if (!DGS.has(key)) DGS.set(key, newDg());
+    DG = DGS.get(key);
+    DG.board = { lapka: info.chip, mac, gepnev: ni ? ni.host : null, eszkoz: S.project ? S.project.device.name : null };
+  }
   const leHex = (c) => [0, 8, 16, 24].map((sh) => ((c >>> sh) & 255).toString(16).padStart(2, '0')).join('');   // u32 (LE) → a bájtok hexában
   const RESET_REASONS = { 0: 'ismeretlen', 1: 'bekapcsolás', 2: 'külső reset (EN gomb)', 3: 'szoftveres újraindítás', 4: 'összeomlás (panic)', 5: 'megszakítás-watchdog', 6: 'feladat-watchdog', 7: 'egyéb watchdog', 8: 'mélyalvásból', 9: 'tápfeszültség-esés (brownout)', 10: 'SDIO', 11: 'USB', 12: 'JTAG', 13: 'eFuse', 14: 'tápzavar', 15: 'CPU-lefagyás' };
   const NET_ST = ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hálózat'];
@@ -4790,7 +4811,11 @@
         5: `megbízható gép felvéve (${leHex(e.c)})`, 6: `megbízható gép visszavonva (${e.c === 0xFFFFFFFF ? 'mind' : leHex(e.c)})${e.b ? ' – hálózatról' : ''}` }[e.a] || 'esemény ' + e.a);
       case 16: return 'Ethernet: ' + LINK.ethStatusText(e.a) + (e.a === 5 ? `, IP ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}` : '') + (e.a >= 4 && e.a <= 5 ? `, ${e.b & 0x7FFF} Mbit/s ${e.b & 0x8000 ? 'teljes' : 'fél'} duplex` : '');
       case 14: return `Tömbindex a tartományon kívül: ${e.c | 0} (${(e.b << 16) >> 16}..${e.d >> 16}) – a művelet elmaradt (ENO = 0), eddig ${(e.d & 0xFFFF) >= 0xFFFF ? '65535+' : e.d & 0xFFFF} alkalommal`;
-      case 13: return `Modbus ${e.a + 1}. tétel: ${T.mbStatusText(e.b)}` + (e.c !== 0xFF ? ` (előtte: ${T.mbStatusText(e.c)})` : '') + `, sikeres kérések: ${e.d.toLocaleString('hu-HU')}`;
+      case 17: return 'USB: ' + ({ 1: `egy válasz eldobva (parancs 0x${e.b.toString(16)}, ${e.c} bájt), mert a számítógép nem vette át az adatot – szabad hely ${e.d} bájt`,
+        2: `félbemaradt kérés eldobva (parancs 0x${e.b.toString(16)}, ${e.c} / ${e.d} bájt)`, 3: 'nincs jel a számítógép felől (kábel, leválasztó, alvó gép)', 4: `újra van jel, a kiesés ${(e.c / 1000).toLocaleString('hu-HU')} s volt` }[e.a] || 'esemény ' + e.a);
+      // TCP-partner és -panel: d az IP-címe, nem számláló
+      case 13: if (e.a >= 0x40) return `${e.a & 0x80 ? 'HMI-panel' : 'TáltosNet-partner'} ${(e.a & 0x3F) + 1}. (${[e.d & 255, (e.d >> 8) & 255, (e.d >> 16) & 255, e.d >>> 24].join('.')}): ${T.mbStatusText(e.b)}` + (e.c !== 0xFF ? ` (előtte: ${T.mbStatusText(e.c)})` : '');
+        return `Modbus ${e.a + 1}. tétel: ${T.mbStatusText(e.b)}` + (e.c !== 0xFF ? ` (előtte: ${T.mbStatusText(e.c)})` : '') + `, sikeres kérések: ${e.d.toLocaleString('hu-HU')}`;
       case 9: return `Memória: szabad ${e.c.toLocaleString('hu-HU')} B, legkevesebb ${e.d.toLocaleString('hu-HU')} B` + (e.a ? `, jel ${i8(e.a)} dBm` : '') + `, bejelentkezve: ${e.b}`;
       default: return 'esemény ' + e.type;
     }
@@ -4859,7 +4884,7 @@
     const data = {
       tipus: 'TaltosPLC diagnosztikai napló', mentve: new Date().toISOString(), studio: T.VERSION, bongeszo: navigator.userAgent,
       gyujtesKezdete: DG.start, osszegzes: dgSummary(), inditasOka: S.plc ? bootText(S.plc) : null,
-      plc: S.plc, wifi: net ? Object.assign({}, net, { mac: net.mac }) : null,
+      lap: DG.board, plc: S.plc, wifi: net ? Object.assign({}, net, { mac: net.mac }) : null,
       eszkoz: d ? { nev: d.name, profil: d.profile, gepnev: d.host, minCiklusMs: d.minCycleMs, maxCiklusMs: d.maxCycleMs, remanensM: d.retainM, labak: d.pins } : null,
       program: S.compiled ? { crc: S.compiled.crc.toString(16), meret: S.compiled.image.length, hibak: S.compiled.errors.length } : null,
       hmi: S.project && S.project.hmi ? { kepernyok: S.project.hmi.screens.length } : null,
@@ -4871,7 +4896,7 @@
     };
     const nw = new Date(), z = (v) => String(v).padStart(2, '0');
     const stamp = `${nw.getFullYear()}${z(nw.getMonth() + 1)}${z(nw.getDate())}-${z(nw.getHours())}${z(nw.getMinutes())}`;   // helyi idő
-    const name = `TaltosPLC-diag-${(d ? d.name : 'PLC').replace(/[^\w.-]+/g, '_')}-${stamp}.json`;
+    const name = `TaltosPLC-diag-${((DG.board && DG.board.eszkoz) || (d ? d.name : 'PLC')).replace(/[^\w.-]+/g, '_')}-${stamp}.json`;
     const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })), download: name });
     document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     log('ok', `Diagnosztikai fájl mentve: ${name} (${DG.events.length} esemény, ${DG.samples.length} minta)`);
@@ -5490,7 +5515,7 @@
         const go = await modal('Nem ez a lap tartozik a projekthez', h('div', {}, msg), [{ label: 'Kapcsolódás így is', value: true }, { label: 'Mégse', value: false, cls: 'pri' }]);
         if (!go || S.link) { await link.close(); return; }
       }
-      sel.port = port; sel.mac = mac || sel.mac; sel.chip = info.chip;
+      sel.port = port; sel.mac = mac || sel.mac; sel.chip = info.chip; sel.flashed = false;
       S.link = link; S.port = port; S.plc = info; S.forces = new Map(); S.linkPlc = S.project ? S.project.id : null;
       log('ok', `Kapcsolódva: ${info.chip}, firmware ${info.firmware}, CPU ${info.state}.`);
       if (silent) {
@@ -5502,24 +5527,31 @@
       renderAll(true);
     } catch (e) {
       tryLink = null;
-      if (!retried && window.TPLC_FLASH) {
-        // Lehet, hogy a lap bootloader (letöltési) módban ragadt, pl. firmware-telepítés után: újraindítás normál módba
+      const reboot = async () => {
         log('info', 'A PLC nem válaszol – újraindítom a lapot és újrapróbálom…');
         toast('Nincs válasz – a lap újraindítása…');
-        try { await Promise.race([window.TPLC_FLASH.rebootPort(port), new Promise((r) => setTimeout(r, 4000))]); } catch (e2) { /* */ }
+        try {
+          if (link.closed) link = await LINK.openWebSerial(port);
+          await Promise.race([window.TPLC_FLASH.rebootPort(port), new Promise((r) => setTimeout(r, 4000))]);
+        } catch (e2) { /* */ }
         await link.close();
         await new Promise((r) => setTimeout(r, 1800));
         const again = await waitUsb(sel, 6000);
         if (!again) { usbMissing(); return; }
         return connectPortNow(again, sel, true);
-      }
+      };
+      // Firmware-telepítés után a lap letöltő módban ragadhat: ilyenkor magától újraindítjuk. Máskor csak kérésre, mert a program az
+      // USB-hiba alatt is futhat, és az újraindítás a kimeneteket is kikapcsolja.
+      if (!retried && sel.flashed && window.TPLC_FLASH) return reboot();
       await link.close();
       if (silent) return;
+      log('err', 'A PLC nem válaszol USB-n. A lapot nem indítottam újra.');
       modal('A PLC nem válaszol', h('div', {},
         h('p', {}, 'A port megnyílt, de a kiválasztott lapról nem jött válasz a TaltosPLC firmware-től. Másik lapra nem kapcsolódtam helyette.'),
         h('ul', {}, h('li', {}, 'Fel van töltve a TaltosPLC Runtime firmware az ESP32-re? Ha nem: PLC → Firmware telepítése… (egy gombnyomás).'),
-          h('li', {}, 'Nyomd meg a RESET gombot a lapon, és próbáld újra.'))), [{ label: 'Firmware telepítése…', value: 'fw' }, { label: 'OK', value: 1, cls: 'pri' }])
-        .then((v) => { if (v === 'fw') { S.port = port; firmwareHelp(); } });
+          h('li', {}, 'A program közben futhat a lapon. Előbb húzd ki és dugd vissza az USB-kábelt (leválasztónál a számítógép felőli oldalon is), és próbáld újra.'),
+          h('li', {}, 'Ha ez nem segít, a lap innen is újraindítható. Ekkor a program leáll, és a kimenetek kikapcsolnak.'))), [{ label: 'Firmware telepítése…', value: 'fw' }].concat(window.TPLC_FLASH ? [{ label: 'A lap újraindítása', value: 'rst' }] : [], [{ label: 'OK', value: 1, cls: 'pri' }]))
+        .then((v) => { if (v === 'rst' && !S.link) { connecting = reboot().catch((e2) => log('err', 'USB-kapcsolódás: ' + e2.message)).finally(() => { connecting = null; }); } if (v === 'fw') { S.port = port; firmwareHelp(); } });
     }
   }
   function usbMissing() {
@@ -5787,6 +5819,19 @@
   }
   // Megbízható gép (fw 0.7.0): ha ez a böngésző USB-n párosítva van ezzel a PLC-vel (MAC szerint), a kéréseit aláírja – így WiFin
   // is elérhető a WiFi-, a felhasználó-beállítás és a firmware-frissítés. A kulcs érvényességét a lista lekérdezése ellenőrzi.
+  // fw 0.16.0-ig a csak saját hálózatot adó PLC csupa nulla MAC-címet jelentett, így a kulcsa is ezen a néven van eltárolva. Ha ez a PLC
+  // ismeri azt a kulcsot, a valódi címe alá kerül.
+  async function trustMigrate(link, mac) {
+    const Z = '00:00:00:00:00:00', st = LINK.trustStore, t = st.get(mac), old = mac === Z ? null : st.get(Z);
+    if (t || !old) return t;
+    const lost = link.onTrustLost; link.onTrustLost = null;
+    try {
+      link.setTrust(old);
+      if ((await link.trustList()).some((x) => x.id === old.id)) { st.set(mac, old); st.del(Z); return old; }
+    } catch (e) { /* másik PLC kulcsa */ } finally { link.onTrustLost = lost; }
+    link.setTrust(null);
+    return null;
+  }
   async function attachTrust(link, info, silent) {
     if (T.versionLess(info.firmware, '0.7.0')) return;
     let mac = '';
@@ -5797,7 +5842,7 @@
       log('warn', 'Ezt a gépet a PLC-n visszavonták a megbízható gépek közül – a WiFi, a felhasználók és a firmware-frissítés hálózaton nem érhető el (USB-n újra párosítható).');
       renderStatus();
     };
-    const t = LINK.trustStore.get(mac);
+    const t = await trustMigrate(link, mac);
     if (!t) { if (!silent) log('info', 'Ez a gép nincs párosítva a PLC-vel: hálózaton programot tölthetsz le, de a WiFi, a felhasználók és a firmware-frissítés csak USB-n párosított (megbízható) gépről állítható.'); return; }
     link.setTrust(t);
     try { await link.trustList(); if (!silent) log('ok', `Megbízható gép: ${t.name || t.id} – hálózaton is minden beállítás elérhető.`); } catch (e) { /* visszavont kulcsnál az onTrustLost jelzi */ }
@@ -5893,7 +5938,7 @@
     renderAll(true);
   }
   let polling = false;
-  let commErrors = 0;
+  let commErrors = 0, dgLink = null;
   async function pollLoop() {
     if (polling) return;
     commErrors = 0;
@@ -5910,6 +5955,8 @@
             const oldState = S.plc && S.plc.state;
             const prevInfo = S.plc;
             S.plc = await link.info();
+            if (S.link !== link) break;
+            if (link !== dgLink) { dgLink = link; await dgSelect(link, S.plc); }
             dgSample(S.plc);
             if (!T.versionLess(S.plc.firmware, '0.3.4') && now - DG.lastFetch > 2000) { try { await dgPoll(link, S.plc); } catch (e) { /* a következő körben újra */ } }
             // ciklus/másodperc a két legutóbbi INFO különbségéből
@@ -8405,7 +8452,7 @@
       toast('Várakozás az újraindult PLC-re…');
       await new Promise((r) => setTimeout(r, 1500));
       const p = await waitUsb(flashed, 10000);
-      if (p) await connectPort(p, false, flashed); else usbMissing();
+      if (p) { flashed.flashed = true; await connectPort(p, false, flashed); } else usbMissing();
     };
 
     const body = h('div', {},

@@ -28,7 +28,7 @@ FAKE_SERIAL = """
       this.writable = new WritableStream({ write: (ch) => { if (this.gone) throw new Error('error writing data'); if (this.mute) return; return fetch('/w' + this.id, { method: 'POST', body: ch }); } });
     }
     async close() { this.alive = false; this.readable = null; this.writable = null; }
-    async setSignals() { if (this.onReset) { const f = this.onReset; this.onReset = null; f(); } }
+    async setSignals(s) { if (s && s.requestToSend) this.resets = (this.resets || 0) + 1; if (this.onReset) { const f = this.onReset; this.onReset = null; f(); } }
   }
   window.__mk = (id, mac) => new BridgePort(id, mac);
   window.__reset = () => { (window.__ports || []).forEach((p) => { p.gone = true; }); window.A = window.__mk('', 'aa:aa'); window.B = window.__mk('2', 'bb:bb'); window.__ports = [window.B, window.A]; window.__pick = window.A; };
@@ -65,12 +65,18 @@ try:
             except Exception: return False
         settled = "() => !!window.TaltosStudio.S.link || /nem válaszol|eltűnt/.test((document.querySelector('.modal') || {}).innerText || '')"
 
+        def restart():  # a néma lapot a Studio csak kérésre indítja újra
+            ok(wait("() => /nem válaszol/.test((document.querySelector('.modal') || {}).innerText || '')", 45000), 'néma lap: hibaablak, újraindítás nélkül')
+            ok(pg.evaluate("() => window.__pick.resets || 0") == 0, 'a Studio magától nem indította újra a lapot')
+            pg.click('.modal button:has-text("A lap újraindítása")')
+            wait("() => !document.querySelector('.modal')", 3000)
+
         # --- kézi kapcsolódás ---
         for vanish in (False, True):
             pg = page()
             nm = 'a választott lap néma' + (' és az újraindításkor eltűnik' if vanish else '')
             pg.evaluate('(v) => { A.mute = true; if (v) A.onReset = () => __unplug(A); }', vanish)
-            pg.keyboard.press('Control+k')
+            pg.keyboard.press('Control+k'); restart()
             wait(settled, 45000)
             ok(not linked() and opens('B') == 0, nm + ': a másik lapra nem kapcsolódik (B megnyitva: %d)' % opens('B'))
             ok(pg.locator('.modal').count() == 1 and 'másik lapra nem' in pg.locator('.modal').inner_text().lower(), nm + ': hibaablak')
@@ -79,7 +85,7 @@ try:
 
         pg = page()
         pg.evaluate("() => { A.mute = true; A.onReset = () => { __unplug(A); setTimeout(() => { window.A2 = __mk('', 'aa:aa'); __ports.push(A2); }, 2500); }; }")
-        pg.keyboard.press('Control+k')
+        pg.keyboard.press('Control+k'); restart()
         wait(settled, 45000)
         ok(on('A2') and opens('B') == 0, 'az újraindítás után új portként visszatérő választott lapra kapcsolódik')
         ok('ESP32' in pg.locator('#status').inner_text() or 'SIM' in pg.locator('#status').inner_text(), 'az állapotsor mutatja a lapkát')
@@ -99,6 +105,21 @@ try:
         pg.evaluate('() => { B2.mute = true; __pick = B2; }'); pg.keyboard.press('Control+k'); wait(settled, 45000)
         pg.evaluate("() => { window.A4 = __mk('', 'aa:aa'); __ports.push(A4); }"); pg.wait_for_timeout(6000)
         ok(not linked() and opens('A4') == 0, 'másik lap kézi választása után a régi lapra már nem kapcsolódik vissza')
+        pg.close()
+
+        # --- laponként külön diagnosztikai napló ---
+        import json
+        pg = page()
+        def diag():
+            pg.evaluate("() => { window.TaltosStudio.S.insp = 'diag'; window.TaltosStudio.renderAll(true); }"); pg.wait_for_timeout(3500)
+            with pg.expect_download() as dl: pg.click('#dg-save')
+            return json.load(open(dl.value.path(), encoding='utf-8'))
+        pg.keyboard.press('Control+k'); wait(settled, 9000); da = diag()
+        pg.evaluate('() => { __unplug(A); __pick = B; }'); wait('() => !window.TaltosStudio.S.link', 9000)
+        pg.keyboard.press('Control+k'); wait("() => window.TaltosStudio.S.port === B && !!window.TaltosStudio.S.link", 15000); db = diag()
+        boots = lambda d: sum(1 for e in d['esemenyek'] if (e.get('szoveg') or '').startswith('Indulás'))
+        ok(da['lap'] != db['lap'] and da['lap'] and db['lap'], 'a fájl megnevezi a lapot: %s / %s' % (da['lap'], db['lap']))
+        ok(boots(da) == 1 and boots(db) == 1, 'a két lap eseményei nem keverednek (%d / %d indulás)' % (boots(da), boots(db)))
         pg.close()
 
         # --- firmware-telepítés után ---
