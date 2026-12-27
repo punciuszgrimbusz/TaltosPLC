@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.27.8';
+  const VERSION = '0.27.9';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2855,6 +2855,17 @@
     return Uint8Array.from([0x45, 0x54, 0x48, 0x31, netIfOf(dev).medium === 'eth' ? 1 : 0, w.sclk & 255, w.miso & 255, w.mosi & 255, w.cs & 255]);
   }
 
+  // Kommunikációs terhelés (fw 0.16.5; ipari minta: „Communication load” a CPU tulajdonságai közt): az egymagos lapkán a futásidőnek legfeljebb
+  // ekkora része a hálózaté. device.commLoad = 15..50 %, alap 20; csak az eltérő érték kerül a programképbe ('COM1', 5 bájt).
+  const COMM_LOAD = { min: 15, max: 50, def: 20 };
+  function commLoadOf(dev) { const v = Math.round(+(dev && dev.commLoad)); return v ? Math.max(COMM_LOAD.min, Math.min(COMM_LOAD.max, v)) : COMM_LOAD.def; }
+  // egymagos-e a lapka (C6, C3): a program és a hálózat ugyanazon a magon osztozik
+  const singleCore = (dev) => /^ESP32-C/i.test((PROFILES[dev.profile] || {}).chip || '');
+  function commLoadTrailer(dev) {
+    const v = commLoadOf(dev);
+    return singleCore(dev) && v !== COMM_LOAD.def ? Uint8Array.from([0x43, 0x4F, 0x4D, 0x31, v]) : new Uint8Array(0);
+  }
+
   // Pontos idő (Studio 0.14.0, fw 0.12.0; TIA: Eszközkonfiguráció → Pontos idő / Időszinkronizálás)
   // device.clock = { off (perc), dst, dstOff (perc), start/end [hónap, hét 1..5, nap 1..7 (1 = vasárnap), óra, perc], ntp, ntpServers [4 IP], ntpIntervalS }
   function clockCfgOf(dev) {
@@ -5590,8 +5601,8 @@
       hwiBytes.set([0x48, 0x57, 0x49, 0x31, list.length], 0);
       list.forEach((x, k) => hwiBytes.set([x.id & 255, x.id >> 8, x.iOff & 255, x.iOff >> 8, Math.min(255, x.iLen), x.qOff & 255, x.qOff >> 8, Math.min(255, x.qLen), x.st & 255, x.st >> 8, x.rd, x.wr], 5 + k * 12));
     }
-    const ethBytes = ethTrailer(dev);
-    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length + hwiBytes.length + ethBytes.length;
+    const ethBytes = ethTrailer(dev), comBytes = commLoadTrailer(dev);
+    const total = header + pinBytes + tblBytes + dInit.length + e.b.length + trailer.length + aixTrailer.length + mbTrailer.length + hpTrailer.length + ptTrailer.length + commBytes + ipcBytes.length + tmzBytes.length + irqBytes.length + hwiBytes.length + ethBytes.length + comBytes.length;
     const maxImage = maxImageOf(dev);
     if (total > maxImage) errors.push({ msg: `A program túl nagy (${total} bájt, max. ${maxImage}).` });
     const img = new Uint8Array(total);
@@ -5623,7 +5634,7 @@
     img.set(mbTrailer, p); p += mbTrailer.length;
     img.set(hpTrailer, p); p += hpTrailer.length;
     img.set(ptTrailer, p); p += ptTrailer.length;
-    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes, hwiBytes, ethBytes]) { img.set(tr, p); p += tr.length; }
+    for (const tr of [mbsTrailer, mbtTrailer, pgcTrailer, dbdTrailer, ipcBytes, tmzBytes, irqBytes, hwiBytes, ethBytes, comBytes]) { img.set(tr, p); p += tr.length; }
     const crc = crc32(img, 36);
     img[32] = crc & 0xFF; img[33] = (crc >>> 8) & 0xFF; img[34] = (crc >>> 16) & 0xFF; img[35] = (crc >>> 24) & 0xFF;
 
@@ -5631,7 +5642,7 @@
     for (const b of codeBlocks) { const l = ifl.get(b.id); ifaces[b.id] = { locals: l.locals, params: l.params, frame: l.frame, instSize: l.instSize, insts: blockInsts.get(b.id) || st.instances }; }
     return {
       // a programhoz szükséges legkisebb firmware-verzió (új utasítások miatt)
-      minFirmware: ethBytes.length ? '0.16.0' : st.fw0150 ? '0.15.0' : st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
+      minFirmware: comBytes.length ? '0.16.5' : ethBytes.length ? '0.16.0' : st.fw0150 ? '0.15.0' : st.fw0140 ? '0.14.0' : st.fw0130 ? '0.13.0' : st.fw0120 ? '0.12.0' : st.fw0110 ? '0.11.0' : st.e.fw0100 ? '0.10.0' : st.fw091 ? '0.9.1' : st.fw090 ? '0.9.0' : ipcBytes.length ? '0.8.0' : st.fw051 ? '0.5.1' : commBytes || st.fw050 ? '0.5.0' : ptTrailer.length ? '0.4.3' : st.fw041 ? '0.4.1' : st.fw040 ? '0.4.0' : mbTrailer.length ? '0.3.9' : aixList.length ? '0.2.7' : retainRanges.length || pfPin ? '0.2.6' : sysCfg ? '0.2.5' : '0.2.0',
       netIf: ipcBytes.length ? netIfOf(dev) : null, eth: ethBytes.length ? Object.assign({ primary: !!(ethBytes[4] & 1) }, ethPinsOf(dev)) : null,
       aix: aixList, i2c, modbus, panelTabs, server, tcpLinks: mbtTrailer.length ? tcpLinks : [], pgConns,
       retain: { ranges: retainRanges, bytes: retainTotal, sig: retainSig },
@@ -5758,6 +5769,8 @@
       t += 5 + img[t + 4] * 12;
     }
     if (img.length >= t + 9 && tag('ETH1')) { h.eth = { primary: !!(img[t + 4] & 1), sclk: img[t + 5], miso: img[t + 6], mosi: img[t + 7], cs: img[t + 8] }; t += 9; }
+    h.commLoad = COMM_LOAD.def;
+    if (img.length >= t + 5 && tag('COM1')) { h.commLoad = img[t + 4]; t += 5; }
     return h;
   }
 
@@ -7328,7 +7341,7 @@
     useTypes, structOf, DTL_MEMBERS, isStructTypeText, checkTypes, flatStruct, stringDesc, formatString, parseStringText,
     DTL_T, CLOCK_DEFAULT_UTC, TZ_DEFAULT, daysFromCivil, civilFromDays, dtlDecode, dtlEncode, parseDtlLiteral, formatDtl, tzIsDst, tzLocal, clockCfgOf, checkClockCfg, tConvOk,
     SPACES, isFictive, fictiveOf, SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
-    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, ethPinsOf, ethOnDevice, extFw, extOffered, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
+    PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, COMM_LOAD, commLoadOf, singleCore, ethPinsOf, ethOnDevice, extFw, extOffered, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
     newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,

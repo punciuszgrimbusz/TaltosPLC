@@ -23,13 +23,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let L = fw.link;
   let info = await L.info();
   assert.strictEqual(info.hasProgram, false);
-  assert.strictEqual(info.firmware, '0.16.4');
+  assert.strictEqual(info.firmware, '0.16.5');
   assert.strictEqual(info.chipRev, 2, 'C_INFO @153: lapka-revízió'); assert.strictEqual(info.clockFixes, 0, 'C_INFO @154: óravédő javítások');
   console.log('  ok  INFO üres PLC:', info.chip, info.state);
   { // félbemaradt kérés (elveszett bájtok az USB-n): 300 ms csend után a következő kérés már rendben, és nyoma van a naplóban
     fw.p.stdin.write(Buffer.from(T.frame(0x20, new Uint8Array(40)).slice(0, 20)));
     await sleep(500);
-    assert.strictEqual((await L.info(1000)).firmware, '0.16.4');
+    assert.strictEqual((await L.info(1000)).firmware, '0.16.5');
     const u = (await L.diagLog(0)).recs.find((e) => e.type === 17);
     assert.ok(u && u.a === 2 && u.c === 20 && u.d === 47, 'félbemaradt kérés a naplóban: ' + JSON.stringify(u));
     console.log('  ok  félbemaradt USB-kérés nem akasztja meg a kapcsolatot');
@@ -215,6 +215,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('  ok  ciklusidő-túllépés → HIBA: "' + i2.fault + '"');
     await L2.close(); await sleep(100);
   })();
+
+  // Kommunikációs terhelés (fw 0.16.5, egymagos lapka): a ciklusok közti szünet a futásidő p / (100 − p)-szerese; kikapcsolt hálózatnál legfeljebb 1 ms
+  {
+    // egy kör hossza (futás + szünet) és a program futásideje, ms
+    const period = async (load, net, core1 = true) => {
+      const pc = T.createProject(); pc.device.minCycleMs = 0; if (load) pc.device.commLoad = load;
+      const rc = T.compileProject(pc); assert.ok(rc.ok, JSON.stringify(rc.errors));
+      const f = startFw(Object.assign({ TPLC_SIM_SCAN_MS: '40', TPLC_FS: fs.mkdtempSync(path.join(os.tmpdir(), 'tplc-com-')) }, core1 ? { TPLC_SIM_UNICORE: '1' } : {})), L = f.link;
+      await sleep(100);
+      if (net) await L.netSet(T.encodeNetCfg({ wifi: true, apAlways: true, host: 'plc1', apPass: 'apjelszo1' }));
+      await L.download(rc.image); await L.run(); await sleep(200);
+      const x = await L.info(); await sleep(1500); const y = await L.info(); assert.strictEqual(y.state, 'RUN', y.fault);
+      f.p.kill('SIGKILL'); await sleep(30);
+      return (y.uptimeMs - x.uptimeMs) / (y.scans - x.scans);
+    };
+    const off = await period(0, false), two = await period(0, true, false), p20 = await period(0, true), p50 = await period(50, true);
+    const txt = [off, two, p20, p50].map((v) => v.toFixed(1)).join(' / ');
+    assert.ok(two <= off + 0.5 && off - two < 4, 'kikapcsolt hálózatnál legfeljebb kb. 1 ms, két magnál semmi: ' + txt);
+    assert.ok(p20 / two > 1.15 && p20 / two < 1.45, '20 % → kb. 1,25-szörös kör: ' + txt);
+    assert.ok(p50 / two > 1.75 && p50 / two < 2.4, '50 % → kb. 2-szeres kör: ' + txt);
+    console.log('  ok  kommunikációs terhelés, egy kör ms-ban (hálózat ki / két mag / 20 % / 50 %): ' + txt);
+  }
 
   // WiFi-rádió indítása közbeni túllépés (0.3.3): 1 s-ig eltűrve és számolva, e fölött HIBA; a max. ideje és oka a diagnosztikában
   for (const [extra, expect] of [['200000', 'RUN'], ['1200000', 'HIBA']]) {
@@ -883,7 +905,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pr.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '%M10.0' }, { t: 'O', k: '=', op: '%Q0.0' }])];
     for (let i = 0; i < 60; i++) pr.blocks[0].networks.push(T.newNetwork([{ t: 'C', k: 'NO', op: `%M20.${i & 7}` }, { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: `%MW${100 + i * 2}`, IN2: '1', OUT: `%MW${100 + i * 2}` } }]));
     const rc = T.compileProject(pr); assert.ok(rc.ok, JSON.stringify(rc.errors)); assert.ok(rc.image.length > 2000, 'több részben megy');
-    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.16.4');
+    let inf = await NL.info(); assert.strictEqual(inf.firmware, '0.16.5');
     await NL.download(rc.image); await NL.run();
     await NL.writeBit(2, 10, 0, 1);
     await sleep(30);
@@ -932,7 +954,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     let niW = await L2.netInfo(); assert.deepStrictEqual([niW.ssid, niW.hasPass, niW.eng], ['Tanya', true, true], 'WiFi-beállítás WiFin, megbízható gépről');
     await NL.usersSet(T.encodeUsers([mk('mernok', 'Titok123', 3), mk('kezelo', 'kezel123', 2), mk('uj', 'ujjelszo', 1)]));
     assert.strictEqual((await L2.netInfo()).users, 3);
-    assert.strictEqual((await NL.info()).firmware, '0.16.4', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
+    assert.strictEqual((await NL.info()).firmware, '0.16.5', 'a felhasználók mentése után újra bejelentkezik (új munkamenet, új sorszám)');
     await NL.trustDel('01020304');
     assert.deepStrictEqual((await L2.trustList()).map((x) => x.id), ['a1b2c3d4'], 'visszavonás megbízható gépről');
     await NL.stop(); assert.strictEqual((await NL.info()).state, 'STOP');

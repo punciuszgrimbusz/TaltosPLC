@@ -1643,6 +1643,17 @@ test('Eszközpaletta és bővítők a nyers lapokon (0.26.0)', () => {
   // más lapra váltva a bővítők és az I2C-lábak nem öröklődnek
   T.setCpu(p, 'esp32c3-supermini'); assert.ok(!d.w5500 && !d.i2c && d.modbus.tx === 6 && !T.extsOf(d).some((x) => x.t !== 'rs485'));
 });
+test('Kommunikációs terhelés a programképben (COM1, fw 0.16.5)', () => {
+  const T = require('../app/src/core.js');
+  const mk = (k, v) => { const p = T.createPlc(k, 'PLC_1'); if (v !== undefined) p.device.commLoad = v; return T.compileProject(p); };
+  const base = mk('esp32c6-supermini'), same = mk('esp32c6-supermini', 20);
+  assert.strictEqual(T.readImageHeader(base.image).commLoad, 20); assert.strictEqual(same.image.length, base.image.length, 'az alapérték nem kerül a képbe');
+  const r = mk('esp32c6-supermini', 35); assert.strictEqual(r.minFirmware, '0.16.5'); assert.strictEqual(r.image.length, base.image.length + 5);
+  assert.strictEqual(T.readImageHeader(r.image).commLoad, 35); const vm = new T.VM(); vm.load(r.image); vm.scan(0);
+  assert.deepStrictEqual([5, 99, 'x', 0].map((v) => T.commLoadOf({ commLoad: v })), [15, 50, 20, 20], 'korlátok');
+  // két magnál nincs hatása: nem kerül a képbe
+  const s3 = mk('esp32s3-devkit', 35); assert.strictEqual(T.readImageHeader(s3.image).commLoad, 20); assert.notStrictEqual(s3.minFirmware, '0.16.5');
+});
 test('Vezetékes Ethernet a programképben (ETH1, fw 0.16.0)', () => {
   const T = require('../app/src/core.js'), comp = (s, p) => T.compileProject(p, T.plcContext(s, p));
   const mk = (k) => { const s = T.createSolution('E'), p = T.createPlc(k, 'PLC_1'); s.devices.push(p); T.normalizeSolution(s); return [s, p]; };

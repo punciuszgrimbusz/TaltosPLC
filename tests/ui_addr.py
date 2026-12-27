@@ -66,6 +66,11 @@ with sync_playwright() as p:
     pg.evaluate("() => { document.querySelector('#editor').scrollTop = 99999; }"); pg.wait_for_timeout(100)
     top = pg.evaluate("() => document.querySelector('#editor').scrollTop")
     ok(top > 200, 'az Eszközkonfiguráció görgethető (%d px)' % top)
+    # kommunikációs terhelés (0.27.9): egymagos lapkán állítható, a korlátok közé esik
+    ok(pg.input_value('#comm-load') == '20', 'a kommunikációs terhelés alapja 20 %')
+    pg.fill('#comm-load', '90'); pg.press('#comm-load', 'Tab'); pg.wait_for_timeout(200)
+    ok(pg.input_value('#comm-load') == '50' and pg.evaluate('TaltosStudio.S.project.device.commLoad') == 50, 'legfeljebb 50 %')
+    pg.fill('#comm-load', '20'); pg.press('#comm-load', 'Tab'); pg.wait_for_timeout(200)
     cb = pg.locator('[data-sysen="clk"]'); cb.scroll_into_view_if_needed(); pg.wait_for_timeout(100)
     before = pg.evaluate("() => document.querySelector('#editor').scrollTop")
     cb.click(); pg.wait_for_timeout(400)
