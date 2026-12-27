@@ -7,7 +7,12 @@ fs.mkdirSync(out, { recursive: true }); fs.mkdirSync(desk + '/app', { recursive:
 for (const [a, b] of [['TaltosPLC.html', 'index.html'], ['TaltosGyar.html', 'gyar.html'], ['TaltosGyar.html', 'TaltosGyar.html']]) fs.copyFileSync(path.join(root, 'dist', a), path.join(desk, 'app', b));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'taltos-el-'));
 const run = (main, x = []) => el.launch({ executablePath: exe, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--user-data-dir=' + tmp(), path.join(desk, main), ...x] });
-const ok = (m) => console.log('  ok  ' + m);
+const t0 = Date.now(), at = () => `[${((Date.now() - t0) / 1000).toFixed(0)} s]`, ok = (m) => console.log(`  ok  ${at()} ${m}`);
+// mennyire bírja a gép: képkockaszám, a leghosszabb megakadás, a 3D-rajzolást végző eszköz (GPU nélküli CI-gépen a processzor)
+const load = (p, n) => p.evaluate(() => new Promise((res) => {
+  let f = 0, gap = 0, last = performance.now(); const s = last, raf = () => { f++; if (performance.now() - s < 2000) requestAnimationFrame(raf); }; requestAnimationFrame(raf);
+  const i = setInterval(() => { const t = performance.now(); gap = Math.max(gap, t - last); last = t; if (t - s < 2000) return; clearInterval(i); const c = document.createElement('canvas').getContext('webgl'), x = c && c.getExtension('WEBGL_debug_renderer_info'); res(`${(f / (t - s) * 1000).toFixed(1)} kép/s, leghosszabb megakadás ${Math.round(gap)} ms, ${innerWidth}×${innerHeight}, ${document.visibilityState}, ${x ? c.getParameter(x.UNMASKED_RENDERER_WEBGL) : '?'}`); }, 10);
+})).then((m) => console.log(`      ${at()} ${n}: ${m}`));
 (async () => {
   const errors = [], watch = (p) => p.on('pageerror', (e) => errors.push(String(e)));
   const file = path.join(tmp(), 'Próba jelenet.tgyar');
@@ -15,9 +20,12 @@ const ok = (m) => console.log('  ok  ' + m);
   await st.evaluate(() => { window.TaltosStudio.loadProject(window.TPLC.createProject(), ''); });
   const B = await run('gyar-main.js'), gy = await B.firstWindow(); watch(gy); await gy.waitForFunction('window.TaltosGyar', null, { timeout: 60000 });
   await gy.click('#m-studio'); await gy.waitForFunction("TaltosGyar.A.link.cur", null, { timeout: 10000 }); ok('a külön telepített Gyár megtalálja a telepített Studiót: ' + await gy.evaluate('TaltosGyar.A.link.cur.plc.name'));
+  await load(st, 'Studio'); await load(gy, 'Gyár');
+  // a próba a kapcsolatról szól, nem a rajzolás sebességéről: GPU nélküli gépen a kisebb ablak hagy időt a programnak
+  await B.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600)); await gy.waitForTimeout(300); await load(gy, 'Gyár, kis ablak');
   // egy szimulált program a Studióban, a gép a másik alkalmazásban
   await gy.click('#st-project'); await st.click('.modal button:has-text("Megnyitás")'); await gy.waitForFunction("TaltosGyar.A.link.state === 'NINCS PROGRAM' && TaltosGyar.A.link.cur.plc.tags.length === 13");
-  await st.keyboard.press('Control+l'); await st.click('button:has-text("Betöltés")'); await gy.waitForFunction("TaltosGyar.A.link.state === 'RUN'"); await gy.click('#play');
+  await st.keyboard.press('Control+l'); await st.click('button:has-text("Betöltés")'); await gy.waitForFunction("TaltosGyar.A.link.state === 'RUN'"); await load(gy, 'Gyár, indítás előtt'); await gy.click('#play');
   await st.waitForFunction('TaltosStudio.S.sim.vm.getBit(0, 0, 1) === 1');
   const press = (d) => gy.evaluate((v) => { const G = window.TaltosGyar.A; G.sim.press(G.scene.elems.find((e) => e.name === 'Start').id, v); }, d);
   await press(true); await st.waitForFunction('TaltosStudio.S.sim.vm.getBit(1, 0, 3) === 1'); await press(false); await gy.waitForFunction('TaltosGyar.A.sim.spawned > 0', null, { timeout: 30000 });
