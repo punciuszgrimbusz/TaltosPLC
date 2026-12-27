@@ -4796,6 +4796,11 @@
   const NET_ST = ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hálózat'];
   const i8 = (v) => ((v & 255) << 24) >> 24;
   const DG_WHY = { 1: 'WiFi-átkapcsolás közben', 2: 'időhiba-OB (OB80) futott', 3: 'remanens mentés közben' };
+  // időpont egy korábbi futásban, az akkori indulástól: „az akkori indulás után 57 min 32,241 s-mal”
+  function runAt(ms) {
+    const m = Math.floor(ms / 60000), hr = Math.floor(m / 60);
+    return 'az akkori indulás után ' + (hr ? hr + ' h ' : '') + (m ? m % 60 + ' min ' : '') + (ms % 60000 / 1000).toLocaleString('hu-HU', { minimumFractionDigits: 3 }) + ' s-mal';
+  }
   function dgText(e) {
     switch (e.type) {
       case 1: return 'Indulás – oka: ' + (RESET_REASONS[e.a] || e.a);
@@ -4815,7 +4820,8 @@
         const N = { 1: 'WiFi-kezelés', 2: 'webszerver', 3: 'kérés feldolgozása', 4: 'válasz küldése', 5: 'alvás' };
         const P = { 1: '/', 2: 'hello', 3: 'nonce', 4: 'login', 5: 'logout', 6: 'hmi.json', 7: 'state', 8: 'read', 9: 'write', 10: 'egyéb', 11: 'mérnöki parancs' };
         const ns = e.b & 255, pa = e.b >> 8;
-        return `Újraindulás előtt utoljára – loop: ${L[e.a] || e.a || '?'} (${e.c} ms), hálózat: ${N[ns] || ns || '?'}` + (pa ? ` [${P[pa] || pa}]` : '') + ` (${e.d} ms)`;
+        // e.c / e.d: az előző futás üzemideje a szakasz kezdetén (nem a szakasz hossza)
+        return `Újraindulás előtt utoljára – loop: ${L[e.a] || e.a || '?'} (${runAt(e.c)}), hálózat: ${N[ns] || ns || '?'}` + (pa ? ` [${P[pa] || pa}]` : '') + ` (${runAt(e.d)})`;
       }
       case 12: {
         if (e.a === 1) return `Hálózati taszk: ${e.b} s óta nem adott életjelet` + (e.c ? ` (utoljára: ${['', 'WiFi-kezelés', 'webszerver', 'kérés feldolgozása', 'válasz küldése', 'alvás'][e.c] || e.c})` : '');
