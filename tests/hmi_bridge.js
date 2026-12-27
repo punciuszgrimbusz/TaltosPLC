@@ -50,6 +50,12 @@ process.on('exit', () => p.kill());
           res.writeHead(200); res.end('OK');
           return;
         }
+        // csak tesztben: védelem nélküli (kísérleti) mód be / ki „USB-n” – törzs: 1 / 0
+        if (req.url === '/__open') {
+          await L.netSet(T.encodeNetCfg(Object.assign(T.netCfgFromMode('ap', { host: 'taltos-plc-1', apPass: 'apjelszo1' }), { eng: ENG, open: body === '1' })));
+          res.writeHead(200); res.end('OK');
+          return;
+        }
         if (ENG && req.url.split('?')[0] === '/studio') {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(fs.readFileSync(path.join(__dirname, '..', 'dist', 'TaltosPLC.html')));

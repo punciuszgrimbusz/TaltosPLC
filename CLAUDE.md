@@ -533,6 +533,11 @@ Megbízható gépek / Védelem; régen „WiFi és felhasználók”), WiFin meg
 „megbízható gép” / „VÉDELEM NÉLKÜL”. Teszt: `firmware_protocol.test.js`, `tests/ui_wifi.py` (párosítás, nyitott mód),
 `tests/ui_netconn.py` (`hmi_bridge.js --eng` `/__pair`: párosítás a tesztben). **Valódi lapon még nem próbált.**
 
+**Kísérleti mód** (Studio 0.29.0, firmware-csere nélkül – a felhasználó kérésére, 2026-12-27: „hogy a jelszavak minél kevesebbet hátráltassanak”): ugyanaz a védelem nélküli szint (`NF_OPEN`),
+egy gombbal: PLC → „Kísérleti mód – jelszó nélkül (online)…” (`HE.trialDialog`, a `/net.cfg` többi része változatlan). Ilyenkor a HMI-oldal magától belép (`enter` a `hmi_runtime.html`-ben, a PLC újraindulása után is;
+10 s-on belüli újabb kiesésnél megáll, mert legfeljebb 6 munkamenet él), az Online kapcsolat ablak nem kér nevet és jelszót, a hálózati firmware-frissítés párosítás nélkül megy (`linkOpen`), az állapotsor USB-n is jelzi.
+Alapból KI, csak a felhasználó kapcsolja be. Teljes védelem visszakapcsolásakor hálózaton a Studio bont (`openChanged`). Az alpha tesztek után sem kell kivenni: az oktatási mód része.
+
 ### TáltosNet-interfész: IP a projektben, alhálózat, letöltés előtti ellenőrzés (Studio 0.10.0, fw 0.8.0 – a felhasználó kérésére, 2026-12-17)
 Alapelv: a hálózatépítés ne legyen egyszerűbb, mint az iparban; a címzés **IP-alapú**, a gépnév (`device.host`) csak tetszőleges
 eszköznév (mDNS-név tartalékként marad). `device.netIf = { ipMode 'project'|'device', ip, mask, gwOn, gw, nameMode 'project'|'device',
