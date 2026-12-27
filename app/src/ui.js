@@ -5919,7 +5919,7 @@
     let man = null;
     fwManifest().then((m) => {
       man = m;
-      const b = m && board && m.boards[board];
+      const b = m && board && m.m.boards[board];
       info.textContent = b ? `Elérhető firmware: ${m.m.version}` + (m.m.rev ? ` (${m.m.rev})` : '') + ` · ${b.chip}` + (m.base === 'desktop' ? ' · az alkalmazásba csomagolva' : '')
         : 'A firmware-csomag nem érhető el (nincs internet? A PLC saját hálózatán nincs.) – válassz fájlt, vagy használd az asztali alkalmazást, abban benne van a firmware.';
     });

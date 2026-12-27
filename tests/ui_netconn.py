@@ -2,7 +2,7 @@
 # kapcsolódás (rossz jelszó, kezelő → elutasítva, mérnök → rendben), letöltés + RUN, megfigyelés, a WiFi-beállítás WiFin tiltva,
 # firmware-frissítés (OTA) fájlból, újraindulás után visszakapcsolódás és RUN.
 # Futtatás: python3 tests/ui_netconn.py [kimeneti_mappa]
-import sys, os, subprocess, struct
+import sys, os, subprocess, struct, base64, hashlib
 from playwright.sync_api import sync_playwright
 
 out = sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots'
@@ -127,6 +127,24 @@ try:
         ok('A PLC új firmware-rel fut' in logt, 'OTA után visszakapcsolódás WiFin')
         ok('CPU: RUN.' in logt, 'OTA után RUN kérésre')
         pg.screenshot(path=os.path.join(out, 'netconn_after.png'))
+        # frissítés a Studio saját firmware-csomagjából (2026-12-27: az ablak a „Firmware-csomag keresése…” állapotban megállt);
+        # a csomagban összefésült kép van (az alkalmazás 0x10000-nél), a szimulált lap lapkáját a teszt C6-nak mutatja
+        head = bytearray(b'\xE9' + b'\xFF' * 0xFFFF); head[0x8000:0x8002] = b'\xAA\x50'   # partíciós tábla jele
+        merged = bytes(head) + bytes(img)
+        pkg = {'version': '9.9.9', 'rev': 'teszt', 'boards': {'esp32c6': {'chip': 'ESP32-C6', 'file': 'TaltosPLC-esp32c6.bin', 'size': len(merged), 'md5': hashlib.md5(merged).hexdigest()}}}
+        pg.evaluate("""([man, bin]) => { const dec = (x) => Uint8Array.from(atob(x), (c) => c.charCodeAt(0));
+          window.taltosDesktop = { readFirmware: async (n) => { window.__fwRead = n; return n === 'manifest.json' ? new TextEncoder().encode(JSON.stringify(man)) : dec(bin); } };
+          const L = window.TaltosStudio.S.link, info = L.info.bind(L); L.info = async () => ({ ...(await info()), chip: 'ESP32-C6' }); }""", [pkg, base64.b64encode(merged).decode()])
+        pg.wait_for_function("() => window.TaltosStudio.S.plc && window.TaltosStudio.S.plc.chip === 'ESP32-C6'", timeout=8000)
+        sent = pg.evaluate("() => document.body.innerText").count('Firmware elküldve és ellenőrizve')
+        pg.locator('button:visible:has-text("Firmware-frissítés hálózaton")').first.click(); pg.wait_for_timeout(700)
+        inf = pg.inner_text('#ota-info')
+        ok('9.9.9' in inf and 'ESP32-C6' in inf and 'csomagolva' in inf, 'OTA: a saját firmware-csomag látszik (%s)' % inf)
+        pg.click('.modal .btn.pri:has-text("Frissítés")'); pg.wait_for_timeout(14000)
+        ok(pg.evaluate("() => window.__fwRead") == 'TaltosPLC-esp32c6.bin', 'OTA: a lapkához tartozó kép a csomagból')
+        ok(pg.evaluate("() => document.body.innerText").count('Firmware elküldve és ellenőrizve') == sent + 1, 'OTA a saját csomagból: elküldve és ellenőrizve')
+        ok(pg.evaluate("() => !!window.TaltosStudio.S.link"), 'OTA a saját csomagból: visszakapcsolódás')
+        pg.evaluate("() => { delete window.taltosDesktop; }")
         # beragadás (2026-12-16): a PLC nem válaszol a kérésekre → a kérések időkorláttal megszakadnak, a kapcsolat megszakadtnak
         # számít, és amint a PLC újra válaszol, a Studio magától visszakapcsolódik (oldal-újratöltés nélkül)
         pg.route('**/api/eng', lambda r: None)

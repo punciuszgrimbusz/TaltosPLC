@@ -493,7 +493,7 @@ nem), megszakadáskor `autoReconnectNet`. **OTA** (`C_OTA_BEGIN/DATA/END` 0x60�
 `esp_ota_begin(…, OTA_WITH_SEQUENTIAL_WRITES)` a másik alkalmazás-partícióba (Default séma: app0/app1, 1,25 MB), a végén visszaolvasott
 CRC + `esp_ota_end` (ESP-képellenőrzés) + `esp_ota_set_boot_partition`, 1,5 s múlva újraindulás STOP-ban (autorun törölve). Studio:
 „Firmware-frissítés WiFin…” (`otaDialog`): a manifest összefésült képéből `TPLC_FLASH.appImage` vágja ki az alkalmazást (0x10000, hossz az
-ESP-fejlécből), vagy fájl; utána visszakapcsolódik és kérésre RUN. Napló: `DE_ENG` (15). Teszt: `firmware_protocol.test.js`,
+ESP-fejlécből), vagy fájl; utána visszakapcsolódik és kérésre RUN. Napló: `DE_ENG` (15). A 0.28.3 előtt a Studio saját csomagjából egyik lapra sem ment (elgépelt manifest-útvonal, csak a fájlválasztás működött). Teszt: `firmware_protocol.test.js`,
 `flasher.test.js`, `tests/ui_netconn.py` (`hmi_bridge.js --eng`: a Studio a `/studio` címen, az API ugyanott). **Valódi lapon még nem próbált.**
 
 **Elérhető eszközök, LED villogtatása, beragadás javítása** (Studio 0.8.1, fw 0.6.1 – a felhasználó kérésére, 2026-12-16: „TIA-sabb
