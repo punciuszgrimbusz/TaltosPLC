@@ -53,7 +53,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.16.4"
+#define TPLC_FW_VERSION "0.16.5"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -88,6 +88,7 @@ static bool hasProg = false;
 static PlcState state = ST_STOP;
 static uint8_t minCycleMs = 0;            // 0 = szabadon futó ciklus (S7-1200 alapértelmezés)
 static uint16_t maxCycleMs = 150;
+static uint8_t commLoad = 20;          // kommunikációs terhelés, % (0.16.5, commPlan)
 static uint32_t timeErrs = 0;             // időhiba-OB-hívások (fw 0.13.0)         // ciklusidő-felügyelet (S7-1200 alapérték: 150 ms)
 // Rendszer-watchdog: a PLC-ciklust (a loop taszkot) figyeli, nem az üresjárati taszkot – így a ciklus
 // szabadon futhat. Ha a firmware maga akadna el, ennyi idő után hardveres újraindítás jön.
@@ -971,6 +972,7 @@ static bool loadImage(const uint8_t *img, uint32_t len) {
   retainRestore();
   minCycleMs = info.minCycleMs;
   maxCycleMs = info.maxCycleMs ? info.maxCycleMs : 150;
+  commLoad = info.commLoad;
   configurePins();
   aixSetup();
   ptabLoad();
@@ -1006,6 +1008,33 @@ static void goStop() {
   writeOutputs(true);
 }
 
+// Kommunikációs terhelés (0.16.5, mint az ipari CPU-k „Communication load” beállítása): egymagos lapkán a program alatt a hálózati taszk nem
+// jut szóhoz, ezért a ciklusok között a futásidővel arányos szünetet kap: futásidő × p / (100 − p), azaz a teljes idő p %-a. A szünet
+// alatt a loop 1 ms-onként körbejár (postafiók, soros port, Modbus, megszakítás-OB-k), csak új ciklust nem indít. Kikapcsolt hálózatnál
+// legfeljebb 1 ms. Két magnál a hálózat a másik magon fut, ott nincs szünet.
+static uint16_t commTicks = 0;       // hátralévő szünet (ms)
+static uint64_t commFromUs = 0;      // a legutóbbi szünet vége
+static bool commShared() {
+#if TPLC_NET && CONFIG_FREERTOS_UNICORE
+  return true;
+#elif defined(TPLC_SIM)
+  static int e = -1; if (e < 0) e = getenv("TPLC_SIM_UNICORE") ? 1 : 0; return e == 1;
+#else
+  return false;
+#endif
+}
+static bool netUp();
+static void commPlan() {             // ciklus után: mekkora szünet jár
+  uint64_t us = (monoUs() - commFromUs) * commLoad / (100 - commLoad);
+  if (!netUp() && us > 1000) us = 1000;
+  commTicks = us > 1000000 ? 1000 : (uint16_t)(us / 1000);
+}
+static void commPause() {            // egy rendszer-ütemnyi idő a hálózatnak
+  delay(1);
+  if (commTicks) commTicks--;
+  if (!commTicks) commFromUs = monoUs();
+}
+
 static bool goRun() {
   if (!hasProg) return false;
   vm.fault[0] = 0;
@@ -1013,6 +1042,7 @@ static bool goRun() {
   firstScan = true;
   cycleMaxUs = 0; cycleMaxAtMs = 0; cycleMaxNet = false;
   cycLog = { 0, 0, 0, 0, false };
+  commTicks = 0; commFromUs = monoUs();
   lastCycleMs = monoMs() - minCycleMs;
   return true;
 }
@@ -2635,13 +2665,16 @@ void loop() {
   }
   if (state == ST_RUN) {
     // minCycleMs == 0: szabadon futó ciklus – amint az előző kész, jön a következő (mint az S7-1200-on)
-    if (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs) {
+    if (!commTicks && (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs)) {
       worked = true;
       lastCycleMs = now;
       bool busy0 = netBusyNow(), save0 = retainBusy();
       uint64_t t0 = monoUs();
       wdStartUs = t0;
       readInputs();
+#if defined(TPLC_SIM)
+      { static const int ms = getenv("TPLC_SIM_SCAN_MS") ? atoi(getenv("TPLC_SIM_SCAN_MS")) : 0; if (ms) delay(ms); }   // PC-s teszt: hosszú program
+#endif
       bool ok = vm.scan(now, firstScan);
       firstScan = false;
       uint64_t t1 = monoUs();
@@ -2679,10 +2712,13 @@ void loop() {
       scanCount++;
       if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
     }
-    else if (vm.irqN) {
-      // rögzített ciklusidő: a várakozás alatt is futnak a megszakítás-OB-k (fw 0.13.0)
-      hwPoll();
-      if (!vm.irqIdle(now)) { state = ST_FAULT; writeOutputs(true); }
+    else {
+      // rögzített ciklusidő vagy kommunikációs szünet: a várakozás alatt is futnak a megszakítás-OB-k (fw 0.13.0), és él a tápkimaradás-érzékelő
+      for (uint8_t i = 0; i < pinCount; i++) if (pins[i].kind == PK_PFAIL) pfActive = sampleDi(i);
+      if (vm.irqN) {
+        hwPoll();
+        if (!vm.irqIdle(now)) { state = ST_FAULT; writeOutputs(true); }
+      }
     }
   } else {
     // STOP-ban is frissítjük a bemeneti tükörképet a megfigyeléshez
@@ -2729,16 +2765,7 @@ void loop() {
   }
   // Ha most nem volt ciklus, adjunk időt a rendszernek (watchdog, USB)
   CRUMB_LOOP(6);
-  if (!worked) delay(1);
-#if TPLC_NET && CONFIG_FREERTOS_UNICORE
-  // Kommunikációs terhelés (mint az S7-1200 „Cycle load due to communication”, kb. 20%): egymagos lapkán a PLC-ciklus
-  // magasabb prioritáson fut, mint a webszerver, így az nem szakítja meg a ciklust; helyette a ciklusok között,
-  // legfeljebb 4 ms-onként egy rendszer-ütemnyi időt adunk a hálózatnak.
-  else {
-    static uint64_t lastYield = 0;
-    uint64_t t = monoUs();
-    if (t - lastYield >= 4000) { vTaskDelay(1); lastYield = monoUs(); }
-  }
-#endif
+  if (worked && commShared()) commPlan();   // egymagos lapkán a hálózat része a ciklusidőből
+  if (!worked || commTicks) commPause();
   loopEndUs = monoUs();
 }

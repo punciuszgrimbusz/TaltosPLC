@@ -105,8 +105,8 @@ szűrés, ADS1115, retain-időköz) a `monoUs()`/`monoMs()`-ből vesz: soha nem 
 nem fogad el (a 3 s-os watchdog miatt valódi nem lehet); a kiszűrt ugrások száma `C_INFO` @132 (136 bájtos válasz) →
 Diagnosztika „Rendszeróra-ugrás”. PC-s teszt: `TPLC_CLOCK_JUMP=utána_ms,ugrás_us` (a fw_sim órája 300 s-ról indul).
 **Kommunikációs terhelés** (fw 0.3.3, egymagos lapkán: C6, C3): a loop (PLC-ciklus) prioritása 2, a webszerver-taszké 1,
-így a webszerver nem szakítja meg a ciklust; a ciklusok között legfeljebb 4 ms-onként `vTaskDelay(1)` ad időt a hálózatnak
-(S7-1200 „Cycle load due to communication”-szerű, kb. 20%). A WiFi-rádió indítása/átkapcsolása (PHY-kalibrálás, keresés)
+így a webszerver nem szakítja meg a ciklust; a ciklusok között szünet ad időt a hálózatnak (0.16.5-től a futásidővel arányos, lásd lent;
+S7-1200 „Cycle load due to communication”-szerű, kb. 20%). A WiFi-rádió indítása/átkapcsolása (PHY-kalibrálás, keresés)
 magasabb prioritású rendszertaszkokban fut és megszakíthatja a ciklust (valódi C6-on 139 ms-os max. ciklusidő, 2026-12-09):
 ezt a hálózati taszk `netMarkBusy()`-val jelzi (1,5 s ablak); ilyenkor a ciklusidő-túllépés 1 s-ig nem állítja le a CPU-t,
 csak számolja (`sysOverruns`). `WiFi.persistent(false)` (nincs NVS-flash-írás WiFi-indításkor). `C_INFO` 0.3.3-tól 148 bájt:
@@ -163,6 +163,9 @@ közben azé; STOP, letöltés, PFAIL és MRES előtt `retainWait()`, a kénysze
 vagy 2 kB-os csökkenéskor; a 30 s-os statisztika marad. Új, rendszeres naplóbejegyzésnél ezzel számolj.
 A 0.16.4-től a hosszú ciklus és a loop-szünet (`peakLog`) is: az első, a legutóbbinál 10 %-kal hosszabb, a max. ciklusidőt először túllépő, és 5 percenként az időszak leghosszabbja.
 **DB módosítása a megfigyelőtáblából** (fw 0.16.4): a `C_WRITE` addig csak az I/Q/M/X területet fogadta el, a DB-re „Hibás paraméter” jött (a bitírás ment); régi firmware-nél a Studio megmondja, hogy frissíteni kell.
+**Kommunikációs terhelés beállítása** (Studio 0.27.9, fw 0.16.5 – a felhasználó jóváhagyásával, 2026-12-27; ipari minta: a CPU „Communication load” tulajdonsága): az addigi, ciklusonként legfeljebb 1 ms-os hálózati idő hosszú ciklusnál kevés volt (C6C-n 78 ms-os ciklusnál
+a webkérések többsége időtúllépés). Most a ciklusok közti szünet = futásidő × p / (100 − p) (`commPlan`/`commPause`, csak egymagos lapkán: `commShared`); alatta a loop 1 ms-onként körbejár (postafiók, Modbus, megszakítás-OB-k, PFAIL), csak új ciklust nem indít. Kikapcsolt hálózatnál (`netUp()`) legfeljebb 1 ms;
+a ciklusidő-felügyeletbe nem számít bele. `device.commLoad` 15..50 %, alap 20 (`commLoadOf`, `singleCore`), Eszközkonfiguráció → `#comm-load`; csak az eltérő érték kerül a képbe: **'COM1'** függelék az ETH1 után, a lánc végén (1 bájt), `minFirmware` 0.16.5. PC-s teszt: `TPLC_SIM_UNICORE=1`, `TPLC_SIM_SCAN_MS` (a program futásideje). **Valódi lapon még ellenőrizni kell.**
 **Morzsák** (fw 0.3.5): `Crumbs` RTC_NOINIT RAM-ban – a loop és a hálózati taszk utolsó szakasza (+ HTTP-útvonal); nem
 bekapcsolásos újraindulás után `DE_CRUMB` (11) esemény a BOOT után (2026-12-09: INT_WDT erős HMI-gombnyomkodás közben).
 Az újraindulást a Studio csak nagy üzemidő-esésnél (> 10 s, vagy < 30 s-ra) veszi újraindulásnak; a naplósorszámot a `dgPoll` kezeli.
