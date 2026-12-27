@@ -4509,7 +4509,13 @@
     } else {
       const bytes = T.encodeValue(o.type, v);
       if (S.target === 'sim') bytes.forEach((b, i) => { S.sim.vm.mem[o.area][o.offset + i] = b; });
-      else await S.link.write(o.area, o.offset, bytes);
+      else {
+        try { await S.link.write(o.area, o.offset, bytes); }
+        catch (e) {   // a 0.16.4 előtti firmware csak az I, Q és M területet engedte írni
+          if (o.area === T.AREA.D && /Hibás paraméter/.test(e.message)) throw new Error('adatblokk változójának módosításához 0.16.4-es vagy újabb firmware kell a PLC-n.');
+          throw e;
+        }
+      }
     }
   }
   async function modifyNow(w) {
