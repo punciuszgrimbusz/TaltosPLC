@@ -285,6 +285,7 @@ kártyák és az alsó panel határa húzható (`initSplitters`: `body`-ba tett 
 változói `--tree-w`, `--cards-w`, `--insp-h`; korlátok, dupla kattintás = alapméret, `localStorage` `taltosplc.layout.v1`; a kezdőlap
 (`#start`, z 50) eltakarja őket). A `withSuggest` mezők (HMI-tervező változója, tulajdonságok, megfigyelőtábla) kattintásra is lenyitják a
 változólistát. Teszt: `tests/ui_layout.py`.
+Studio 0.27.2 / Gyár 0.12.2 (a felhasználó kérésére, 2026-12-27): a menüsor lenyíló menüi (`.menu .drop`, a Gyárban `.menu > div`) a kijelző magasságáig nyúlnak és görgethetők; a feliratok egy sorban maradnak.
 Studio 0.6.10 (a felhasználó kérésére): a kitöltő fogantyú húzásakor a szerkesztő alja/teteje közelében (vagy azon túl) automatikusan
 görget, a sebesség a távolsággal nő; a tábla végén ideiglenes alsó kitöltés (`#editor` padding-bottom, elengedéskor törlődik) ad helyet.
 

@@ -35,9 +35,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .menu { position: relative; }
 .menu > button { background: none; border: 0; color: #e8eef6; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
 .menu > button:hover, .menu.open > button { background: rgba(255,255,255,.14); }
-.menu .drop { display: none; position: absolute; top: 100%; left: 0; min-width: 260px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); padding: 4px; z-index: 50; }
+.menu .drop { display: none; position: absolute; top: 100%; left: 0; min-width: 260px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); padding: 4px; z-index: 50;
+  max-height: calc(100vh - 34px); overflow: hidden auto; overscroll-behavior: contain; } /* alacsony kijelzőn görgethető */
 .menu.open .drop { display: block; }
-.drop button { display: flex; width: 100%; text-align: left; background: none; border: 0; padding: 6px 10px; border-radius: 4px; cursor: pointer; justify-content: space-between; gap: 18px; }
+.drop button { display: flex; width: 100%; text-align: left; background: none; border: 0; padding: 6px 10px; border-radius: 4px; cursor: pointer; justify-content: space-between; gap: 18px; white-space: nowrap; }
 .drop button:hover { background: var(--sel-bg); }
 .drop button:disabled { opacity: .45; cursor: default; background: none; }
 .drop button kbd { color: var(--muted); font-family: var(--font); font-size: 11px; }
