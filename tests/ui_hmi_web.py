@@ -63,15 +63,19 @@ try:
         pg.evaluate("() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); }")
         pg.wait_for_timeout(800); n2 = len(reads)
         ok(n1 == n0 and n2 > n1, 'háttérben nincs lekérdezés (%d → %d), visszatéréskor folytatódik (%d)' % (n0, n1, n2))
-        # elveszett válasz (0.28.0): egy soha meg nem válaszolt olvasás nem állíthatja meg a kijelzést
+        # elveszett válasz (0.28.1): a képernyő nem állhat másodpercekig – a szokásos válaszidőhöz mért türelem után új kérés megy
         lost = []
         def swallow(route):
             if lost: route.fallback()
             else: lost.append(route)
-        pg.route('**/api/read', swallow); pg.wait_for_timeout(1500); n3 = len(reads)
-        ok(lost and '⚠' not in pg.locator('#conn').inner_text(), 'elveszett válasz: még vár')
-        pg.wait_for_timeout(2500); n4 = len(reads)
-        ok(n4 > n3 + 3 and not pg.locator('#conn').inner_text(), 'elveszett válasz után kb. 2 s-mal újra kérdez (%d → %d)' % (n3, n4))
+        pg.evaluate('''() => { const f = window.fetch, g = window.__gap = { last: performance.now(), max: 0, busy: 0, par: 0 };
+          window.fetch = async (u, o) => { const rd = String(u).includes('/api/read'); if (rd) g.par = Math.max(g.par, ++g.busy);
+            try { const r = await f(u, o); if (rd) { const n = performance.now(); g.max = Math.max(g.max, n - g.last); g.last = n; } return r; }
+            finally { if (rd) g.busy--; } }; }''')
+        pg.route('**/api/read', swallow); pg.wait_for_timeout(3000)
+        gap = pg.evaluate('() => window.__gap')
+        ok(lost and gap['max'] < 1000 and not pg.locator('#conn').inner_text(), 'elveszett válasz: a kijelzés legfeljebb %d ms-ig állt' % gap['max'])
+        ok(gap['par'] == 1, 'egyszerre egy olvasás fut (%d)' % gap['par'])
         pg.unroute('**/api/read')
         pg.wait_for_timeout(2200)
         ok('run' in pg.locator('#led').get_attribute('class'), 'CPU-állapot a fejlécben: RUN')

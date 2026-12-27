@@ -54,7 +54,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.17.0"
+#define TPLC_FW_VERSION "0.17.1"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -514,8 +514,10 @@ static void statusLed() {
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
 // Remanens adatok: a megjelölt M- és DB-tartományok a flash-be (LittleFS) kerülnek, induláskor visszatöltődnek.
-// Fájl: 'RTD1' sig(u32) len(u32) crc(u32) adat. Atomikus csere: ideiglenes fájl + átnevezés (a régi fájlt előtte nem töröljük,
-// különben egy pont akkor jövő áramszünet a remanens adatot is elvinné).
+// Fájl: 'RTD1' sig(u32) len(u32) crc(u32) adat. A meglévő fájlt helyben írjuk felül ("r+", 0.17.1): a LittleFS a változást a lezáráskor,
+// egyetlen lépésben érvényesíti, addig áramszünet után is a régi tartalom látszik. Ez mentésenként egy bejegyzés az addigi három
+// (új fájl, tartalom, átnevezés) helyett. A "w" itt TILOS: az ESP-illesztés megnyitáskor azonnal érvényesíti a nullára vágást.
+// Az első mentés ideiglenes fájl + átnevezés.
 // Az időközönkénti mentés háttértaszkban fut (0.16.2): a LittleFS naplója mentésenként nő, és ha egy blokkja betelt, a tömörítés
 // valódi C6C-n 246 ms-ig tartott, addig a ciklus állt. A háttérmentés csak egy-egy flash-műveletre akasztja meg a ciklust.
 // A retainBuf mentés közben a háttértaszké: a loop előbb megvárja (retainWait).
@@ -549,17 +551,25 @@ static volatile uint8_t retainJob = RJ_IDLE;
 static uint32_t rjLen = 0, rjCrc = 0, rjSig = 0, rjUs = 0;   // a mentés adatai; RJ_RUN alatt a háttértaszk használja
 static bool rjOk = false, rjForce = false;
 static bool retainBusy() { return retainJob == RJ_RUN; }
+// -1: a fájl nem nyitható meg, 0: írási hiba (a fclose hibája is: ekkor kerül a flash-be), 1: kész
+static int retainPut(const char *path, const char *mode, const uint8_t *hdr) {
+#if TPLC_SIM
+  FILE *f = fopen((LittleFS.dir + path).c_str(), mode);
+#else
+  char full[40]; snprintf(full, sizeof full, "/littlefs%s", path);   // a LittleFS alap csatolási pontja
+  FILE *f = fopen(full, mode);
+#endif
+  if (!f) return -1;
+  bool ok = fwrite(hdr, 1, 16, f) == 16 && fwrite(retainBuf, 1, rjLen, f) == rjLen;
+  return fclose(f) == 0 && ok;
+}
 static void retainWrite() {
   uint8_t hdr[16] = { 'R', 'T', 'D', '1' };
   putLE32(hdr + 4, rjSig); putLE32(hdr + 8, rjLen); putLE32(hdr + 12, rjCrc);
   uint32_t w0 = diagTick();   // FreeRTOS-ütem (ms): a háttértaszk nem hívhatja a loop monoton óráját
-  rjOk = false;
-  File f = LittleFS.open(RETAIN_TMP, "w");
-  if (f) {
-    bool ok = f.write(hdr, 16) == 16 && f.write(retainBuf, rjLen) == rjLen;
-    f.close();
-    rjOk = ok && LittleFS.rename(RETAIN_TMP, RETAIN_FILE);
-  }
+  int r = retainPut(RETAIN_FILE, "r+b", hdr);
+  if (r < 0) r = retainPut(RETAIN_TMP, "wb", hdr) == 1 && LittleFS.rename(RETAIN_TMP, RETAIN_FILE);
+  rjOk = r == 1;
   rjUs = (diagTick() - w0) * 1000u;
 }
 // a befejezett mentés eredménye (a loop hívja)
