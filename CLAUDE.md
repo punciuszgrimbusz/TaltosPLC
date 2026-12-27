@@ -157,7 +157,7 @@ párosítási kulcsot a `trustMigrate` viszi át). Néma lapot a Studio csak fir
 **Újabb hibák a valódi lapokról** (Studio 0.27.6, fw 0.16.2, 2026-12-27): a firmware-ablak mindig portot kér (a `S.port` másik lapé is lehet), a firmware-t az aktív PLC profilja, annak híján a lapkája szerint ajánlja; ha a feltöltés az írás előtt áll le
 (más lapka), a `flashWebSerial` a lapot visszaindítja letöltő módból. A `withSuggest` a listából választás után a böngésző második `change`-ét elnyeli (a megfigyelőtábla új sora kétszer került be; `tests/ui_watch.py`).
 **Remanens mentés a háttérben**: a LittleFS metaadat-naplója mentésenként nő, és betelve tömörít – C6C-n 29 → 58, majd 246 ms, addig a ciklus állt. Az időközönkénti mentés most külön taszkban fut (`retainTask`, prioritás 1, csak ha van remanens adat), a `retainBuf`
-közben azé; STOP, letöltés, PFAIL és MRES előtt `retainWait()`, a kényszerített mentés helyben fut. Csere előtt a régi fájlt nem töröljük. Háttérmentés alatti ciklusidő-túllépés 1 s-ig csak számolódik (mint a WiFi-átkapcsolásnál). Napló: `DE_RETAIN` b = 1 azonnali, 2 háttér;
+közben azé; STOP, letöltés, PFAIL és MRES előtt `retainWait()`, a kényszerített mentés helyben fut. Csere előtt a régi fájlt nem töröljük. Fw 0.17.1-től a meglévő fájl helyben íródik felül (`r+b`; a LittleFS a lezáráskor egy lépésben érvényesít; `w` tilos, mert az azonnal nullára vág): C6C-n terhelés alatt 0,3–5,5 s volt egy háttérmentés, PC-s LittleFS-szimulációban negyedannyi olvasás kell, és tízezer véletlen áramszünetből egy sem rontotta el az adatot. Háttérmentés alatti ciklusidő-túllépés 1 s-ig csak számolódik (mint a WiFi-átkapcsolásnál). Napló: `DE_RETAIN` b = 1 azonnali, 2 háttér;
 `DE_LONGCYC` / `DE_LOOPGAP` a = 3 mentés közben. PC-s teszt: `TPLC_RETAIN_MS` (a mentés tartama). **Valódi lapon még ellenőrizni kell.**
 **Naplósűrűség** (fw 0.16.3): a 128 bejegyzést a szokásos tételek (30 s-onként 3, remanens mentésenként 1) kb. 10 perc alatt megtöltötték. A háttérmentésből csak a hiba, az első, az új leghosszabb és 5 percenként egy kerül be (a leghosszabb), a memória / taszkok 5 percenként
 vagy 2 kB-os csökkenéskor; a 30 s-os statisztika marad. Új, rendszeres naplóbejegyzésnél ezzel számolj.
@@ -188,7 +188,7 @@ Clock_1Hz…), foglalt bájtnál szabadot ajánl. `compileProject().minFirmware`
 DB-n `retain: true` (globális és példány-DB is, az egész DB). A programkép végén opcionális függelék:
 `'RTN1' sig(u32) mentésiIdő(u16) db(u8) db×(terület u8, eltolás u16, hossz u16)`; `sig` = az elrendezés (tartományok +
 DB-változók) CRC-je – ha eltér, a firmware nem tölti vissza a régi adatot. Firmware: `/retain.bin` ('RTD1' sig len crc adat),
-atomikus csere (`/retain.tmp` + rename); mentés változáskor (CRC) legfeljebb az időközönként, STOP-kor, letöltés előtt és
+atomikus csere (első mentés: `/retain.tmp` + rename, utána helyben); mentés változáskor (CRC) legfeljebb az időközönként, STOP-kor, letöltés előtt és
 a **tápkimaradás-érzékelő** (`PFAIL`, láb-típus 5, cím nélkül, legfeljebb egy) jelére azonnal (ekkor kimenetek ki, a ciklus
 szünetel). Visszatöltés a `loadImage`-ben (indulás, letöltés). MRES törli. Szimulátor: `vm.powerCycle()`
 („⏻ Ki-be” gomb), letöltéskor azonos elrendezésnél a remanens adat megmarad. `minFirmware` = 0.2.6 retain/PFAIL esetén.
