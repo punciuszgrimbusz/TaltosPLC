@@ -116,6 +116,8 @@
         // a szerver felügyeleti állapota, TáltosNet-partnerek állapota, PUT/GET-kérések (saját) sikeres / hibás
         comm: r.length >= 216 ? { server: { flags: r[196], requests: u32(184), exc: u32(188), putget: u32(192), bad: u32(212), clients: r[197], status: r[198] },
           partners: Array.from(r.slice(200, 200 + Math.min(4, r[199]))), pgOk: u32(204), pgErr: u32(208) } : null,
+        // fw 0.18.0: szimulált folyamat – 0 ki, 1 él, 2 a gép elhallgatott (a kimenetek tiltva)
+        proc: r.length >= 220 ? r[216] : 0, procOut: r.length >= 220 && !!r[217],
       };
     }
     run() { return this.simple(CMD.RUN); }
@@ -145,6 +147,17 @@
     write(area, off, bytes) { return this.simple(CMD.WRITE, [area, off & 0xFF, off >> 8, bytes.length & 0xFF, bytes.length >> 8, ...bytes]); }
     writeBit(area, off, bit, v) { return this.simple(CMD.WRITE_BIT, [area, off & 0xFF, off >> 8, bit, v ? 1 : 0]); }
     force(area, off, bit, mode) { return this.simple(CMD.FORCE, [area, off & 0xFF, off >> 8, bit, mode]); }
+    // Szimulált folyamat (fw 0.18.0, csak USB-n): a maszkolt %I-biteket a Táltos Gyár gépe adja, a válasz a %Q-kép (STOP-ban 0).
+    // outs: a lap valódi kimenetei is kapcsoljanak. → { proc, state, scans, q }
+    async procIo(inp, mask, outs) {
+      let k = 64; while (k > 1 && !mask[k - 1]) k--;
+      return this._proc([1, outs ? 1 : 0, k, ...inp.subarray(0, k), ...mask.subarray(0, k)]);
+    }
+    procOff() { return this._proc([0]); }        // kilépés: a CPU STOP-ba kerül, a bemenetek újra a lábakról jönnek
+    async _proc(p) {
+      const r = await this.simple(CMD.PROC, p, 1000);
+      return { proc: r[1], state: ['STOP', 'RUN', 'HIBA'][r[2]] || '?', scans: (r[3] | (r[4] << 8) | (r[5] << 16) | (r[6] << 24)) >>> 0, q: r.slice(7, 71) };
+    }
     forceClear() { return this.simple(CMD.FORCE_CLEAR); }
     // ---- HMI-fájlok és hálózat (firmware 0.3.0-tól, csak USB-n) ----
     async uploadFile(id, bytes, onProgress) {

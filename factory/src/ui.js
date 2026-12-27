@@ -4,7 +4,7 @@ import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, COLOR_LIMITS, MAX_LEVEL, colo
 import * as Sc from './scene.js';
 import { Sim, DT } from './sim.js';
 import { SoftPlc } from './plc.js';
-import { StudioLink } from './studio.js';
+import { StudioLink, linkHint, driverName } from './studio.js';
 import { hits, pairs, overlaps } from './collide.js';
 import { View } from './view.js';
 import { EXAMPLES } from './examples.js';
@@ -13,7 +13,7 @@ import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.12.2', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.13.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -105,6 +105,12 @@ async function openScene() {
   if (!await confirmLose()) return;
   const f = await openFile('.tgyar', 'Táltos Gyár jelenet'); if (!f) return;
   try { loadScene(parse(f.text), f.handle); toast('Megnyitva: ' + f.name); } catch (e) { toast(e.message, 'err', 6000); }
+}
+// az asztali alkalmazásban a fájlkezelőből megnyitott jelenet vagy gyakorlófal
+async function openDesktopFile({ name, text }) {
+  const fal = /\.tfal$/i.test(name); setWorld(fal ? 'fal' : 'gyar');
+  if (!await (fal ? F : { confirmLose }).confirmLose()) return;
+  try { if (fal) F.load(parse(text)); else loadScene(parse(text)); toast('Megnyitva: ' + name); } catch (e) { toast(e.message, 'err', 6000); }
 }
 async function saveScene(as) {
   const r = await saveFile(safe(A.scene.name) + '.tgyar', JSON.stringify(fileData(), null, 1), '.tgyar', 'Táltos Gyár jelenet', as ? null : A.file);
@@ -469,21 +475,25 @@ function setCpu(cpu) {
 }
 const cpuField = () => h('label', { class: 'f wide' }, 'A gép PLC-jének típusa', h('select', { id: 'sc-cpu', onchange: (e) => setCpu(e.target.value) }, Sc.CPUS.map(([k, l]) => h('option', { value: k, selected: k === A.scene.cpu }, l))));
 // kevés a PLC be- vagy kimenete: egy gombbal szimulált, bővíthető PLC lesz belőle
+// a Studio megnyitása: az asztali alkalmazásban a telepített Studio indul, a weben a mellette lévő lap
+const DESK = window.taltosGyarDesktop || null;
+const studioHint = DESK ? 'Nem találok futó Studiót. Indítsd el a TaltosPLC Studiót ezen a gépen (0.30.0-s vagy újabb asztali változat kell).' : 'Nem találok nyitott Studiót. Nyisd meg ugyanebben a böngészőben, egy másik ablakban.';
+const openStudio = DESK ? async () => { if (!await DESK.openStudio()) toast('A TaltosPLC Studio nincs telepítve ezen a gépen, megnyitom a letöltési oldalát.', '', 7000); } : studioUrl() ? () => window.open(studioUrl(), '_blank', 'noopener') : null;
 const growHint = (pins, addrs, grow) => { const m = Sc.missingPins(addrs, pins); return m.length ? [h('ul', { class: 'errs' }, h('li', { class: 'w' }, `${m.length} használt cím nincs meg ezen a PLC-n: ${m.slice(0, 4).join(', ')}${m.length > 4 ? ' …' : ''}`)), h('div', { class: 'row' }, h('button', { id: 'plc-grow', class: 'pri', title: 'Fiktív, szimulált PLC legfeljebb 512 bemenettel és 512 kimenettel. A program megmarad.', onclick: () => grow(m) }, 'Bővítés szimulált PLC-re (Táltos SIM)'))] : []; };
 function paneStudio(p) {
   const all = link.list(), c = link.cur;
-  p.append(h('h2', {}, 'Élő kapcsolat a Studióval'), h('p', {}, 'A PLC-programot a TaltosPLC Studio szimulátora futtatja. A Gyár folyamatosan küldi az érzékelők jeleit, és fogadja a kimeneteket, közben a Studióban megy a megfigyelés.'));
+  p.append(h('h2', {}, 'Élő kapcsolat a Studióval'), h('p', {}, 'A PLC-programot a TaltosPLC Studio szimulátora vagy a Studióhoz USB-n kapcsolt valódi PLC futtatja. A Gyár folyamatosan küldi az érzékelők jeleit, és fogadja a kimeneteket, közben a Studióban megy a megfigyelés.'));
   if (!c) {
-    const st = [...link.studios.values()], u = studioUrl();
-    p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, st.length ? 'A Studio nyitva van, de nincs benne PLC.' : 'Nem találok nyitott Studiót. Nyisd meg ugyanebben a böngészőben, egy másik ablakban.')),
-      h('div', { class: 'row' }, st.length ? h('button', { id: 'st-project', class: 'pri', onclick: () => sendProject(st[0].sid) }, 'A gép projektjének megnyitása a Studióban') : u ? h('button', { id: 'st-open', class: 'pri', onclick: () => window.open(u, '_blank', 'noopener') }, 'Studio megnyitása') : null), cpuField());
+    const st = [...link.studios.values()];
+    p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, st.length ? 'A Studio nyitva van, de nincs benne PLC.' : studioHint)),
+      h('div', { class: 'row' }, st.length ? h('button', { id: 'st-project', class: 'pri', onclick: () => sendProject(st[0].sid) }, 'A gép projektjének megnyitása a Studióban') : openStudio ? h('button', { id: 'st-open', class: 'pri', onclick: openStudio }, 'Studio megnyitása') : null), cpuField());
     return;
   }
   const key = (x) => x.sid + '|' + x.plc.id;
   p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, c.project), h('span', {}, 'PLC'),
     all.length > 1 ? h('select', { id: 'st-plc', onchange: (e) => { const [sid, id] = e.target.value.split('|'); link.choose(sid, id); A.scene.studio = { id: link.cur.plc.id, name: link.cur.plc.name }; autosave(); } }, all.map((x) => h('option', { value: key(x), selected: key(x) === key(c) }, `${x.plc.name} (${x.project})`))) : h('span', {}, c.plc.name),
-    h('span', {}, 'Típus'), h('span', { id: 'st-cpu' }, Sc.cpuName(c.plc.cpu) || '–'), h('span', {}, 'Állapot'), h('span', { class: 'st ' + (link.online ? link.state : '') }, link.online ? link.state : 'nincs kapcsolat')));
-  const w = { 'NINCS PROGRAM': 'A Studio szimulátorában még nincs program. A Studióban: célrendszer Szimulátor, majd Letöltés (Ctrl+L).', FOGLALT: 'Ezt a PLC-t már egy másik Gyár-ablak hajtja. Zárd be azt, vagy válassz másik PLC-t.', STOP: 'A CPU áll. Indítsd el a Studióban (RUN).', HIBA: 'A CPU hibára futott. Az okát a Studio mutatja.' }[link.state];
+    h('span', {}, 'Típus'), h('span', { id: 'st-cpu' }, Sc.cpuName(c.plc.cpu) || '–'), h('span', {}, 'Állapot'), h('span', { class: 'st ' + (link.online ? link.state : '') }, link.online ? link.state : 'nincs kapcsolat'), h('span', {}, 'Futtatja'), h('span', { id: 'st-driver' }, driverName(link))));
+  const w = linkHint(link);
   if (w) p.append(h('ul', { class: 'errs' }, h('li', { class: link.state === 'HIBA' ? '' : 'w' }, w)));
   p.append(...growHint(link.pins, Sc.usedAddrs(A.scene), (m) => link.grow(m)));
   const miss = Sc.ioList(A.scene).filter((r) => { const a = r.addr && Sc.bitAddr(r.addr, r.sig.dir); return a && !link.tagAt.has(a.text); }).length;
@@ -600,7 +610,7 @@ async function main() {
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioUrl, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });
+  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioHint, openStudio, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });
   const seen = new ResizeObserver((e) => { const b = e[0].devicePixelContentBoxSize; view.box = b ? [b[0].inlineSize, b[0].blockSize] : null; view.resize(); F.resize(); draw(); });
   try { seen.observe($('#stage'), { box: 'device-pixel-content-box' }); } catch (e) { seen.observe($('#stage')); }
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
@@ -614,6 +624,7 @@ async function main() {
   window.addEventListener('pagehide', () => link.send({ t: 'bye' }));
   setInterval(watchPlc, 1500);
   window.TaltosGyar = { A, walk: W, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, pumpHmi, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  if (DESK) DESK.onOpenFile(openDesktopFile);
   requestAnimationFrame((t) => { last = performance.now(); frame(t); });
 }
 main();

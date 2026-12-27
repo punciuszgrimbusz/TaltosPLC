@@ -53,6 +53,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `app/src/hmi.js` | HMI-objektumok rajzolása és futtatása (tervező, előnézet és a PLC-n futó oldal közös kódja), SHA-256, kihívás–válasz (`window.TPLC_HMI`) |
 | `app/src/vargrid.js` | változótáblák táblázatszerű szerkesztése (navigáció, kitöltés, sorok másolása, címválasztó), `window.TPLC_GRID` |
 | `app/src/colsize.js` | húzható oszlopszélességek minden fejléces táblázatban, `window.TPLC_COLS` |
+| `app/src/gyarreal.js` | valódi PLC a Gyárban: az USB-n kapcsolt lap a Gyár felé szimulátornak látszik (`TPLC_GYARREAL`, a UI-ban `GR`) |
 | `app/src/gyarlink.js` | élő kapcsolat a Táltos Gyárral, a Studio oldala (`window.TPLC_GYARLINK`, a UI-ban `GY`) |
 | `app/src/hmi_editor.js` | HMI-képernyőtervező, futtatási előnézet, HMI-letöltés, „Hálózat és felhasználók” ablak (`TPLC_HMIED(env)`) |
 | `app/src/hmi_runtime.html` | a PLC által kiszolgált webes HMI-oldal (bejelentkezés + képernyők); a build gzip-eli és a Studióba ágyazza |
@@ -62,7 +63,7 @@ mechatronikai mérnök – órákon és **otthoni automatizálásra is** haszná
 | `firmware/TaltosPLC_Runtime/tplc_hmimap.h` | a HMI-változótábla regisztertérképe (a PLC oldalán a panelhez) |
 | `firmware/TaltosIO_Nano/` | **Táltos IO-N**: Arduino Nano/Uno távoli I/O (Modbus RTU slave), `tio_slave.h` protokollmag |
 | `firmware/TaltosHMI_Panel/` | **natív HMI-panel firmware** (ESP32-S3, 7", LVGL): `thp_slave.h` protokollmag, `thp_ui.h` képernyők, `thp_board.h` kijelző/érintés |
-| `desktop/` | Electron keret (`select-serial-port` kezelés) |
+| `desktop/` | két Electron-alkalmazás egy mappában: Studio (`main.js`, `select-serial-port` kezelés) és Táltos Gyár (`gyar-main.js`, `gyar.builder.js`); közös híd: `bridge.js` |
 | `tools/build.js` | egyfájlos `dist/TaltosPLC.html` (ezt teszi ki a Pages, ezt csomagolja az Electron) |
 | `tools/fw_manifest.js` | CI: `merged.bin` → végéről levágott kép + `firmware/manifest.json` a Pages-re és az exe-be (a levágás miatt a LittleFS-en tárolt PLC-program megmarad) |
 
@@ -964,6 +965,17 @@ a raw.githubusercontent.com-ról (gh-pages ág), a sketch `fw.cpp`-ként (a ctag
 szűkül a hely: a partíciós séma váltása (pl. min_spiffs) a felhasználó döntése – a LittleFS (program, WiFi, felhasználók) törlődik, USB-s
 feltöltés kell.
 
+### Valódi PLC a Táltos Gyárban, asztali Táltos Gyár (Studio 0.30.0, fw 0.18.0, Gyár 0.13.0 – a felhasználó jóváhagyásával, 2026-12-27)
+**Szimulált folyamat** (`C_PROC` 0x57, **csak USB-n**: az `engCmdOk`-ban szándékosan nincs benne): 1 = adatcsere (`jelzők` bit0 = a valódi kimenetek is kapcsolnak, `db`, bemenetek, maszk), 0 = kilépés (STOP, autorun ki, vissza a lábakra), 2 = lekérdezés.
+Válasz: állapot, `procSt` (0 ki, 1 él, 2 a gép elhallgatott), CPU-állapot, ciklusszám, 64 bájt Q (RUN-on kívül 0). A maszkolt bemeneteket a PC adja (`procApply` a `readInputs` végén; a hardveres eseményeknél is), a többi a lábakról jön. 1,5 s csend → a maszkolt bemenetek 0-k,
+**de a lap soha nem áll vissza magától a lábakra**. Alatta a kimenetek, a Modbus-írások (RTU, TCP) és a PUT tiltva (`outsLive()` – új, kifelé író kód ezt nézze meg), hacsak a felhasználó nem kérte. Újraindulás = kilépés. `C_INFO` 220 bájt: @216 `procSt`, @217 élnek-e a kimenetek. Napló: `DE_PROC` (18).
+**Studio** = a híd: Gyár ↔ `gyarlink.js` ↔ `gyarreal.js` ↔ `link.procIo`. A `GR.sim` szimulátornak látszik, a memóriája a lap tükre; az adatcserét a Gyár üzenetei és egy 20 ms-os időzítő is hajtják (`kick`, egyszerre egy kérés), a megfigyelés ilyenkor kis kérésekkel olvas. HMI-elem: 100 ms-os olvasás, írás csak írható változóra.
+Másik lap nem veheti át (`realSel`). UI: online kártya → Táltos Gyár: `#btn-real-on`, `#btn-real-off`; szimulált üzemben maradt lapnál figyelmeztet (`#gy-left`, `#btn-real-end`). Bontáskor kilép.
+**Asztali Gyár**: `npx electron-builder --config gyar.builder.js` → `desktop/dist-gyar` (`TaltosGyar-<verzió>-telepito/hordozhato.exe`, a Release-ben verzió nélküli néven is; `.tgyar` és `.tfal` társítás). Két külön alkalmazás közt a BroadcastChannel nem megy át, ezért a `bridge.js` helyi nevesített csövön
+továbbítja (hálózati port nincs): az első nyitja, a többi rákapcsolódik, bezáráskor újra egymásra találnak.
+**Hardveres OB-k javítása** (fw 0.18.0): 64 lépésnél rövidebb, szabadon futó programnál a `hwPoll` soha nem futott le, így a hardveres OB-k nem indultak; most a ciklus elején is mintavételez.
+Teszt: `firmware_protocol.test.js` (`TPLC_GPIO_WIRE="ki,be"` = összekötött lábak), `tests/gyarreal.test.js`, `tests/ui_gyarreal.py`, `tests/bridge.test.js`, `tests/ui_desktop.js` (két valódi Electron; CI: Windowson). **Valódi lapon még nem próbált.**
+
 ### Invariánsok – ezeket ne törd el
 1. **A JS és a C++ VM viselkedése bitre azonos.** Ha új utasítást/opkódot adsz hozzá vagy módosítasz,
    mindkét helyen meg kell csinálni, és le kell futtatni a keresztellenőrzést. A számhordozó mindkét oldalon
@@ -1007,7 +1019,7 @@ bemenetek a Studióban kapcsolhatók. Bontás: `bye`, ill. 3 s (Studio) / 1,5 s 
 magától visszakapcsolódik. PLC-nként egy Gyár (a második FOGLALT). A gép ilyenkor mindig 1×-es, valós időben fut. **Háttérlap**: a böngésző a rejtett lap
 időzítőit lassítja, ezért a Gyár óráját Worker adja (`pump`), a Studio ciklusait pedig a beérkező üzenet is hajtja (mérve: mindkét irányban 1,00×).
 Átadás: `project` (a jelenet projektje, a Studio megerősítést kér) és `tags` (hiányzó PLC-változók). Az exe-ben a Gyár külön ablak (`app/gyar.html`,
-`createGyar`). Csak a szimulátort hajtja, a valódi PLC-t nem.
+`createGyar`). A valódi PLC-t a `gyarreal.js` köti be (lásd „Valódi PLC a Táltos Gyárban”).
 **Ütközésvizsgálat** (`collide.js`): a látható voxelek számítanak; a mozgó rész (lap, rúd) útja álló testtel nem, másik mozgó rész útjával fedhet át.
 Módosítás a `tryChange`-dzsel (új ütközésnél visszaáll, a régi jelenet meglévő átfedése nem akadály), húzásnál az utolsó szabad helyre ugrik vissza.
 **Új elemek és saját darabok** (Gyár 0.3.0, a felhasználó kérésére, 2026-12-23): görgős pálya (`gorgos`), görgős ív (`iv`, 90°, a test a kanyar
@@ -1089,12 +1101,13 @@ Teszt: `tests/factory.test.js`, `tests/gyakorlofal.test.js`, `tests/gyar_hmi.tes
 ## Tesztek (minden változtatás után)
 ```
 (cd factory && npm ci && npm run build) && node tests/factory.test.js && node tests/gyakorlofal.test.js && node tests/gyar_hmi.test.js && node tools/build.js && python3 tests/ui_factory.py /tmp/shots && python3 tests/ui_walk.py /tmp/shots && python3 tests/ui_gyarlink.py /tmp/shots && python3 tests/ui_gyakorlofal.py /tmp/shots && python3 tests/ui_gyar_hmi.py /tmp/shots && python3 tests/ui_gyar_klima.py /tmp/shots && python3 tests/ui_gyar_vezerlok.py /tmp/shots     # Táltos Gyár
-node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/link_serial.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js
+node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.js && node tests/link_serial.test.js && node tests/arduino_order.test.js && node tests/avrflash.test.js && node tests/bridge.test.js && node tests/gyarreal.test.js
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
 python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
-python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots && python3 tests/ui_inst.py /tmp/shots && python3 tests/ui_simcpu.py /tmp/shots && python3 tests/ui_simdev.py /tmp/shots && python3 tests/ui_spaces.py /tmp/shots && python3 tests/ui_devblocks.py /tmp/shots && python3 tests/ui_cols.py /tmp/shots && python3 tests/ui_ext.py /tmp/shots && python3 tests/ui_twoboards.py /tmp/shots && python3 tests/ui_tables.py /tmp/shots && python3 tests/ui_watch.py /tmp/shots
+python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots && python3 tests/ui_inst.py /tmp/shots && python3 tests/ui_simcpu.py /tmp/shots && python3 tests/ui_simdev.py /tmp/shots && python3 tests/ui_spaces.py /tmp/shots && python3 tests/ui_devblocks.py /tmp/shots && python3 tests/ui_cols.py /tmp/shots && python3 tests/ui_ext.py /tmp/shots && python3 tests/ui_twoboards.py /tmp/shots && python3 tests/ui_tables.py /tmp/shots && python3 tests/ui_watch.py /tmp/shots && python3 tests/ui_gyarreal.py /tmp/shots
+(cd desktop && npm install) && NODE_PATH=$(npm root -g) xvfb-run -a node tests/ui_desktop.js /tmp/shots     # a két asztali alkalmazás
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
 g++ -O1 -std=c++17 -Wall -I firmware/TaltosPLC_Runtime -I firmware/TaltosIO_Nano tests/tio_link.test.cpp -o tests/tio_link && tests/tio_link
 sh tests/panel_ui/run.sh /tmp/shots     # LVGL_DIR / AJ_DIR: az lvgl 9.2.2 és az ArduinoJson 7 forrása
@@ -1171,4 +1184,4 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
    projektet betöltve), utána a Studióval élő kapcsolat, majd 3D nézet ugyanarról a modellről, végül fizikai PLC USB-n.
    ✓ Gyár 0.1.0 (2026-12-23): a 2D-s lépés kimaradt (a felhasználó kérésére rögtön voxeles 3D), szabad építés, `.tgyar`, beépített PLC,
    válogatószalag. ✓ Gyár 0.2.0: élő kapcsolat a Studióval, ütközésvizsgálat. ✓ Gyár 0.3.0: görgős pályák, fordítóasztal, emelő,
-   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. ✓ Gyár 0.9.0: HMI-elem. ✓ Gyár 0.10.0: a szoba klímája (RS485-ös érzékelő, olajradiátor, párásító). ✓ Gyár 0.11.0: szellőztetés. ✓ Gyár 0.12.0: klímavezérlők ipari hálózaton, switch. Következő: analóg elemek, több elem, exe, fizikai PLC USB-n.
+   felső érzékelő, saját munkadarabok. ✓ Gyár 0.4.0: döntött pálya, színérzékelő. ✓ Gyár 0.5.0: Gyakorlófal (pneumatika, villamos bekötés). ✓ Gyár 0.6.0: további szelepek, rajzjelek, hangok a csarnokban. ✓ Gyár 0.7.0: szimulált, sok I/O-s PLC. ✓ Gyár 0.8.0: séta a csarnokban, járószintek, állítható jelzőoszlop. ✓ Gyár 0.9.0: HMI-elem. ✓ Gyár 0.10.0: a szoba klímája (RS485-ös érzékelő, olajradiátor, párásító). ✓ Gyár 0.11.0: szellőztetés. ✓ Gyár 0.12.0: klímavezérlők ipari hálózaton, switch. ✓ Gyár 0.13.0: Windows-alkalmazás, valódi PLC USB-n. Következő: analóg elemek, több elem.

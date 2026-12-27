@@ -3,6 +3,14 @@
 import T from '../../app/src/core.js';
 const CHANNEL = 'taltos.gyar.v1', N = 64, LOST = 1500, STALL = 300;     // STALL: ennél hosszabb megakadása a Gyárnak nem számít a Studio hallgatásának
 
+// az állapot magyarázata a PLC-lapon (üres, ha minden rendben); a gépet a Studio szimulátora vagy az USB-n kapcsolt valódi PLC hajtja
+export function linkHint(link) {
+  const real = link.real;
+  return { 'NINCS PROGRAM': 'A Studio szimulátorában még nincs program. A Studióban: célrendszer Szimulátor, majd Letöltés (Ctrl+L).', 'NINCS KAPCSOLAT': 'A Studio és a valódi PLC között nincs USB-kapcsolat. A gép bemenetei 0-k, a kapcsolat visszatérésekor folytatódik.',
+    FOGLALT: 'Ezt a PLC-t már egy másik Gyár-ablak hajtja. Zárd be azt, vagy válassz másik PLC-t.', STOP: real ? 'A valódi PLC áll. Indítsd el a Studióban (RUN).' : 'A CPU áll. Indítsd el a Studióban (RUN).', HIBA: 'A CPU hibára futott. Az okát a Studio mutatja.' }[link.state] || '';
+}
+export const driverName = (link) => (link.real ? 'valódi PLC, USB-n' : 'a Studio szimulátora');
+
 export class StudioLink {
   constructor(opts) {
     this.gid = 'g' + Math.random().toString(36).slice(2, 10); this.studios = new Map(); this.on = opts || {};
@@ -57,6 +65,7 @@ export class StudioLink {
   // ---- HMI-elemek ----
   get hmis() { return this.cur ? this.cur.plc.hmis || null : null; }      // null: a Studio régebbi, még nem ad HMI-listát
   get hmiKey() { return this.cur ? this.cur.sid + '|' + this.cur.plc.id : ''; }
+  get real() { return !!(this.cur && this.cur.plc.real); }                  // a gépet valódi PLC hajtja (Studio 0.30.0)
   get ready() { return this.online && this.state !== 'FOGLALT'; }
   hmi(cid, req, fn) { if (!this.cur) return; this.hmiFn.set(cid, fn); this.send(Object.assign({ t: 'hmi', sid: this.cur.sid, plc: this.cur.plc.id, cid }, req)); }
   // ---- a szimuláció felé ----

@@ -11,6 +11,7 @@ import { FalView, BASE, PAL } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { HmiSet, NO_PLC, hmiOptions } from '../hmi.js';
 import { bitAddr, cpuName } from '../scene.js';
+import { linkHint, driverName } from '../studio.js';
 
 const AUTOSAVE = 'taltosgyar.fal.v1', AMPS = 'taltosgyar.fal.aram.v1', COLORS = ['#3f86d8', '#22272b', '#d23a30', '#2f62c8', '#37a551', '#e58a1c', '#e0b51c', '#8a5fc7', '#7a4a26', '#e8e6de'];
 const fmt = (v, n = 1) => v.toFixed(n).replace('.', ','), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -322,10 +323,10 @@ export function createFal(env) {
   function panePlc(p) {
     const plc = Mo.plcItem(F.doc); if (!plc) p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, 'Nincs PLC a falon. Tégy fel egyet a „Villamos ellátás és PLC” csoportból.')));
     if (F.doc.mode === 'studio') {
-      const all = link.list(), c = link.cur, st = [...link.studios.values()], u = env.studioUrl(); p.append(h('h2', {}, 'Élő kapcsolat a Studióval'), h('p', {}, 'A falon lévő PLC programját a TaltosPLC Studio szimulátora futtatja, közben ott megy a megfigyelés. Csak az a jel jut át, amelyet itt vezetékkel bekötöttél.'));
-      if (!c) { p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, st.length ? 'A Studio nyitva van, de nincs benne PLC.' : 'Nem találok nyitott Studiót. Nyisd meg ugyanebben a böngészőben, egy másik ablakban.')), h('div', { class: 'row' }, st.length ? btn('st-project', 'A fal projektjének megnyitása a Studióban', () => sendProject(st[0].sid), { class: 'pri', disabled: !plc }) : u ? btn('st-open', 'Studio megnyitása', () => window.open(u, '_blank', 'noopener'), { class: 'pri' }) : null)); return; }
-      const kk = (x) => x.sid + '|' + x.plc.id; p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, c.project), h('span', {}, 'PLC'), all.length > 1 ? h('select', { id: 'st-plc', onchange: (e) => { const [sid, id] = e.target.value.split('|'); link.choose(sid, id); F.doc.studio = { id: link.cur.plc.id, name: link.cur.plc.name }; autosave(); } }, all.map((x) => h('option', { value: kk(x), selected: kk(x) === kk(c) }, `${x.plc.name} (${x.project})`))) : h('span', {}, c.plc.name), h('span', {}, 'Típus'), h('span', { id: 'st-cpu' }, cpuName(c.plc.cpu) || '–'), h('span', {}, 'Állapot'), h('span', { class: 'st ' + (link.online ? link.state : '') }, link.online ? link.state : 'nincs kapcsolat')));
-      const w = { 'NINCS PROGRAM': 'A Studio szimulátorában még nincs program. A Studióban: célrendszer Szimulátor, majd Letöltés (Ctrl+L).', FOGLALT: 'Ezt a PLC-t már egy másik Gyár-ablak hajtja.', STOP: 'A CPU áll. Indítsd el a Studióban (RUN).', HIBA: 'A CPU hibára futott. Az okát a Studio mutatja.' }[link.state]; if (w) p.append(h('ul', { class: 'errs' }, h('li', { class: link.state === 'HIBA' ? '' : 'w' }, w)));
+      const all = link.list(), c = link.cur, st = [...link.studios.values()]; p.append(h('h2', {}, 'Élő kapcsolat a Studióval'), h('p', {}, 'A falon lévő PLC programját a TaltosPLC Studio szimulátora vagy az USB-n kapcsolt valódi PLC futtatja, közben ott megy a megfigyelés. Csak az a jel jut át, amelyet itt vezetékkel bekötöttél.'));
+      if (!c) { p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, st.length ? 'A Studio nyitva van, de nincs benne PLC.' : env.studioHint)), h('div', { class: 'row' }, st.length ? btn('st-project', 'A fal projektjének megnyitása a Studióban', () => sendProject(st[0].sid), { class: 'pri', disabled: !plc }) : env.openStudio ? btn('st-open', 'Studio megnyitása', env.openStudio, { class: 'pri' }) : null)); return; }
+      const kk = (x) => x.sid + '|' + x.plc.id; p.append(h('div', { class: 'stat' }, h('span', {}, 'Projekt'), h('span', {}, c.project), h('span', {}, 'PLC'), all.length > 1 ? h('select', { id: 'st-plc', onchange: (e) => { const [sid, id] = e.target.value.split('|'); link.choose(sid, id); F.doc.studio = { id: link.cur.plc.id, name: link.cur.plc.name }; autosave(); } }, all.map((x) => h('option', { value: kk(x), selected: kk(x) === kk(c) }, `${x.plc.name} (${x.project})`))) : h('span', {}, c.plc.name), h('span', {}, 'Típus'), h('span', { id: 'st-cpu' }, cpuName(c.plc.cpu) || '–'), h('span', {}, 'Állapot'), h('span', { class: 'st ' + (link.online ? link.state : '') }, link.online ? link.state : 'nincs kapcsolat'), h('span', {}, 'Futtatja'), h('span', { id: 'st-driver' }, driverName(link))));
+      const w = linkHint(link); if (w) p.append(h('ul', { class: 'errs' }, h('li', { class: link.state === 'HIBA' ? '' : 'w' }, w)));
       p.append(...env.growHint(link.pins, Mo.wallIo(F.doc).filter((r) => r.wired).map((r) => r.addr), (a) => link.grow(a)));
       const m = missing().length; p.append(h('div', { class: 'row' }, btn('st-tags', m ? `${m} jel felvétele PLC-változóként` : 'Minden bekötött jelnek van PLC-változója', sendTags, { class: m ? 'pri' : '', disabled: !m }), btn('st-project', 'A fal projektjének megnyitása a Studióban', () => sendProject(c.sid), { disabled: !plc }))); return;
     }
@@ -377,6 +378,6 @@ export function createFal(env) {
   return Object.assign(F, {
     enter() { F.on = true; $('#app').classList.add('fal'); env.scale(FINES[Q.fine][0]); Q.was = 0; eco(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
     leave() { shutPop(); cancel(); if (document.pointerLockElement) document.exitPointerLock(); F.on = false; showFps(); env.scale(1); F.keys.clear(); F.sel = null; $('#app').classList.remove('fal', 'walk'); $('#hud').className = 'hud'; snd.quiet(); link.end(); },
-    pump, draw, tune, refresh, render, key, load, setMode, setWalk, cancel, resize: () => V && V.resize(), linkChanged: () => { if (F.on && V) render(); }, live: () => !!Mo.plcItem(F.doc), model: Mo, parts: PARTS, examples: EXAMPLES, touched, track, pick: () => F.aim, neat, home,
+    pump, draw, tune, refresh, render, key, load, confirmLose, setMode, setWalk, cancel, resize: () => V && V.resize(), linkChanged: () => { if (F.on && V) render(); }, live: () => !!Mo.plcItem(F.doc), model: Mo, parts: PARTS, examples: EXAMPLES, touched, track, pick: () => F.aim, neat, home,
   });
 }
