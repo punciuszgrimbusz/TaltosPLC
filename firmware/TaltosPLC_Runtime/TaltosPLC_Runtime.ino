@@ -53,7 +53,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.16.1"
+#define TPLC_FW_VERSION "0.16.2"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -498,7 +498,11 @@ static void statusLed() {
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
 // Remanens adatok: a megjelölt M- és DB-tartományok a flash-be (LittleFS) kerülnek, induláskor visszatöltődnek.
-// Fájl: 'RTD1' sig(u32) len(u32) crc(u32) adat. Atomikus csere: ideiglenes fájl + átnevezés.
+// Fájl: 'RTD1' sig(u32) len(u32) crc(u32) adat. Atomikus csere: ideiglenes fájl + átnevezés (a régi fájlt előtte nem töröljük,
+// különben egy pont akkor jövő áramszünet a remanens adatot is elvinné).
+// Az időközönkénti mentés háttértaszkban fut (0.16.2): a LittleFS naplója mentésenként nő, és ha egy blokkja betelt, a tömörítés
+// valódi C6C-n 246 ms-ig tartott, addig a ciklus állt. A háttérmentés csak egy-egy flash-műveletre akasztja meg a ciklust.
+// A retainBuf mentés közben a háttértaszké: a loop előbb megvárja (retainWait).
 // --------------------------------------------------------------------------
 static uint8_t retainBuf[4096];
 static uint32_t retainGather() {
@@ -524,29 +528,97 @@ static void retainScatter(const uint8_t *src, uint32_t total) {
 }
 static void putLE32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 static uint32_t getLE32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
-// force: mentés akkor is, ha az időköz még nem telt le (STOP, letöltés, tápkimaradás)
+enum : uint8_t { RJ_IDLE = 0, RJ_RUN = 1, RJ_DONE = 2 };
+static volatile uint8_t retainJob = RJ_IDLE;
+static uint32_t rjLen = 0, rjCrc = 0, rjSig = 0, rjUs = 0;   // a mentés adatai; RJ_RUN alatt a háttértaszk használja
+static bool rjOk = false, rjForce = false;
+static bool retainBusy() { return retainJob == RJ_RUN; }
+static void retainWrite() {
+  uint8_t hdr[16] = { 'R', 'T', 'D', '1' };
+  putLE32(hdr + 4, rjSig); putLE32(hdr + 8, rjLen); putLE32(hdr + 12, rjCrc);
+  uint32_t w0 = diagTick();   // FreeRTOS-ütem (ms): a háttértaszk nem hívhatja a loop monoton óráját
+  rjOk = false;
+  File f = LittleFS.open(RETAIN_TMP, "w");
+  if (f) {
+    bool ok = f.write(hdr, 16) == 16 && f.write(retainBuf, rjLen) == rjLen;
+    f.close();
+    rjOk = ok && LittleFS.rename(RETAIN_TMP, RETAIN_FILE);
+  }
+  rjUs = (diagTick() - w0) * 1000u;
+}
+// a befejezett mentés eredménye (a loop hívja)
+static void retainDone() {
+  if (retainJob != RJ_DONE) return;
+  __sync_synchronize();
+  if (rjOk) { retainLastCrc = rjCrc; retainDirtyKnown = true; }
+  diagAdd(DE_RETAIN, rjOk ? 0 : 1, rjForce ? 1 : 2, rjUs, rjLen);   // b: 1 azonnali (a ciklus megvárta), 2 a háttérben
+  retainJob = RJ_IDLE;
+}
+#if TPLC_NET
+static TaskHandle_t retainTaskH = nullptr;
+static void retainTask(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (retainJob != RJ_RUN) continue;
+    __sync_synchronize();
+    retainWrite();
+    __sync_synchronize();
+    retainJob = RJ_DONE;
+  }
+}
+// csak akkor jön létre, ha van remanens adat (6 kB verem); ha nincs rá memória, a mentés a régi módon, a loopban fut
+static bool retainStart() {
+  if (!retainTaskH) {
+#if CONFIG_FREERTOS_UNICORE
+    xTaskCreate(retainTask, "tplc_ret", 6144, nullptr, 1, &retainTaskH);   // a PLC-ciklus (2) alatt
+#else
+    xTaskCreatePinnedToCore(retainTask, "tplc_ret", 6144, nullptr, 1, &retainTaskH, 0);
+#endif
+  }
+  if (!retainTaskH) return false;
+  __sync_synchronize();
+  retainJob = RJ_RUN;
+  xTaskNotifyGive(retainTaskH);
+  return true;
+}
+static void retainPoll() { retainDone(); }
+#else
+// PC-s teszt: a „háttérmentés” TPLC_RETAIN_MS (alap 5) ms múlva készül el, addig a ciklus fut
+static uint32_t rjAt = 0;
+static bool retainStart() { retainJob = RJ_RUN; rjAt = millis(); return true; }
+static void retainPoll() {
+  static const char *e = getenv("TPLC_RETAIN_MS");
+  if (retainJob == RJ_RUN && millis() - rjAt >= (uint32_t)(e ? atoi(e) : 5)) { retainWrite(); retainJob = RJ_DONE; }
+  retainDone();
+}
+#endif
+// a folyamatban lévő háttérmentés megvárása (STOP, letöltés, tápkimaradás, MRES előtt)
+static void retainWait() {
+  while (retainJob != RJ_IDLE) {
+    retainPoll();
+    if (retainJob != RJ_IDLE) { esp_task_wdt_reset(); delay(1); }
+  }
+}
+// force: mentés akkor is, ha az időköz még nem telt le (STOP, letöltés, tápkimaradás) – ez a visszatérés előtt a flash-ben van
 static void retainSave(bool force) {
-  if (!hasProg || !info.retainCount) return;
+  if (force) retainWait();
+  if (!hasProg || !info.retainCount || retainJob != RJ_IDLE) return;
   uint32_t now = monoMs();
   if (!force && (uint32_t)(now - retainLastSave) < (uint32_t)(info.retainSaveS ? info.retainSaveS : 10) * 1000u) return;
   retainLastSave = now;
   uint32_t n = retainGather();
   uint32_t c = crc32(retainBuf, n);
   if (retainDirtyKnown && c == retainLastCrc) return;   // nincs változás: nem koptatjuk a flash-t
-  uint8_t hdr[16] = { 'R', 'T', 'D', '1' };
-  putLE32(hdr + 4, info.retainSig); putLE32(hdr + 8, n); putLE32(hdr + 12, c);
-  uint64_t w0 = monoUs();
-  File f = LittleFS.open(RETAIN_TMP, "w");
-  if (!f) return;
-  bool ok = f.write(hdr, 16) == 16 && f.write(retainBuf, n) == n;
-  f.close();
-  if (!ok) { diagAdd(DE_RETAIN, 1, force, (uint32_t)(monoUs() - w0), n); return; }
-  LittleFS.remove(RETAIN_FILE);
-  if (LittleFS.rename(RETAIN_TMP, RETAIN_FILE)) { retainLastCrc = c; retainDirtyKnown = true; }
-  diagAdd(DE_RETAIN, 0, force, (uint32_t)(monoUs() - w0), n);   // a flash-írás ideje (ezalatt a ciklus áll)
+  rjLen = n; rjCrc = c; rjSig = info.retainSig; rjForce = force;
+  if (!force && retainStart()) return;
+  retainWrite();
+  rjForce = true;
+  retainJob = RJ_DONE;
+  retainDone();
 }
 // visszatöltés: csak ha az aláírás (a remanens elrendezés) egyezik
 static void retainRestore() {
+  retainWait();
   retainDirtyKnown = false;
   if (!info.retainCount) return;
   File f = LittleFS.open(RETAIN_FILE, "r");
@@ -561,7 +633,7 @@ static void retainRestore() {
   }
   f.close();
 }
-static void retainClear() { LittleFS.remove(RETAIN_FILE); retainDirtyKnown = false; }
+static void retainClear() { retainWait(); LittleFS.remove(RETAIN_FILE); retainDirtyKnown = false; }
 
 // ADS1115: egyszeri átalakítás indítása (OS=1, MUX = AINx–GND, PGA ±2,048 V, single-shot, 250 SPS, komparátor ki)
 static bool adsStart(const AixCh &c) {
@@ -2520,7 +2592,7 @@ void loop() {
   { // a loop két köre közötti szünet (más taszk foglalta a processzort, vagy flash-művelet)
     uint64_t t = monoUs();
     static DiagRate rl = { 0, 0 };
-    if (loopEndUs && t - loopEndUs > 30000 && diagRateOk(rl)) diagAdd(DE_LOOPGAP, netBusyNow(), netStatus, (uint32_t)(t - loopEndUs), 0);
+    if (loopEndUs && t - loopEndUs > 30000 && diagRateOk(rl)) diagAdd(DE_LOOPGAP, netBusyNow() ? 1 : retainBusy() ? 3 : 0, netStatus, (uint32_t)(t - loopEndUs), 0);
   }
   CRUMB_LOOP(1); pollSerial();
   CRUMB_LOOP(2); serviceMailbox();
@@ -2543,7 +2615,7 @@ void loop() {
     if (minCycleMs == 0 || (uint32_t)(now - lastCycleMs) >= minCycleMs) {
       worked = true;
       lastCycleMs = now;
-      bool busy0 = netBusyNow();
+      bool busy0 = netBusyNow(), save0 = retainBusy();
       uint64_t t0 = monoUs();
       wdStartUs = t0;
       readInputs();
@@ -2553,10 +2625,11 @@ void loop() {
       cycleLastUs = (uint32_t)(t1 - t0);
       uint32_t wdUs = (uint32_t)(t1 - wdStartUs);   // RE_TRIGR után csak az újraindítás óta eltelt idő számít
       bool netBusy = busy0 || netBusyNow();
-      // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak – kivéve, ha a WiFi-rádió indítása
+      bool saving = save0 || retainBusy();         // a háttérben futó remanens mentés flash-művelete megállíthatta a ciklust
+      // ciklusidő-felügyelet: túllépéskor a CPU leáll, a kimenetek kikapcsolnak – kivéve, ha a WiFi-rádió indítása vagy a remanens mentés
       // foglalta a processzort (és a ciklus 1 s alatt maradt): ezt csak számoljuk
       if (ok && maxCycleMs && wdUs > (uint32_t)maxCycleMs * 1000u) {
-        if (netBusy && cycleLastUs < NETBUSY_MAX_US) sysOverruns++;
+        if ((netBusy || saving) && cycleLastUs < NETBUSY_MAX_US) sysOverruns++;
         // időhiba-OB (OB80, fw 0.13.0): az első túllépésnél a CPU RUN-ban marad és az OB80 fut; a kétszeres
         // ciklusidőn túl (az iparban is) mindenképp leáll
         else if (vm.hasTimeErrOb() && wdUs <= (uint32_t)maxCycleMs * 2000u) { vm.timeError(1, 1); timeErrs++; diagAdd(DE_LONGCYC, 2, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u); }
@@ -2578,9 +2651,9 @@ void loop() {
       }
       if (cycleLastUs > cycleMaxUs) { cycleMaxUs = cycleLastUs; cycleMaxAtMs = millis(); cycleMaxNet = netBusy; }
       if (cycleLastUs > diagWinMaxUs) diagWinMaxUs = cycleLastUs;
-      // 20 ms fölötti ciklus a naplóba (legfeljebb 5/s): a = WiFi-átkapcsolás közben, b = hálózati állapot
+      // 20 ms fölötti ciklus a naplóba (legfeljebb 5/s): a = 1 WiFi-átkapcsolás, 3 remanens mentés közben, b = hálózati állapot
       static DiagRate rc = { 0, 0 };
-      if (cycleLastUs > 20000 && diagRateOk(rc)) diagAdd(DE_LONGCYC, netBusy, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u);
+      if (cycleLastUs > 20000 && diagRateOk(rc)) diagAdd(DE_LONGCYC, netBusy ? 1 : saving ? 3 : 0, netStatus, cycleLastUs, (uint32_t)maxCycleMs * 1000u);
       scanCount++;
       if (state == ST_RUN) retainSave(false);   // változáskor, legfeljebb a beállított időközönként
     }
@@ -2595,6 +2668,7 @@ void loop() {
     if (hasProg && now - lastIn >= 20) { lastIn = now; readInputs(); }
   }
   if (netCore.identReq) { netCore.identReq = false; identStart(); }   // a hálózati taszk kérte (POST /api/ident)
+  retainPoll();
   statusLed();
   // diagnosztika: állapotváltás, 30 s-os statisztika
   CRUMB_LOOP(5);

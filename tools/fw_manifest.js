@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const BOARDS = {
   esp32c6: { chip: 'ESP32-C6', profiles: ['esp32c6-supermini'] },
   esp32c3: { chip: 'ESP32-C3', profiles: ['esp32c3-supermini'] },
-  esp32s3: { chip: 'ESP32-S3', profiles: ['esp32s3-devkit'] },
+  esp32s3: { chip: 'ESP32-S3', profiles: ['esp32s3-devkit', 'taltos-s3'] },
   esp32: { chip: 'ESP32', profiles: ['esp32-devkit'] },
 };
 

@@ -2292,7 +2292,12 @@
   // egyszerű mezőkhöz (tulajdonságok, megfigyelőtábla): kiválasztáskor change esemény
   function withSuggest(input, want) {
     input.setAttribute('autocomplete', 'off');
-    const sg = attachSuggest(input, { want, onPick: (text) => { input.value = text; input.dispatchEvent(new Event('change')); } });
+    // a listából választott értéket azonnal jelezzük; a böngésző a mező elhagyásakor (újrarajzoláskor) ugyanarra még egyszer
+    // „change”-et küldene – ezt elnyeljük, különben pl. a megfigyelőtábla új sora kétszer kerülne be
+    let picked = null;
+    const sg = attachSuggest(input, { want, onPick: (text) => { input.value = picked = text; input.dispatchEvent(new Event('change')); } });
+    input.addEventListener('input', () => { picked = null; });
+    input.addEventListener('change', (e) => { if (e.isTrusted && picked !== null && input.value === picked) e.stopImmediatePropagation(); }, true);
     // kattintásra is lenyílik (nem csak gépelésre) – Studio 0.6.8, a felhasználó kérésére (HMI-tervező, tulajdonságok)
     input.addEventListener('click', () => { if (!sg.open) sg.toggle(); });
     return input;
@@ -4286,6 +4291,7 @@
     });
     const newRow = h('tr', { class: 'new' }, h('td', { class: 'num' }, '+'), h('td', { colspan: 9 }, withSuggest(h('input', { placeholder: '<Új sor – változónév vagy cím, pl. "Start" vagy %MW10>', onchange: (e) => {
       const v = normalizeOperand(e.target.value, 'op'); if (!v) return;
+      e.target.value = '';   // egy beírás = egy sor
       mutate(() => w.rows.push({ op: v, fmt: 'DEC', modify: '' }));
     } }))));
     ed.append(
@@ -4781,6 +4787,7 @@
   const RESET_REASONS = { 0: 'ismeretlen', 1: 'bekapcsolás', 2: 'külső reset (EN gomb)', 3: 'szoftveres újraindítás', 4: 'összeomlás (panic)', 5: 'megszakítás-watchdog', 6: 'feladat-watchdog', 7: 'egyéb watchdog', 8: 'mélyalvásból', 9: 'tápfeszültség-esés (brownout)', 10: 'SDIO', 11: 'USB', 12: 'JTAG', 13: 'eFuse', 14: 'tápzavar', 15: 'CPU-lefagyás' };
   const NET_ST = ['ki', 'kapcsolódik', 'kapcsolódva', 'saját hálózat'];
   const i8 = (v) => ((v & 255) << 24) >> 24;
+  const DG_WHY = { 1: 'WiFi-átkapcsolás közben', 2: 'időhiba-OB (OB80) futott', 3: 'remanens mentés közben' };
   function dgText(e) {
     switch (e.type) {
       case 1: return 'Indulás – oka: ' + (RESET_REASONS[e.a] || e.a);
@@ -4788,12 +4795,12 @@
       case 3: { const dl = (e.d - e.c) | 0;
         if (e.a === 1) return `Rendszeróra-ugrás (esp_timer): vissza ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms – az óravédő visszaállította`;
         return `Rendszeróra-ugrás: ${dl < 0 ? 'vissza' : 'előre'} ${Math.abs(dl / 1000).toLocaleString('hu-HU')} ms (micros ${e.c} → ${e.d}) – kiszűrve`; }
-      case 4: return `Hosszú ciklus: ${(e.c / 1000).toFixed(1)} ms (határ ${e.d / 1000} ms)` + (e.a ? ' – WiFi-átkapcsolás közben' : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
-      case 5: return `A loop ${(e.c / 1000).toFixed(1)} ms-ig nem futott` + (e.a ? ' (WiFi-átkapcsolás közben)' : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
+      case 4: return `Hosszú ciklus: ${(e.c / 1000).toFixed(1)} ms (határ ${e.d / 1000} ms)` + (DG_WHY[e.a] ? ' – ' + DG_WHY[e.a] : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
+      case 5: return `A loop ${(e.c / 1000).toFixed(1)} ms-ig nem futott` + (DG_WHY[e.a] ? ` (${DG_WHY[e.a]})` : '') + `, WiFi: ${NET_ST[e.b] || e.b}`;
       case 6: return 'WiFi: ' + ({ 1: `kapcsolódva, IP ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}, jel ${i8(e.b)} dBm`, 2: 'kapcsolat megszakadt', 3: 'saját hálózat bekapcsolva', 4: 'saját hálózat kikapcsolva', 5: `saját hálózaton ${e.b} eszköz`, 6: 'keresés indul', 7: `keresés kész: ${e.b === 0xFFFF ? 'sikertelen' : e.b + ' hálózat'}, ${e.c} ms`, 8: `beállítás alkalmazva (jelzők 0x${e.b.toString(16)})`, 9: 'saját hálózat indítása SIKERTELEN',
         10: e.b === 1 ? `IP-cím a projektből: ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}` : 'eszköznév a projektből',
         11: `online kiosztás: ${e.b & 1 ? 'IP-cím ' + (e.c ? [e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.') : 'DHCP') : ''}${e.b & 2 ? ' eszköznév' : ''}` }[e.a] || 'esemény ' + e.a);
-      case 7: return `Remanens mentés: ${e.d} bájt, ${(e.c / 1000).toFixed(1)} ms` + (e.b ? ' (azonnali)' : '') + (e.a ? ' – SIKERTELEN' : '');
+      case 7: return `Remanens mentés: ${e.d} bájt, ${(e.c / 1000).toFixed(1)} ms` + (e.b === 1 ? ' (azonnali)' : e.b === 2 ? ' (a háttérben)' : '') + (e.a ? ' – SIKERTELEN' : '');
       case 8: return `30 s: CPU ${['STOP', 'RUN', 'HIBA'][e.a] || e.a}, ${Math.round(e.c / 30).toLocaleString('hu-HU')} ciklus/s, max. ciklus ${(e.d / 1000).toFixed(2)} ms, WiFi: ${NET_ST[e.b & 255] || e.b & 255}` + (e.b >> 8 ? `, ${e.b >> 8} eszköz a saját hálózaton` : '');
       case 11: {
         const L = { 1: 'soros parancs', 2: 'HMI-postafiók', 3: 'analóg (I2C)', 4: 'PLC-ciklus', 5: 'diagnosztika', 6: 'átadás a hálózatnak' };
@@ -8382,7 +8389,8 @@
     const fill = () => {
       sel.innerHTML = '';
       const boards = (man && man.m.boards) || {};
-      const wanted = preselect && boards[preselect] ? preselect : Object.keys(boards).find((k) => S.project && (boards[k].profiles || []).includes(S.project.device.profile));
+      const wanted = preselect && boards[preselect] ? preselect : Object.keys(boards).find((k) => S.project && (boards[k].profiles || []).includes(S.project.device.profile))
+        || Object.keys(boards).find((k) => prof.chip && !boards[k].panel && boards[k].chip === prof.chip);   // hordozólapos CPU: a lapka dönt
       for (const [k, b] of Object.entries(boards)) sel.append(h('option', { value: k, selected: k === wanted }, b.name ? `${b.chip}  –  ${b.name} ${b.version || ''}` : `${b.chip}  –  TaltosPLC Runtime ${man.m.version}`));
       sel.append(h('option', { value: '@file' }, 'Saját firmware-fájl (.bin)…'));
       if (!man) { sel.value = '@file'; verLine.textContent = 'A firmware-lista nem érhető el (nincs internet?). Válassz egy TaltosPLC-<lap>.merged.bin fájlt.'; }
@@ -8398,32 +8406,32 @@
     const run = async () => {
       if (!FL) { toast('A feltöltő modul hiányzik.', 'err'); return; }
       if (!('serial' in navigator)) { addLog('Ez a böngésző nem támogatja az USB (Web Serial) kapcsolatot. Használd a Chrome-ot, az Edge-et vagy az asztali alkalmazást.'); return; }
-      let img, expectChip = null, label, isPanel = false;
+      const own = sel.value === '@file' || !sel.value, board = own ? null : man.m.boards[sel.value];
+      const expectChip = board ? board.chip : null, label = board ? board.file : customName, isPanel = !!(board && board.panel);
+      if (own) {
+        if (!customImg) { custom.click(); return; }
+        if (customImg[0] !== 0xE9 && !(customImg.length > 0x1000 && customImg[0x1000] === 0xE9)) { addLog('Ez nem ESP32 firmware-kép (merged.bin kell, ami a 0x0 címtől indul).'); return; }
+      }
+      // a portot mindig a felhasználó választja: a legutóbb használt port másik lapé is lehet (két lapnál a rossz lap került letöltő módba).
+      // Rögtön a kattintás után kérjük, mert a böngésző csak akkor engedi.
+      let port;
       try {
-        if (sel.value === '@file' || !sel.value) {
-          if (!customImg) { custom.click(); return; }
-          img = customImg; label = customName;
-          if (img[0] !== 0xE9 && !(img.length > 0x1000 && img[0x1000] === 0xE9)) { addLog('Ez nem ESP32 firmware-kép (merged.bin kell, ami a 0x0 címtől indul).'); return; }
-        } else {
-          const b = man.m.boards[sel.value];
-          expectChip = b.chip; label = b.file; isPanel = !!b.panel;
-          addLog(`Firmware letöltése: ${b.file}…`);
-          img = await fwFetch(man.base, b.file, true);
-          if (b.md5 && FL.md5Hex(img) !== b.md5) throw new Error('A letöltött firmware sérült (MD5 eltérés). Próbáld újra.');
-        }
-      } catch (e) { addLog('Hiba: ' + e.message); return; }
+        try { port = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
+        catch (e) { if (e.name !== 'NotFoundError') throw e; port = await navigator.serial.requestPort(); }
+      } catch (e) { addLog(e.name === 'NotFoundError' ? 'Nem választottál portot.' : 'Hiba: ' + e.message); return; }
+      // a panel külön eszköz: soha nem a PLC portjára (és a PLC-kapcsolat sem bomlik miatta)
+      if (isPanel && S.link && port === S.port) { addLog('Ez a PLC portja – a panelt a saját USB-kábelén csatlakoztasd.'); return; }
 
       setBusy(true); done = false; connBtn.style.display = 'none'; goBtn.className = 'btn pri';
       avrBusy++;   // közben az automatikus visszakapcsolódás nem nyúl a portokhoz
       try {
-        // a panel külön eszköz: soha nem a PLC portjára (és a PLC-kapcsolat sem bomlik miatta)
-        if (S.link && !isPanel) { addLog('Az online kapcsolatot bontom (a port kell a feltöltéshez).'); await disconnectPlc(); }
-        let port = !isPanel && S.port && (await navigator.serial.getPorts()).includes(S.port) ? S.port : null;
-        if (!port) {
-          try { port = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
-          catch (e) { if (e.name === 'NotFoundError') { try { port = await navigator.serial.requestPort(); } catch (e2) { addLog('Nem választottál portot.'); return; } } else throw e; }
+        let img = customImg;
+        if (board) {
+          addLog(`Firmware letöltése: ${board.file}…`);
+          img = await fwFetch(man.base, board.file, true);
+          if (board.md5 && FL.md5Hex(img) !== board.md5) throw new Error('A letöltött firmware sérült (MD5 eltérés). Próbáld újra.');
         }
-        if (isPanel && S.link && port === S.port) { addLog('Ez a PLC portja – a panelt a saját USB-kábelén csatlakoztasd.'); return; }
+        if (S.link && !isPanel) { addLog('Az online kapcsolatot bontom (a port kell a feltöltéshez).'); await disconnectPlc(); }
         const vid = port.getInfo().usbVendorId;
         addLog(`Port: USB ${vid ? vid.toString(16).padStart(4, '0') : '?'} · ${label} (${img.length} bájt)`);
         await stopTrying(); await LINK.freePort(port);   // egy félbemaradt visszakapcsolódás még foghatja
