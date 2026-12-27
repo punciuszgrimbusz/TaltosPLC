@@ -21,11 +21,12 @@ const load = (p, n) => p.evaluate(() => new Promise((res) => {
   const B = await run('gyar-main.js'), gy = await B.firstWindow(); watch(gy); await gy.waitForFunction('window.TaltosGyar', null, { timeout: 60000 });
   await gy.click('#m-studio'); await gy.waitForFunction("TaltosGyar.A.link.cur", null, { timeout: 10000 }); ok('a külön telepített Gyár megtalálja a telepített Studiót: ' + await gy.evaluate('TaltosGyar.A.link.cur.plc.name'));
   await load(st, 'Studio'); await load(gy, 'Gyár');
-  // a próba a kapcsolatról szól, nem a rajzolás sebességéről: GPU nélküli gépen a kisebb ablak hagy időt a programnak
-  await B.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600)); await gy.waitForTimeout(300); await load(gy, 'Gyár, kis ablak');
+  // GPU nélküli gépen a 3D-rajzolást a processzor végzi, és Windowson minden mást kiéheztet (mérve: a főfolyamat is 5 s-ra megállt, rajzolás nélkül
+  // 100 üzenet/s). A próba a két alkalmazás kapcsolatáról szól, ezért itt másodpercenként csak egy kép készül.
+  await gy.evaluate(() => { const r = window.TaltosGyar.view.r, f = r.render.bind(r); let t = 0; r.render = (...a) => { const n = performance.now(); if (n - t > 1000) { t = n; f(...a); } }; });
   // egy szimulált program a Studióban, a gép a másik alkalmazásban
   await gy.click('#st-project'); await st.click('.modal button:has-text("Megnyitás")'); await gy.waitForFunction("TaltosGyar.A.link.state === 'NINCS PROGRAM' && TaltosGyar.A.link.cur.plc.tags.length === 13");
-  await st.keyboard.press('Control+l'); await st.click('button:has-text("Betöltés")'); await gy.waitForFunction("TaltosGyar.A.link.state === 'RUN'"); await load(gy, 'Gyár, indítás előtt'); await gy.click('#play');
+  await st.keyboard.press('Control+l'); await st.click('button:has-text("Betöltés")'); await gy.waitForFunction("TaltosGyar.A.link.state === 'RUN'"); await gy.click('#play');
   await st.waitForFunction('TaltosStudio.S.sim.vm.getBit(0, 0, 1) === 1');
   const press = (d) => gy.evaluate((v) => { const G = window.TaltosGyar.A; G.sim.press(G.scene.elems.find((e) => e.name === 'Start').id, v); }, d);
   await press(true); await st.waitForFunction('TaltosStudio.S.sim.vm.getBit(1, 0, 3) === 1'); await press(false); await gy.waitForFunction('TaltosGyar.A.sim.spawned > 0', null, { timeout: 30000 });
