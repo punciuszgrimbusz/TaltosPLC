@@ -534,21 +534,34 @@
   }
 
   // ------------------------------------------------------------------ háttér a PLC webes API-jához (a futtató oldal használja)
+  // Időkorlát (0.28.0): elveszett kapcsolatnál a böngésző percekig várna, és addig a kijelzés állna; így néhány s múlva új kérés megy
+  const HTTP_MS = 6000, READ_MS = 2000;
+  async function timed(path, opts, ms) {
+    const ac = typeof AbortController === 'undefined' ? null : new AbortController();
+    const t = ac && setTimeout(() => ac.abort(), ms || HTTP_MS);
+    try { const r = await fetch(path, Object.assign({ cache: 'no-store' }, opts, ac ? { signal: ac.signal } : {})); return { r, text: await r.text() }; }
+    catch (e) { throw ac && ac.signal.aborted ? new Error('a PLC nem válaszol') : e; } finally { clearTimeout(t); }
+  }
   function httpBackend(getToken, onAuth) {
-    async function call(path, body) {
-      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Taltos-Token': getToken() || '' }, body, cache: 'no-store' });
-      const t = await r.text();
+    async function call(path, body, ms) {
+      const { r, text: t } = await timed(path, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Taltos-Token': getToken() || '' }, body }, ms);
       if (r.status === 401 && onAuth) onAuth();
       if (!r.ok) { const err = new Error(t || 'HTTP ' + r.status); err.status = r.status; throw err; }
       return t;
     }
+    // Az olvasás bármikor megismételhető, ezért elveszett válasz után már 2 s múlva új kérés megy; lassú PLC-nél a türelem hibánként nő
+    let readMs = READ_MS;
+    async function readText(idx) {
+      try { const t = await call('/api/read', idx.join(','), readMs); readMs = READ_MS; return t; }
+      catch (e) { if (!e.status) readMs = Math.min(HTTP_MS, readMs * 2); throw e; }
+    }
     return {
       canWrite: true,
-      async read(idx) { const t = await call('/api/read', idx.join(',')); return t ? t.split(',').map(unhex) : []; },
+      async read(idx) { const t = await readText(idx); return t ? t.split(',').map(unhex) : []; },
       async write(i, bytes) { await call('/api/write', i + '=' + hex(bytes)); },
       call,
     };
   }
 
-  return { TYPES, MODES, SIZES, LOOKS, BLINKS, ALIGNS, SIZE, createView, httpBackend, injectCss, decode, encode, fmtNum, sha256, sha256Hex, hex, unhex, passHash, loginResponse };
+  return { TYPES, MODES, SIZES, LOOKS, BLINKS, ALIGNS, SIZE, createView, httpBackend, timed, injectCss, decode, encode, fmtNum, sha256, sha256Hex, hex, unhex, passHash, loginResponse };
 });

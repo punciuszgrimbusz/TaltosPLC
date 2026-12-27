@@ -31,7 +31,8 @@
 #include <WiFi.h>
 #include "esp_mac.h"
 #include <ESPmDNS.h>
-#include <WebServer.h>
+#include <esp_http_server.h>
+#include <lwip/sockets.h>
 #include "esp_random.h"
 #include "esp_sntp.h"
 #endif
@@ -53,7 +54,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.16.5"
+#define TPLC_FW_VERSION "0.17.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -1309,8 +1310,9 @@ static volatile uint8_t mbState = 0;   // 0 üres, 1 vár, 3 feldolgozás alatt,
 static volatile uint8_t mbKind = 0;    // a munka fajtája: 0 = webes HMI (netCore.job), 1 = HMI-panel TCP-n (hpJob), 2 = TáltosNet-szerver (mbsTcpJob),
                                        // 3 = mérnöki parancs (engJob, 0.6.0)
 static SemaphoreHandle_t mbSem = nullptr;
-// a munka átadása a loop-nak és várakozás az eredményre (alapból legfeljebb 2 s) – csak a hálózati taszkból
-static bool mailboxRun(uint8_t kind, uint32_t waitMs = 2000) {
+static SemaphoreHandle_t netLock = nullptr;   // a postafiók és a netCore: a webszerver és a hálózati taszk közül egyszerre csak az egyik (0.17.0)
+// a munka átadása a loop-nak és várakozás az eredményre (alapból legfeljebb 2 s) – a hálózati és a webszerver-taszkból
+static bool mailboxPost(uint8_t kind, uint32_t waitMs) {
   taskENTER_CRITICAL(&mbMux); bool idle = mbState == 0; if (idle) { mbState = 1; mbKind = kind; } taskEXIT_CRITICAL(&mbMux);
   if (!idle) return false;
   if (xSemaphoreTake(mbSem, pdMS_TO_TICKS(waitMs)) == pdTRUE) { taskENTER_CRITICAL(&mbMux); mbState = 0; taskEXIT_CRITICAL(&mbMux); return true; }
@@ -1320,6 +1322,12 @@ static bool mailboxRun(uint8_t kind, uint32_t waitMs = 2000) {
   taskEXIT_CRITICAL(&mbMux);
   if (done) xSemaphoreTake(mbSem, 0);
   return done;
+}
+static bool mailboxRun(uint8_t kind, uint32_t waitMs = 2000) {
+  if (xSemaphoreTakeRecursive(netLock, pdMS_TO_TICKS(2000)) != pdTRUE) return false;
+  bool ok = mailboxPost(kind, waitMs);
+  xSemaphoreGiveRecursive(netLock);
+  return ok;
 }
 struct LoopIO : tnet::PlcIO {
   bool ready() override { return mbState == 0; }
@@ -1383,82 +1391,155 @@ static void netRnd(uint8_t *p, size_t n) {
 
 #if TPLC_NET
 // ---------------- WiFi + webszerver (külön taszkban, hogy a PLC-ciklust ne tartsa fel) ----------------
-static WebServer *web = nullptr;
+// A webszerver az ESP-IDF saját esp_http_server komponense (fw 0.17.0). Az addigi Arduino WebServer egyszerre egy kapcsolattal foglalkozott:
+// egy üres (a böngésző által előre megnyitott) vagy félbemaradt kérésre 5 s-ig várt, addig minden más kliens állt, és kérésenként új TCP-
+// kapcsolat kellett. Ez több, nyitva tartott kapcsolatot kezel egy saját taszkban, és csak azt olvassa, amelyiken adat jött.
+static httpd_handle_t web = nullptr;
 static bool apOn = false, mdnsOn = false;
 static uint32_t netStartMs = 0;
 static int engHandle(const char *tok, const char *hex, size_t hlen, const char *&out);
-static void webHandle() {
-  HTTPMethod hm = web->method();
-  char m = hm == HTTP_POST ? 'P' : hm == HTTP_GET ? 'G' : hm == HTTP_OPTIONS ? 'O' : 0;
-  web->sendHeader("X-Content-Type-Options", "nosniff");
-  web->sendHeader("X-Frame-Options", "DENY");
-  web->sendHeader("Referrer-Policy", "no-referrer");
-  web->sendHeader("Cache-Control", "no-store");
+static const size_t WEB_BUF = 3200;    // fejléc + a szokásos válasz egyben: egy TCP-szegmens, nincs várakozás a nyugtára
+static char *webBuf = nullptr;
+static const char *webReason(int c) {
+  switch (c) {
+    case 200: return "OK"; case 204: return "No Content"; case 400: return "Bad Request"; case 401: return "Unauthorized"; case 403: return "Forbidden";
+    case 404: return "Not Found"; case 405: return "Method Not Allowed"; case 413: return "Payload Too Large"; case 429: return "Too Many Requests";
+    case 500: return "Internal Server Error"; case 503: return "Service Unavailable"; default: return "Status";
+  }
+}
+static bool webOut(httpd_req_t *r, const char *p, size_t n) {
+  while (n) { int k = httpd_send(r, p, n); if (k <= 0) return false; p += k; n -= (size_t)k; }
+  return true;
+}
+// a válasz fejléce a webBuf-ba; cors: az engedélyezett eredet vagy nullptr
+static size_t webHead(int code, const char *ctype, size_t len, const char *cors, const char *extra) {
+  int n = snprintf(webBuf, WEB_BUF, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+                   "Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\n%s%s%s%s\r\n",
+                   code, webReason(code), ctype, (unsigned)len, cors ? "Access-Control-Allow-Origin: " : "", cors ? cors : "", cors ? "\r\nVary: Origin\r\n" : "", extra);
+  return n < 0 ? 0 : (size_t)n < WEB_BUF ? (size_t)n : WEB_BUF - 1;
+}
+static bool webSend(httpd_req_t *r, int code, const char *ctype, const char *body, size_t len, const char *cors, const char *extra = "") {
+  size_t h = webHead(code, ctype, len, cors, extra), k = WEB_BUF - h < len ? WEB_BUF - h : len;
+  memcpy(webBuf + h, body, k);
+  return webOut(r, webBuf, h + k) && webOut(r, body + k, len - k);
+}
+static bool webText(httpd_req_t *r, int code, const char *s, const char *cors) { return webSend(r, code, "text/plain; charset=utf-8", s, strlen(s), cors); }
+// a kérés törzse; elveszett csomagnál egy darabra legfeljebb 2 (nagy mérnöki kérésnél 5) másodpercig vár
+static bool webBody(httpd_req_t *r, char *b, size_t n, int tries) {
+  size_t at = 0; int left = tries;
+  while (at < n) {
+    int k = httpd_req_recv(r, b + at, n - at);
+    if (k == HTTPD_SOCK_ERR_TIMEOUT && --left > 0) continue;
+    if (k <= 0) return false;
+    at += (size_t)k; left = tries;
+  }
+  b[n] = 0;
+  return true;
+}
+static bool webServe(httpd_req_t *r) {
+  char m = r->method == HTTP_POST ? 'P' : r->method == HTTP_GET ? 'G' : 'O';
+  char u[64]; size_t ul = strcspn(r->uri, "?");
+  if (ul >= sizeof u) return webText(r, 404, "Nincs ilyen oldal", nullptr);
+  memcpy(u, r->uri, ul); u[ul] = 0;
   // A Studio (más eredetű oldal: GitHub Pages, asztali alkalmazás) csak bekapcsolt mérnöki hozzáféréskor érheti el az API-t
   // (CORS, 0.6.0); különben a böngésző – mint eddig – csak a PLC saját HMI-oldalának engedi olvasni a válaszokat.
-  if ((netCfg.flags & (NF_ENG | NF_OPEN)) && !strncmp(web->uri().c_str(), "/api/", 5)) {
-    String o = web->header("Origin");
-    if (o.length() && tnet::corsOk(o.c_str())) {
-      web->sendHeader("Access-Control-Allow-Origin", o);
-      web->sendHeader("Vary", "Origin");
-      if (m == 'O') {
-        web->sendHeader("Access-Control-Allow-Methods", "GET, POST");
-        web->sendHeader("Access-Control-Allow-Headers", "X-Taltos-Token, Content-Type");
-        web->sendHeader("Access-Control-Allow-Private-Network", "true");
-        web->sendHeader("Access-Control-Max-Age", "600");
-        web->send(204, "text/plain", "");
-        return;
-      }
-    }
+  char origin[96]; const char *cors = nullptr;
+  if ((netCfg.flags & (NF_ENG | NF_OPEN)) && !strncmp(u, "/api/", 5) &&
+      httpd_req_get_hdr_value_str(r, "Origin", origin, sizeof origin) == ESP_OK && origin[0] && tnet::corsOk(origin)) cors = origin;
+  if (m == 'O') {
+    if (!cors) return webText(r, 405, "Nem tamogatott metodus", nullptr);
+    return webSend(r, 204, "text/plain", "", 0, cors, "Access-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: X-Taltos-Token, Content-Type\r\n"
+                   "Access-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n");
   }
-  if (!m || m == 'O') { web->send(405, "text/plain", "Nem tamogatott metodus"); return; }
   // biztonsági szelep (0.3.8): kevés szabad memóriánál a PLC nem szolgál ki (a ciklus fontosabb, mint a HMI)
   if (ESP.getFreeHeap() < 24576) {
     static uint32_t lastLog = 0;
     if (millis() - lastLog > 10000) { lastLog = millis(); diagAdd(DE_TASKS, 2, 0, ESP.getFreeHeap(), ESP.getMinFreeHeap()); }
-    web->send(503, "text/plain; charset=utf-8", "A PLC-nek most kevés a szabad memóriája - próbáld újra később");
-    return;
+    webText(r, 503, "A PLC-nek most kevés a szabad memóriája - próbáld újra később", cors);
+    return false;   // a kapcsolat is bont: felszabadul a memóriája
   }
+  const bool eng = m == 'P' && !strcmp(u, "/api/eng");
+  const size_t blen = m == 'P' ? r->content_len : 0;
+  if (blen > (eng ? 2u * (ENG_CHUNK + 16) + 100u : 1024u)) { webText(r, 413, "Túl nagy kérés", cors); return false; }
+  char tok[80] = "";
+  if (httpd_req_get_hdr_value_str(r, "X-Taltos-Token", tok, sizeof tok) != ESP_OK) tok[0] = 0;
+  char *body = (char *)malloc(blen + 1);
+  if (!body) { webText(r, 503, "Kevés a szabad memória", cors); return false; }
+  if (!webBody(r, body, blen, eng ? 5 : 2)) { free(body); return false; }
+  // a mag és a postafiók közös a hálózati taszkkal (Modbus TCP, HMI-panel)
+  if (xSemaphoreTakeRecursive(netLock, pdMS_TO_TICKS(5000)) != pdTRUE) { free(body); return webText(r, 503, "A PLC foglalt", cors); }
   if (netReloadUsers) { netReloadUsers = false; netLoadUsers(); }
   if (netReloadTags) { netReloadTags = false; netLoadTags(); }
   if (netReloadTrust) { netReloadTrust = false; netLoadTrust(); }
-  String body = m == 'P' ? web->arg("plain") : String();
-  String tok = web->header("X-Taltos-Token");
-  {
-    const char *u = web->uri().c_str();
-    static const char *P[] = { "/", "/api/hello", "/api/nonce", "/api/login", "/api/logout", "/hmi.json", "/api/state", "/api/read", "/api/write" };
-    uint8_t pc = 10; for (uint8_t i = 0; i < 9; i++) if (!strcmp(u, P[i])) { pc = i + 1; break; }
-    if (!strcmp(u, "/api/eng")) pc = 11;
-    crumbs.path = pc;
-  }
-  CRUMB_NET(3);
-  if (m == 'P' && !strcmp(web->uri().c_str(), "/api/eng")) {
-    const char *out = "";
-    int code = engHandle(tok.c_str(), body.c_str(), body.length(), out);
-    CRUMB_NET(4);
-    web->send(code, "text/plain; charset=utf-8", String(out));
-    return;
-  }
-  netCore.handle(m, web->uri().c_str(), tok.c_str(), body.c_str(), body.length(), netResp, loopIO);
-  if (netResp.file) {
-    File f = LittleFS.open(netResp.file, "r");
-    if (!f) { web->send(404, "text/plain", "Nincs ilyen fajl"); return; }
-    if (netResp.ctype[5] == 'h') web->sendHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
-    CRUMB_NET(4);
-    web->streamFile(f, netResp.ctype);
-    f.close();
-    return;
-  }
+  const char *out = ""; int code = 0;
+  if (eng) code = engHandle(tok, body, blen, out);
+  else netCore.handle(m, u, tok, body, blen, netResp, loopIO);
+  xSemaphoreGiveRecursive(netLock);
+  free(body);
   CRUMB_NET(4);
-  web->send(netResp.code, netResp.ctype, String(netResp.body));
+  // a netResp és az engTxt csak ebben a taszkban változik, ezért a küldés már a zár nélkül mehet
+  if (eng) return webText(r, code, out, cors);
+  if (!netResp.file) return webSend(r, netResp.code, netResp.ctype, netResp.body, netResp.len, cors);
+  File f = LittleFS.open(netResp.file, "r");
+  if (!f) return webText(r, 404, "Nincs ilyen fajl", cors);
+  size_t left = f.size();
+  bool ok = webOut(r, webBuf, webHead(200, netResp.ctype, left, cors, netResp.ctype[5] == 'h'
+    ? "Content-Encoding: gzip\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\n" : ""));
+  while (ok && left) {
+    size_t k = f.read((uint8_t *)webBuf, left < 2048 ? left : 2048);
+    if (!k || k > left) { ok = false; break; }   // közben cserélt fájl: a kapcsolat bont, a böngésző hibát lát (nem csonka oldalt)
+    ok = webOut(r, webBuf, k); left -= k;
+  }
+  f.close();
+  return ok;
 }
+static esp_err_t webHandle(httpd_req_t *r) {
+  static const char *P[] = { "/", "/api/hello", "/api/nonce", "/api/login", "/api/logout", "/hmi.json", "/api/state", "/api/read", "/api/write" };
+  uint8_t pc = 10; size_t ul = strcspn(r->uri, "?");
+  for (uint8_t i = 0; i < 9; i++) if (strlen(P[i]) == ul && !strncmp(r->uri, P[i], ul)) { pc = i + 1; break; }
+  if (ul == 8 && !strncmp(r->uri, "/api/eng", 8)) pc = 11;
+  crumbs.path = pc;
+  CRUMB_NET(3);
+  bool ok = webServe(r);
+  crumbs.path = 0;   // a morzsában csak a kiszolgálás alatti összeomlásnál marad ott (a webszerver külön taszk)
+  return ok ? ESP_OK : ESP_FAIL;   // ESP_FAIL: a kapcsolat bont
+}
+static esp_err_t webOpen(httpd_handle_t, int fd) {
+  int on = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+  return ESP_OK;
+}
+// Az lwIP 16 foglalatából a webszervernek 3 saját kell; a többin a kapcsolatai és a Modbus TCP (szerver 1 + 3, partnerek, panelek, PUT/GET) osztoznak.
+static uint8_t webCap = 0;
+static uint8_t webCapWant();
 static void webStart() {
   if (web) return;
-  web = new WebServer(80);
-  static const char *hk[] = { "X-Taltos-Token", "Origin" };
-  web->collectHeaders(hk, 2);
-  web->onNotFound(webHandle);
-  web->begin();
+  if (!webBuf) webBuf = (char *)malloc(WEB_BUF);
+  if (!webBuf) return;
+  httpd_config_t c = HTTPD_DEFAULT_CONFIG();
+  c.task_priority = 1;                 // mint a hálózati taszk: a PLC-ciklus alatt
+  c.stack_size = 8192;
+#if !CONFIG_FREERTOS_UNICORE
+  c.core_id = 0;
+#endif
+  c.max_open_sockets = webCap = webCapWant();
+  c.lru_purge_enable = true;           // ha több kliens jön, a legrégebben használt kapcsolat zárul (a böngésző újranyitja)
+  c.max_req_hdr_len = 2048;
+  c.recv_wait_timeout = 1; c.send_wait_timeout = 5;
+  c.keep_alive_enable = true; c.keep_alive_idle = 10; c.keep_alive_interval = 5; c.keep_alive_count = 3;   // az elhagyott telefon kapcsolata
+  c.open_fn = webOpen;
+  c.uri_match_fn = httpd_uri_match_wildcard;
+  if (httpd_start(&web, &c) != ESP_OK) { web = nullptr; return; }
+  static const httpd_method_t M[] = { HTTP_GET, HTTP_POST, HTTP_OPTIONS };
+  for (httpd_method_t m : M) { httpd_uri_t u = {}; u.uri = "/*"; u.method = m; u.handler = webHandle; httpd_register_uri_handler(web, &u); }
+}
+// letöltés után a programnak más számú Modbus TCP kapcsolat kellhet: a webszerver ehhez igazított kerettel indul újra (a munkamenetek élnek)
+static void webPoll() {
+  static uint32_t since = 0;
+  if (!web || webCapWant() == webCap) { since = 0; return; }
+  if (!since) since = millis() | 1;
+  if (millis() - since < 5000) return;
+  since = 0;
+  httpd_stop(web); web = nullptr; webStart();
 }
 // ---- Vezetékes Ethernet (W5500, 0.16.0): az Arduino-ESP32 meghajtója, INT láb nélkül (5 ms-os lekérdezés), RST az EN-ről ----
 #if TPLC_ETH
@@ -1871,11 +1952,19 @@ static void ntpPoll() {
     started = true;
   }
 }
+static uint8_t webCapWant() {
+  int left = 16 - 3 - ((mbsNetFlags & tmb::Server::F_TCP) ? 4 : 0) - mtN - hpN - (pgConnN ? 1 : 0);
+#if CONFIG_FREERTOS_UNICORE
+  const int most = 5;   // kevesebb RAM
+#else
+  const int most = 7;
+#endif
+  return (uint8_t)(left > most ? most : left < 2 ? 2 : left);
+}
 static void netTask(void *) {
   for (;;) {
     netBeatMs = millis();
-    CRUMB_NET(1); netPoll();
-    CRUMB_NET(2); if (web) web->handleClient();
+    CRUMB_NET(1); netPoll(); webPoll();
     CRUMB_NET(6); hpPoll();
     CRUMB_NET(7); mbsTcpPoll();
     CRUMB_NET(8); mtPoll();
@@ -2617,6 +2706,7 @@ void setup() {
   netFromImage(false);
 #if TPLC_NET
   mbSem = xSemaphoreCreateBinary();
+  netLock = xSemaphoreCreateRecursiveMutex();
   esp_read_mac(netSnap.mac, ESP_MAC_WIFI_STA);   // a lap gyári címe, a WiFi állapotától függetlenül
   netApplyReq = true;
 #if CONFIG_FREERTOS_UNICORE
