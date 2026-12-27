@@ -25,7 +25,7 @@ input[type=checkbox] { accent-color: var(--amber); }
 .sep { width: 1px; height: 24px; background: var(--line); margin: 0 5px; flex: none; } .sp { flex: 1; }
 .seg { display: inline-flex; } .seg button { border-radius: 0; margin-left: -1px; } .seg button:first-child { border-radius: 3px 0 0 3px; } .seg button:last-child { border-radius: 0 3px 3px 0; }
 .seg button.on { background: #44391f; position: relative; z-index: 1; }
-.menu { position: relative; } .menu > div { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 310px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 5px; box-shadow: 0 10px 30px #0008; white-space: normal; }
+.menu { position: relative; } .menu > div { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 310px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 5px; box-shadow: 0 10px 30px #0008; white-space: normal; max-height: calc(100vh - 60px); overflow: hidden auto; overscroll-behavior: contain; }
 .menu > div button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; } .menu > div button:hover { background: #3d454c; } .menu small { display: block; color: var(--dim); font-size: 12.5px; }
 #cat h3 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 14px 0 6px; }
 #cat .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

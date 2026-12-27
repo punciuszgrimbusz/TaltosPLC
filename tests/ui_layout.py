@@ -41,6 +41,17 @@ with sync_playwright() as p:
     pg.dblclick('#split-tree'); pg.wait_for_timeout(150)
     ok(abs(W('#tree')['width'] - 230) <= 2, 'dupla kattintás: alapméret')
 
+    # --- alacsony kijelző: a menüsor hosszú lenyíló menüje görgethető, a vége is elérhető
+    pg.set_viewport_size({'width': 1366, 'height': 600})
+    pg.click('.menu > button:has-text("PLC")'); pg.wait_for_timeout(150)
+    d = W('.menu.open .drop'); last = pg.locator('.menu.open .drop button').last
+    ok(d['y'] + d['height'] <= 600, 'a PLC menü belefér a kijelzőbe: alja %d' % (d['y'] + d['height']))
+    lb = last.bounding_box(); ok(lb['y'] + lb['height'] > d['y'] + d['height'], 'görgetés előtt a vége nem látszik')
+    pg.mouse.move(d['x'] + 60, d['y'] + 200); pg.mouse.wheel(0, 3000); pg.wait_for_timeout(300)
+    lb = last.bounding_box(); ok(lb['y'] + lb['height'] <= d['y'] + d['height'], 'egérgörgővel az utolsó menüpont is látszik')
+    pg.screenshot(path=f'{out}/layout_menu_scroll.png')
+    pg.keyboard.press('Escape'); pg.set_viewport_size({'width': 1500, 'height': 1000}); pg.wait_for_timeout(150)
+
     # --- HMI: változólista kattintásra
     pg.evaluate('''() => { const T = window.TPLC; const p = T.createProject();
       p.tags = [{ name: 'Start', type: 'Bool', addr: '%M10.0' }, { name: 'Szint', type: 'Int', addr: '%MW20' }];
