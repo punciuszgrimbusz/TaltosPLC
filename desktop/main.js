@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, Menu, shell, dialog } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { createBridge } = require('./bridge');
 
 // Gyakori USB-soros átalakítók gyártókódjai (hex és decimális alakban is)
 const KNOWN_VIDS = new Set(['303a', '10c4', '1a86', '0403', '2341', '12346', '4292', '6790', '1027', '9025']);
@@ -77,5 +78,15 @@ ipcMain.handle('read-firmware', (e, name) => {
 ipcMain.on('port-chosen', (e, id) => { if (pendingPort) { const cb = pendingPort; pendingPort = null; cb(id || ''); } });
 ipcMain.handle('app-info', () => ({ version: app.getVersion(), firmwareDir: path.join(process.resourcesPath || __dirname, 'firmware') }));
 
-app.whenReady().then(createWindow);
+// a külön telepített Táltos Gyár (gyar-main.js) élő kapcsolata a szimulátorral, ill. az USB-n kapcsolt PLC-vel
+let bridge = null;
+ipcMain.on('gyar-bus', (e, m) => { if (bridge) bridge.send(m); });
+ipcMain.on('gyar-peers', (e) => { e.returnValue = !!(bridge && bridge.peers); });
+app.on('will-quit', () => { if (bridge) bridge.close(); });
+
+app.whenReady().then(() => {
+  const tell = (ch, v) => { if (win && !win.isDestroyed()) win.webContents.send(ch, v); };
+  bridge = createBridge({ onMessage: (m) => tell('gyar-bus', m), onPeers: (p) => tell('gyar-peers', p) });
+  createWindow();
+});
 app.on('window-all-closed', () => app.quit());

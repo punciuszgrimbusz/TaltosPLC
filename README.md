@@ -55,6 +55,7 @@ Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztik�
 1. Töltsd le a legújabb építést: **Actions → Építés és tesztek → TaltosPLC-Windows** (vagy a Releases oldalról).
    - `TaltosPLC-Studio-…-telepito.exe` – telepíthető asztali alkalmazás
    - `TaltosPLC-Studio-…-hordozhato.exe` – telepítés nélkül futtatható
+   - `TaltosGyar-telepito.exe` / `TaltosGyar-hordozhato.exe` – a Táltos Gyár (folyamatszimulátor) önálló alkalmazásként
    - `TaltosPLC-webes-inditoval.zip` – Edge/Chrome-ban futó változat
 2. A firmware feltöltése az ESP32-re (egyszer): Studio → **PLC → Firmware telepítése…** → *Telepítés*.
    Arduino IDE nem kell; a Studio a lap gyári bootloaderén keresztül írja fel és ellenőrzi (MD5).

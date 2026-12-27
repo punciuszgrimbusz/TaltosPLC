@@ -21,7 +21,7 @@
     const ch = new Ch(CHANNEL);
     const send = (m) => ch.postMessage(Object.assign({ v: 1, from: 'studio', sid }, m));
     const find = (id) => env.plcs().find((x) => x.plc.id === id) || null;
-    const info = () => send({ t: 'info', project: env.project(), plcs: env.plcs().map((x) => ({ id: x.plc.id, name: x.plc.device.name, active: !!x.active, state: stateOf(x.sim), cpu: x.cpu, pins: x.pins, tags: x.tags, hmis: x.hmis || [], bus: x.bus || null })) });
+    const info = () => send({ t: 'info', project: env.project(), plcs: env.plcs().map((x) => ({ id: x.plc.id, name: x.plc.device.name, active: !!x.active, state: stateOf(x.sim), real: !!x.real, cpu: x.cpu, pins: x.pins, tags: x.tags, hmis: x.hmis || [], bus: x.bus || null })) });
     const stateOf = (sim) => (sim && sim.vm ? sim.state : 'NINCS PROGRAM');
     // a hajtott bemenetek beírása; a felszabaduló bitek 0-ra esnek (mint a kihúzott vezeték)
     function apply(l, x, inp, mask) {
@@ -63,7 +63,7 @@
     };
     info();
     return {
-      sid, links, info,
+      sid, links, info, drop: release,
       linkOf: (id) => links.get(id) || null,
       driven: (id, offset, bit) => { const l = links.get(id); return !!l && !!(l.mask[offset] >> bit & 1); },
       poll() { for (const [id, l] of links) if (env.now() - l.at > TIMEOUT || !find(id)) release(id); },

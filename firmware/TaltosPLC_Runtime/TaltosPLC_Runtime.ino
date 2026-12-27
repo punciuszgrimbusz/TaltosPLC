@@ -54,7 +54,7 @@
 #include "esp_ota_ops.h"
 #endif
 
-#define TPLC_FW_VERSION "0.17.1"
+#define TPLC_FW_VERSION "0.18.0"
 
 #if (defined(CONFIG_IDF_TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C3)) && defined(ARDUINO_USB_CDC_ON_BOOT) && !ARDUINO_USB_CDC_ON_BOOT
 #error "Állítsd be: Tools > USB CDC On Boot > Enabled  (különben a soros port nem az USB-n lesz). Ha a lapodon külön USB-UART chip van, ezt a sort törölheted."
@@ -221,6 +221,7 @@ enum DiagEv : uint8_t { DE_BOOT = 1, DE_STATE = 2, DE_CLOCK = 3, DE_LONGCYC = 4,
                         DE_STATS = 8, DE_HEAP = 9, DE_LOST = 10, DE_CRUMB = 11, DE_TASKS = 12, DE_MODBUS = 13, DE_ARRAY = 14,
                         DE_ENG = 15,    // 0.6.0: mérnöki hozzáférés hálózaton (a = 1 letöltés kezdete, 2 OTA kezdete, 3 OTA kész, 4 OTA-hiba, 0.7.0: 5 megbízható gép felvéve, 6 visszavonva – b = 1 hálózatról, c = azonosító)
                         DE_ETH = 16,    // 0.16.0: vezetékes Ethernet (a = EthSt, b = Mbit/s | 0x8000 teljes duplex, c = IP)
+                        DE_PROC = 18,   // 0.18.0: szimulált folyamat (a = 1 be: b = 1 a valódi kimenetek is élnek, 2 ki, 3 a gép elhallgatott, 4 újra jelentkezik)
                         DE_USB = 17 };   // 0.16.1: USB-kapcsolat (a = 1 válasz eldobva: b parancs, c hossz, d szabad hely; 2 félbemaradt kérés eldobva: b parancs, c megjött, d várt bájt; 3 nincs USB-jel a géptől; 4 újra van, c = kiesés ms)
 // „Morzsák” (0.3.5): mit csinált utoljára a loop és a hálózati taszk – újraindítást túlélő RAM-ban (RTC noinit), így
 // watchdog/összeomlás után az indulási naplóban látszik, hol akadt el. Loop-szakaszok: 1 soros parancs, 2 HMI-postafiók,
@@ -380,6 +381,23 @@ static void writeDo(const PinMap &p, uint8_t v) {
   digitalWrite(p.gpio, v ? HIGH : LOW);
 }
 
+// --------------------------------------------------------------------------
+// Szimulált folyamat (0.18.0, C_PROC, csak USB-n): a bemeneteket a lábak helyett a Táltos Gyár gépe adja (a Studio a híd), a kimeneteket
+// az olvassa vissza. A maszkban nem szereplő bemenetek továbbra is a lábakról jönnek. Amíg tart, a valódi kimenetek és a buszon kimenő
+// írások tiltva vannak (kivéve, ha a gazda kifejezetten kérte). Ha a gép elhallgat, a szimulált bemenetek 0-ra esnek, a kimenetek pedig
+// biztosan kikapcsolnak: magától SOHA nem áll vissza a valódi lábakra, mert akkor a szimulált állapotban lévő program egyszer csak igazi
+// berendezést mozgatna. Kilépés: C_PROC 0 (a CPU STOP-ba kerül) vagy újraindítás.
+// --------------------------------------------------------------------------
+static uint8_t procSt = 0;           // 0 ki, 1 él, 2 a gép elhallgatott
+static bool procOut = false;         // a valódi kimenetek is éljenek
+static uint32_t procMs = 0;          // az utolsó adatcsere
+static uint8_t procIn[64], procMask[64];
+static const uint32_t PROC_TIMEOUT_MS = 1500;
+static inline bool outsLive() { return !procSt || (procSt == 1 && procOut); }   // mehet-e jel a valódi világ felé
+static void procApply() {
+  if (procSt) for (uint8_t i = 0; i < 64 && i < SIZE_I; i++) vm.I[i] = (vm.I[i] & ~procMask[i]) | (procIn[i] & procMask[i]);
+}
+
 static void configurePins() {
   releasePins();
   for (uint16_t i = 0; i < info.pinCount && i < 64; i++) {
@@ -430,9 +448,10 @@ static void hwMap() {
 }
 static void hwPoll() {
   for (uint8_t k = 0; k < vm.hwN; k++) {
-    if (hwPin[k] < 0) continue;
     tplc::VM::HwEv &v = vm.hwEv[k];
-    uint8_t lvl = sampleDi((uint8_t)hwPin[k]);
+    const bool sim = procSt && v.byte < 64 && (procMask[v.byte] >> v.bit & 1);
+    if (!sim && hwPin[k] < 0) continue;
+    uint8_t lvl = sim ? procIn[v.byte] >> v.bit & 1 : sampleDi((uint8_t)hwPin[k]);
     if (lvl != v.last) { v.last = lvl; if (lvl ? v.edge == 0 : v.edge == 1) vm.hwEvent(v.ev); }
   }
 }
@@ -465,9 +484,11 @@ static void readInputs() {
     tcpUnlock();
   }
   if (mbs.on() && mbs.st < SIZE_I) vm.I[mbs.st] = mbs.status(monoMs());   // a Modbus-szerver felügyelete (0.5.0)
+  procApply();   // szimulált folyamat (0.18.0): a hajtott bitek felülírják a lábakat és a busz adatait
 }
 
 static void writeOutputs(bool allOff) {
+  if (!outsLive()) allOff = true;
   for (uint8_t i = 0; i < pinCount; i++) {
     const PinMap &p = pins[i];
     if (p.kind != PK_DO) continue;
@@ -497,6 +518,7 @@ static void statusLed() {
   uint8_t r = 0, g = 0, b = 0, key;
   if (identUntil && (int32_t)(identUntil - now) > 0) { bool f = (now / 125) & 1; r = g = b = f ? 40 : 0; if (!f) b = 40; key = f ? 7 : 8; }
   else if (!hasProg) { b = blink ? 20 : 0; key = blink ? 1 : 2; }
+  else if (state == ST_RUN && procSt) { g = 20; b = blink ? 30 : 0; key = blink ? 9 : 10; }   // szimulált folyamat: zöld–türkiz
   else if (state == ST_RUN) { g = 20; key = 3; }
   else if (state == ST_FAULT) { r = blink ? 30 : 0; key = blink ? 4 : 5; }
   else { r = 20; g = 12; key = 6; }
@@ -752,7 +774,7 @@ static void mbPoll() {
   if (!mb || !mbUartOn) return;
   MbPort port;
   uint64_t u = monoUs();
-  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN, loopHmiList, ptabRtu < ptabN ? ptabRtu : ptabN);
+  mb->poll(port, (uint32_t)u, (uint32_t)(u / 1000), vm.Q, state == ST_RUN && outsLive(), loopHmiList, ptabRtu < ptabN ? ptabRtu : ptabN);
   if (mb->evItem != 0xFF) {
     static DiagRate rm = { 0, 0 };
     if (diagRateOk(rm)) diagAdd(DE_MODBUS, mb->evItem, mb->evSt, mb->evPrev, mb->cOk);
@@ -835,7 +857,7 @@ static void pgSetup() {
 // a ciklus után: a kimenő Q-kép a TáltosNet-masternek (írni csak RUN-ban)
 static void tcpSyncQ() {
   if (!tcpItemN) return;
-  tcpLock(); memcpy(tcpQ, vm.Q, sizeof tcpQ); tcpRun = state == ST_RUN; tcpUnlock();
+  tcpLock(); memcpy(tcpQ, vm.Q, sizeof tcpQ); tcpRun = state == ST_RUN && outsLive(); tcpUnlock();
 }
 static int pgConnIdx(uint16_t id) { for (uint8_t i = 0; i < pgConnN; i++) if (pgConns[i].id == id) return i; return -1; }
 static bool netUp();
@@ -855,7 +877,7 @@ static void pgDispatch() {
     Job &j = vm.jobs[i];
     if (j.state != 1) continue;
     int ci = pgConnIdx(j.conn);
-    if (ci < 0) { vm.jobDone(i, 3); pgErr++; continue; }
+    if (ci < 0 || (j.put && !outsLive())) { vm.jobDone(i, 3); pgErr++; continue; }   // szimulált folyamat alatt másik PLC-be sem írunk
     const PgConn &c = pgConns[ci];
     uint8_t pdu[8 + PG_MAX_LEN];
     pdu[0] = j.put ? tmb::FC_PUT : tmb::FC_GET; pdu[1] = j.area; pdu[2] = j.db >> 8; pdu[3] = (uint8_t)j.db; pdu[4] = j.off >> 8; pdu[5] = (uint8_t)j.off; pdu[6] = j.len;
@@ -1999,6 +2021,7 @@ enum Cmd : uint8_t {
   C_TRUST_ADD = 0x52, C_TRUST_LIST = 0x53, C_TRUST_DEL = 0x54,   // 0.7.0: megbízható gépek (felvenni csak USB-n)
   C_IP_SET = 0x55,
   C_TIME = 0x56,                                             // 0.12.0: a PLC órája (olvasás; 8 bájttal: beállítás UTC ms-ban)                                           // 0.8.0: IP-cím és eszköznév kiosztása online (TIA: Assign IP / name)
+  C_PROC = 0x57,                                             // 0.18.0: szimulált folyamat – a bemeneteket a Táltos Gyár adja (csak USB-n)
   C_OTA_BEGIN = 0x60, C_OTA_DATA = 0x61, C_OTA_END = 0x62,   // 0.6.0: firmware-frissítés (hálózaton és USB-n is)
 };
 enum Status : uint8_t { S_OK = 0, S_ERR = 1, S_BADARG = 2, S_NOPROG = 3, S_CRC = 4, S_FLASH = 5, S_UNKNOWN = 6, S_LOCKED = 7 };
@@ -2066,7 +2089,7 @@ static int engHandle(const char *tok, const char *hex, size_t hlen, const char *
 static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
   switch (cmd) {
     case C_INFO: {
-      const size_t oN = 216; uint8_t *o = rbuf;   // 0.5.0: 216 bájt (@180..183 nulla: ott a HMI-panel 'THMI' jele áll)
+      const size_t oN = 220; uint8_t *o = rbuf;   // 0.5.0: 216 bájt (@180..183 nulla: ott a HMI-panel 'THMI' jele áll)
       memset(o, 0, oN);
       o[0] = S_OK; o[1] = state; o[2] = hasProg;
       putU32(o + 4, hasProg ? info.crc : 0);
@@ -2088,6 +2111,7 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
         o[199] = tcpPartN; for (uint8_t i = 0; i < 4; i++) o[200 + i] = tcpPartSt[i];
         putU32(o + 204, pgOk); putU32(o + 208, pgErr);
       }
+      o[216] = procSt; o[217] = procSt == 1 && procOut;   // 0.18.0: szimulált folyamat
       strncpy((char *)o + 24, TPLC_FW_VERSION, 11);
       strncpy((char *)o + 36, ESP.getChipModel(), 15);
       if (hasProg) strncpy((char *)o + 52, info.name, 15);
@@ -2193,6 +2217,30 @@ static void handleFrame(uint8_t cmd, const uint8_t *p, uint16_t n) {
         if (mode == 2) vm.forceVal[p[0]][off] |= (1 << bit); else vm.forceVal[p[0]][off] &= ~(1 << bit);
       }
       reply(cmd, S_OK);
+      break;
+    }
+    // szimulált folyamat (0.18.0). Kérés: mód (0 ki, 1 adatcsere, 2 lekérdezés); adatcserénél: jelzők (bit0 a valódi kimenetek is élnek),
+    // db (1..64), db × bemenet, db × maszk. Válasz: állapot, procSt, CPU-állapot, ciklusszámláló u32, 64 × kimenet (STOP-ban 0)
+    case C_PROC: {
+      if (n < 1 || p[0] > 2) { reply(cmd, S_BADARG); break; }
+      if (p[0] == 1) {
+        uint8_t k = n >= 3 ? p[2] : 0;
+        if (!k || k > 64 || n < 3 + 2 * k) { reply(cmd, S_BADARG); break; }
+        memset(procIn, 0, sizeof procIn); memset(procMask, 0, sizeof procMask);
+        memcpy(procIn, p + 3, k); memcpy(procMask, p + 3 + k, k);
+        procOut = p[1] & 1; procMs = millis();
+        if (procSt != 1) { diagAdd(DE_PROC, procSt ? 4 : 1, procOut, 0, 0); procSt = 1; writeOutputs(true); }
+      } else if (p[0] == 0 && procSt) {
+        // a program a szimulált gép állapotában van: STOP nélkül a kimenetei azonnal a valódi berendezésre kerülnének
+        goStop(); saveAutorun(false);
+        procSt = 0; procOut = false; memset(procMask, 0, sizeof procMask);
+        diagAdd(DE_PROC, 2, 0, 0, 0);
+      }
+      uint8_t *o = rbuf;
+      memset(o, 0, 71);
+      o[0] = S_OK; o[1] = procSt; o[2] = state; putU32(o + 3, scanCount);
+      if (state == ST_RUN && !pfActive) for (uint8_t i = 0; i < 64 && i < SIZE_Q; i++) o[7 + i] = vm.Q[i];
+      sendFrame(cmd | 0x80, o, 71);
       break;
     }
     case C_FORCE_CLEAR: memset(vm.forceMask, 0, sizeof vm.forceMask); reply(cmd, S_OK); break;
@@ -2748,6 +2796,9 @@ void loop() {
     if (loopEndUs && t - loopEndUs > 30000) peakLog(gapLog, DE_LOOPGAP, (uint32_t)(t - loopEndUs), netBusyNow() ? 1 : retainBusy() ? 3 : 0, netStatus, 0);
   }
   CRUMB_LOOP(1); pollSerial();
+  if (procSt == 1 && millis() - procMs > PROC_TIMEOUT_MS) {   // a gép elhallgatott (0.18.0)
+    procSt = 2; memset(procIn, 0, sizeof procIn); writeOutputs(true); diagAdd(DE_PROC, 3, 0, 0, 0);
+  }
   CRUMB_LOOP(2); serviceMailbox();
   CRUMB_LOOP(3); if (hasProg) { aixPoll(); mbPoll(); mbsPoll(); pgDispatch(); tcpSyncQ(); }
   CRUMB_LOOP(4);
@@ -2772,6 +2823,7 @@ void loop() {
       uint64_t t0 = monoUs();
       wdStartUs = t0;
       readInputs();
+      if (vm.hwN) hwPoll();   // 0.18.0: a ciklus elején is; a VM csak 64 lépésenként hívja, ezért szabadon futó, rövid programnál a hardveres OB sosem futott
 #if defined(TPLC_SIM)
       { static const int ms = getenv("TPLC_SIM_SCAN_MS") ? atoi(getenv("TPLC_SIM_SCAN_MS")) : 0; if (ms) delay(ms); }   // PC-s teszt: hosszú program
 #endif

@@ -3,6 +3,7 @@
 Önálló, voxeles 3D folyamatszimulátor: kis automatizált gépek építése és PLC-program kipróbálása hardver nélkül.
 
 - Webes változat: https://punciuszgrimbusz.github.io/TaltosPLC/gyar/
+- Windows-alkalmazás: `TaltosGyar-telepito.exe` vagy `TaltosGyar-hordozhato.exe` a kiadások között (Releases). A telepített Studiót magától megtalálja.
 - Helyi build: `npm ci && npm run build` → `../dist/TaltosGyar.html` (egy fájl, internet nélkül is fut)
 
 ## Használat
@@ -15,6 +16,9 @@
    megy a megfigyelés. *A gép projektjének megnyitása a Studióban* gombbal a jelek kész PLC-változóként kerülnek át.
    A Studióból a Gyár a PLC menüből nyitható.
    **Beépített PLC**: a jelenetbe mentett `.taltos` programot a Gyár maga futtatja, Studio nélkül.
+   **Valódi PLC**: ha a Studio (0.30.0 vagy újabb) USB-n egy 0.18.0-s vagy újabb firmware-ű PLC-hez kapcsolódik, az online kártya *Táltos Gyár* részén
+   *A valódi PLC hajtsa a gépet…* gombbal a lapon futó program mozgatja a gépet. A gép bemeneteit ilyenkor a Gyár adja, a lap valódi
+   kimenetei alapból tiltva vannak. Kilépéskor a CPU STOP-ba kerül.
 5. A **Kényszer** oszlop egy jelet 0-ra vagy 1-re rögzít: így próbálható ki egy beragadt érzékelő.
 
 Válogatáshoz: **görgős pálya** (egyenes és íves), **döntött pálya** (szalag vagy görgősor, két magasság között), **fordítóasztal** (90°), **emelő** két vagy három szinttel. Emeletes pályához az

@@ -4833,6 +4833,7 @@
         5: `megbízható gép felvéve (${leHex(e.c)})`, 6: `megbízható gép visszavonva (${e.c === 0xFFFFFFFF ? 'mind' : leHex(e.c)})${e.b ? ' – hálózatról' : ''}` }[e.a] || 'esemény ' + e.a);
       case 16: return 'Ethernet: ' + LINK.ethStatusText(e.a) + (e.a === 5 ? `, IP ${[e.c >>> 24, (e.c >> 16) & 255, (e.c >> 8) & 255, e.c & 255].join('.')}` : '') + (e.a >= 4 && e.a <= 5 ? `, ${e.b & 0x7FFF} Mbit/s ${e.b & 0x8000 ? 'teljes' : 'fél'} duplex` : '');
       case 14: return `Tömbindex a tartományon kívül: ${e.c | 0} (${(e.b << 16) >> 16}..${e.d >> 16}) – a művelet elmaradt (ENO = 0), eddig ${(e.d & 0xFFFF) >= 0xFFFF ? '65535+' : e.d & 0xFFFF} alkalommal`;
+      case 18: return 'Szimulált folyamat: ' + ({ 1: 'a bemeneteket a Táltos Gyár adja, a valódi kimenetek ' + (e.b ? 'is élnek' : 'tiltva'), 2: 'kilépés, a CPU STOP-ba került', 3: 'a gép elhallgatott, a bemenetei 0-k, a kimenetek tiltva', 4: 'a gép újra jelentkezik' }[e.a] || 'esemény ' + e.a);
       case 17: return 'USB: ' + ({ 1: `egy válasz eldobva (parancs 0x${e.b.toString(16)}, ${e.c} bájt), mert a számítógép nem vette át az adatot – szabad hely ${e.d} bájt`,
         2: `félbemaradt kérés eldobva (parancs 0x${e.b.toString(16)}, ${e.c} / ${e.d} bájt)`, 3: 'nincs jel a számítógép felől (kábel, leválasztó, alvó gép)', 4: `újra van jel, a kiesés ${(e.c / 1000).toLocaleString('hu-HU')} s volt` }[e.a] || 'esemény ' + e.a);
       // TCP-partner és -panel: d az IP-címe, nem számláló
@@ -5083,7 +5084,7 @@
           S.link ? h('button', { class: 'btn', id: 'btn-assign-ip', onclick: assignNetDialog, title: 'TIA: Online és diagnosztika → Funkciók → IP-cím / eszköznév hozzárendelése' }, 'IP-cím és eszköznév…') : null) : null,
         (sim ? S.sim.vm : S.link) ? h('div', { style: { marginTop: '6px' } }, h('button', { class: 'btn', id: 'btn-compare', onclick: compareDialog, title: 'Blokkonként: azonos, eltér, csak offline, csak online' }, 'Összehasonlítás: online / offline…')) : null),
       h('div', { class: 'sect' }, h('h4', {}, 'CPU kezelőpanel'), cpu),
-      ...(sim ? [gyarCard()] : []),
+      ...(sim || S.link || gyReal() ? [gyarCard()] : []),
       h('div', { class: 'sect' }, h('h4', {}, sim ? 'Szimulált bemenetek és kimenetek' : 'Bemenetek és kimenetek (élő)'), ioPanel(sim)));
     updateCardsLive();
   }
@@ -5117,7 +5118,7 @@
         wrap.append(h('div', { class: 'io-row' },
           h('button', { class: 'sw', 'data-io': a.text, disabled: !sim || byGyar(a), title: byGyar(a) ? 'A Táltos Gyár érzékelője adja' : sim ? 'Kapcsoló' : 'Élő állapot', onclick: () => simToggle(a) }),
           h('span', { class: 'a' }, a.text), h('span', { class: 'n', title: nm }, nm),
-          sim && byGyar(a) ? h('span', { class: 'gy-tag', title: 'A Táltos Gyár érzékelője adja' }, 'Gyár') : sim ? h('button', { class: 'pb', title: 'Nyomógomb (tartsd lenyomva)', onpointerdown: (e) => { e.target.setPointerCapture(e.pointerId); simSet(a, 1); }, onpointerup: () => simSet(a, 0), onpointercancel: () => simSet(a, 0) }, 'nyom') : null));
+          byGyar(a) ? h('span', { class: 'gy-tag', title: 'A Táltos Gyár érzékelője adja' }, 'Gyár') : sim ? h('button', { class: 'pb', title: 'Nyomógomb (tartsd lenyomva)', onpointerdown: (e) => { e.target.setPointerCapture(e.pointerId); simSet(a, 1); }, onpointerup: () => simSet(a, 0), onpointercancel: () => simSet(a, 0) }, 'nyom') : null));
       } else if (p.kind === 'DO') {
         wrap.append(h('div', { class: 'io-row' }, h('span', { class: 'led', 'data-io': a.text }), h('span', { class: 'a' }, a.text), h('span', { class: 'n', title: nm }, nm)));
       } else if (p.kind === 'AI' || p.kind === 'AIX') {
@@ -5202,7 +5203,7 @@
       h('span', { class: S.link && S.target === 'plc' ? 'st-online' : '' }, S.target === 'sim' ? 'Cél: Szimulátor' : 'Cél: ESP32' + (S.link ? (S.link.kind === 'net' ? ` – ● Online, ${viaW()}: ` + S.link.base.replace(/^https?:\/\//, '') + (linkOpen() ? ' · VÉDELEM NÉLKÜL' : S.link.trusted ? ' · megbízható gép' : '') : ' – ● Online, USB' + (S.plc && S.plc.chip ? ': ' + S.plc.chip : '') + (linkOpen() ? ' · VÉDELEM NÉLKÜL' : '')) : (netReconnecting || reconnecting ? ' – visszakapcsolódás…' : ' – nincs kapcsolat'))),
       st ? h('span', {}, 'CPU: ' + st) : null,
       (S.target === 'sim' ? S.sim.vm : S.plc) ? h('span', {}, match ? 'Online ≡ offline ✓' : 'Online ≠ offline') : null,
-      S.project && gyarLink() ? h('span', { id: 'st-gyar', style: { color: '#ffc861' }, title: 'A bemeneteket a Táltos Gyár gépe adja, a kimenetek azt mozgatják' }, '● Táltos Gyár: ' + gyarLink().scene) : null,
+      S.project && gyarLink() ? h('span', { id: 'st-gyar', style: { color: '#ffc861' }, title: 'A bemeneteket a Táltos Gyár gépe adja, a kimenetek azt mozgatják' }, '● Táltos Gyár: ' + gyarLink().scene + (gyReal() ? ' – valódi PLC' : '')) : null,
       S.selSlot ? h('span', { style: { color: '#9cc4ff' } }, `▼ Beszúrás: ${S.selSlot.net + 1}. hálózat, kijelölt pont (Esc: mégse)`) : null,
       S.monitor ? h('span', { style: { color: '#8ff0b0' } }, '● Megfigyelés') : null].filter(Boolean));
   }
@@ -5212,7 +5213,13 @@
   // ==================================================================
   let GY = null;
   const gyarLink = () => (GY && S.project ? GY.linkOf(S.project.id) : null);
-  const byGyar = (a) => S.target === 'sim' && !!GY && a.area === T.AREA.I && GY.driven(S.project.id, a.offset, a.bit);
+  // valódi PLC a Gyárban (gyarreal.js, 0.30.0): az USB-n kapcsolt lap programja hajtja a gépet
+  const GR = window.TPLC_GYARREAL.create({
+    now: () => performance.now(), link: () => (S.link && S.link.kind === 'usb' && S.linkPlc === GR.plcId && (usbSel === realSel || (usbSel && realSel && realSel.mac && usbSel.mac === realSel.mac)) ? S.link : null),
+    drive: () => (GY && GR.on() ? GY.linkOf(GR.plcId) : null), changed: () => { renderStatus(); renderCards(); if (GY) GY.info(); },
+  });
+  const gyReal = () => !!S.project && GR.is(S.project.id);
+  const byGyar = (a) => (S.target === 'sim') !== gyReal() && !!GY && a.area === T.AREA.I && GY.driven(S.project.id, a.offset, a.bit);
   function openGyar() {
     // az asztali alkalmazásban, a letöltött egyfájlos változatnál és a weben más néven van
     const url = window.taltosDesktop ? 'gyar.html' : location.protocol === 'file:' ? 'TaltosGyar.html' : 'gyar/';
@@ -5224,13 +5231,61 @@
     return h('div', { class: 'sect', id: 'gyar-card' }, h('h4', {}, 'Táltos Gyár (szimulált gép)'),
       l ? h('div', { class: 'kv' }, h('span', {}, 'Kapcsolat'), h('span', {}, '● élő'), h('span', {}, 'Jelenet'), h('span', {}, l.scene))
         : h('div', { class: 'hint' }, 'Nincs kapcsolódva. A Gyárban válaszd a „Studio (élő)” módot: a gép érzékelői adják a bemeneteket, a program kimenetei mozgatják a gépet.'),
-      l ? null : h('button', { class: 'btn', id: 'btn-gyar', style: { marginTop: '6px' }, onclick: openGyar }, 'Táltos Gyár megnyitása…'));
+      l ? null : h('button', { class: 'btn', id: 'btn-gyar', style: { marginTop: '6px' }, onclick: openGyar }, 'Táltos Gyár megnyitása…'),
+      realPart());
+  }
+  // a kártya „valódi PLC” része: ki hajtja a gépet, a szimulátor vagy az USB-n kapcsolt lap
+  function realPart() {
+    if (practice() || (S.target === 'sim' && !gyReal())) return null;
+    const gap = { style: { marginTop: '8px' } };
+    if (gyReal()) return h('div', gap,
+      h('div', { class: 'kv' }, h('span', {}, 'A gépet hajtja'), h('b', { id: 'gy-real' }, `valódi PLC (${S.plc ? S.plc.chip : 'nincs USB-kapcsolat'})`), h('span', {}, 'Valódi kimenetek'), h('span', {}, GR.outs ? 'kapcsolnak' : 'tiltva')),
+      h('button', { class: 'btn', id: 'btn-real-off', style: { marginTop: '6px' }, onclick: () => realOff() }, 'Vissza a szimulátorra…'));
+    if (!S.link) return h('div', { class: 'hint', style: { marginTop: '8px' } }, 'A gépet valódi PLC is hajthatja: kapcsolódj hozzá USB-n.');
+    if (S.link.kind !== 'usb') return h('div', { class: 'hint', style: { marginTop: '8px' } }, 'Valódi PLC csak USB-n kapcsolva hajthatja a gépet.');
+    return h('div', gap, S.plc && S.plc.proc ? h('div', { class: 'cat-warn', id: 'gy-left' }, 'A PLC szimulált üzemben maradt: a bemeneteit nem a lábairól veszi, a valódi kimenetei tiltva vannak.') : null,
+      h('button', { class: 'btn pri', id: 'btn-real-on', onclick: realOn }, 'A valódi PLC hajtsa a gépet…'),
+      S.plc && S.plc.proc ? h('button', { class: 'btn', id: 'btn-real-end', style: { marginLeft: '6px' }, onclick: () => realOff() }, 'Kilépés a szimulált üzemből…') : null);
+  }
+  async function realOn() {
+    const link = S.link, plc = S.project; if (!link || link.kind !== 'usb' || !plc) return;
+    if (T.versionLess(S.plc.firmware, '0.18.0')) {
+      if (await modal('Firmware-frissítés szükséges', h('div', {}, h('p', { style: { marginTop: 0 } }, `Ahhoz, hogy a valódi PLC hajtsa a Táltos Gyár gépét, 0.18.0-s vagy újabb firmware kell. A lapon ${S.plc.firmware} fut.`), h('p', {}, 'A lapon lévő program a frissítéskor megmarad.')),
+        [{ label: 'Mégse', value: false }, { label: 'Firmware telepítése…', value: true, cls: 'pri' }])) firmwareHelp();
+      return;
+    }
+    const outs = h('input', { type: 'checkbox', id: 'real-outs' });
+    const go = await modal('Valódi PLC a Táltos Gyárban', h('div', {},
+      h('p', { style: { marginTop: 0 } }, `A Gyár gépét a(z) ${plc.device.name} (${S.plc.chip}) lapon futó program vezérli majd, a Studio az USB-n közvetít.`),
+      h('ul', {}, h('li', {}, 'A gép által használt bemeneteket a Gyár érzékelői adják, a lábakon lévő jel ezeknél nem számít. A többi bemenet a lábakról jön.'),
+        h('li', {}, 'A lap valódi kimenetei tiltva vannak, a Modbus-írások és a PUT-kérések is.'),
+        h('li', {}, 'Ha a Gyár vagy az USB elhallgat, a gép bemenetei 0-ra állnak, a kimenetek tiltva maradnak.'),
+        h('li', {}, 'Kilépéskor a CPU STOP-ba kerül. A PLC újraindítása is kilép, utána a program már a valódi lábakkal fut.')),
+      S.plc.hasProgram && S.compiled && S.plc.crc !== S.compiled.crc ? h('div', { class: 'cat-warn' }, 'A lapon lévő program eltér a nyitott projekttől. A megfigyeléshez töltsd le a projektet (Ctrl+L).') : null,
+      h('label', { class: 'chk', style: { marginTop: '8px' } }, outs, ' A valódi kimenetek is kapcsoljanak (csak ha semmi veszélyes nincs a lapra kötve)')),
+      [{ label: 'Mégse', value: false }, { label: 'Indítás', value: true, cls: 'pri' }]);
+    if (!go || S.link !== link || S.project !== plc) return;
+    GY.drop(plc.id);
+    GR.start(plc.id, outs.checked); realSel = usbSel; GR.kick();
+    log('ok', `Táltos Gyár: a gépet a valódi PLC hajtja (${plc.device.name}, ${S.plc.chip}); a valódi kimenetek ${outs.checked ? 'is kapcsolnak' : 'tiltva'}.`);
+    GY.info(); renderAll(true);
+  }
+  let realSel = null;   // melyik lap hajtja a gépet: USB-hiba után csak ugyanaz folytathatja
+  async function realOff(quiet) {
+    if (!quiet && !(await confirmBox('Kilépés a szimulált üzemből', 'A CPU STOP-ba kerül, a bemenetek újra a PLC lábairól jönnek. RUN-ba kapcsolva a program már a valódi kimeneteket kapcsolja.', 'Kilépés'))) return;
+    const link = S.link, id = GR.plcId; if (id) GY.drop(id);
+    try {
+      if (GR.on()) { if (!(await GR.stop())) log('warn', 'A PLC-vel nincs USB-kapcsolat, ezért szimulált üzemben maradt. Kapcsolódás után az online kártyán lehet kilépni belőle, vagy indítsd újra a lapot.'); }
+      else if (link) await link.procOff();
+      if (link) { if (S.plc) S.plc.proc = 0; log('info', 'Táltos Gyár: a PLC kilépett a szimulált üzemből, a CPU STOP-ban van.'); }
+    } catch (e) { log('err', 'Kilépés a szimulált üzemből: ' + e.message); toast('A PLC nem lépett ki a szimulált üzemből: ' + e.message, 'err', 7000); }
+    GY.info(); renderAll(true);
   }
   // A Gyárban lévő HMI-elemek képei: az a HMI-terv fut, amelyik a szimulátorba letöltött programhoz tartozik. Szerkesztés után a program
   // CRC-je eltér, ilyenkor a letöltéskori terv marad, amíg újra le nem töltöd (ahogy a valódi panelen is).
   const gyFresh = new Map(), gyKept = new Map();
   function gyarHmi(plcId, id) {
-    const plc = plcById(plcId), sim = S.sims[plcId]; if (!plc || !sim || !sim.vm) return { err: 'program' };
+    const plc = plcById(plcId), sim = GR.is(plcId) ? (S.plc && S.plc.hasProgram ? { vm: GR.sim.vm, loadedCrc: S.plc.crc } : null) : S.sims[plcId]; if (!plc || !sim || !sim.vm) return { err: 'program' };
     const key = plcId + '|' + id; let f = gyFresh.get(key);
     if (!f) {
       try { const c = plc === S.project && S.compiled ? S.compiled : T.compileProject(plc, T.plcContext(S.sol, plc)); f = { crc: c.errors.length ? null : c.crc, hc: T.compileHmiOf(S.sol, plc, id, c) }; } catch (e) { console.error(e); f = { crc: null, hc: null }; }
@@ -5244,15 +5299,21 @@
     }
     const k = gyKept.get(key); return k && k.crc === sim.loadedCrc ? { hc: k.hc } : { err: 'letoltes' };
   }
+  // a lapon futó program Modbus-tételei (a Gyár érzékelőinek): csak ha a lapon a nyitott projekt programja fut
+  function realVm(plc) {
+    const c = plc === S.project ? S.compiled : null; if (!c || !c.image || !S.plc || S.plc.crc !== c.crc) return null;
+    if (!c.gyHead) c.gyHead = { header: T.readImageHeader(c.image) };
+    return c.gyHead;
+  }
   function initGyar() {
     const simPins = (d) => d.pins.filter((p) => (p.kind === 'DI' || p.kind === 'DO') && p.addr).map((p) => T.parseAddress(p.addr)).filter(Boolean).map((a) => a.text);
     GY = window.TPLC_GYARLINK.create({
-      now: () => performance.now(), tick: simTick, project: () => (S.sol ? S.sol.name : ''),
-      plcs: () => plcs().map((plc) => ({ plc, sim: S.sims[plc.id], active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })), hmis: T.hmisOf(S.sol, plc), bus: T.busOf((S.sims[plc.id] || {}).vm, plcs().filter((q) => q !== plc).map((q) => (S.sims[q.id] || {}).vm)) })),
-      hmi: gyarHmi, serve: T.hmiServe,
+      now: () => performance.now(), tick: () => { simTick(); GR.kick(); }, project: () => (S.sol ? S.sol.name : ''),
+      plcs: () => plcs().map((plc) => ({ plc, sim: GR.is(plc.id) ? GR.sim : S.sims[plc.id], real: GR.is(plc.id), active: plc === S.project, cpu: T.cpuOf(plc.device), pins: simPins(plc.device), tags: plc.tags.map((t) => ({ name: t.name, type: t.type, addr: t.addr })), hmis: T.hmisOf(S.sol, plc), bus: T.busOf(GR.is(plc.id) ? realVm(plc) : (S.sims[plc.id] || {}).vm, plcs().filter((q) => q !== plc).map((q) => (S.sims[q.id] || {}).vm)) })),
+      hmi: gyarHmi, serve: (hc, vm, m) => (GR.on() && vm === GR.sim.vm ? GR.serve(hc, m) : T.hmiServe(hc, vm, m)),
       changed: (l, on) => {
         log(on ? 'ok' : 'info', on ? `Táltos Gyár kapcsolódott: ${l.scene}. A bemeneteket a gép érzékelői adják.` : `Táltos Gyár: a kapcsolat megszűnt (${l.scene}), a gép bemenetei 0-ra álltak.`);
-        if (on) toast('Táltos Gyár kapcsolódott: ' + l.scene + (S.target === 'sim' ? '' : '. A gépet a szimulátor vezérli, ezért a megfigyeléshez a célrendszer legyen Szimulátor.'), 'ok');
+        if (on) toast('Táltos Gyár kapcsolódott: ' + l.scene + (GR.on() ? '. A gépet a valódi PLC hajtja.' : S.target === 'sim' ? '' : '. A gépet a szimulátor vezérli, ezért a megfigyeléshez a célrendszer legyen Szimulátor.'), 'ok');
         renderCards(); renderStatus();
       },
       addTags: (id, list) => {
@@ -5290,7 +5351,7 @@
         return { ok: true, msg: 'A Studio megnyitotta a projektet. Ott töltsd le a szimulátorba (Ctrl+L).' };
       },
     });
-    setInterval(() => GY.poll(), 500);
+    setInterval(() => GY.poll(), 500); setInterval(() => { if (GR.on() && !plcById(GR.plcId)) GR.plcId = null; GR.kick(); }, 20);
     window.addEventListener('pagehide', (e) => { if (!e.persisted) GY.close(); });
   }
 
@@ -5630,6 +5691,10 @@
     const l = S.link;
     S.link = null; S.plc = null;
     if (S.target === 'plc') S.snap = null;
+    if (GR.on()) {   // a lap ne maradjon szimulált üzemben: kilépés (STOP), mielőtt a port bezárul
+      GY.drop(GR.plcId); GR.plcId = null;
+      try { await l.procOff(); log('warn', 'Táltos Gyár: a PLC kilépett a szimulált üzemből, a CPU STOP-ban van.'); } catch (e) { log('err', 'A PLC szimulált üzemben maradt: ' + e.message); }
+    }
     await l.close();
     log('info', 'Kapcsolat bontva.');
     renderAll(true);
@@ -5985,6 +6050,10 @@
             const prevInfo = S.plc;
             S.plc = await link.info();
             if (S.link !== link) break;
+            if (S.plc.proc && !GR.on() && !link.procSeen) {
+              link.procSeen = true; renderCards();
+              log('warn', 'A PLC szimulált üzemben van (a bemeneteit legutóbb a Táltos Gyár adta), a valódi kimenetei tiltva. Folytatni vagy kilépni az online kártyán, a Táltos Gyár résznél lehet.');
+            }
             if (link !== dgLink) { dgLink = link; await dgSelect(link, S.plc); }
             dgSample(S.plc);
             if (!T.versionLess(S.plc.firmware, '0.3.4') && now - DG.lastFetch > 2000) { try { await dgPoll(link, S.plc); } catch (e) { /* a következő körben újra */ } }
@@ -6013,7 +6082,7 @@
             for (const r of ranges) {
               let off = r.off, left = r.len;
               while (left > 0) {
-                const n = Math.min(left, Math.min(1500, link.chunk || 1500) - sum);
+                const n = Math.min(left, Math.min(GR.on() ? 400 : 1500, link.chunk || 1500) - sum);   // a Gyár jelei ne várjanak a megfigyelésre
                 if (n <= 0) { groups.push([]); sum = 0; continue; }
                 groups[groups.length - 1].push({ area: r.area, off, len: n }); sum += n; off += n; left -= n;
               }

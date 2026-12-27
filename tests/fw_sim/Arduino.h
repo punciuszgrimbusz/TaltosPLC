@@ -43,6 +43,10 @@ inline int digitalRead(uint8_t p) {
   static int g = -2; static uint64_t per = 0, hi = 0;
   if (g == -2) { const char *e = getenv("TPLC_GPIO_PULSE"); g = -1; if (e) { unsigned long a, b, c; if (sscanf(e, "%lu,%lu,%lu", &a, &b, &c) == 3) { g = (int)a; per = b; hi = c; } } }
   if ((int)p == g && per) return (nowUs() % per) < hi ? 1 : 0;
+  // TPLC_GPIO_WIRE="be,ki": a „be” láb össze van kötve a „ki” kimenettel – így látszik, mi jut ki valóban a lábra
+  static int wi = -2, wo = -1;
+  if (wi == -2) { const char *e = getenv("TPLC_GPIO_WIRE"); wi = -1; if (e && sscanf(e, "%d,%d", &wi, &wo) != 2) wi = -1; }
+  if ((int)p == wi) return simGpio[wo];
   return simGpio[p];
 }
 inline uint32_t millis() { return (uint32_t)(nowUs() / 1000); }

@@ -1,5 +1,6 @@
 // Teszthíd: a PC-n futó firmware (fw_sim) „soros portként” a böngészőnek. A Studiót is ez szolgálja ki (azonos eredet):
 //   GET /       → dist/TaltosPLC.html
+//   GET /gyar/  → dist/TaltosGyar.html
 //   POST /w     → nyers bájtok a firmware bemenetére
 //   GET /r      → a firmware azóta kiírt bájtjai
 //   POST /w2, GET /r2 → a második lap (csak a `--two` kapcsolóval: két külön firmware fut)
@@ -27,6 +28,7 @@ const srv = http.createServer((req, res) => {
     return;
   }
   if (req.url.startsWith('/r') && bd) { const b = Buffer.concat(bd.out); bd.out = []; res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); res.end(b); return; }
+  if (req.url === '/gyar/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(path.join(__dirname, '..', 'dist', 'TaltosGyar.html'))); return; }
   if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(html)); return; }
   res.writeHead(404); res.end();
 });

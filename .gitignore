@@ -5,6 +5,9 @@ tests/mismatch_project.json
 dist/
 node_modules/
 desktop/out/
+desktop/dist-gyar/
+desktop/app/
+desktop/package-lock.json
 *.exe
 
 # KiCad zárolás- és mentésfájlok

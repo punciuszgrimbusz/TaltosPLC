@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.29.0';
+  const VERSION = '0.30.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -7299,6 +7299,7 @@
     FILE_BEGIN: 0x30, FILE_DATA: 0x31, FILE_END: 0x32, FILE_DEL: 0x33, FILE_READ: 0x34,   // fw 0.8.0: visszaolvasás (/proj.sig)
     IP_SET: 0x55,                                                                         // fw 0.8.0: IP-cím / eszköznév kiosztása online
     TIME: 0x56,                                                                           // fw 0.12.0: a PLC órája (olvasás / beállítás)
+    PROC: 0x57,                                                                           // fw 0.18.0: szimulált folyamat (a bemeneteket a Táltos Gyár adja), csak USB-n
     NET_SET: 0x40, NET_INFO: 0x41, NET_SCAN: 0x43, DIAG_LOG: 0x50, USERS_SET: 0x42, NET_SIM: 0x4F, IDENT: 0x51,   // fw 0.6.1: LED villogtatása
     TRUST_ADD: 0x52, TRUST_LIST: 0x53, TRUST_DEL: 0x54,   // fw 0.7.0: megbízható gépek (felvenni csak USB-n)
     OTA_BEGIN: 0x60, OTA_DATA: 0x61, OTA_END: 0x62,   // fw 0.6.0: firmware-frissítés (WiFin és USB-n)
