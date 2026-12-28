@@ -203,10 +203,99 @@ function setapalya() {
   add(s, 'podium', 'Kilato', 12, -3.5, 0, { len: 3, wid: 3, top: 48, side: 'harom' });
   return s;
 }
+// ---- SCARA robot: lépéslánc egy Int változóban (Lepes) ----
+const LEP = '"Lepes"', cmp = (k, n) => ({ t: 'B', k, dt: 'Int', dt2: '', pins: { IN1: LEP, IN2: String(n) } }), at = (n) => cmp('CMP_EQ', n), goTo = (n) => ({ t: 'B', k: 'MOVE', dt: 'Int', dt2: '', pins: { IN: String(n), OUT1: LEP } });
+const on = (x) => NO('"' + x + '"'), off = (x) => NC('"' + x + '"');
+// moves: [kezdő lépés, mozdulat, pont, magyarázat, feltétel a továbblépéshez]; last: ide lép az utolsó mozdulat után.
+// 'fel' = felveszi, 'le' = lerakja, 'ra' = a fedelet rányomja, és az összeállt dobozt rögtön fogja is
+function robotSteps(moves, last) {
+  const nets = [], down = [], use = new Map(), U = on('Uzem');
+  moves.forEach(([n, kind, pt, text, extra], i) => {
+    const step = (k, t, c, cond, to = n + k + 1) => nets.push(net(`${n + k}. lépés: ${t}`, c, [U, at(n + k), ...cond, goTo(to)])), next = moves[i + 1] ? moves[i + 1][0] : last, up = [on('Robot_fent')].concat(extra || []), end = kind === 'le' ? 3 : 2;
+    if (!use.has(pt)) use.set(pt, []); use.get(pt).push([n, n + end]); down.push(n + 1); if (kind === 'le') down.push(n + 2);
+    step(0, `a robot a ${pt}. pont fölé áll`, text, [on('Robot_ott_' + pt)]);
+    if (kind === 'fel') { nets.push(net(`${n + 1}. lépés: megfogó be`, '', [at(n + 1), CO('S', '"Robot_fog"')])); step(1, 'leereszkedik és megfogja', 'A Lent jel akkor is 1, amikor a szerszám felfekszik a darabra.', [on('Robot_lent'), on('Robot_fogva')]); }
+    else step(1, kind === 'ra' ? 'rányomja a fedelet' : 'leereszkedik a darabbal', kind === 'ra' ? 'A két fél bepattan. A robot nem engedi el, így rögtön az egész dobozt fogja.' : '', [on('Robot_lent')]);
+    if (kind === 'le') { nets.push(net(`${n + 2}. lépés: megfogó ki`, 'Még leeresztve engedi el, így a darab nem esik.', [at(n + 2), CO('R', '"Robot_fog"')])); step(2, 'elengedte', '', [off('Robot_fogva')]); }
+    step(end, 'felhúzza a szerszámot', '', up, next);
+  });
+  for (const [pt, r] of [...use].sort((a, b) => a[0] - b[0])) { const w = r.map(([a, b]) => [cmp('CMP_GE', a), cmp('CMP_LE', b)]); nets.push(net(`Robot: menj a(z) ${pt}. pontra`, 'A jel végig él, amíg a robot ott dolgozik. Leállításkor elmegy a jel, és a robot megáll.', [U, ...(w.length > 1 ? [PAR(...w)] : w[0]), CO('=', `"Robot_pont_${pt}"`)])); }
+  nets.push(net('Robot: süllyesztés', '', [PAR(...down.map((n) => [at(n)])), CO('=', '"Robot_le"')]));
+  return nets;
+}
+const robotTags = (names, qp, le, fog, ip, fent, lent, fogva) => [...names.map((t, i) => [`Robot_pont_${i + 1}`, qp[i], `Robot: menj ide: ${t}`]), ['Robot_le', le, 'Robot: süllyesztés'], ['Robot_fog', fog, 'Robot: vákuumos megfogó'],
+  ...names.map((t, i) => [`Robot_ott_${i + 1}`, ip[i], `Robot ott áll: ${t}`]), ['Robot_fent', fent, 'Robot: Z-tengely fent'], ['Robot_lent', lent, 'Robot: Z-tengely lent vagy felfeküdt'], ['Robot_fogva', fogva, 'Robot: darab a megfogón']];
+const robotIo = (tags) => Object.fromEntries(tags.map(([n, a]) => [n.replace(/^Robot_pont_/, 'P').replace(/^Robot_ott_/, 'Ott').replace(/^Robot_(\w)/, (m, c) => c.toUpperCase()), a]));
+const pt = (n, name, x, z, rot) => ({ n, name, x, z, rot: rot || 0 });
+const uzem = net('Üzem: öntartás', 'A Stop gomb nyitó érintkezős, ezért nyugalomban 1. Leállításkor a lépés megmarad, újraindításkor onnan folytatja.', [PAR([on('Start')], [on('Uzem')]), on('Stop'), CO('=', '"Uzem"')]);
+
+// két fél dobozt rak össze: alj az asztalra, rá a fedél, a kész doboz a kimenő szalagra
+function dobozOssze() {
+  const s = createScene('Doboz összerakása robottal'), names = ['Alj felvétele', 'Fedél felvétele', 'Összerakás', 'Kész doboz lerakása'];
+  const rt = robotTags(names, ['%Q0.0', '%Q0.1', '%Q0.2', '%Q0.3'], '%Q0.4', '%Q0.5', ['%I0.2', '%I0.3', '%I0.4', '%I0.5'], '%I0.6', '%I0.7', '%I1.0');
+  add(s, 'scara', 'Robot', 0, 0, 0, { reach: 3, points: [pt(1, names[0], -6, -32), pt(2, names[1], -6, 32), pt(3, names[2], 28, 0), pt(4, names[3], 28, -32)] }, robotIo(rt));
+  add(s, 'szalag', 'Alj_szalag', -2.5, -2, 0, { len: 5 }, { Fut: '%Q0.6' }); add(s, 'szalag', 'Fedel_szalag', -2.5, 2, 0, { len: 5 }, { Fut: '%Q0.6' });
+  add(s, 'adagolo', 'Alj_adagolo', -4.25, -2, 0, { items: partsOf('alj'), ival: 4 }, { Adagol: '%Q0.6' }); add(s, 'adagolo', 'Fedel_adagolo', -4.25, 2, 0, { items: partsOf('fedel'), ival: 4 }, { Adagol: '%Q0.6' });
+  add(s, 'utkozo', 'Alj_utkozo', 0, -2, 0, {}); add(s, 'utkozo', 'Fedel_utkozo', 0, 2, 0, {});
+  add(s, 'optikai', 'Alj_itt', -0.25, -1.25, 1, { off: 4, range: 0.75 }, { Jel: '%I1.1' }); add(s, 'optikai', 'Fedel_itt', -0.25, 1.25, 3, { off: 2, range: 0.75 }, { Jel: '%I1.2' });
+  add(s, 'asztal', 'Szerelőasztal', 1.75, 0, 0, {});
+  add(s, 'szalag', 'Kimeno_szalag', 3.5, -2, 0, { len: 5 }, { Fut: '%Q0.7' }); add(s, 'optikai', 'Kimenet_foglalt', 1.75, -1.25, 1, { off: 4, range: 0.75 }, { Jel: '%I1.3' });
+  add(s, 'lada', 'Kesz_dobozok', 6.75, -2, 0, { size: 1.5, wall: 8, empty: 8 });
+  add(s, 'gomb', 'Start', 1.5, 3, 3, { color: 'green' }, { Jel: '%I0.0' }); add(s, 'gomb', 'Stop', 2.25, 3, 3, { color: 'red', contact: 'NC' }, { Jel: '%I0.1' });
+  add(s, 'oszlop', 'Jelzo', 3, 3, 0, { n: 2, c1: 'green', c2: 'red' }, { Zold: '%Q1.0', Piros: '%Q1.1' }); add(s, 'szekreny', 'Szekreny', 4, 3, 3, {});
+  attach(s, 'Doboz_osszerakas', [
+    ['Start', '%I0.0', 'Start nyomógomb (záró)'], ['Stop', '%I0.1', 'Stop nyomógomb (nyitó: nyugalomban 1)'], ...rt, ['Alj_itt', '%I1.1', 'Doboz alja az ütközőnél'], ['Fedel_itt', '%I1.2', 'Fedél az ütközőnél'], ['Kimenet_foglalt', '%I1.3', 'Doboz van a kimenő szalag elején'],
+    ['Bemeno_szalagok', '%Q0.6', 'Az alj és a fedél szalagja, adagolókkal'], ['Kimeno_szalag', '%Q0.7', 'A kész dobozok szalagja'], ['Zold_lampa', '%Q1.0', 'Üzem'], ['Piros_lampa', '%Q1.1', 'Áll'],
+    ['Uzem', '%M0.0', 'A gép üzemel'], ['Lepes', '%MW10', 'A lépéslánc aktuális lépése', 'Int'], ['Kesz_db', '%MW12', 'Összerakott dobozok száma', 'Int'],
+  ], [
+    uzem,
+    net('Bemenő szalagok', 'Folyamatosan járnak: az ütközőnél a darabok feltorlódnak, az első mindig ugyanott áll.', [on('Uzem'), CO('=', '"Bemeno_szalagok"')]),
+    net('Kimenő szalag', 'Áll, amíg a robot rárakja a dobozt.', [on('Uzem'), PAR([cmp('CMP_LT', 50)], [cmp('CMP_GT', 53)]), CO('=', '"Kimeno_szalag"')]),
+    net('0. lépés: indulás', 'Ha mindkét félből van egy az ütközőnél.', [on('Uzem'), at(0), on('Alj_itt'), on('Fedel_itt'), on('Robot_fent'), goTo(10)]),
+    ...robotSteps([[10, 'fel', 1, 'A doboz alja az ütközőnél.'], [20, 'le', 3, 'Az alj az asztalra kerül.'], [30, 'fel', 2, 'A fedél az ütközőnél.'], [40, 'ra', 3, 'A fedél az alj fölé.', [off('Kimenet_foglalt')]], [50, 'le', 4, 'A kész doboz a kimenő szalagra kerül.']], 60),
+    net('60. lépés: számlálás, elölről', '', [on('Uzem'), at(60), { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: '"Kesz_db"', IN2: '1', OUT: '"Kesz_db"' } }, goTo(0)]),
+    net('Jelzőlámpa: üzem', '', [on('Uzem'), CO('=', '"Zold_lampa"')]), net('Jelzőlámpa: áll', '', [off('Uzem'), CO('=', '"Piros_lampa"')]),
+  ], 'taltos-s3');
+  return s;
+}
+// tárgyakat pakol a szalagon érkező nyitott dobozba, majd rázárja a fedelet
+function dobozolo() {
+  const s = createScene('Dobozoló sor robottal'), names = ['Tárgy felvétele', 'Dobozba balra', 'Dobozba jobbra', 'Fedél felvétele', 'Doboz lezárása'], X = -1;      // X: a kapunál álló doboz közepe; a robot elölről fordul át, ezért a kapu a túloldalon van
+  const rt = robotTags(names, ['%Q0.0', '%Q0.1', '%Q0.2', '%Q0.3', '%Q0.4'], '%Q0.5', '%Q0.6', ['%I0.2', '%I0.3', '%I0.4', '%I0.5', '%I0.6'], '%I0.7', '%I1.0', '%I1.1');
+  const targy = { id: 'targy', name: 'Tárgy', shape: 'doboz', w: 3, h: 4, d: 7, color: '#2f74d6', metal: false, share: 1 };
+  add(s, 'scara', 'Robot', 0, 0, 0, { reach: 2.75, lift: 28, points: [pt(1, names[0], -1.5, 28), pt(2, names[1], X - 2.5, -28), pt(3, names[2], X + 2.5, -28), pt(4, names[3], 14, 28), pt(5, names[4], X, -28)] }, robotIo(rt));
+  add(s, 'szalag', 'Fosor', 0.5, -1.75, 2, { len: 9, speed: 1.5 }, { Fut: '%Q0.7' }); add(s, 'adagolo', 'Doboz_adagolo', 4.25, -1.75, 2, { items: partsOf('alj'), ival: 15 }, { Adagol: '%Q1.0' });
+  add(s, 'kapu', 'Kapu', -0.5, -1.75, 0, {}, { Zar: '%Q1.1', Zarva: '%I1.2' }); add(s, 'optikai', 'Doboz_itt', 0, -1, 1, { off: 4, range: 0.75 }, { Jel: '%I1.3' }); add(s, 'optikai', 'Doboz_kiment', -1.75, -1, 1, { off: 4, range: 0.75 }, { Jel: '%I1.4' });
+  add(s, 'lada', 'Kesz_dobozok', -4.75, -1.75, 0, { size: 1.5, wall: 8, empty: 8 });
+  add(s, 'szalag', 'Targy_szalag', -2, 1.75, 0, { len: 4 }, { Fut: '%Q1.2' }); add(s, 'adagolo', 'Targy_adagolo', -3.5, 1.75, 0, { items: [targy], ival: 5 }, { Adagol: '%Q1.2' }); add(s, 'utkozo', 'Targy_utkozo', 0, 1.75, 0, { hgt: 3 }); add(s, 'optikai', 'Targy_itt', -0.125, 1, 3, { off: 2, range: 0.75 }, { Jel: '%I1.5' });
+  add(s, 'szalag', 'Fedel_szalag', 2.5, 1.75, 2, { len: 4 }, { Fut: '%Q1.2' }); add(s, 'adagolo', 'Fedel_adagolo', 4, 1.75, 2, { items: partsOf('fedel'), ival: 4 }, { Adagol: '%Q1.2' }); add(s, 'utkozo', 'Fedel_utkozo', 0.5, 1.75, 2, {}); add(s, 'optikai', 'Fedel_itt', 0.75, 1, 3, { off: 2, range: 0.75 }, { Jel: '%I1.6' });
+  add(s, 'gomb', 'Start', -1, 3.25, 3, { color: 'green' }, { Jel: '%I0.0' }); add(s, 'gomb', 'Stop', -0.25, 3.25, 3, { color: 'red', contact: 'NC' }, { Jel: '%I0.1' });
+  add(s, 'oszlop', 'Jelzo', 0.5, 3.25, 0, { n: 2, c1: 'green', c2: 'red' }, { Zold: '%Q1.3', Piros: '%Q1.4' }); add(s, 'szekreny', 'Szekreny', 1.5, 3.25, 3, {});
+  attach(s, 'Dobozolo_sor', [
+    ['Start', '%I0.0', 'Start nyomógomb (záró)'], ['Stop', '%I0.1', 'Stop nyomógomb (nyitó: nyugalomban 1)'], ...rt, ['Kapu_zarva', '%I1.2', 'A kapu lent van'], ['Doboz_itt', '%I1.3', 'Nyitott doboz a kapunál'], ['Doboz_kiment', '%I1.4', 'Doboz a kapu után'], ['Targy_itt', '%I1.5', 'Tárgy az ütközőnél'], ['Fedel_itt', '%I1.6', 'Fedél az ütközőnél'],
+    ['Fosor', '%Q0.7', 'A dobozok szalagja'], ['Doboz_adagolo', '%Q1.0', 'Új nyitott doboz'], ['Kapu', '%Q1.1', 'Megállító kapu zár'], ['Oldalso_szalagok', '%Q1.2', 'A tárgyak és a fedelek szalagja, adagolókkal'], ['Zold_lampa', '%Q1.3', 'Üzem'], ['Piros_lampa', '%Q1.4', 'Áll'],
+    ['Uzem', '%M0.0', 'A gép üzemel'], ['Doboz_beert', '%M0.1', 'A doboz nekifeküdt a kapunak'], ['Lepes', '%MW10', 'A lépéslánc aktuális lépése', 'Int'], ['Kesz_db', '%MW12', 'Lezárt dobozok száma', 'Int'],
+  ], [
+    uzem,
+    net('Oldalsó szalagok', 'Folyamatosan járnak: az ütközőnél a darabok feltorlódnak, az első mindig ugyanott áll.', [on('Uzem'), CO('=', '"Oldalso_szalagok"')]),
+    net('Új doboz', 'Egyszerre egy doboz van úton.', [on('Uzem'), at(0), off('Doboz_itt'), CO('=', '"Doboz_adagolo"')]),
+    net('Kapu', 'Csak a kész doboz kiengedésekor nyit.', [cmp('CMP_LT', 60), CO('=', '"Kapu"')]),
+    net('A dobozok szalagja', 'Pakolás közben áll.', [on('Uzem'), PAR([at(0)], [cmp('CMP_GE', 60)]), CO('=', '"Fosor"')]),
+    net('A doboz a helyén', 'Fél másodpercig még a kapuhoz tolja a szalag, így pontosan ott áll, ahová a robotot betanítottuk.', [at(0), on('Kapu_zarva'), on('Doboz_itt'), { t: 'B', k: 'TON', dt: '', dt2: '', inst: 'Beallas_ido', pins: { PT: 'T#500ms', ET: '' } }, CO('=', '"Doboz_beert"')]),
+    net('0. lépés: indulás', 'Ha minden megvan egy dobozhoz.', [on('Uzem'), at(0), on('Doboz_beert'), on('Targy_itt'), on('Fedel_itt'), on('Robot_fent'), goTo(10)]),
+    ...robotSteps([[10, 'fel', 1, 'Az első tárgy az ütközőnél.'], [15, 'le', 2, 'A doboz bal felébe.', [on('Targy_itt')]], [20, 'fel', 1, 'A második tárgy.'], [25, 'le', 3, 'A doboz jobb felébe.'], [30, 'fel', 4, 'A fedél az ütközőnél.'], [40, 'le', 5, 'A fedél a dobozra: a két fél bepattan.']], 60),
+    net('60. lépés: a kész doboz kimegy', 'A kapu nyit, a szalag indul.', [on('Uzem'), at(60), on('Doboz_kiment'), goTo(61)]),
+    net('61. lépés: számlálás, elölről', 'Amikor a doboz elhagyta a kapu utáni érzékelőt.', [on('Uzem'), at(61), off('Doboz_kiment'), { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: '"Kesz_db"', IN2: '1', OUT: '"Kesz_db"' } }, goTo(0)]),
+    net('Jelzőlámpa: üzem', '', [on('Uzem'), CO('=', '"Zold_lampa"')]), net('Jelzőlámpa: áll', '', [off('Uzem'), CO('=', '"Piros_lampa"')]),
+  ], T.SIM_CPU);
+  return s;
+}
 export const EXAMPLES = [
   { id: 'valogato', name: 'Válogatószalag', desc: 'Kész programmal: a magas darabokat a henger lelöki, az alacsonyak továbbmennek.', make: valogato },
   { id: 'hmi', name: 'Válogatószalag HMI-panellel', desc: 'Kész programmal és HMI-képpel: a gépet a panelről is indíthatod, és ott látod a darabszámot.', make: hmisValogato },
   { id: 'ketszint', name: 'Kétszintes válogató', desc: 'Kész programmal: az emelő a magas darabot fentre, a többit lentre viszi, a fémet a fordítóasztal oldalra adja.', make: ketszint },
+  { id: 'doboz', name: 'Doboz összerakása robottal', desc: 'Kész programmal: a SCARA robot a doboz aljára ráteszi a fedelet, a kész dobozt a kimenő szalagra rakja.', make: dobozOssze },
+  { id: 'dobozolo', name: 'Dobozoló sor robottal', desc: 'Kész programmal, szimulált PLC-vel: a robot két tárgyat tesz a szalagon érkező dobozba, majd rázárja a fedelet.', make: dobozolo },
   { id: 'nyolcsor', name: 'Nyolcsoros válogatóüzem', desc: 'Kész programmal, sok jellel: nyolc sort egyetlen szimulált PLC (Táltos SIM) vezérel, soronként ugyanazzal a függvényblokkal.', make: nyolcsoros },
   { id: 'setapalya', name: 'Sétapálya', desc: 'Lépcsők, hidak és ugrálható pódiumok egy szalag körül. Indítsd el a Séta gombbal, és járd végig.', make: setapalya },
   { id: 'fem', name: 'Fémválogató – feladat', desc: 'Kész gép, program nélkül: a fém darabokat kell a hengerrel kiválogatni. A programot a Studióban írd meg.', make: femValogato },
