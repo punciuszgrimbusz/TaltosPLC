@@ -236,6 +236,11 @@ jobs:
           npm install --no-audit --no-fund --prefix "$env:RUNNER_TEMP/pw" playwright@1.63.0
           $env:NODE_PATH = "$env:RUNNER_TEMP/pw/node_modules"
           node tests/ui_desktop.js "$env:RUNNER_TEMP/shots"
+      # tiszta gépen települ-e mindkét program (a 0.13.0-s Gyár telepítője a felhasználónál azonnal összeomlott)
+      - name: Telepítők próbája
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/install_win.ps1
       - name: Hordozható zip (böngészős indítóval)
         shell: pwsh
         run: |

@@ -974,6 +974,9 @@ Másik lap nem veheti át (`realSel`). UI: online kártya → Táltos Gyár: `#b
 **Asztali Gyár**: `npx electron-builder --config gyar.builder.js` → `desktop/dist-gyar` (`TaltosGyar-<verzió>-telepito/hordozhato.exe`, a Release-ben verzió nélküli néven is; `.tgyar` és `.tfal` társítás). Két külön alkalmazás közt a BroadcastChannel nem megy át, ezért a `bridge.js` helyi nevesített csövön
 továbbítja (hálózati port nincs): az első nyitja, a többi rákapcsolódik, bezáráskor újra egymásra találnak.
 **Hardveres OB-k javítása** (fw 0.18.0): 64 lépésnél rövidebb, szabadon futó programnál a `hwPoll` soha nem futott le, így a hardveres OB-k nem indultak; most a ciklus elején is mintavételez.
+**A laptopos próba javításai** (Studio 0.30.1, Gyár 0.13.1, 2026-12-28; a valódi S3 hajtotta a gépet): a „Vissza a szimulátorra…” nem léptette ki a lapot (`GR.stop` a `plcId` törlése után kérte a kapcsolatot); a sikertelen kilépés most felugró hibaüzenet. A Gyár a nagyobb
+teljesítményű videokártyát kéri (`force_high_performance_gpu`, csak a külön alkalmazás; laptopon még ellenőrizni kell). **Telepítők**: az electron-builder 25 sablonja első telepítéskor 16 kB-ot olvasott egy mappanév helyéről (0xC0000005 a System.dll-ben, a Studio telepítőjében is;
+meglévő telepítésnél kimaradt), ezért rögzített 26.18.1. A `tests/install_win.ps1` minden Windows-építésnél telepíti mindkettőt, az indításnál page heappel.
 Teszt: `firmware_protocol.test.js` (`TPLC_GPIO_WIRE="ki,be"` = összekötött lábak), `tests/gyarreal.test.js`, `tests/ui_gyarreal.py`, `tests/bridge.test.js`, `tests/ui_desktop.js` (két valódi Electron; CI: Windowson). **Valódi lapon még nem próbált.**
 
 ### Invariánsok – ezeket ne törd el

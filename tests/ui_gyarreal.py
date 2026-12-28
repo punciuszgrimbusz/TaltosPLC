@@ -58,6 +58,14 @@ try:
         # a Gyár bezárása: a bemenetek 0-k, a lap nem áll vissza a lábaira
         gy.close(run_before_unload=False); st.wait_for_function('!document.querySelector("#st-gyar")', timeout=8000); st.wait_for_timeout(1300)
         check(st.evaluate(S + '.plc.proc') == 1 and st.locator('#gy-real').count() == 1 and st.evaluate(S + '.snap.mem[0][0]') == 0, 'a Gyár bezárva: a bemenetei 0-k, a lap szimulált üzemben marad')
+        # „Vissza a szimulátorra…”: a lap is kilép, a PLC saját állapotjelentése szerint
+        info = f"() => {S}.link.info().then((i) => [i.proc, i.state])"
+        st.click('#btn-real-off'); st.click('.modal button:has-text("Kilépés")'); st.wait_for_selector('#btn-real-on', timeout=8000); st.wait_for_timeout(1500); i = st.evaluate(info)
+        check(i == [0, 'STOP'] and not st.locator('#gy-left').count(), 'vissza a szimulátorra: a lap is kilépett a szimulált üzemből: ' + str(i))
+        # ha a lap nem válaszol a kilépésre, azt a felhasználó látja, és a kártyáról újra megpróbálhatja
+        st.click('#btn-real-on'); st.click('.modal button:has-text("Indítás")'); st.wait_for_function(f"{S}.plc.proc === 1")
+        st.evaluate(f"() => {{ const L = {S}.link; L.procOff = () => {{ delete L.procOff; return Promise.reject(new Error('próba')); }}; }}")
+        st.click('#btn-real-off'); st.click('.modal button:has-text("Kilépés")'); st.wait_for_selector('text=A PLC nem lépett ki a szimulált üzemből'); st.wait_for_selector('#gy-left'); check(True, 'sikertelen kilépés: hibaüzenet, a kártyán figyelmeztetés és újabb gomb')
         # a Studio szabálytalan bezárása után a lap jelzi, hogy szimulált üzemben maradt
         st.reload(); st.wait_for_function('window.TaltosStudio'); st.evaluate("() => TaltosStudio.loadProject(TPLC.createProject(), '')"); st.evaluate(f"() => {{ {S}.card = 'online'; }}")
         if st.locator('.target button.on:has-text("ESP32")').count() == 0: st.click('.target button:has-text("ESP32")')

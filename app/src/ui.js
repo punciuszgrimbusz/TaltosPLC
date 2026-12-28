@@ -5275,9 +5275,14 @@
     if (!quiet && !(await confirmBox('Kilépés a szimulált üzemből', 'A CPU STOP-ba kerül, a bemenetek újra a PLC lábairól jönnek. RUN-ba kapcsolva a program már a valódi kimeneteket kapcsolja.', 'Kilépés'))) return;
     const link = S.link, id = GR.plcId; if (id) GY.drop(id);
     try {
-      if (GR.on()) { if (!(await GR.stop())) log('warn', 'A PLC-vel nincs USB-kapcsolat, ezért szimulált üzemben maradt. Kapcsolódás után az online kártyán lehet kilépni belőle, vagy indítsd újra a lapot.'); }
-      else if (link) await link.procOff();
-      if (link) { if (S.plc) S.plc.proc = 0; log('info', 'Táltos Gyár: a PLC kilépett a szimulált üzemből, a CPU STOP-ban van.'); }
+      if (GR.on() ? !(await GR.stop()) : !link) {
+        const m = 'A PLC-vel nincs USB-kapcsolat, ezért szimulált üzemben maradt. Kapcsolódás után az online kártyán lehet kilépni belőle, vagy indítsd újra a lapot.';
+        log('warn', m); toast(m, 'err', 9000);
+      } else {
+        if (!id) await link.procOff();
+        if (S.plc) S.plc.proc = 0;
+        log('info', 'Táltos Gyár: a PLC kilépett a szimulált üzemből, a CPU STOP-ban van.');
+      }
     } catch (e) { log('err', 'Kilépés a szimulált üzemből: ' + e.message); toast('A PLC nem lépett ki a szimulált üzemből: ' + e.message, 'err', 7000); }
     GY.info(); renderAll(true);
   }

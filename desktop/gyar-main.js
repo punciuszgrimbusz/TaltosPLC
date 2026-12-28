@@ -8,6 +8,7 @@ let win = null, bridge = null, ready = false;
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.setAppUserModelId('hu.taltosplc.gyar');
+  app.commandLine.appendSwitch('force_high_performance_gpu');   // két videokártyás laptopon a nagyobb teljesítményű rajzoljon (a powerPreference itt nem elég)
   // a fájlkezelőből dupla kattintással megnyitott jelenet vagy gyakorlófal
   let pending = fileOf(process.argv);
   app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } pending = fileOf(argv) || pending; openPending(); });
