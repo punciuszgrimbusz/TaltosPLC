@@ -11,6 +11,30 @@ permissions:
   contents: write
 
 jobs:
+  diag:
+    runs-on: windows-latest
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: regi
+        continue-on-error: true
+        run: |
+          $u = 'https://github.com/punciuszgrimbusz/TaltosPLC/releases/download/v0.30.0'
+          curl.exe -sLo $env:RUNNER_TEMP/s.exe $u/TaltosPLC-Studio-telepito.exe
+          curl.exe -sLo $env:RUNNER_TEMP/g.exe $u/TaltosGyar-telepito.exe
+          ./tests/install_win.ps1 -Studio $env:RUNNER_TEMP/s.exe -Gyar $env:RUNNER_TEMP/g.exe
+      - name: takaritas
+        run: Remove-Item -Recurse -Force "$env:LOCALAPPDATA/Programs/taltos*" -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force HKCU:/Software/Classes/.tgyar,HKCU:/Software/Classes/.tfal -ErrorAction SilentlyContinue; exit 0
+      - name: uj
+        run: |
+          npm ci --prefix factory --no-audit --no-fund; npm run build --prefix factory; node tools/build.js
+          New-Item -ItemType Directory -Force desktop/app,desktop/firmware | Out-Null
+          Copy-Item dist/TaltosPLC.html desktop/app/index.html; Copy-Item dist/TaltosGyar.html desktop/app/gyar.html; Copy-Item dist/TaltosGyar.html desktop/app/TaltosGyar.html
+          cd desktop; npm install --no-audit --no-fund
+          npx electron-builder --win --x64 --publish never; npx electron-builder --config gyar.builder.js --win --x64 --publish never
+          cd ..; ./tests/install_win.ps1
   tesztek:
     name: Tesztek (mag, keresztellenőrzés, firmware-protokoll)
     runs-on: ubuntu-latest
@@ -236,6 +260,11 @@ jobs:
           npm install --no-audit --no-fund --prefix "$env:RUNNER_TEMP/pw" playwright@1.63.0
           $env:NODE_PATH = "$env:RUNNER_TEMP/pw/node_modules"
           node tests/ui_desktop.js "$env:RUNNER_TEMP/shots"
+      # tiszta gépen települ-e mindkét program (a 0.13.0-s Gyár telepítője a felhasználónál azonnal összeomlott)
+      - name: Telepítők próbája
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/install_win.ps1
       - name: Hordozható zip (böngészős indítóval)
         shell: pwsh
         run: |
