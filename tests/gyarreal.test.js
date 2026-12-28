@@ -12,7 +12,8 @@ const A = T.AREA, ok = (m) => console.log('  ok  ' + m);
     async write(a, o, b) { guard(); log.push(['w', a, o, b]); mem[a].set(b, o); }, async writeBit(a, o, i, v) { guard(); log.push(['b', a, o, i, v]); mem[a][o] = v ? mem[a][o] | 1 << i : mem[a][o] & ~(1 << i); },
   };
   let link = board, drive = { in: Uint8Array.of(5, ...new Uint8Array(63)), mask: Uint8Array.of(7, ...new Uint8Array(63)) };
-  const R = create({ link: () => link, drive: () => drive, now: () => t, changed() {} }), turn = async (n = 1) => { for (let i = 0; i < n; i++) { t += 20; R.kick(); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); } };
+  // mint a UI-ban: kapcsolat csak addig van, amíg a gépet ez a PLC hajtja (a kilépés 0.30.0-ban emiatt nem jutott el a lapra)
+  const R = create({ link: () => (R.plcId === 'P' ? link : null), drive: () => drive, now: () => t, changed() {} }), turn = async (n = 1) => { for (let i = 0; i < n; i++) { t += 20; R.kick(); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); } };
   R.start('P', false); assert.ok(R.is('P') && R.sim.state === 'NINCS KAPCSOLAT'); mem[1][0] = 9; await turn();
   assert.deepStrictEqual(log[0], ['io', 5, 7, false]); assert.ok(R.sim.state === 'RUN' && R.sim.vm.mem[1][0] === 9);
   drive = null; await turn(); assert.deepStrictEqual(log[1], ['io', 0, 7, false]); ok('adatcsere; kapcsolat nélküli Gyárnál 0-s bemenetek, a maszk megmarad');

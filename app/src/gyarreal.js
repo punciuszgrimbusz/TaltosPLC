@@ -20,7 +20,7 @@
       R.sim = { real: true, state: 'NINCS KAPCSOLAT', vm: { mem: { 0: new Uint8Array(64), 1: new Uint8Array(64), 2: new Uint8Array(1024), 3: new Uint8Array(2048), 6: new Uint8Array(8192) } } };
     };
     // kilépés: a lap STOP-ba kerül és visszaáll a saját lábaira; a kapcsolat nélküli lap magától szimulált üzemben marad
-    R.stop = async () => { R.plcId = null; const L = env.link(); if (!L) return false; await L.procOff(); return true; };
+    R.stop = async () => { const L = env.link(); R.plcId = null; if (!L) return false; await L.procOff(); return true; };   // előbb a kapcsolat: az env.link() a plcId-hez tartozót adja
     // egy adatcsere, ha épp nem fut; a Gyár üzenetei is hajtják, így háttérlapon sem lassul
     R.kick = () => {
       if (!R.on() || busy) return; const t0 = env.now(); if (t0 - last < GAP) return;
@@ -34,7 +34,7 @@
       if (!R.is(id)) return;
       R.stats.n++; R.stats.ms += (env.now() - t0 - R.stats.ms) / Math.min(R.stats.n, 50);
       R.sim.vm.mem[1].set(r.q); setState(r.state);
-      while (writes.length) {
+      while (writes.length && R.is(id)) {
         const [t, b] = writes.shift();
         if (t.bit !== null) await L.writeBit(t.area, t.offset, t.bit, b[0]); else await L.write(t.area, t.offset, Array.from(b));
       }
