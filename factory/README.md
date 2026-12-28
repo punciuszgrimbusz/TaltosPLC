@@ -26,6 +26,12 @@ Válogatáshoz: **görgős pálya** (egyenes és íves), **döntött pálya** (s
 darabjait te állítod össze (név, alak, méret, szín, anyag, arány; legfeljebb hatfélét). A **színérzékelőnek** legfeljebb hat digitális
 kimenete van, mindegyikhez saját szín és tűrés tartozik. A **felső érzékelő** fentről lefelé néz a pályára.
 
+**SCARA robot**: két karral és vákuumos megfogóval visz át darabokat. Legfeljebb nyolc betanított pontja lehet, mindegyiknek saját jele van
+(*Menj ide*), ezen kívül egy süllyesztés- és egy megfogójelet kap. Pontot a *Betanítás a képen* gombbal, majd a helyre vagy futó gépnél a megállt darabra
+kattintva adsz meg. Magasság nem kell: a robot addig ereszkedik, amíg fel nem fekszik. Vízszintesen csak felhúzott Z-tengellyel indul.
+Az adagoló darabja lehet **doboz alja** vagy **doboz fedele** is: az aljba tárgyak tehetők, a rátett fedél bepattan, és onnantól egy kész doboz.
+A darabokat a pálya végén **ütköző** állítja meg. Kész minták: *Doboz összerakása robottal*, *Dobozoló sor robottal*.
+
 A **jelzőoszlopnak** egy–öt lámpája lehet, mindegyik színe választható, és minden lámpának saját jele van. A falon ugyanez kézzel kötendő be.
 
 **Séta (Tab)**: a csarnok belső nézetben is bejárható. W A S D: járás, Shift: futás, Szóköz: ugrás, C: guggolás, Q: ráközelítés, Tab: vissza.

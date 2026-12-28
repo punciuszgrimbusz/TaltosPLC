@@ -52,8 +52,10 @@ export class HallEar {
       if (t === 'henger' || t === 'kapu') { const S = t === 'henger' ? e.p.stroke : 15 / 16; if (was.on !== now.on) { hit('valt', 0.7); hit('pukk'); } if (was.move !== now.move && (now.move === 0 || now.move === S)) hit('koppan', 1.3); }
       else if (t === 'gomb' || t === 'kapcsolo' || t === 'vesz') { if (was.on !== now.on) hit('katt', t === 'vesz' ? 2 : 1.4); }
       else if (t === 'emelo' || t === 'fordito') { if (Math.abs(now.pos - was.pos) > 1e-5) lv.emel += vol; }
+      else if (t === 'scara') { if (i.w > 0.01) lv.emel += vol * 0.7; now.held = !!i.held; if (was.held !== now.held) hit(now.held ? 'pukk' : 'valt', 0.8); }
       else if (t === 'lada' && now.top > was.top) hit('lada');      // a peremen visszapattanó darab csak egyszer szól
     }
+    if (sim.joined > (this.joined || 0) && !first) hits.push(['koppan', 1.2]); this.joined = sim.joined;      // bepattant egy fedél
     const seen = new Set();
     for (const q of sim.parts) {
       seen.add(q.id); const vy = q.body.linvel().y, was = this.q.get(q.id); this.q.set(q.id, vy); if (was === undefined) { if (!first) hits.push(['ad', cam(q.pos.x, q.pos.y, q.pos.z)]); continue; }

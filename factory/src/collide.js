@@ -21,6 +21,7 @@ function gridOf(e) {
   };
   const def = ELEMENTS[e.type], k = def.shear ? def.shear(e.p) : 0;
   for (const g of def.build(e.p)) {
+    if (g.arm) continue;      // a robot karja más elemek fölött jár: az ütközését futás közben a sim.js figyeli
     const m = g.vox, [tx, ty] = travel(e, g), n = Math.max(Math.abs(tx), Math.abs(ty));
     for (let z = 0; z < m.d; z++) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       if (!m.solid(x, y, z)) continue;

@@ -28,7 +28,7 @@ with sync_playwright() as p:
     def io(tag): return pg.locator(f'#io tr[data-io="{tag}"]')
 
     # 1. példa PLC-vel: a Start gombot a 3D-képen nyomjuk meg
-    check(pg.locator('#cat .card').count() == 26 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
+    check(pg.locator('#cat .card').count() == 28 and pg.locator('#m-plc.on').count() == 1, 'katalógus és PLC-mód')
     pg.click('#play'); adv(0.1)
     x, y = at('Start', 1.15, 0, 0.2); pg.mouse.move(x, y); pg.mouse.down(); adv(0.1); pg.mouse.up(); adv(25)
     n = ev('''() => { const A = TaltosGyar.A, k = (n) => A.sim.byId.get(A.scene.elems.find((e) => e.name === n).id).kinds; return [A.plc.state, k('Lada_magas'), k('Lada_alacsony'), A.sim.spawned]; }''')
@@ -137,7 +137,31 @@ with sync_playwright() as p:
         if w[0] > 1.4 and not seen['emel']: seen['emel'] = 1; pg.screenshot(path=f'{out}/gyar_6_emelo.png')
         if w[1] > 0.5 and not seen['fordul']: seen['fordul'] = 1; pg.screenshot(path=f'{out}/gyar_7_fordito.png')
         if all(seen.values()): break
-    check(all(seen.values()), 'a kocsi emelkedik, az asztal fordul a képen: ' + json.dumps(seen)); pg.click('#stop'); w = ev("() => { const G = TaltosGyar; return [...G.view.elems.values()].filter((o) => o.carrier).map((o) => [o.carrier.position.y, o.carrier.rotation.y]); }"); check(w == [[0, 0], [0, 0]], 'leállítás után alaphelyzet: ' + json.dumps(w)); ev("TaltosGyar.freeze(false)")
+    check(all(seen.values()), 'a kocsi emelkedik, az asztal fordul a képen: ' + json.dumps(seen)); pg.click('#stop'); w = ev("() => { const G = TaltosGyar; return [...G.view.elems.values()].filter((o) => o.carrier).map((o) => [o.carrier.position.y, o.carrier.rotation.y]); }"); check(w == [[0, 0], [0, 0]], 'leállítás után alaphelyzet: ' + json.dumps(w))
+    # 6/d SCARA robot: pontok a tulajdonságlapon, betanítás a képre kattintva (állva a talált helyre, futás közben a darab közepére), a kar mozog
+    ev("TaltosGyar.A.dirty = false"); pg.click('#ex-btn'); pg.click('[data-ex=doboz]'); ev("() => { const G = TaltosGyar, e = G.A.scene.elems.find((q) => q.name === 'Robot'); G.view.setCam({ pos: [e.x + 3.5, 5, e.z + 4.5], target: [e.x + 0.3, 1.2, e.z] }); G.select([e.id]); G.draw(); }")
+    pts = lambda: el('Robot')['p']['points']
+    check(pg.locator('.part[data-point]').count() == 4 and ev('!!TaltosGyar.view.marks'), 'a robot négy pontja a lapon és a képen')
+    pg.click('#point-add'); r = el('Robot'); check(len(r['p']['points']) == 5 and r['io'].get('P5', '').startswith('%Q') and r['io'].get('Ott5', '').startswith('%I'), 'új pont szabad címekkel: ' + json.dumps(r['io']))
+    f1 = pg.locator('.part[data-point="5"] [data-k=x]'); f1.fill('70'); f1.press('Tab'); check('túl messze' in pg.inner_text('.part[data-point="5"]'), 'elérhetetlen pont jelzése')
+    pg.click('[data-teach="5"]'); x, y = at('Szerelőasztal', 1.0); pg.mouse.click(x, y); ev('TaltosGyar.draw()'); q = pts()[4]; check(abs(q['x'] - 28) <= 2.5 and abs(q['z']) <= 2.5 and 'Nem érhető' not in pg.inner_text('.part[data-point="5"]'), 'betanítás a képre kattintva: ' + json.dumps(q))
+    pg.click('[data-teach="5"]'); pg.keyboard.press('Escape'); check(ev('TaltosGyar.A.teach') is None, 'Esc: a betanítás elvetve')
+    pg.locator('.part[data-point="5"] .del').click(); r = el('Robot'); check(len(r['p']['points']) == 4 and 'P5' not in r['io'] and 'Ott5' not in r['io'], 'pont törlése a címeivel')
+    pg.click('#play'); adv(0.2); ev("(d) => { const A = TaltosGyar.A; A.sim.press(A.scene.elems.find((e) => e.name === 'Start').id, d); }", True); adv(0.1); ev("(d) => { const A = TaltosGyar.A; A.sim.press(A.scene.elems.find((e) => e.name === 'Start').id, d); }", False)
+    rob = "TaltosGyar.A.sim.insts.find((i) => i.e.type === 'scara')"; ang = set()
+    for i in range(60):
+        adv(0.25); ang.add(round(ev("() => { const o = TaltosGyar.view.elems.get(TaltosGyar.A.scene.elems.find((e) => e.name === 'Robot').id); return o.arm[0].rotation.y; }"), 1))
+        if ev(f'{rob}.held && {rob}.j[3] === 0 && {rob}.w > 0 && {rob}.held.spec.shape') == 'fedel': pg.screenshot(path=f'{out}/gyar_10_robot.png'); break
+    adv(4); check(len(ang) > 4 and ev('TaltosGyar.A.sim.joined') >= 1, 'a kar a képen is mozog, a doboz összeáll')
+    part = "TaltosGyar.A.sim.parts.find((q) => q.spec.shape === 'fedel' && q.pos.y < 1.3 && Math.hypot(q.body.linvel().x, q.body.linvel().z) < 0.01)"
+    for i in range(40):
+        if ev(f'!!{part}'): break
+        adv(0.25)
+    c = ev(f"() => {{ const G = TaltosGyar, q = {part}, e = G.A.scene.elems.find((n) => n.name === 'Robot'), v = G.view.cam.position.clone(); G.draw(); v.set(q.pos.x, q.pos.y + 0.12, q.pos.z).project(G.view.cam); const r = document.querySelector('#stage canvas').getBoundingClientRect(), L = G.A.sim.toLocal(e, q.pos); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height, L.x * 16, L.z * 16]; }}")
+    pg.click('[data-teach="2"]'); pg.mouse.click(c[0], c[1]); q = pts()[1]; check(abs(q['x'] - c[2]) <= 0.5 and abs(q['z'] - c[3]) <= 0.5, f'futás közben a darab közepére tanít: {q} / {c[2:]}')
+    j0 = ev('TaltosGyar.A.sim.joined'); adv(12); check(ev('TaltosGyar.A.sim.joined') > j0 and pg.inner_text('#robot-err') == '', 'a betanított ponttal tovább dolgozik'); pg.click('#stop')
+    ev("TaltosGyar.A.dirty = false"); pg.click('#ex-btn'); pg.click('[data-ex=dobozolo]'); ev('TaltosGyar.draw()'); pg.screenshot(path=f'{out}/gyar_11_dobozolo.png')
+    ev("TaltosGyar.freeze(false)")
     # hang: a Jelenet lapon kapcsolható, és megjegyzi
     ev("TaltosGyar.select([])"); q = pg.locator('#sc-sound'); check(q.count() == 1 and q.is_checked() and ev('TaltosGyar.snd.ready'), 'hang bekapcsolva'); q.click(); check(ev("!TaltosGyar.snd.on && localStorage.getItem('taltosgyar.hang.v1')") == '0', 'hang ki, megjegyezve'); q.click()
     # 7. folyamatos futás: a valós idejű hurok is halad

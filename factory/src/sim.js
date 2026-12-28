@@ -1,14 +1,21 @@
 // Folyamatmodell: merevtest-fizika (Rapier) + az elemek működése. Three.js nélkül, Node-ban is fut (tesztek).
 // Rögzített lépés: 10 ms. Egy lépés: bemenetek → PLC-ciklusok → kimenetek → mozgás → érzékelés.
-import { ELEMENTS, PARTS, STEP, partMass, rails, legXs, curve, rayOf, colorDiff, signalsOf, stairLen } from './elements.js';
+import { ELEMENTS, PARTS, STEP, partMass, rails, legXs, curve, rayOf, colorDiff, signalsOf, stairLen, partSolids, canClose, closedBox } from './elements.js';
 import { bitAddr } from './scene.js';
+import { boxTop, solidsOf } from './collide.js';
+import { ARM, elbow, home, solve, tip, turnTo } from './scara.js';
 
 export const DT = 0.01, STEP_MS = 10;
-const V = 1 / 16, GRAV = 16, MAX_PARTS = 150;
+const V = 1 / 16, GRAV = 16, MAX_PARTS = 150, PART_MU = 0.45;
 // ütközési csoportok: [tagság, szűrő]
 const G_FIX = 1, G_PART = 2, G_MOVE = 4;
 const groups = (m, f) => ((m << 16) | f) >>> 0;
 const FIX = groups(G_FIX, G_PART), PART = groups(G_PART, G_FIX | G_PART | G_MOVE), MOVE = groups(G_MOVE, G_PART);
+
+// kvaterniók: elfordulás a függőleges tengely körül, szorzás, vektor elforgatása
+const turn = (a) => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
+const mul = (a, b) => ({ x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z });
+const spin = (q, v) => { const r = mul(mul(q, { x: v.x, y: v.y, z: v.z, w: 0 }), { x: -q.x, y: -q.y, z: -q.z, w: q.w }); return { x: r.x, y: r.y, z: r.z }; };
 
 export class Sim {
   constructor(R, scene, plc, seed) {
@@ -19,7 +26,7 @@ export class Sim {
     this.force = new Map();       // jel → 0/1: kényszerített érték (hibaszimulálás)
     this.manual = new Map();      // kézi vezérlés: kimenet → 0/1
     this.sensed = new Map();      // bemenet → érzékelt érték
-    this.grab = null; this.spawned = 0; this.lost = 0;
+    this.grab = null; this.joined = 0; this.spawned = 0; this.lost = 0;
     const floor = this.world.createCollider(R.ColliderDesc.cuboid(20, 0.5, 20).setTranslation(0, -0.5, 0).setFriction(0.8).setCollisionGroups(FIX));
     void floor;
     this.insts = scene.elems.map((e) => this.makeInst(e));
@@ -198,7 +205,7 @@ export class Sim {
           if (!en) return;
           if (left <= 1e-9) {
             const c = this.toWorld(e, 0, 0, 0), y = Y + 2 * V, r = Math.max(bin.w, bin.d) * V / 2 - 0.05;
-            if (this.parts.some((q) => { const k = r + Math.max(q.spec.w, q.spec.d) * V / 2 - 0.1; return Math.abs(q.pos.x - c.x) < k && Math.abs(q.pos.z - c.z) < k && q.pos.y > p.h * V && q.pos.y < y + 0.7; })) return;   // még ott a darab: vár
+            if (this.parts.some((q) => { const k = r + Math.max(q.spec.w, q.spec.d) * V / 2; return Math.abs(q.pos.x - c.x) < k && Math.abs(q.pos.z - c.z) < k && q.pos.y > p.h * V && q.pos.y < y + 0.7; })) return;   // még ott a darab: vár
             const q = bag[p.order === 'sor' ? nth % bag.length : Math.floor(this.random() * bag.length)];
             if (this.addPart(q, c.x, y + q.h * V / 2, c.z, e.rot)) { left = p.ival; nth++; }
           }
@@ -234,6 +241,8 @@ export class Sim {
         i.sense = () => set('Zarva', i.move >= top * 0.98);
         break;
       }
+      case 'scara': this.scara(i, set, out); break;
+      case 'utkozo': this.fixed(e, V, (p.h + p.hgt) * V / 2, 0, V, (p.h + p.hgt) * V / 2, 0.5, 0.1); break;
       case 'optikai': case 'induktiv': case 'felso': case 'szin': {
         const r = rayOf(e), y = r.y * V, metal = r.metal; i.range = r.len;
         if (r.down) { this.fixed(e, 0, y / 2 + 2 * V, (p.arm + 1) * V, V, y / 2 + 2 * V, V); this.fixed(e, 0, y + 2 * V, 0, 2 * V, 2 * V, 2 * V); } else this.fixed(e, 0, y / 2 + V, 0, 2 * V, y / 2 + V, 2 * V);
@@ -271,21 +280,99 @@ export class Sim {
     if (i.def.press === 'hold') i.on = down; else if (down) i.on = !i.on;
   }
 
+  // ---- SCARA robot ----
+  // i.j = [alsó kar, felső kar, szerszám állása, leeresztés]; i.held = a megfogott darab. A pontok menet közben is átírhatók (betanítás).
+  scara(i, set, out) {
+    const e = i.e, col = (e.p.h + e.p.lift + ARM.low) * V; this.fixed(e, 0, col / 2, 0, 0.35, col / 2, 0.35);
+    i.j = i.pj = home(e.p); i.w = 0; i.touch = false; i.held = null; i.err = '';
+    const same = (a, b) => [0, 1, 2].every((k) => Math.abs((k < 2 ? b[k] : turnTo(a[k], b[k])) - a[k]) < 1e-6);
+    i.pre = () => {
+      const p = e.p, on = p.points.filter((q) => out('P' + q.n)), goal = on.length === 1 ? solve(p, on[0]) : null, le = !!out('Le'), lift = p.lift * V, j = i.j.slice(); let there = !on.length;
+      i.err = on.length > 1 ? 'Egyszerre több célpont kap jelet.' : on.length && !goal ? `A(z) ${on[0].n}. pontot nem éri el.` : '';
+      if (goal) {
+        there = same(j, goal);
+        if (!there && j[3] > 0) { i.w = 0; if (le) i.err = 'Vízszintesen csak felhúzott Z-tengellyel indul: előbb a Le jelet kell elvenni.'; }
+        else if (!there) {
+          const d = [goal[0] - j[0], goal[1] - j[1], turnTo(j[2], goal[2]) - j[2]], D = Math.max(...d.map(Math.abs)), max = p.speed * Math.PI / 180, acc = max * 4;
+          i.w = Math.min(i.w + acc * DT, max, Math.sqrt(2 * acc * D) + 0.02); const s = Math.min(D, i.w * DT) / D; for (let k = 0; k < 3; k++) j[k] += d[k] * s;
+          const hit = this.armHit(i, j); if (hit && !this.armHit(i, i.j)) { i.err = 'Ütközne ezzel: ' + hit.name + '.'; i.w = 0; j.splice(0, 3, ...i.j.slice(0, 3)); } else if (same(j, goal)) { j.splice(0, 3, ...goal); i.w = 0; there = true; }
+        }
+      } else i.w = 0;
+      const dz = p.zspeed * DT, down = le && there && !(on.length && !goal);
+      if (!down) { j[3] = Math.max(0, j[3] - dz); i.touch = false; }
+      else { const want = Math.min(dz, lift - j[3]), free = want > 1e-9 ? this.room(i, want) : 0; i.touch = free < want - 1e-9; j[3] += free; if (lift - j[3] < 1e-6) j[3] = lift; }
+      i.j = j; i.on = !!out('Fog');
+      if (i.held && !i.on) this.release(i); if (i.on && !i.held) this.take(i);
+      if (i.held) { const t = this.tool(i), r = i.rel, s = Math.sin(t.yaw), c = Math.cos(t.yaw); i.held.body.setNextKinematicTranslation({ x: t.x + r.x * c + r.z * s, y: t.y + r.y, z: t.z - r.x * s + r.z * c }); i.held.body.setNextKinematicRotation(mul(turn(t.yaw), r.q)); }
+    };
+    i.sense = () => {
+      const p = e.p; for (const q of p.points) { const g = solve(p, q); set('Ott' + q.n, g && !i.w && same(i.j, g)); }
+      set('Fent', i.j[3] <= 0); set('Lent', i.j[3] > 0 && (i.touch || i.j[3] >= p.lift * V)); set('Fogva', !!i.held); set('Hiba', !!i.err);
+    };
+  }
+  // a szerszám alja a világban
+  tool(i) { const e = i.e, t = tip(e.p, i.j), y = (e.p.h + e.p.lift) * V - i.j[3]; return Object.assign(this.toWorld(e, t.x, y, t.z), { yaw: e.rot * Math.PI / 2 + i.j[2] }); }
+  // melyik elembe érne a kar ebben a helyzetben (a látható voxelek szerint); a darabokat nem nézi
+  armHit(i, j) {
+    const e = i.e, p = e.p, y0 = (p.h + p.lift) * V, a = elbow(p, j), t = tip(p, j); i.solids = i.solids || solidsOf(this.scene.elems.filter((x) => x !== e));
+    const at = (x, z, lo, hi, r) => { const w = this.toWorld(e, x, 0, z), b = boxTop(i.solids, w.x - r, lo, w.z - r, w.x + r, hi, w.z + r); return b && b.e; }, n = Math.ceil(p.reach * 2);
+    for (let k = 1; k <= n; k++) { const s = k / n, h = at(a.x * s, a.z * s, y0 + ARM.low * V, y0 + (ARM.low + ARM.lowH) * V, 0.16) || at(a.x + (t.x - a.x) * s, a.z + (t.z - a.z) * s, y0 + ARM.up * V, y0 + (ARM.up + ARM.upH) * V, 0.16); if (h) return h; }
+    const s = i.held && i.held.spec; return at(t.x, t.z, y0 + 0.01, y0 + ARM.up * V, V) || (s ? at(t.x, t.z, y0 - s.h * V + 0.01, y0 - 0.01, Math.min(s.w, s.d) * V / 2 - 0.03) : null);
+  }
+  // mennyit süllyedhet a szerszám (vagy a megfogott darab), amíg felfekszik valamire
+  room(i, want) {
+    const R = this.R, t = this.tool(i), q = i.held, GAP = 0.004, m = 0.012, F = groups(0xFFFF, G_FIX | G_PART | G_MOVE); let free = want;
+    const cast = (pos, rot, shape) => { const h = this.world.castShape(pos, rot, { x: 0, y: -1, z: 0 }, shape, GAP, want + GAP, true, undefined, F, undefined, q ? q.body : undefined); if (h) free = Math.min(free, Math.max(0, h.time_of_impact)); };
+    if (!q) cast({ x: t.x, y: t.y + V, z: t.z }, turn(t.yaw), new R.Cylinder(V, 1.5 * V));
+    // oldalt egy hajszállal kisebb testtel tapogat, különben a mellette álló darabot is felfekvésnek venné
+    else for (const b of partSolids(q.spec)) { const o = spin(q.rot, { x: b.x * V, y: b.y * V, z: b.z * V }); cast({ x: q.pos.x + o.x, y: q.pos.y + o.y, z: q.pos.z + o.z }, q.rot, b.round ? new R.Cylinder(b.h * V / 2, b.w * V / 2 - m) : new R.Cuboid(b.w * V / 2 - m, b.h * V / 2, b.d * V / 2 - m)); }
+    return free;
+  }
+  take(i) {
+    const t = this.tool(i), h = this.world.castRay(new this.R.Ray({ x: t.x, y: t.y + 0.02, z: t.z }, { x: 0, y: -1, z: 0 }), 0.05, true, undefined, groups(0xFFFF, G_PART)), q = h && this.partOf.get(h.collider.parent().handle);
+    if (q && !this.insts.some((x) => x.held === q)) this.hold(i, q);
+  }
+  hold(i, q) {
+    const t = this.tool(i), dx = q.pos.x - t.x, dz = q.pos.z - t.z, s = Math.sin(t.yaw), c = Math.cos(t.yaw);
+    i.held = q; i.rel = { x: dx * c - dz * s, y: q.pos.y - t.y, z: dx * s + dz * c, q: mul(turn(-t.yaw), q.rot) }; q.body.setBodyType(this.R.RigidBodyType.KinematicPositionBased, true); this.slick(q, true);
+  }
+  // a megfogott darab súrlódás nélkül emelkedik, különben magával rántaná a mellé torlódott következőt
+  slick(q, on) { const C = this.R.CoefficientCombineRule; for (let k = q.body.numColliders(); k--;) { const c = q.body.collider(k); c.setFriction(on ? 0 : PART_MU); c.setFrictionCombineRule(on ? C.Min : C.Average); } }
+  release(i) { const b = i.held.body; this.slick(i.held, false); i.held = null; b.setBodyType(this.R.RigidBodyType.Dynamic, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+  // a helyére tett fedél bepattan: a két félből és a tartalmából egyetlen kész doboz lesz
+  joinBoxes() {
+    for (const lid of this.parts) if (lid.spec.shape === 'fedel' && !lid.dead) for (const a of this.parts) {
+      if (a.dead || !canClose(a.spec, lid.spec)) continue;
+      const inv = { x: -a.rot.x, y: -a.rot.y, z: -a.rot.z, w: a.rot.w }, at = (q) => spin(inv, { x: q.pos.x - a.pos.x, y: q.pos.y - a.pos.y, z: q.pos.z - a.pos.z }), d = at(lid), r = mul(inv, lid.rot), H = (a.spec.h + lid.spec.h) * V / 2;
+      if (Math.hypot(d.x, d.z) > 1.6 * V || Math.abs(d.y - H) > 0.4 * V || 1 - 2 * (r.x * r.x + r.z * r.z) < 0.98) continue;
+      const yaw = 2 * Math.atan2(r.y, r.w), odd = a.spec.w !== lid.spec.w ? Math.PI / 2 : 0, per = a.spec.w === a.spec.d ? Math.PI / 2 : Math.PI, off = yaw - odd - Math.round((yaw - odd) / per) * per; if (Math.abs(off) > 0.18) continue;
+      const inside = this.parts.filter((q) => { if (q === a || q === lid || q.dead || this.insts.some((x) => x.held === q)) return false; const l = at(q); return Math.abs(l.x) < a.spec.w * V / 2 && Math.abs(l.z) < a.spec.d * V / 2 && l.y > -a.spec.h * V / 2 && l.y < H; });
+      const up = spin(a.rot, { x: 0, y: lid.spec.h * V / 2, z: 0 }), n = this.addPart(closedBox(a.spec, lid.spec, inside.map((q) => q.spec)), a.pos.x + up.x, a.pos.y + up.y, a.pos.z + up.z, 0, true);
+      n.body.setRotation(a.rot, true); n.body.setLinvel(a.body.linvel(), true); n.rot = n.pRot = a.rot; n.bin = a.bin; n.binMs = a.binMs; this.spawned--; this.joined++;
+      for (const q of [a, lid, ...inside]) q.dead = true;
+      const by = this.insts.filter((x) => x.held === a || x.held === lid); for (const x of by) x.held = null; if (by.length) this.hold(by[0], n);
+      return;
+    }
+  }
+
   // ---- darabok ----
   // spec: darableírás (elements.js normalizePart) vagy egy alapdarab neve; rot: az adagoló állása (0..3)
-  addPart(spec, x, y, z, rot) {
-    if (this.parts.length >= MAX_PARTS) return null;
+  addPart(spec, x, y, z, rot, force) {
+    if (this.parts.length >= MAX_PARTS && !force) return null;
     if (typeof spec === 'string') spec = PARTS[spec];
     const r = 0.02, a = (rot || 0) * Math.PI / 4, q0 = { x: 0, y: Math.sin(a), z: 0, w: Math.cos(a) }, D = this.R.ColliderDesc;
     const b = this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setTranslation(x, y, z).setRotation(q0).setLinearDamping(0.05).setAngularDamping(0.4).setCanSleep(false).setCcdEnabled(true));
-    const col = spec.shape === 'henger' ? D.roundCylinder(spec.h * V / 2 - r, spec.w * V / 2 - r, r) : D.roundCuboid(spec.w * V / 2 - r, spec.h * V / 2 - r, spec.d * V / 2 - r, r);
-    this.world.createCollider(col.setMass(partMass(spec)).setFriction(0.45).setRestitution(0.05).setCollisionGroups(PART), b);
+    const solids = partSolids(spec), vol = solids.reduce((s, o) => s + o.w * o.h * o.d, 0);
+    for (const o of solids) {
+      const col = o.round ? D.roundCylinder(o.h * V / 2 - r, o.w * V / 2 - r, r) : D.roundCuboid(o.w * V / 2 - r, o.h * V / 2 - r, o.d * V / 2 - r, r);
+      this.world.createCollider(col.setTranslation(o.x * V, o.y * V, o.z * V).setMass(partMass(spec) * o.w * o.h * o.d / vol).setFriction(PART_MU).setRestitution(0.05).setCollisionGroups(PART), b);
+    }
     const pos = { x, y, z };
     const q = { id: this.nextPart++, kind: spec.id, spec, body: b, pos, rot: q0, pPos: pos, pRot: q0, bin: null, dead: false };
     this.parts.push(q); this.partOf.set(b.handle, q); this.spawned++;
     return q;
   }
-  removePart(q) { this.partOf.delete(q.body.handle); this.world.removeRigidBody(q.body); if (this.grab && this.grab.q === q) this.grab = null; }
+  removePart(q) { this.partOf.delete(q.body.handle); this.world.removeRigidBody(q.body); if (this.grab && this.grab.q === q) this.grab = null; for (const i of this.insts) if (i.held === q) i.held = null; }
 
   // ---- egy lépés ----
   sense() { for (const i of this.insts) if (i.sense) i.sense(); }
@@ -296,8 +383,8 @@ export class Sim {
       for (const s of this.sigs) if (s.dir === 'I' && s.a) this.plc.setIn(s.a, this.input(s.key));
       this.plc.scanUntil(now, until);
     }
-    for (const i of this.insts) { i.prevMove = i.move; i.prevPos = i.pos; if (i.pre) i.pre(); }
-    if (this.grab) {
+    for (const i of this.insts) { i.prevMove = i.move; i.prevPos = i.pos; if (i.j) i.pj = i.j; if (i.pre) i.pre(); }
+    if (this.grab && !this.insts.some((i) => i.held === this.grab.q)) {      // amit a robot tart, azt nem lehet kihúzni belőle
       const { q, to } = this.grab, k = (a, b) => Math.max(-8, Math.min(8, (a - b) * 14));
       q.body.setLinvel({ x: k(to.x, q.pos.x), y: k(to.y, q.pos.y), z: k(to.z, q.pos.z) }, true); q.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
@@ -305,7 +392,7 @@ export class Sim {
     for (const i of this.insts) if (i.post) i.post();
     this.ms = until;
     for (const q of this.parts) { q.pPos = q.pos; q.pRot = q.rot; q.pos = q.body.translation(); q.rot = q.body.rotation(); if (q.pos.y < -3) { q.dead = true; this.lost++; } }
-    this.sense();
+    this.joinBoxes(); this.sense();
     if (this.parts.some((q) => q.dead)) this.parts = this.parts.filter((q) => { if (q.dead) this.removePart(q); return !q.dead; });
   }
 }

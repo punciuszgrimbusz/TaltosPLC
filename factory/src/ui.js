@@ -1,7 +1,8 @@
 // Táltos Gyár – felület: építés, futtatás, I/O-tábla, PLC-kapcsolat
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, COLOR_LIMITS, MAX_LEVEL, colorDiff, colorName, defaultParams, normalizePart, signalsOf } from './elements.js';
+import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, COLOR_LIMITS, MAX_LEVEL, colorDiff, colorName, defaultParams, hollow, normalizePart, signalsOf, SHAPES } from './elements.js';
 import * as Sc from './scene.js';
+import { POINT_LIMITS, why } from './scara.js';
 import { Sim, DT } from './sim.js';
 import { SoftPlc } from './plc.js';
 import { StudioLink, linkHint, driverName } from './studio.js';
@@ -13,7 +14,7 @@ import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.13.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.14.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -222,7 +223,7 @@ function putPlace(keep) {
   change(() => { const e = Sc.createElem(A.scene, g.type, g.x, g.z, g.rot, g.p); A.scene.elems.push(e); Sc.assignFree(A.scene, [e], pinList()); A.sel = [e.id]; });
   A.tab = 'elem'; if (!keep) { A.place = null; view.setGhost(null); } else checkPlace(); view.select(A.sel); render();
 }
-function select(ids) { A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
+function select(ids) { A.teach = null; A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
 function rotate() {
   if (A.place) { A.place.rot = (A.place.rot + 3) % 4; view.setGhost(A.place); if (A.place.visible) checkPlace(); return; }
   if (A.sim || !A.sel.length) return;
@@ -254,6 +255,7 @@ function bindMouse() {
     const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
     if (A.place) { movePlace(ev); act = { k: 'place', x: ev.clientX, y: ev.clientY }; return; }
     const hit = view.pick(ev);
+    if (A.teach) { teach(hit); return; }
     if (A.sim) {
       if (hit && hit.part) { take(); act = { k: 'grab', q: hit.part }; A.sim.grab = { q: hit.part, to: Object.assign({}, hit.part.pos) }; return; }
       if (hit && hit.uv && A.hmi.get(hit.id).press(...hit.uv)) { take(); act = { k: 'touch', c: A.hmi.get(hit.id), id: hit.id }; return; }
@@ -321,7 +323,7 @@ function bindKeys() {
     const go = (fn) => { e.preventDefault(); fn(); };
     if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
     if (k === 'tab' && (W.on || document.activeElement === document.body)) { go(() => (W.on ? W.set(false) : W.lock())); return; }
-    if (k === 'escape') { if (A.place) cancelPlace(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
+    if (k === 'escape') { if (A.teach) { A.teach = null; renderSide(); } else if (A.place) cancelPlace(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
     else if (k === 'f5') go(() => (A.playing ? pause() : play()));
     else if (k.startsWith('arrow') && A.sel.length && !A.sim) go(() => { const s = e.shiftKey ? 1 / 16 : SNAP; nudge(k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0); });
   });
@@ -401,6 +403,7 @@ function paneElem(p) {
   for (const q of d.params) {
     if (q.show && !q.show(e.p)) continue;
     if (q.kind === 'parts') { paneParts(p, e, run); continue; }
+    if (q.kind === 'points') { panePoints(p, e, run, live); continue; }
     if (q.kind === 'colors') { paneColors(p, e, run); continue; }
     const set = (v) => setParam(e, q.key, v);
     if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
@@ -434,15 +437,15 @@ function paneParts(p, e, run) {
     p.append(h('div', { class: 'part', 'data-part': i }, h('div', { class: 'ph' }, h('img', { src: view.partThumb(q), alt: '' }),
       h('input', { 'data-k': 'name', 'aria-label': 'Darab neve', value: q.name, maxlength: 40, disabled: run, onchange: (ev) => { const v = ev.target.value.trim(); if (!v || e.p.items.some((x, k) => k !== i && x.name.toLowerCase() === v.toLowerCase())) { toast(v ? 'Ilyen nevű darab már van ebben az adagolóban.' : 'A név nem lehet üres.', 'err'); ev.target.value = q.name; return; } set((l) => { l[i].name = v; }); } }),
       h('button', { class: 'del', title: 'Darab törlése', 'aria-label': `${q.name} törlése`, disabled: run || e.p.items.length < 2, onclick: () => set((l) => l.splice(i, 1)) }, '✕')),
-      h('div', { class: 'pg' }, pick('shape', 'Alak', [['doboz', 'Doboz'], ['henger', 'Henger']], q.shape), pick('metal', 'Anyag', [['0', 'Műanyag'], ['1', 'Fém']], q.metal ? '1' : '0', (v) => v === '1'),
+      h('div', { class: 'pg' }, pick('shape', 'Alak', Object.entries(SHAPES), q.shape), pick('metal', 'Anyag', [['0', 'Műanyag'], ['1', 'Fém']], q.metal ? '1' : '0', (v) => v === '1'),
         h('label', {}, 'Szín', h('input', { type: 'color', 'data-k': 'color', value: q.color, disabled: run, onchange: (ev) => set((l) => { l[i].color = ev.target.value; }) })),
-        num('w', q.shape === 'henger' ? 'Átmérő' : 'Hossz', L.min, L.size), q.shape === 'henger' ? null : num('d', 'Szélesség', L.min, L.size), num('h', 'Magasság', L.min, L.h), num('share', `Arány (${Math.round(q.share / sum * 100)}%)`, 1, L.share))));
+        num('w', q.shape === 'henger' ? 'Átmérő' : 'Hossz', hollow(q) ? 7 : L.min, L.size), q.shape === 'henger' ? null : num('d', 'Szélesség', hollow(q) ? 7 : L.min, L.size), num('h', 'Magasság', L.min, L.h), num('share', `Arány (${Math.round(q.share / sum * 100)}%)`, 1, L.share))));
   });
   const names = new Set(e.p.items.map((q) => q.name.toLowerCase()));
   const add = (src) => set((l) => { let k = l.length + 1, name = src ? src.name : 'Darab ' + k; while (names.has(name.toLowerCase())) name = (src ? src.name + ' ' : 'Darab ') + (++k); const used = new Set(l.map((x) => x.id)); let n = 1; while (used.has('d' + n)) n++; l.push(normalizePart(Object.assign({}, src || { color: ['#3fae5a', '#c94f9b', '#e3c02b', '#7d5bd0', '#2f74d6', '#e5761c'][l.length % 6] }, { id: 'd' + n, name }), l.length)); });
   const full = run || e.p.items.length >= L.count;
   p.append(h('div', { class: 'row' }, h('button', { id: 'part-add', disabled: full, onclick: () => add() }, '+ Új darab'), h('select', { id: 'part-base', 'aria-label': 'Alapdarab hozzáadása', disabled: full, onchange: (ev) => add(PARTS[ev.target.value]) }, h('option', { value: '' }, '+ Alapdarab…'), Object.entries(PARTS).map(([k, q]) => h('option', { value: k }, q.name)))),
-    h('p', {}, `Méretek voxelben (16 voxel = 1 cella). Legfeljebb ${L.count} féle darab, ${L.size} × ${L.size} × ${L.h} voxelig.`));
+    h('p', {}, `Méretek voxelben (16 voxel = 1 cella). Legfeljebb ${L.count} féle darab, ${L.size} × ${L.size} × ${L.h} voxelig. A nyitott doboz falvastagsága 1 voxel; egyforma hosszú és széles fedéllel zárható le.`));
 }
 // a színérzékelő kimenetei: betanított szín és tűrés
 function paneColors(p, e, run) {
@@ -463,6 +466,30 @@ function paneColors(p, e, run) {
   const full = run || e.p.colors.length >= L.count;
   p.append(h('div', { class: 'row' }, h('button', { id: 'color-add', disabled: full, onclick: () => set((l) => { const used = new Set(l.map((c) => c.n)); let n = 1; while (used.has(n)) n++; const free = known.find(([v]) => !l.some((c) => c.color === v)); l.push({ n, color: free ? free[0] : ['#35a853', '#d0342c', '#f2c200', '#7d5bd0', '#2f74d6', '#e9e7df'][n - 1], tol: 12 }); }, true) }, '+ Új kimenet')),
     h('p', {}, `Legfeljebb ${L.count} kimenet. Nagyobb tűrésnél a hasonló árnyalat is elég; ha két szín tartománya összeér, egyszerre több kimenet is jelezhet.`));
+}
+// a robot betanított pontjai. Futó gépnél is átírhatók: a legpontosabb a megállt darabra kattintva betanítani.
+function setPoints(e, fn, added) {
+  tryChange([e.id], () => { const l = structuredClone(e.p.points); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { points: l })); const has = new Set(signalsOf(e).map((s) => s.key)); for (const k of Object.keys(e.io)) if (!has.has(k)) delete e.io[k]; if (added) Sc.assignFree(A.scene, [e], pinList()); }); renderSide();
+}
+function panePoints(p, e, run, live) {
+  const L = POINT_LIMITS, set = (fn, added) => setPoints(e, fn, added); p.append(h('h4', {}, 'Betanított pontok'));
+  e.p.points.forEach((q, i) => {
+    const num = (k, label, lim, step) => h('label', {}, label, h('input', { type: 'number', 'data-k': k, min: -lim, max: lim, step, value: q[k], onchange: (ev) => set((l) => { l[i][k] = ev.target.value; }) })), on = A.teach && A.teach.id === e.id && A.teach.n === q.n, bad = why(e.p, q), st = h('span', { class: 'dim', 'data-at': q.n });
+    p.append(h('div', { class: 'part', 'data-point': q.n }, h('div', { class: 'ph' }, h('b', {}, q.n + '.'), h('input', { 'data-k': 'name', 'aria-label': `${q.n}. pont neve`, value: q.name, maxlength: 24, onchange: (ev) => set((l) => { l[i].name = ev.target.value; }) }),
+      h('button', { class: 'del', title: 'Pont törlése', 'aria-label': `${q.name} törlése`, disabled: run || e.p.points.length < 2, onclick: () => set((l) => l.splice(i, 1)) }, '✕')),
+      h('div', { class: 'pg' }, num('x', 'Előre (X)', L.pos, 0.5), num('z', 'Oldalra (Z)', L.pos, 0.5), num('rot', 'Forgatás (°)', 180, 1)),
+      W && W.on ? null : h('div', { class: 'row' }, h('button', { 'data-teach': q.n, class: on ? 'pri' : '', title: 'Kattints a képen a darabra vagy a helyre, ahová a robot álljon', onclick: () => { A.teach = on ? null : { id: e.id, n: q.n }; renderSide(); } }, on ? 'Kattints a helyére a képen (Esc: mégse)' : 'Betanítás a képen')), bad ? h('span', { class: 'bad' }, 'Nem érhető el: ' + bad + '.') : null, st));
+    const f = () => { st.textContent = A.sim && A.sim.value(e.id + '.Ott' + q.n) ? 'A robot most itt áll.' : ''; }; f(); live.push(f);
+  });
+  p.append(h('div', { class: 'row' }, h('button', { id: 'point-add', disabled: run || e.p.points.length >= L.count, onclick: () => set((l) => { const used = new Set(l.map((c) => c.n)); let n = 1; while (used.has(n)) n++; l.push({ n, x: e.p.reach * 10, z: 0 }); }, true) }, '+ Új pont')),
+    h('p', {}, 'Az X és a Z az oszlop közepétől mért távolság voxelben (16 voxel = 1 cella). Magasságot nem kell megadni: a robot addig ereszkedik, amíg fel nem fekszik. Futó gépnél a megállt darabra kattintva a közepét tanítja be.'));
+  const er = h('p', { class: 'bad', id: 'robot-err' }), f = () => { const s = A.sim && A.sim.byId.get(e.id); er.textContent = s && s.err || ''; }; f(); live.push(f); p.append(er);
+}
+// kattintás a képen betanítás közben; darabnál a darab közepe számít
+function teach(hit) {
+  const t = A.teach, e = t && elem(t.id); A.teach = null; if (!e || !hit) { renderSide(); return; }
+  const w = hit.part ? hit.part.pos : hit.point, a = e.rot * Math.PI / 2, c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), dx = w.x - e.x, dz = w.z - e.z;
+  setPoints(e, (l) => { const q = l.find((o) => o.n === t.n); if (q) { q.x = (dx * c - dz * s) * 16; q.z = (dx * s + dz * c) * 16; } });
 }
 // a Studio címe: a webes változatnál (gyar/ alatt) és az asztali alkalmazásban ismert, különálló fájlnál nem
 const studioUrl = () => (/\/gyar\/(index\.html)?$/.test(location.pathname) ? '../' : /\/gyar\.html$/.test(location.pathname) ? 'index.html' : null);

@@ -3,6 +3,7 @@
 // A `h` (munkamagasság, voxel) a szalag síkja; minden, ami a szalaggal dolgozik, ugyanehhez a szinthez igazodik.
 import { Vox } from './voxel.js';
 import { lampParams, lampsOf } from './lamps.js';
+import { ARM, normalizePoints, minReach, why } from './scara.js';
 
 const C = {
   frame: 0x5b6670, dark: 0x2f353a, leg: 0x474f56, belt: 0x23272b, steel: 0xaab4bc, light: 0xd3d9dc, amber: 0xf0a30a, yellow: 0xf2c200,
@@ -15,15 +16,20 @@ export const PARTS = {
   kicsi: { id: 'kicsi', name: 'Alacsony (kék műanyag)', shape: 'doboz', w: 8, h: 7, d: 8, color: '#2f74d6', metal: false, share: 1 },
   magas: { id: 'magas', name: 'Magas (narancs műanyag)', shape: 'doboz', w: 8, h: 13, d: 8, color: '#e5761c', metal: false, share: 1 },
   fem: { id: 'fem', name: 'Fém (alacsony)', shape: 'doboz', w: 8, h: 7, d: 8, color: '#b4bec6', metal: true, share: 1 },
+  alj: { id: 'alj', name: 'Doboz alja', shape: 'alj', w: 12, h: 8, d: 12, color: '#c08a4a', metal: false, share: 1 },
+  fedel: { id: 'fedel', name: 'Doboz fedele', shape: 'fedel', w: 12, h: 4, d: 12, color: '#d9a866', metal: false, share: 1 },
 };
+export const SHAPES = { doboz: 'Doboz', henger: 'Henger', alj: 'Doboz alja (nyitott)', fedel: 'Doboz fedele' };
+export const hollow = (q) => q.shape === 'alj' || q.shape === 'fedel';
+const HALF_MIN = 7;      // a doboz felei: 1 voxeles fal, belül is legyen hely
 export const partsOf = (...ids) => ids.map((k) => Object.assign({}, PARTS[k]));
 // a 0.2-es jelenetek előre megadott keverékei
 export const MIXES = { vegyes: ['kicsi', 'magas', 'fem'], magassag: ['kicsi', 'magas'], anyag: ['kicsi', 'fem'], kicsi: ['kicsi'], magas: ['magas'], fem: ['fem'] };
 export const PART_LIMITS = { count: 6, min: 3, size: 12, h: 15, share: 20 };
 const whole = (v, lo, hi, def) => { v = Math.round(+v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def; };
 export function normalizePart(q, n) {
-  const L = PART_LIMITS, o = q && typeof q === 'object' ? q : {}, shape = o.shape === 'henger' ? 'henger' : 'doboz', w = whole(o.w, L.min, L.size, 8);
-  return { id: String(o.id || 'd' + (n + 1)), name: String(o.name || '').trim().slice(0, 40) || 'Darab ' + (n + 1), shape, w, h: whole(o.h, L.min, L.h, 8), d: shape === 'henger' ? w : whole(o.d, L.min, L.size, 8),
+  const L = PART_LIMITS, o = q && typeof q === 'object' ? q : {}, shape = Object.hasOwn(SHAPES, o.shape || '') ? o.shape : 'doboz', lo = hollow({ shape }) ? HALF_MIN : L.min, w = whole(o.w, lo, L.size, 8);
+  return { id: String(o.id || 'd' + (n + 1)), name: String(o.name || '').trim().slice(0, 40) || 'Darab ' + (n + 1), shape, w, h: whole(o.h, L.min, L.h, 8), d: shape === 'henger' ? w : whole(o.d, lo, L.size, 8),
     color: /^#[0-9a-f]{6}$/i.test(o.color) ? o.color.toLowerCase() : '#2f74d6', metal: !!o.metal, share: whole(o.share, 1, L.share, 1) };
 }
 export function normalizeParts(list, mix) {
@@ -32,7 +38,17 @@ export function normalizeParts(list, mix) {
   const ids = new Set();
   return l.map((q, i) => { const r = normalizePart(q, i); for (let k = i + 1; ids.has(r.id); k++) r.id = 'd' + k; ids.add(r.id); return r; });
 }
-export const partMass = (q) => q.w * q.h * q.d * (q.shape === 'henger' ? 0.785 : 1) / 448 * (q.metal ? 3 : 1);
+const volume = (q) => q.w * q.h * q.d * (q.shape === 'henger' ? 0.785 : 1) - (hollow(q) ? (q.w - 2) * (q.h - 1) * (q.d - 2) : q.shape === 'zart' ? (q.w - 2) * (q.h - 2) * (q.d - 2) : 0);
+export const partMass = (q) => volume(q) / 448 * (q.metal ? 3 : 1) + (q.content || []).reduce((s, c) => s + partMass(c), 0);
+// a darab alakja testekből, voxelben, a közepéhez képest: a fizika és a robot tapogatása is ezt használja
+export function partSolids(q) {
+  if (!hollow(q)) return [{ x: 0, y: 0, z: 0, w: q.w, h: q.h, d: q.d, round: q.shape === 'henger' }];
+  const k = q.shape === 'alj' ? -1 : 1, W = { y: -k / 2, h: q.h - 1 };
+  return [{ x: 0, y: k * (q.h - 1) / 2, z: 0, w: q.w, h: 1, d: q.d }, ...[-1, 1].flatMap((s) => [{ x: s * (q.w - 1) / 2, z: 0, w: 1, d: q.d, ...W }, { x: 0, z: s * (q.d - 1) / 2, w: q.w - 2, d: 1, ...W }])];
+}
+// két összeillő félből kész doboz; content: amit belezártak
+export const canClose = (a, b) => a.shape === 'alj' && b.shape === 'fedel' && (a.w === b.w && a.d === b.d || a.w === b.d && a.d === b.w);
+export const closedBox = (a, b, content) => ({ id: 'kesz', name: 'Kész doboz' + (content.length ? ` (${content.length} tárggyal)` : ''), shape: 'zart', w: a.w, h: a.h + b.h, d: a.d, hb: a.h, color: a.color, color2: b.color, metal: a.metal || b.metal, share: 1, content });
 // Színérzékelő: kimenetenként egy betanított szín és tűrés. n = a kimenet sorszáma, így egy másik szín törlésekor sem csúszik el a címe.
 export const COLOR_LIMITS = { count: 6, tol: 60 };
 export const colorName = (hex) => {
@@ -55,9 +71,18 @@ export function normalizeColors(list) {
   }).sort((a, b) => a.n - b.n);
 }
 const shade = (c, k) => [16, 8, 0].reduce((r, s) => r | (Math.min(255, Math.round(((c >> s) & 255) * k)) << s), 0);
-export const partKey = (q) => [q.shape, q.w, q.h, q.d, q.color, q.metal].join('|');
+export const partKey = (q) => [q.shape, q.w, q.h, q.d, q.color, q.metal, q.hb, q.color2].join('|');
 export function partModel(q) {
   const m = new Vox(q.w, q.h, q.d), col = parseInt(q.color.slice(1), 16), edge = shade(col, col === 0 ? 1 : 0.74), T = q.h - 1;
+  if (hollow(q) || q.shape === 'zart') {
+    const half = (y, h, c, open) => { const e = shade(c, c === 0 ? 1 : 0.74); m.box(0, y, 0, q.w, h, q.d, c, 0.05); if (open !== undefined) m.box(1, y + (open < 0 ? 0 : 1), 1, q.w - 2, h - 1, q.d - 2, null); return e; };
+    const rim = (y, e) => { for (let i = 0; i < q.w; i++) { m.set(i, y, 0, e); m.set(i, y, q.d - 1, e); } for (let k = 0; k < q.d; k++) { m.set(0, y, k, e); m.set(q.w - 1, y, k, e); } };
+    // ragasztószalag-szerű csík a fedél tetején
+    const tape = (c) => m.box(0, T, (q.d >> 1) - 1, q.w, 1, 2, shade(c, 1.22), 0.03);
+    if (q.shape === 'alj') { const e = half(0, q.h, col, 1); rim(0, e); rim(T, e); } else if (q.shape === 'fedel') { const e = half(0, q.h, col, -1); rim(0, e); rim(T, e); tape(col); }
+    else { const c2 = parseInt(q.color2.slice(1), 16), e = half(0, q.hb, col), e2 = half(q.hb, q.h - q.hb, c2); rim(0, e); rim(q.hb - 1, e); rim(q.hb, e2); rim(T, e2); tape(c2); }
+    return m;
+  }
   if (q.shape === 'henger') {
     const r = q.w / 2; m.cyl('y', r, r, r, 0, q.h, col, 0.05); m.cyl('y', r, r, r, 0, 1, edge).cyl('y', r, r, r, T, 1, edge);
     if (q.w >= 6) m.cyl('y', r, r, r - 1.2, T, 1, col, 0.05);
@@ -274,6 +299,12 @@ export const ELEMENTS = {
       return [g('fix', m, -L / 2, 0, -W / 2)];
     },
   },
+  utkozo: {
+    name: 'Ütköző', cat: 'Anyagmozgatás', prefix: 'Utkozo', desc: 'Álló lap a pálya végén: a darab nekifut és mindig ugyanott áll meg. A robot így pontosan tudja felvenni.', passive: true,
+    params: [num('hgt', 'Lap magassága', 5, 2, 16, 1, 'voxel'), LEVEL], signals: () => [], size: () => [0.125, 1],
+    // a homloklapja az elem közepén van, így a pálya végéhez illeszthető
+    build: (p) => { const H = p.h + p.hgt, m = new Vox(2, H, 16); for (const z of [1, 13]) m.box(0, 0, z, 2, p.h, 2, C.leg); m.box(0, p.h - 2, 0, 2, 2, 16, C.frame); for (let z = 0; z < 16; z++) for (let y = p.h; y < H; y++) m.box(0, y, z, 2, 1, 1, ((z + y) >> 2) & 1 ? C.yellow : C.black); return [g('fix', m, 0, 0, -8)]; },
+  },
   adagolo: {
     name: 'Darabadagoló', cat: 'Darabok', prefix: 'Adagolo', desc: 'A szalag fölé állítható tár: az Adagol jel alatt a megadott időközönként ejt egy darabot. A darabokat te állítod össze.',
     params: [{ key: 'items', label: 'Darabok', kind: 'parts', def: partsOf('kicsi', 'magas', 'fem') }, sel('order', 'Sorrend', 'veletlen', { veletlen: 'Véletlenszerű, az arányok szerint', sor: 'Sorban, az arányok szerint' }), num('ival', 'Időköz', 3, 0.5, 20, 0.5, 's'),
@@ -337,6 +368,26 @@ export const ELEMENTS = {
       const b = new Vox(2, 12, 16);
       for (let z = 0; z < 16; z++) for (let y = 0; y < 12; y++) for (let x = 0; x < 2; x++) b.set(x, y, z, ((z + y) >> 2) & 1 ? C.yellow : C.black);
       return [g('fix', m, -3, 0, -12), g('lap', b, -1, h + 16, -8, { move: 'y' }), g('led', cube(1, 1, 3, C.yellow, 0), 2, h + 29, -1, { glow: C.yellow })];
+    },
+  },
+  scara: {
+    name: 'SCARA robot', cat: 'Beavatkozók', prefix: 'Robot', desc: 'Kétkarú felvevő és lerakó robot vákuumos megfogóval. A betanított pontok fölé a saját jelükre áll, a Le jelre leereszkedik, a Fog jelre felveszi a darabot. Két fél dobozt össze is rak: a fedél a helyén bepattan.',
+    params: [{ key: 'points', label: 'Pontok', kind: 'points', def: normalizePoints() }, num('reach', 'Kinyúlás', 2.5, 1.5, 4, 0.25, 'cella'), num('lift', 'Z-löket', 20, 10, 40, 1, 'voxel'), sel('hand', 'Kar állása', 'jobb', { jobb: 'Jobbkezes', bal: 'Balkezes' }),
+      num('speed', 'Csuklósebesség', 180, 30, 360, 10, '°/s'), num('zspeed', 'Emelési sebesség', 2, 0.5, 5, 0.1, 'cella/s'), LEVEL],
+    signals: (p) => p.points.map((q) => Q('P' + q.n, `Menj ide: ${q.n}. ${q.name}`)).concat([Q('Le', 'Süllyesztés'), Q('Fog', 'Megfogó (vákuum)')], p.points.map((q) => I('Ott' + q.n, `Ott áll: ${q.n}. ${q.name}`)),
+      [I('Fent', 'Z-tengely fent'), I('Lent', 'Z-tengely lent', { hint: 'Akkor is 1, ha a szerszám vagy a megfogott darab felfeküdt valamire.' }), I('Fogva', 'Darab megfogva'), I('Hiba', 'Robothiba', { opt: true, hint: 'Ütközne, nem éri el a pontot, vagy egyszerre több célpont kap jelet.' })]),
+    size: () => [1, 1],
+    info: (p) => { const bad = p.points.map((q) => [q, why(p, q)]).filter(([, w]) => w), f = (v) => v.toFixed(2).replace('.', ',').replace(/,?0+$/, ''); return (bad.length ? 'Nem elérhető: ' + bad.map(([q, w]) => `${q.n}. ${q.name} (${w})`).join(', ') + '. ' : '') + `Az oszloptól ${f(minReach(p))} és ${f(p.reach)} cella között dolgozik. A felhúzott szerszám alja ${p.h + p.lift} voxel magasan jár, a karok ${p.h + p.lift + ARM.low} voxel fölött: ennél magasabb elem fölött nem visz át. Vízszintesen csak felhúzott Z-tengellyel indul. Süllyedéskor magától megáll, ha felfekszik valamire.`; },
+    build: (p) => {
+      const L = p.reach * 8, y0 = p.h + p.lift, top = y0 + ARM.low, m = new Vox(16, top, 16), a = new Vox(L + 8, ARM.lowH, 8), b = new Vox(L + 8, 11, 8), t = new Vox(4, p.lift + 20, 4);
+      m.box(1, 0, 1, 14, 2, 14, C.dark).box(3, 2, 3, 10, Math.max(1, top - 8), 10, C.light, 0.03).cyl('y', 8, 8, 4.2, top - 6, 6, C.dark).box(3, Math.min(10, top - 10), 3, 10, 2, 10, C.orange);
+      for (const x of [1, 14]) for (const z of [1, 14]) m.set(x, 2, z, C.steel);
+      a.cyl('y', 4, 4, 4, 0, ARM.lowH, C.orange, 0.04).cyl('y', L + 4, 4, 4, 0, ARM.lowH, C.orange, 0.04).box(4, 0, 1, L, ARM.lowH, 6, C.orange, 0.04).box(8, ARM.lowH - 1, 3, L - 8, 1, 2, C.dark);
+      b.cyl('y', 4, 4, 4, 0, ARM.upH, C.light, 0.03).cyl('y', L + 4, 4, 4, 0, ARM.upH, C.light, 0.03).box(4, 0, 1, L, ARM.upH, 6, C.light, 0.03).box(2, ARM.upH, 1, Math.max(4, L - 4), 5, 6, C.light, 0.03).box(2, ARM.upH + 5, 2, Math.max(4, L - 4), 1, 4, C.orange, 0.03);
+      t.box(1, 3, 1, 2, p.lift + 17, 2, C.steel, 0.04).box(0, 2, 0, 4, 1, 4, C.blue).box(1, 1, 1, 2, 1, 2, C.dark).box(0, 0, 0, 4, 1, 4, C.black).box(1, p.lift + 19, 1, 2, 1, 2, C.dark);
+      // arm: 1 = az oszlopon forduló alsó kar, 2 = a végén a felső, 3 = az orsó a megfogóval
+      return [g('fix', m, -8, 0, -8), g('kar1', a, -4, top, -4, { arm: 1 }), g('kar2', b, -4, y0 + ARM.up, -4, { arm: 2 }), g('orso', t, -2, y0, -2, { arm: 3 }),
+        g('ledFog', cube(2, 2, 1, C.green, 0), L - 1, y0 + ARM.up + 1, 4, { arm: 2, glow: C.green }), g('ledHiba', cube(1, 2, 4, C.red, 0), 5, Math.max(4, top - 12), -2, { glow: C.red })];
     },
   },
   optikai: {

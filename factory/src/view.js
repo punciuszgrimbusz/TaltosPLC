@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { demoCanvas } from './hmi.js';
 import { ELEMENTS, rayOf, partModel, partKey } from './elements.js';
 import { Vox, meshVox, V } from './voxel.js';
+import { home, link, minReach, solve } from './scara.js';
 
 export const canvasTex = (w, h, draw, repeat) => {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -100,6 +101,8 @@ export class View {
   makeElem(e, ghost) {
     const def = ELEMENTS[e.type], key = e.type + JSON.stringify(e.p), o = { key, nodes: {}, group: new THREE.Group(), own: [] };
     if (def.carrier) { o.carrier = new THREE.Group(); o.turns = def.carrier === 'fordul'; o.group.add(o.carrier); }      // az elemmel együtt forduló / emelkedő rész
+    // robot: egymásba ágyazott karok, a csuklók sorrendjében
+    if (e.type === 'scara') { const l = link(e.p); o.arm = [0, l, l].map((x) => { const q = new THREE.Group(); q.position.x = x; return q; }); o.group.add(o.arm[0]); o.arm[0].add(o.arm[1]); o.arm[1].add(o.arm[2]); this.armTo(o, home(e.p)); }
     // döntött pálya: a pályatest a hossza mentén magasságban eltolva
     let deck = o.group;
     if (def.shear) { const k = def.shear(e.p); deck = new THREE.Group(); deck.matrixAutoUpdate = false; deck.matrix.makeShear(k, 0, 0, 0, 0, 0).setPosition(0, e.p.rise / 2 * V, 0); o.group.add(deck); }
@@ -110,7 +113,7 @@ export class View {
       m.castShadow = !ghost; m.receiveShadow = !ghost;
       if (g.tilt) { m.position.set(g.tilt.x * V, g.tilt.y * V, g.pos[2] * V); m.rotation.z = g.tilt.angle; } else m.position.set(g.pos[0] * V, g.pos[1] * V, g.pos[2] * V);
       m.userData = { base: m.position.clone(), move: g.move, glow: g.glow !== undefined, dim: g.dim || 0 };
-      o.nodes[g.name] = m; if (g.lamp) (o.lamps = o.lamps || []).push(g.name); (g.carry ? o.carrier : g.shear ? deck : o.group).add(m); if (g.shear) m.frustumCulled = false;
+      o.nodes[g.name] = m; if (g.lamp) (o.lamps = o.lamps || []).push(g.name); (g.arm ? o.arm[g.arm - 1] : g.carry ? o.carrier : g.shear ? deck : o.group).add(m); if (g.shear) m.frustumCulled = false;
     }
     const rollers = def.rollers && def.rollers(e.p), b = def.belt && def.belt(e.p);
     if (rollers) this.makeRollers(o, rollers, e.p.h, ghost);
@@ -158,6 +161,24 @@ export class View {
     const M = new THREE.Matrix4(), R = new THREE.Matrix4();
     for (const { m, rs, y } of o.rollers) { rs.forEach((r, i) => { M.makeRotationY(r.yaw).multiply(R.makeRotationZ(-a)).setPosition(r.x * V, y + (r.y || 0) * V, r.z * V); m.setMatrixAt(i, M); }); m.instanceMatrix.needsUpdate = true; if (!m.boundingSphere) m.computeBoundingSphere(); }
   }
+  armTo(o, j) { const [a, b, c] = o.arm; a.rotation.y = j[0]; b.rotation.y = j[1]; c.rotation.y = j[2] - j[0] - j[1]; c.position.y = -j[3]; }
+  // a kijelölt robot betanított pontjai és munkaterülete a képen
+  drawMarks(ids) {
+    if (this.marks) { this.scene.remove(this.marks); this.marks.traverse((m) => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.material) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); } }); this.marks = null; }
+    for (const id of ids) {
+      const o = this.elems.get(id), e = o && o.e; if (!e || e.type !== 'scara') continue; const p = e.p, y = p.h * V + 0.02; this.marks = this.marks || new THREE.Group();
+      const G = new THREE.Group(), line = (pts, col, op = 0.95) => { const m = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts.map((q) => new THREE.Vector3(...q))), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthTest: false })); m.renderOrder = 6; G.add(m); };
+      const ring = (d) => { const a = []; for (let i = 0; i < 64; i++) for (const k of [i, i + 1]) a.push([d * Math.cos(k * Math.PI / 32), y, d * Math.sin(k * Math.PI / 32)]); line(a, 0x2f8fe0, 0.6); }; ring(p.reach); ring(minReach(p));
+      for (const q of p.points) {
+        const ok = !!solve(p, q), col = ok ? 0xffb01f : 0xff3b2a, x = q.x * V, z = q.z * V, a = q.rot * Math.PI / 180, c = 0.3 * Math.cos(a), s = 0.3 * Math.sin(a), near = p.points.filter((o) => o.n < q.n && Math.hypot(o.x - q.x, o.z - q.z) < 6).length, top = y + p.lift * V + near * 0.36;
+        line([[x - c, y, z + s], [x + c, y, z - s], [x - s, y, z - c], [x + s, y, z + c], [x, y, z], [x, top, z]], col);
+        const t = canvasTex(32, 32, (g) => { g.fillStyle = ok ? '#ffb01f' : '#ff3b2a'; g.beginPath(); g.arc(16, 16, 15, 0, 7); g.fill(); g.fillStyle = '#14181a'; DIGITS[q.n].forEach((row, k) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) g.fillRect(10 + b * 4, 6 + k * 4, 4, 4); }); });
+        const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); m.scale.setScalar(0.34); m.position.set(x, top, z); m.renderOrder = 7; G.add(m);
+      }
+      G.position.set(e.x, 0, e.z); G.rotation.y = e.rot * Math.PI / 2; this.marks.add(G);
+    }
+    if (this.marks) this.scene.add(this.marks);
+  }
   drawSign(o, n) {
     if (o.sign.n === n) return; o.sign.n = n;
     const g = o.sign.c.getContext('2d'), s = String(Math.max(0, n)); g.fillStyle = '#14181a'; g.fillRect(0, 0, 20, 9); g.fillStyle = '#ffb52b';
@@ -165,7 +186,7 @@ export class View {
     for (const ch of s) { DIGITS[+ch].forEach((row, y) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) g.fillRect(x + b, y + 2, 1, 1); }); x += 4; }
     o.sign.t.needsUpdate = true;
   }
-  place(o, e) { o.group.position.set(e.x, 0, e.z); o.group.rotation.y = e.rot * Math.PI / 2; }
+  place(o, e) { o.e = e; o.group.position.set(e.x, 0, e.z); o.group.rotation.y = e.rot * Math.PI / 2; }
   drop(o) { this.root.remove(o.group); o.own.forEach((x) => x.dispose()); }
   // a modell és a jelenet összehangolása; csak a megváltozott elem épül újra
   sync(elems) {
@@ -191,7 +212,7 @@ export class View {
   }
   select(ids) {
     for (const h of this.sel.values()) { this.scene.remove(h); h.geometry.dispose(); }
-    this.sel.clear();
+    this.sel.clear(); this.drawMarks(ids);
     for (const id of ids) {
       const o = this.elems.get(id); if (!o) continue;
       o.group.updateMatrixWorld(true);
@@ -213,6 +234,7 @@ export class View {
       const glow = (k, on) => { const m = n[k]; if (m) { m.material.emissiveIntensity = on ? 0.95 : m.userData.dim; m.material.color.setScalar(on || m.userData.dim ? 1 : 0.35); } };
       if (o.rollers) this.rollTo(o, mv);
       if (o.carrier) { const q = i ? mix(i.prevPos, i.pos) : 0; if (o.turns) o.carrier.rotation.y = q; else o.carrier.position.y = q; }
+      if (o.arm) { this.armTo(o, i ? i.pj.map((v, k) => mix(v, i.j[k])) : o.home || (o.home = home(o.e.p))); glow('ledFog', i && i.held); glow('ledHiba', i && i.err); }
       if (o.belt) o.belt.offset.x = -Math.floor((((mv % 1) + 1) % 1) * 16) / 16;
       if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); if (i && i.e.type === 'szin') { const c = i.color || '#ffffff'; n.led.material.emissive.set(c); n.led.material.color.set(i.on ? c : '#595959'); o.beam.material.color.set(c); } }
       if (o.sign) this.drawSign(o, i ? i.count : 0);
