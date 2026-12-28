@@ -12,7 +12,8 @@ function Silent($exe) {
 }
 function Try-Installer($name, $exe, $folder, $app, $assoc) {
   $dir = "$env:LOCALAPPDATA\Programs\$folder"
-  # Szigorú memóriaellenőrzés (page heap) csak erre a telepítőre: a túlolvasás így mindig leáll, nem csak szerencsétlen memóriakiosztásnál. Rendszergazdai jog kell hozzá.
+  # Az ablakos indításnál szigorú memóriaellenőrzés (page heap): a túlolvasás így mindig leáll, nem csak szerencsétlen memóriakiosztásnál (0.13.0: 0xC0000005).
+  # A csendes telepítésnél nem: ott a kicsomagolás közben az új telepítőt is leállítja (0xC0000421), feltehetően egy külső NSIS-bővítmény miatt. Rendszergazdai jog kell hozzá.
   $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\' + (Split-Path $exe -Leaf)
   try {
     New-Item $key -Force | Out-Null; Set-ItemProperty $key GlobalFlag 0x02000000 -Type DWord; Set-ItemProperty $key PageHeapFlags 3 -Type DWord
@@ -22,6 +23,7 @@ function Try-Installer($name, $exe, $folder, $app, $assoc) {
     $win = WaitFor 40 { $p.Refresh(); $p.HasExited -or $p.MainWindowHandle -ne 0 }
     if ($p.HasExited) { throw ('a telepítő ablak nélkül leállt, hibakód 0x{0:X8}' -f $p.ExitCode) }
     $p.Kill(); $p.WaitForExit(); if (-not $win) { throw 'a telepítő 40 s alatt sem nyitott ablakot' }
+    Remove-Item $key -Recurse -Force
     Silent $exe
     if (-not (Test-Path "$dir\$app.exe")) { throw "a telepítés után nincs meg: $dir\$app.exe" }
     foreach ($e in $assoc) { if (-not (Test-Path "HKCU:\Software\Classes\.$e")) { throw "a .$e fájltípus nincs a programhoz társítva" } }
