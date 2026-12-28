@@ -12,7 +12,10 @@ function Silent($exe) {
 }
 function Try-Installer($name, $exe, $folder, $app, $assoc) {
   $dir = "$env:LOCALAPPDATA\Programs\$folder"
+  # Szigorú memóriaellenőrzés (page heap) csak erre a telepítőre: a túlolvasás így mindig leáll, nem csak szerencsétlen memóriakiosztásnál. Rendszergazdai jog kell hozzá.
+  $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\' + (Split-Path $exe -Leaf)
   try {
+    New-Item $key -Force | Out-Null; Set-ItemProperty $key GlobalFlag 0x02000000 -Type DWord; Set-ItemProperty $key PageHeapFlags 3 -Type DWord
     if (Test-Path $dir) { throw "a próba tiszta gépet kér, de már létezik: $dir" }
     # ablakos indítás: a telepítőnek ablakot kell nyitnia, és nem állhat le magától
     $p = Start-Process $exe -PassThru; $null = $p.Handle
@@ -31,10 +34,11 @@ function Try-Installer($name, $exe, $folder, $app, $assoc) {
     if (-not (WaitFor 60 { -not (Test-Path "$dir\$app.exe") })) { throw 'az eltávolítás után is ott maradt a program' }
     Write-Host "  ok  ${name}: telepítő ablaka, csendes telepítés, indítás, frissítés, eltávolítás"
   } catch { Write-Host "  HIBA  ${name}: $_"; $script:bad++ }
+  finally { Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue }
 }
 if (-not $Studio) { $Studio = Newest 'dist' }
 if (-not $Gyar) { $Gyar = Newest 'dist-gyar' }
-Try-Installer 'Táltos Gyár' $Gyar 'taltos-gyar' 'Taltos Gyar' @('tgyar', 'tfal')
-Try-Installer 'TaltosPLC Studio' $Studio 'taltosplc-studio' 'TaltosPLC Studio' @()
+Try-Installer 'Táltos Gyár' $Gyar 'Taltos Gyar' 'Taltos Gyar' @('tgyar', 'tfal')
+Try-Installer 'TaltosPLC Studio' $Studio 'TaltosPLC Studio' 'TaltosPLC Studio' @()
 if ($bad) { exit 1 }
 Write-Host 'Telepítők: minden rendben.'
