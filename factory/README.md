@@ -64,6 +64,24 @@ csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 
 A fal `.tfal` fájlba menthető.
 
+## Mester mód
+
+Fent a **Mester mód** gombbal váltasz át. A csarnok gépei és a Gyakorlófal bekötése egyben: a gép elemei csak azt kapják meg, amit
+felszereltél és bekötöttél. Induló minták a **Példák** menüben: két teljesen bekötött gép és egy *Félkész gép*, amelyet neked kell befejezni.
+
+1. **Gép**: tedd le az elemeket, ahogy a Csarnokban, majd a *Felszerelhető egységek* közül szereld fel a hajtómotorokat, az érzékelőfejeket és a
+   robot vákuumos megfogóját. A kézbe vett egységnek zöld mező mutatja a szabad helyeit.
+2. **Szekrény**: minden gépnek egy közös gépszekrénye van, benne a 24 V-os tápegység a sorkapcsával és a levegő-előkészítő: az áramot és a levegőt innen
+   vételezed. A szerelőlapra ugyanazok az elemek kerülhetnek, mint a Gyakorlófalra (PLC, szelepek, relék…).
+3. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es (sorkapocs vagy négyes
+   elosztó fogadja), a roboté és a kötőszekrényé M23-as. A henger, a kapu és a megfogó levegőt is kér.
+4. **Kötőszekrény**: hat M12-es aljzat a gép mellett, egyetlen M23-as gyűjtőkábellel a gépszekrényig.
+5. **Rendezés**: a kábelt a szekrényben és a padlón is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a **vezetékcsatornákban** viszi végig a
+   vezetékeket, a **kábelfésű** egyenletes közökkel tartja őket. A csatorna fedele feltehető.
+6. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
+
+Séta közben (Tab) minden ugyanígy megy; az E palettáján a *Gép* és a *Szekrény* elemei között válthatsz. A gép `.tmester` fájlba menthető.
+
 ## Felhasznált könyvtárak
 
 three.js (MIT), Rapier (Apache 2.0). A licencszövegek a kész HTML-fájl végén is benne vannak.

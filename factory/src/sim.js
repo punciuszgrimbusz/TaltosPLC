@@ -199,7 +199,7 @@ export class Sim {
         for (const x of [-X, X]) for (const z of [-11 * V, 11 * V]) this.fixed(e, x, Y / 2, z, V, Y / 2, V);
         let left = 0, prev = false;
         i.pre = () => {
-          const en = p.mode === 'auto' || !!out('Adagol');
+          const en = (p.mode === 'auto' && (!this.live || this.live(i))) || !!out('Adagol');
           if (en && !prev && left < 0) left = 0;
           prev = en; i.on = en; left -= DT;
           if (!en) return;
@@ -219,7 +219,7 @@ export class Sim {
         i.pre = () => {
           if (p.kind === 'ket') { const k = out('Ki'), v = out('Be'); if (k && !v) i.on = true; else if (v && !k) i.on = false; } else i.on = !!out('Ki');
           const dv = S / p.tout * DT;
-          i.move = Math.max(0, Math.min(S, i.move + (i.on ? dv : -dv)));
+          i.move = Math.max(0, Math.min(S, i.move + (i.on ? dv : -dv))); if (this.moveOf) i.move = this.moveOf(i, S);
           if (S - i.move < 1e-6) i.move = S; else if (i.move < 1e-6) i.move = 0;
           b.setNextKinematicTranslation(this.toWorld(e, x0 + i.move, y, 0));
         };

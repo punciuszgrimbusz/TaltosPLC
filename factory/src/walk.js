@@ -50,6 +50,7 @@ export class Walker {
 export function createWalk(env) {
   const { A, view, h, $, toast, grab } = env, canvas = view.r.domElement, w = new Walker(), m = w.m;
   const W = { on: false, pop: null, aim: null, mark: null, keys: new Set(), zoom: false, yaw: 0, pitch: -0.08, fov: FOV, w };
+  const P = () => (A.mester ? A.mester : null);      // Mester mód: a gépszekrény szerelése (mester/ui.js)
   let seen = false, rev = -1, statics = [], eye = BODY.stand - EYE, foot = 0, aimAt = 0, held = null;
   const elem = (id) => A.scene.elems.find((e) => e.id === id);
 
@@ -95,6 +96,7 @@ export function createWalk(env) {
       if (grab.on) grab.to(g.at(c, W.yaw, W.pitch)); hud(); return;
     }
     if (A.place) { env.movePlace(null); W.aim = null; hud(); return; }
+    if (P() && (P().focus || A.unit) && !held) { W.aim = W.mark = null; view.setHot(null); hud(); return; }
     if (held && held.k === 'part') { const d = new (view.cam.position.constructor)(); view.cam.getWorldDirection(d); const c = view.cam.position; if (A.sim) A.sim.grab = { q: held.q, to: { x: clamp(c.x + d.x * held.d, -19, 19), y: clamp(c.y + d.y * held.d, 0.3, 7), z: clamp(c.z + d.z * held.d, -19, 19) } }; hud(); return; }
     const now = performance.now(); if (now - aimAt > 40) { aimAt = now; const a = view.pick(null); W.aim = a && a.dist < REACH ? a : null; mark(); if (held && held.k === 'touch' && W.aim && W.aim.uv && W.aim.id === held.id) held.c.move(...W.aim.uv); } hud();
   }
@@ -107,14 +109,14 @@ export function createWalk(env) {
   // állandó, halvány emlékeztető a kép alján
   function tips() {
     let o = $('#tips'); if (!o) { o = h('div', { id: 'tips' }); $('#stage').append(o); }
-    const l = W.pop || A.place || grab.on ? [] : A.sim ? [['F5', A.playing ? 'szünet' : 'folytatás'], ['Shift+F5', 'leállítás és építés'], ['Tab', 'kilépés']] : [['E', 'új elem'], ['Kattintás', 'beállítás'], ['Nyomva tartva', 'áthelyezés'], ['R', 'forgatás'], ['F5', 'indítás'], ['Tab', 'kilépés']], k = l.join();
+    const l = W.pop || A.place || grab.on || A.unit || P() && P().held() ? [] : A.sim ? [['F5', A.playing ? 'szünet' : 'folytatás'], ['Shift+F5', 'leállítás és építés'], ['Tab', 'kilépés']] : [['E', 'új elem'], ['Kattintás', 'beállítás'], ['Nyomva tartva', 'áthelyezés'], ['R', 'forgatás'], ['F5', 'indítás'], ...(P() ? [['T', 'kábel elrendezése'], ['X', 'kihúzás']] : []), ['Tab', 'kilépés']], k = l.join();
     if (o.dataset.k !== k) { o.dataset.k = k; o.replaceChildren(...l.map(([a, b]) => h('span', {}, h('b', {}, a), ' ' + b))); }
   }
   const num = (v) => String(v).replace('.', ',').replace('-', '−');
   function hud() {
     tips();
     const e = $('#hud'), a = W.aim, el = a && a.id && elem(a.id), d = el && ELEMENTS[el.type]; let t = '', s = '', hit = false;
-    if (W.pop) { /* a beállítóablak beszél */ } else if (A.place) { t = ELEMENTS[A.place.type].name; s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
+    if (W.pop) { /* a beállítóablak beszél */ } else if (P() && (A.unit || P().focus) && !held && !A.place) { [t, s] = P().hud(); hit = P().hot(); } else if (A.place) { t = ELEMENTS[A.place.type].name; s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
     else if (grab.on && grab.on.k === 'mark') { const q = grab.point(), w = grab.why(); t = `${q.n}. ${q.name}`; s = w ? `Nem érhető el: ${w}` : `X ${num(q.x)}, Z ${num(q.z)}, ${num(q.rot)}°. R vagy görgő: forgatás, engedd el a helyén, jobb gomb: mégse`; hit = true; }
     else if (grab.on) { const o = grab.on, n = o.org[0].e; t = n.name; s = o.bad ? `Itt nem fér el: ütközik ezzel: ${(o.bad[0] === n ? o.bad[1] : o.bad[0]).name}` : 'R vagy görgő: forgatás, engedd el a helyén, jobb gomb: mégse'; hit = true; }
     else if (W.mark && elem(W.mark.id) && !held) { const b = elem(W.mark.id), q = b.p.points.find((x) => x.n === W.mark.n), w = q && why(b.p, q); if (q) { t = `${q.n}. ${q.name}`; s = (w ? `Nem érhető el: ${w}. ` : '') + 'Tartsd nyomva, és húzd a helyére'; hit = true; } }
@@ -126,6 +128,7 @@ export function createWalk(env) {
   }
   function down(shift) {
     if (A.place) { env.movePlace(null); env.putPlace(shift); return; }
+    if (P() && P().down(shift)) return;
     const hold = (k, a) => { const c = view.cam.position.clone(); held = { k, id: a.id, n: a.n, from: a.point.clone(), at: carry(a.point, c, W.pitch), cam: c, yaw: W.yaw, pitch: W.pitch }; };
     mark(); if (W.mark) { hold('mark', W.mark); return; }
     const a = view.pick(null); if (!a) return;
@@ -135,12 +138,13 @@ export function createWalk(env) {
   }
   // click: az egérgomb rendes elengedése (különben kilépés, elvesztett fókusz: minden vissza a helyére)
   function release(click) {
+    if (P() && !held && P().up(click)) return;
     const g = held; held = null;
     if (g && (g.k === 'elem' || g.k === 'mark')) { if (grab.on) { grab.end(click === true); rev = -1; A.sel = []; view.select([]); } else if (click === true) open(g.id); return; }
     if (g && g.k === 'touch') { g.c.release(); return; } if (!g || !A.sim) return; if (g.k === 'part') A.sim.grab = null; else A.sim.press(g.id, false);
   }
   // jobb gomb, Esc: a kézben lévő dolog elengedése
-  function drop() { if (grab.on) release(); else env.cancelPlace(); }
+  function drop() { if (grab.on) release(); else if (A.place || !P() || !P().drop()) env.cancelPlace(); }
 
   // ---- beállítóablak: a Tulajdonságok lap ugyanazokkal a mezőkkel; az egér közben szabad, a nézet marad ----
   function open(id) {
@@ -150,30 +154,35 @@ export function createWalk(env) {
   }
   // elempaletta: a kiválasztott elem a kézbe kerül
   function palette() {
-    if (A.sim) { toast('Építeni álló gépnél lehet. Leállítás: Shift + F5.', 'warn'); return; } if (A.place) env.cancelPlace();
+    if (A.sim && !P()) { toast('Építeni álló gépnél lehet. Leállítás: Shift + F5.', 'warn'); return; } if (A.place) env.cancelPlace(); if (P()) P().drop0();
     W.pop = '*'; W.keys.clear(); W.zoom = false; if (document.pointerLockElement === canvas) document.exitPointerLock();
-    $('#stage').append(h('div', { id: 'pop', class: 'pal', role: 'dialog', 'aria-label': 'Elempaletta' }, h('button', { id: 'pop-x', title: 'Bezárás (Esc)', 'aria-label': 'Bezárás', onclick: () => close() }, '✕'), h('h2', {}, 'Mit tegyünk le?'), ...env.cards((t) => ({ onclick: () => { close(); env.startPlace(t); } })))); hud();
+    const o = h('div', { id: 'pop', class: 'pal', role: 'dialog', 'aria-label': 'Elempaletta' }), cards = () => env.cards((t) => ({ onclick: () => { close(); env.startPlace(t); } }));
+    const put = () => o.replaceChildren(h('button', { id: 'pop-x', title: 'Bezárás (Esc)', 'aria-label': 'Bezárás', onclick: () => close() }, '✕'), h('h2', {}, 'Mit tegyünk le?'), ...(P() ? P().palette(cards, close, put) : cards()));
+    if (P()) P().palAt(); put(); $('#stage').append(o); hud();
   }
   function fill() {
-    if (!W.pop || W.pop === '*') return; if (!elem(W.pop) || A.sel[0] !== W.pop || A.place) { close(); return; }
+    if (!W.pop || W.pop === '*' || W.pop === '#') return; if (!elem(W.pop) || A.sel[0] !== W.pop || A.place) { close(); return; }
     const o = $('#pop'), keep = o.scrollTop, act = o.contains(document.activeElement) ? document.activeElement.dataset.p : null, p = h('div', { class: 'pane' }); env.pane(p);
     o.replaceChildren(h('button', { id: 'pop-x', title: 'Bezárás (Esc)', 'aria-label': 'Bezárás', onclick: () => close() }, '✕'), p, h('p', { class: 'back' }, 'Esc vagy kattintás a képre: vissza a sétához')); o.scrollTop = keep; const f = act && o.querySelector(`[data-p="${act}"]`); if (f) f.focus();
   }
-  function shut() { if (!W.pop) return; const a = document.activeElement, o = $('#pop'); if (o && a && o.contains(a)) a.blur(); W.pop = null; A.sel = []; view.select([]); if ($('#pop')) $('#pop').remove(); }
-  function close() { if (!W.pop) return; shut(); if (W.on) lock(); }
+  function shut() { if (!W.pop) return; if (W.pop === '#') { P().closePop(); return; } const a = document.activeElement, o = $('#pop'); if (o && a && o.contains(a)) a.blur(); W.pop = null; A.sel = []; view.select([]); if ($('#pop')) $('#pop').remove(); }
+  // a szekrény elemének beállítóablaka (fal/ui.js) nyílik vagy csukódik
+  function panelPop(v) { W.pop = v ? '#' : null; W.keys.clear(); W.zoom = false; hud(); }
+  function close() { if (!W.pop) return; if (W.pop === '#') { P().closePop(); return; } shut(); if (W.on) lock(); }
 
   // ---- egér és billentyűk ----
   const active = () => W.on && A.world === 'gyar';
   canvas.addEventListener('mousedown', (e) => { if (!active()) return; env.audio(); if (W.pop) { e.preventDefault(); close(); return; } if (e.button === 0) { release(); down(e.shiftKey); } else if (e.button === 2) drop(); else e.preventDefault(); });
   window.addEventListener('mouseup', (e) => { if (active() && e.button === 0) release(true); });
   canvas.addEventListener('mousemove', (e) => { if (!active() || W.pop) return; const s = 0.0021 * W.fov / FOV, c = (v) => clamp(v, -250, 250); W.yaw = Math.atan2(Math.sin(W.yaw - c(e.movementX) * s), Math.cos(W.yaw - c(e.movementX) * s)); W.pitch = clamp(W.pitch - c(e.movementY) * s, -1.5, 1.5); });
-  canvas.addEventListener('wheel', (e) => { if (!active()) return; e.preventDefault(); if (grab.on && e.deltaY) grab.turn(e.deltaY > 0 ? 1 : -1); else if (A.place && e.deltaY) for (let i = e.deltaY > 0 ? 1 : 3; i; i--) env.rotate(); }, { passive: false });
+  canvas.addEventListener('wheel', (e) => { if (!active()) return; e.preventDefault(); if (grab.on && e.deltaY) grab.turn(e.deltaY > 0 ? 1 : -1); else if (P() && !W.pop && !A.place && e.deltaY) P().wheel(Math.sign(e.deltaY)); else if (A.place && e.deltaY) for (let i = e.deltaY > 0 ? 1 : 3; i; i--) env.rotate(); }, { passive: false });
   document.addEventListener('pointerlockchange', () => { if (A.world !== 'gyar') return; const l = document.pointerLockElement === canvas; if (!l && W.pop) return; if (l !== W.on) set(l); });
   window.addEventListener('keyup', (e) => { W.keys.delete(e.code); if (e.code === 'KeyQ') W.zoom = false; }); window.addEventListener('blur', () => { W.keys.clear(); W.zoom = false; release(); });
   // true: a billentyű a sétáé volt
   function key(e) {
-    const k = e.key.toLowerCase(); if (W.pop) { const a = document.activeElement, field = a && a.tagName === 'INPUT'; if (k === 'escape') { e.preventDefault(); if (field) a.value = a.defaultValue; close(); return true; } if (W.pop === '*' && k === 'e') { e.preventDefault(); close(); return true; } if (k === 'enter' && field) { e.preventDefault(); close(); return true; } return false; }
+    const k = e.key.toLowerCase(); if (W.pop === '#') return P().key(e); if (W.pop) { const a = document.activeElement, field = a && a.tagName === 'INPUT'; if (k === 'escape') { e.preventDefault(); if (field) a.value = a.defaultValue; close(); return true; } if (W.pop === '*' && k === 'e') { e.preventDefault(); close(); return true; } if (k === 'enter' && field) { e.preventDefault(); close(); return true; } return false; }
     if ((e.ctrlKey || e.metaKey) && grab.on) { e.preventDefault(); return true; }
+    if (P() && !grab.on && !A.place && !/^Key[WASDCQEF]$/.test(e.ctrlKey || e.metaKey ? '' : e.code) && P().key(e)) return true;
     if (e.ctrlKey || e.metaKey) { if (k === 'c' || k === 'd') A.sel = W.aim && W.aim.id ? [W.aim.id] : []; return false; }
     if (/^Key[WASDC]$|^Shift|^Space$|^Arrow/.test(e.code)) { if (/^(Space|Arrow)/.test(e.code)) e.preventDefault(); if (e.code !== 'Space') W.keys.add(e.code); else if (!e.repeat) W.keys.add('jump'); return true; }
     if (e.code === 'KeyQ') { W.zoom = true; return true; } if (k === 'f') { start(); return true; }
@@ -184,5 +193,5 @@ export function createWalk(env) {
     if ((k === 'r' || k === 'delete' || k === 'backspace') && !A.place) A.sel = W.aim && W.aim.id ? [W.aim.id] : [];
     return false;
   }
-  return Object.assign(W, { set, lock, step, key, fill, close, open, palette, down, release, forget: () => { seen = false; rev = -1; if (W.on) start(); } });
+  return Object.assign(W, { set, lock, step, key, fill, close, open, panelPop, busy: () => !!held, palette, down, release, forget: () => { seen = false; rev = -1; if (W.on) start(); } });
 }

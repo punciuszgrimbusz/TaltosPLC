@@ -12,7 +12,7 @@ else {
   // a fájlkezelőből dupla kattintással megnyitott jelenet vagy gyakorlófal
   let pending = fileOf(process.argv);
   app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } pending = fileOf(argv) || pending; openPending(); });
-  function fileOf(argv) { return argv.slice(1).find((a) => /\.(tgyar|tfal)$/i.test(a)) || null; }
+  function fileOf(argv) { return argv.slice(1).find((a) => /\.(tgyar|tfal|tmester)$/i.test(a)) || null; }
   function openPending() {
     if (!pending || !ready || !win) return; const f = pending; pending = null;
     try { win.webContents.send('open-file', { name: path.basename(f), text: fs.readFileSync(f, 'utf8') }); }

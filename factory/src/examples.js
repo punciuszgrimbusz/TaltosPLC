@@ -25,7 +25,7 @@ export function attach(scene, name, tags, nets, cpu, blocks) {
 }
 function add(s, type, name, x, z, rot, p, io) { const e = createElem(s, type, x, z, rot, p); e.name = name; e.io = io || {}; s.elems.push(e); return e; }
 
-function valogato() {
+export function valogato() {
   const s = createScene('Válogatószalag');
   add(s, 'szalag', 'Szalag', 0, 0, 0, { len: 8, speed: 1 }, { Fut: '%Q0.0' });
   add(s, 'adagolo', 'Adagolo', -3.25, 0, 0, { items: partsOf('kicsi', 'magas'), ival: 3 }, { Adagol: '%Q0.1' });
@@ -230,7 +230,7 @@ const pt = (n, name, x, z, rot) => ({ n, name, x, z, rot: rot || 0 });
 const uzem = net('Üzem: öntartás', 'A Stop gomb nyitó érintkezős, ezért nyugalomban 1. Leállításkor a lépés megmarad, újraindításkor onnan folytatja.', [PAR([on('Start')], [on('Uzem')]), on('Stop'), CO('=', '"Uzem"')]);
 
 // két fél dobozt rak össze: alj az asztalra, rá a fedél, a kész doboz a kimenő szalagra
-function dobozOssze() {
+export function dobozOssze() {
   const s = createScene('Doboz összerakása robottal'), names = ['Alj felvétele', 'Fedél felvétele', 'Összerakás', 'Kész doboz lerakása'];
   const rt = robotTags(names, ['%Q0.0', '%Q0.1', '%Q0.2', '%Q0.3'], '%Q0.4', '%Q0.5', ['%I0.2', '%I0.3', '%I0.4', '%I0.5'], '%I0.6', '%I0.7', '%I1.0');
   add(s, 'scara', 'Robot', 0, 0, 0, { reach: 3, points: [pt(1, names[0], -6, -32), pt(2, names[1], -6, 32), pt(3, names[2], 28, 0), pt(4, names[3], 28, -32)] }, robotIo(rt));

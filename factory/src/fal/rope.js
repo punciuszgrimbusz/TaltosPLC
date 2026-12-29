@@ -1,13 +1,14 @@
 // Csövek és vezetékek lógása: pontsor távolság- és hajlításkényszerrel (Verlet), a fal és az elemek előtt. Egység: mm.
-import { sizeOf } from './parts.js';
-import { bodyRect, portPos, plugNo, isAir } from './model.js';
+import { PARTS, sizeOf } from './parts.js';
+import { bodyRect, endPos, portPos, isAir } from './model.js';
 
+export const THICK = { m12: 4, m23: 7 };      // többeres kábel sugara
 const STEP = 1 / 90, GRAV = 9000;
 export class Rope {
   constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; this.whip = 0; this.want = 0; this.time = 0; this.base = null; }
   // ends: [{x,y,z,dir}] kezdő- és végpont; clips: [[x,y]]; zAt(x,y): az ott lévő elem magassága
   shape(a, b, clips, slack, air, lane, zAt) {
-    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : a.kind === 'net' ? 3.4 : a.kind === 'bus' ? 4 : 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
+    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : a.kind === 'net' ? 3.4 : a.kind === 'bus' ? 4 : THICK[a.kind] || 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
     const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]); this.sides = [a.side, b.side || null];
     if (key === this.key) return;
     // szakaszonként annyi pont, amennyi a (lazasággal növelt) hosszhoz kell; a régi alak átmintavételezve marad
@@ -62,20 +63,32 @@ export class Rope {
     return true;
   }
 }
+// kézben lévő kábel a csarnokban (Mester mód): a kéz és a csatlakozó közti belógó ív, fizika nélkül; low: a padló magassága
+export class Sag {
+  constructor() { this.id = '*'; this.n = 25; this.pos = new Float64Array(75); this.pin = new Uint8Array(25); this.rest = new Float64Array(24); this.ver = 0; this.key = ''; this.sides = [null, null]; this.want = 0; }
+  set(a, b, air, r, low) {
+    const key = [a.x, a.y, a.z, b.x, b.y, b.z].map(Math.round).join(); if (key === this.key) return; this.key = key; this.air = air; this.r = r; const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z), P = [a, { x: a.x + a.dir[0] * 45, y: a.y + a.dir[1] * 45, z: a.z + a.dir[2] * 45 }, b], sag = Math.min(500, 40 + d * 0.22), q = this.pos; this.sides = [a.side || null, null];
+    for (let i = 0; i < 25; i++) { const t = i / 24, u = 1 - t, w = [u * u, 2 * u * t, t * t], c = (k) => w[0] * P[0][k] + w[1] * P[1][k] + w[2] * P[2][k]; q[i * 3] = c('x'); q[i * 3 + 1] = Math.max(low, c('y') - sag * 4 * t * u * t); q[i * 3 + 2] = c('z'); if (i) this.rest[i - 1] = Math.hypot(q[i * 3] - q[i * 3 - 3], q[i * 3 + 1] - q[i * 3 - 2], q[i * 3 + 2] - q[i * 3 - 1]); }
+    this.ver++;
+  }
+  step() { return false; }
+  wake() {}
+}
 export class Ropes {
   constructor() { this.map = new Map(); this.acc = 0; this.boxes = []; }
   // drag: húzott kábel { ref, to:[x,y,z], air } – a szabad vége követi a célkeresztet
   sync(doc, drag) {
-    this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], sizeOf(i.type, i.p).d]; });
+    this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], PARTS[i.type].duct || PARTS[i.type].comb ? 6 : sizeOf(i.type, i.p).d]; });
     // csak az a kábel ébred fel, amelynek a közelében elem mozdult, került fel vagy tűnt el
     const now = new Map(this.boxes.map((b) => [b.join(), b])), was = this.bk || new Map(), diff = [...now].filter(([k]) => !was.has(k)).concat([...was].filter(([k]) => !now.has(k))).map((x) => x[1]); this.bk = now;
     if (diff.length) for (const r of this.map.values()) { const p = r.pos; let hit = false; for (let i = 0; i < p.length && !hit; i += 3) for (const b of diff) if (p[i] > b[0] - 25 && p[i] < b[2] + 25 && p[i + 1] > b[1] - 25 && p[i + 1] < b[3] + 25) { hit = true; break; } if (hit) r.wake(); }
     const zAt = (x, y) => { let z = 0; for (const b of this.boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) z = Math.max(z, b[4]); return z; }, seen = new Set();
-    doc.cables.forEach((c, i) => { const a = portPos(doc, c.a, plugNo(doc, c, 'a')), b = portPos(doc, c.b, plugNo(doc, c, 'b')); if (!a || !b) return; seen.add(c.id); let r = this.map.get(c.id); if (!r) this.map.set(c.id, r = new Rope(c.id)); r.shape(a, b, c.clips, c.slack, isAir(doc, c), i, zAt); });
+    doc.cables.forEach((c, i) => { const a = endPos(doc, c, 'a'), b = endPos(doc, c, 'b'); if (!a || !b) return; seen.add(c.id); let r = this.map.get(c.id); if (!r) this.map.set(c.id, r = new Rope(c.id)); r.gland = a.gland ? 1 : b.gland ? 2 : 0; r.shape(a, b, c.clips, c.slack, isAir(doc, c), i, zAt); });
+    if (doc.routes) for (const [k, r] of doc.routes) { this.map.set(k, r); seen.add(k); }      // a padlón futó szakaszok (mester/route.js)
     if (drag && this.drag(doc, drag)) seen.add('*');
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
   }
-  drag(doc, d) { const a = portPos(doc, d.ref, doc.cables.filter((c) => c.a.join() === d.ref.join() || c.b.join() === d.ref.join()).length); if (!a) return false; let r = this.map.get('*'); if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
+  drag(doc, d) { const a = portPos(doc, d.ref, doc.cables.filter((c) => c.a.join() === d.ref.join() || c.b.join() === d.ref.join()).length); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : a.kind === 'm23' ? 7 : 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
   run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; for (const r of this.map.values()) r.step(this.boxes); } }
   settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
 }

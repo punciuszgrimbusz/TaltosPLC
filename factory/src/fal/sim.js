@@ -1,7 +1,7 @@
 // Gyakorlófal – működés: villamos hálózat, pneumatikus hálózat, hengerek. 10 ms-os lépés, megjelenítés nélkül (Node-ban is fut).
 import T from '../../../app/src/core.js';
-import { PARTS, ATM, CYL_H, sizeOf } from './parts.js';
-import { isBus, itemOf, toWall, turn, wallIo } from './model.js';
+import { PARTS, ATM, CYL_H, PINS, pinPorts, sizeOf } from './parts.js';
+import { isBus, itemOf, itemsOf, plugOf, toWall, turn, wallIo } from './model.js';
 import { bitAddr } from '../scene.js';
 import { Room } from './room.js';
 
@@ -27,7 +27,7 @@ export class WallSim {
   // a kapcsolás (elemek, kábelek) változása után; az állapotok és a nyomások megmaradnak
   rebuild() {
     const doc = this.doc, old = this.st; this.st = new Map();
-    for (const it of doc.items) {
+    for (const it of itemsOf(doc)) {
       const d = PARTS[it.type]; let s = old.get(it.id);
       if (!s) { s = { pil: {}, press: {}, el: {}, q: {}, i: {}, pos: 0, on: false, t: 0, x: 0, vel: 0 }; if (d.init) d.init(s); if (d.sim) s.dev = T.simDevice(d.tdd, it.p.max); }
       s.it = it; s.sw = it.sw; s.d = d; s.v = (k) => this.volt(it.id + '.' + k); s.io = { p: (k) => this.press(it.id + '.' + k) }; if (d.cyl) s.x = Math.min(s.x, it.p.stroke);
@@ -37,7 +37,9 @@ export class WallSim {
     // csomópontok: légnemű és villamos külön; a kábelek és az állandó átkötések összevonják a csatlakozókat
     const up = new Map(), find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
     const ports = [], plugged = new Set();
-    for (const it of doc.items) { const d = PARTS[it.type]; for (const p of d.ports(it.p)) if (p.kind === 'bus') for (const w of 'AB') ports.push([it, Object.assign({}, p, { k: p.k + '.' + w })]); else ports.push([it, p]); if (d.joins) for (const g of d.joins(it.p)) g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); if (d.merge) { const g = d.merge(it.p); g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); } }
+    for (const it of itemsOf(doc)) { const d = PARTS[it.type]; for (const p of d.ports(it.p).flatMap(pinPorts)) if (p.kind === 'bus') for (const w of 'AB') ports.push([it, Object.assign({}, p, { k: p.k + '.' + w })]); else ports.push([it, p]); if (d.joins) for (const g of d.joins(it.p)) g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); if (d.merge) { const g = d.merge(it.p); g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); } }
+    const plugs = doc.cables.filter((c) => plugOf(doc, c)).flatMap((c) => PINS[plugOf(doc, c)].map((n) => [c.a.join('.') + '.' + n, c.b.join('.') + '.' + n]));
+    for (const [a, b] of plugs) join(a, b);
     for (const c of doc.cables) { if (isBus(doc, c)) for (const [x, y] of c.swap ? ['AB', 'BA'] : ['AA', 'BB']) join(c.a.join('.') + '.' + x, c.b.join('.') + '.' + y); else join(c.a.join('.'), c.b.join('.')); plugged.add(c.a.join('.')); plugged.add(c.b.join('.')); }
     // kézben lévő cső: a bedugott vége nyitva tartja a csatlakozót (az önzárót is), és a szabad végén fúj
     const loose = this.loose && this.loose.join('.'); if (loose) plugged.add(loose);
@@ -54,8 +56,8 @@ export class WallSim {
     for (const a of this.air) if (a.n) a.p /= a.n;
     // vezetékek kapocsról kapocsra, az áramút követéséhez
     const ix = new Map(); for (const [it, p] of ports) if (p.kind === 'el') ix.set(it.id + '.' + p.k, ix.size);
-    this.tx = ix; this.links = doc.cables.filter((c) => ix.has(c.a.join('.')) && ix.has(c.b.join('.'))).map((c) => [ix.get(c.a.join('.')), ix.get(c.b.join('.')), c.id]); this.cur = null;
-    for (const it of doc.items) { const d = PARTS[it.type]; if (d.joins) for (const g of d.joins(it.p)) for (const k of g) if (k !== g[0] && ix.has(it.id + '.' + k)) this.links.push([ix.get(it.id + '.' + g[0]), ix.get(it.id + '.' + k), null]); }
+    this.tx = ix; this.links = doc.cables.filter((c) => ix.has(c.a.join('.')) && ix.has(c.b.join('.'))).map((c) => [ix.get(c.a.join('.')), ix.get(c.b.join('.')), c.id]).concat(plugs.map(([a, b]) => [ix.get(a), ix.get(b), null])); this.cur = null;
+    for (const it of itemsOf(doc)) { const d = PARTS[it.type]; if (d.joins) for (const g of d.joins(it.p)) for (const k of g) if (k !== g[0] && ix.has(it.id + '.' + k)) this.links.push([ix.get(it.id + '.' + g[0]), ix.get(it.id + '.' + k), null]); }
     for (const [it, p] of ports) if (p.kind === 'net') { const s = this.st.get(it.id); (s.up = s.up || {})[p.k] = plugged.has(it.id + '.' + p.k); }
     this.keep(); this.vl = new Int8Array(this.nEl).fill(-1); this.leaks = []; this.short = false;
   }
@@ -68,7 +70,7 @@ export class WallSim {
   // ---- érzékelés: a bütyök a görgőnél / az érzékelő előtt, a dugattyú a mágneses érzékelőnél ----
   sense() {
     const cams = [];
-    for (const s of this.st.values()) if (s.d.cyl) cams.push(camAt(s.it, s.x));
+    for (const s of this.st.values()) if (s.d.cyl && !s.d.field) cams.push(camAt(s.it, s.x));
     for (const s of this.st.values()) {
       if (s.d.probe) { s.on = cams.some((c) => sees(s.it, c)); } else if (s.d.host) { const h = this.st.get(s.it.host); s.on = !!h && magnet(s.it, h.it, h.x) && s.v('BN') === 1 && s.v('BU') === 0; }
       if (s.d.drivers && s.d.probe) s.on = s.on && s.v('BN') === 1 && s.v('BU') === 0;
@@ -99,7 +101,7 @@ export class WallSim {
     for (const [a, b, c] of this.links) both(a, b, c);
     for (const s of this.st.values()) {
       if (s.d.contacts) for (const [a, b] of s.d.contacts(s.it.p, s)) both(id(s, a), id(s, b), null);
-      if (s.d.drivers) { if (!s.ovl) for (const [a, b] of s.d.drivers(s.it.p, s)) if (s.v(a) === 1) adj[id(s, a)].push([id(s, b), null, 1]); const [a, b] = s.it.type === 'plc' ? ['L+', 'M'] : ['BN', 'BU']; if (s.v(a) === 1 && s.v(b) === 0) { use[0].push(id(s, a)); use[1].push(id(s, b)); } }
+      if (s.d.drivers) { if (!s.ovl) for (const [a, b] of s.d.drivers(s.it.p, s)) if (s.v(a) === 1) adj[id(s, a)].push([id(s, b), null, 1]); const [a, b] = s.it.type === 'plc' ? ['L+', 'M'] : ['BN', 'BU']; if (!s.d.field && s.v(a) === 1 && s.v(b) === 0) { use[0].push(id(s, a)); use[1].push(id(s, b)); } }
       if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) if (s.el[k]) { const p = s.v(a) === 1; use[0].push(id(s, p ? a : b)); use[1].push(id(s, p ? b : a)); }
       if (s.it.type === 'plc') for (const k in s.i) if (s.i[k] && s.v(k) === 1) use[0].push(id(s, k));
     }
@@ -225,7 +227,7 @@ export class WallSim {
     if (this.short) add(sup.id, `Zárlat: az L+ és az M közvetlenül össze van kötve, a ${sup.name} tápegység lekapcsolt.`, true);
     for (const s of this.st.values()) if (s.ovl) add(s.it.id, `${s.it.name}: a(z) ${s.ovl} kimenet zárlatos, az M-re van kötve.`, true);
     for (const l of this.leaks) if (!l.exh && l.q > 0.3) add(l.id, `${nm(l.id)}: a(z) ${l.port.label || 'szabad'} csatlakozó${l.loose ? 'ba dugott cső másik vége szabad' : ' nyitott'}, itt szökik a levegő.`, true);
-    const airUse = doc.items.some((i) => PARTS[i.type].cat === 'Szelepek' || PARTS[i.type].cyl), elUse = doc.items.some((i) => PARTS[i.type].drivers || (PARTS[i.type].loads && PARTS[i.type].loads(i.p).length));
+    const airUse = itemsOf(doc).some((i) => PARTS[i.type].cat === 'Szelepek' || PARTS[i.type].cyl), elUse = itemsOf(doc).some((i) => PARTS[i.type].drivers || (PARTS[i.type].loads && PARTS[i.type].loads(i.p).length));
     if (airUse && !srv.length) add(null, 'Nincs levegő-előkészítő a falon.'); for (const s of srv) if (!s.sw.be) add(s.id, `${s.name}: az elzárócsap zárva van.`);
     if (elUse && !sup) add(null, 'Nincs tápegység a falon.'); if (sup && !sup.sw.be) add(sup.id, `${sup.name}: a tápegység ki van kapcsolva.`);
     for (const it of doc.items) {
@@ -265,11 +267,11 @@ export class WallSim {
     const N = this.nEl, adj = Array.from({ length: N }, () => []), id = (s, k) => this.node.get(s.it.id + '.' + k), used = new Set(this.doc.cables.flatMap((c) => [c.a.join('.'), c.b.join('.')]));
     for (const s of this.st.values()) {
       if (s.d.contacts) for (const on of [false, true]) for (const [a, b] of s.d.contacts(s.it.p, { on, sw: { be: on }, press: {} })) { const x = id(s, a), y = id(s, b); adj[x].push(y); adj[y].push(x); }
-      const out1 = s.it.type === 'plc' ? s.d.ports(s.it.p).filter((p) => p.k[0] === 'Q').map((p) => ['L+', p.k]) : s.d.drivers ? [['BN', 'BK']] : []; for (const [a, b] of out1) adj[id(s, a)].push(id(s, b));
+      const out1 = s.it.type === 'plc' ? s.d.ports(s.it.p).filter((p) => p.k[0] === 'Q').map((p) => ['L+', p.k]) : s.d.field ? s.d.allDrivers(s.it.p) : s.d.drivers ? [['BN', 'BK']] : []; for (const [a, b] of out1) adj[id(s, a)].push(id(s, b));
     }
     const flood = (from) => { const seen = new Uint8Array(N), q = [from]; seen[from] = 1; while (q.length) for (const n of adj[q.pop()]) if (!seen[n]) { seen[n] = 1; q.push(n); } return seen; };
     const L = flood(id(sup, 'L1')), M = flood(id(sup, 'M1'));
-    for (const s of this.st.values()) if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) {
+    for (const s of this.st.values()) if (s.d.loads && !s.d.field) for (const [k, a, b] of s.d.loads(s.it.p, s)) {
       if (!used.has(s.it.id + '.' + a) || !used.has(s.it.id + '.' + b)) continue; const x = id(s, a), y = id(s, b); if (x !== y && ((L[x] && M[y]) || (L[y] && M[x]))) continue;
       const lab = (q) => s.d.ports(s.it.p).find((p) => p.k === q).label, why = x === y ? 'a két kapcsa össze van kötve' : !L[x] && !L[y] ? 'egyik kapcsához sem vezet út az L+-tól' : !M[x] && !M[y] ? 'egyik kapcsától sem vezet út az M-hez' : 'az L+ és az M ugyanarra a kapcsára jut';
       out.push({ id: s.it.id, text: `${s.it.name} (${lab(a)}–${lab(b)}) így sosem kaphat feszültséget: ${why}. Nézd meg, jó érintkezőre kötötted-e.` }); void k;
