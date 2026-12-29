@@ -5,9 +5,10 @@ import { signalsOf } from '../elements.js';
 import { PARTS } from '../fal/parts.js';
 import { BASE, CABINET, PLATE, cabinetOf, isCabinet, cleanFit, createMester, fileData, fromPanel, normalizeMester, plcItem, syncField } from './model.js';
 import { UNITS, airOf, fitAll, groove, missing, mounted, rig, sensorSpot, socketsOf } from './rig.js';
-import { isPlate, mountSpot, planeOf, release, riders, settle, slideSpot } from './mount.js';
+import { clipOn, isPlate, mountSpot, planeOf, release, riders, settle, slideSpot } from './mount.js';
 import { clipAt, isTray, upright, wallSpot } from './tray.js';
-import { grabWay, neatWay, routes } from './route.js';
+import { openings } from './net.js';
+import { dropClips, grabWay, holdClips, moveClips, neatWay, routes } from './route.js';
 import { ELEMENTS } from '../elements.js';
 import { clash, sideOf } from '../fal/model.js';
 import { MSim, fieldProblems } from './sim.js';
@@ -30,12 +31,12 @@ export function createMesterUi(env) {
     restore(s) { const o = JSON.parse(s), d = S().panel, sw = new Map(d.items.map((i) => [i.id, i.sw])); S().name = o.name; if (JSON.stringify(o.elems) !== JSON.stringify(S().elems)) S().elems = o.elems; d.items = o.panel.items.map((i) => Object.assign(i, { sw: sw.get(i.id) || {} })); d.cables = o.panel.cables; },
     touched: hall.touched, push: hall.push, saved: () => { A.dirty = true; hall.autosave(); }, render: hall.render, side: hall.renderSide, select: (id) => hall.select([id]),
     hmis: () => S().elems.filter((e) => e.type === 'hmi'), problems: (sim) => fieldProblems(S(), sim).concat(sim.problems()).map((p) => Object.assign(p, { text: clean(p.text) })),
-    picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {},
+    picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {}, rest: () => !A.sim, stale: () => { stale = true; },
     routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node),
     neat: (ids) => neatWay(S(), ids),
-    // a kábelbilincs helye ott, ahová a célkereszt mutat: kábelcsatorna vagy fal (tray.js), különben a padló
+    // a kábelbilincs helye ott, ahová a célkereszt mutat: kábelcsatorna vagy fal (tray.js), egy elem állványa vagy kerete (mount.js), különben a padló
     floor(o, d) {
-      const l = look(), on = l && l.id && elem(l.id), q = on && clipAt(on, l.point); if (q) return q;
+      const l = look(), on = l && l.id && elem(l.id), q = on && (clipAt(on, l.point) || !isTray(on) && clipOn(on, l.point, l.n)); if (q) return q;
       const c = cabinetOf(S()), at = (y) => { const t = ((y - BASE) * 1000 - o[1]) / d[1]; if (!(t > 0) || t > 60000) return null; const w = fromPanel(c, [0, 1, 2].map((k) => o[k] + d[k] * t)); return [w[0], w[2], t]; }; let b = null;
       for (const e of S().elems) if (ELEMENTS[e.type].tray && e.p.h > 0 && e.p.alak !== 'fuggo') { const q = at(e.p.h + 0.06), [w, l] = ELEMENTS[e.type].size(e.p), [a, z] = e.rot & 1 ? [l, w] : [w, l]; if (q && Math.abs(q[0] - e.x) <= a / 2 + 0.05 && Math.abs(q[1] - e.z) <= z / 2 + 0.05 && (!b || q[2] < b[2])) b = [q[0], q[1], q[2], e.p.h]; }
       if (b) return [b[0], b[1], b[3]]; const g = at(0); return g && [g[0], g[1]];
@@ -53,17 +54,21 @@ export function createMesterUi(env) {
   // ---- a gép és a bekötése egyben: építés után a csatlakozók, a nyomvonalak és a szekrény helye is frissül ----
   function refresh(only) {
     const s = S(), c = cabinetOf(s); rev = view.rev; at = performance.now(); if (!c) return; group.position.set(c.x, 0, c.z); group.rotation.y = c.rot * Math.PI / 2; group.updateMatrixWorld(true);
-    if (!only) for (const e of s.elems) { e.io = {}; const f = cleanFit(e, e.fit); if (JSON.stringify(f) !== JSON.stringify(e.fit)) e.fit = f; } syncField(s, !only); s.panel.routes = routes(s, only); F.sync();
+    if (!only) for (const e of s.elems) { e.io = {}; const f = cleanFit(e, e.fit); if (JSON.stringify(f) !== JSON.stringify(e.fit)) e.fit = f; } syncField(s, !only); if (!only) dropClips(s); s.panel.routes = routes(s, only); F.sync(); if (!only) stale = true;
   }
   // a relék és a feszültség beállása, hogy az Ellenőrzés már az első pillanatban a valódi állapotot mutassa
   const prime = () => { for (let i = 0; i < 25; i++) F.sim.step(); };
+  // Álló gépnél a szekrény sem működik: a szelepek, relék, lámpák nyugalomban vannak. A bekötés állapota (feszültség, nyomás, Ellenőrzés) egyszer számolódik ki,
+  // minden változás után újra; idő közben nem telik.
+  let stale = true, seen = ''; const still = () => { stale = false; for (const q of F.sim.st.values()) q.sig = null; F.sim.reset(); F.sim.pairs = null; F.sim.plc = F.ctl(); prime(); F.sim.sounds.length = 0; if (F.plc) F.plc.power(false, 0); };
+  M.idle = () => { if (A.sim || !F.sim) return; const c = F.ctl(), k = c ? `${c.online}|${c === F.plc || c.state === 'FOGLALT' ? '' : c.state}|${JSON.stringify(c.modbus || 0)}` : ''; if (k !== seen) { seen = k; stale = true; } if (stale) still(); };
   M.refresh = () => refresh();
-  M.attach = () => { const s = S(), c = cabinetOf(s); if (!F.view) { F.initView(); F.view.root.position.z = PLATE; } group.position.set(c.x, 0, c.z); group.rotation.y = c.rot * Math.PI / 2; group.updateMatrixWorld(true); syncField(s, true); s.panel.routes = routes(s); F.attach(s.panel); prime(); rev = view.rev; };
-  M.enter = () => { F.on = true; group.visible = true; view.dress = dress; view.decorate = decorate; $('#app').classList.add('mester'); };
-  M.leave = () => { F.closePop(true); F.cancel(); setUnit(null); F.on = false; F.sel = null; group.visible = false; view.dress = view.decorate = null; M.focus = false; $('#app').classList.remove('mester'); $('#hint').textContent = ''; };
+  M.attach = () => { const s = S(), c = cabinetOf(s); if (!F.view) { F.initView(); F.view.root.position.z = PLATE; } group.position.set(c.x, 0, c.z); group.rotation.y = c.rot * Math.PI / 2; group.updateMatrixWorld(true); syncField(s, true); s.panel.routes = routes(s); F.attach(s.panel); still(); rev = view.rev; };
+  M.enter = () => { F.on = true; group.visible = true; view.dress = dress; view.dressAll = openings; view.decorate = decorate; $('#app').classList.add('mester'); };
+  M.leave = () => { F.closePop(true); F.cancel(); setUnit(null); F.on = false; F.sel = null; group.visible = false; view.dress = view.dressAll = view.decorate = null; M.focus = false; $('#app').classList.remove('mester'); $('#hint').textContent = ''; };
   M.play = (R, seed) => { F.sim.reset(); F.sim.powerUp(); F.sim.plc = F.ctl(); prime(); return new MSim(R, S(), F.sim, seed); };
-  M.stopped = () => { if (!F.sim) return; for (const s of F.sim.st.values()) s.sig = null; F.sim.reset(); F.sim.plc = F.ctl(); };
-  M.live = () => !!plcItem(S().panel);
+  M.stopped = () => { if (F.sim) still(); };
+  M.live = () => !!A.sim && !!plcItem(S().panel);
   // ---- kézben lévő egység ----
   function setUnit(u) { A.unit = u; unitAt = null; if (!u) slots.show([], null); hall.render(); }
   M.takeUnit = (u) => { if (A.sim) { toast('Építeni álló gépnél lehet: előbb állítsd le a gépet.', 'warn'); return; } env.cancelPlace(); F.cancel(); F.sel = null; setUnit(u); slots.show(S().elems, u); if (!slots.n) { setUnit(null); toast(`Nincs olyan elem, amelyre még ${UNITS[u].name.toLowerCase()} kellene.`, 'warn'); } };
@@ -88,7 +93,8 @@ export function createMesterUi(env) {
   const spotOn = (ev, e, skip) => { const a = view.pick(ev, skip), o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id), q = o && wallSpot(o, a.point, e); return q || null; };
   // ---- kis szerelőlap: bármely elem függőleges síkjára ----
   const plateOn = (ev, e, skip) => { const a = view.pick(ev, skip), o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id); return o ? mountSpot(o, a.point, a.n, e) : null; };
-  M.riders = (ids) => riders(S().elems, ids); M.settle = (ids) => settle(S().elems, ids);
+  M.riders = (ids) => riders(S().elems, ids); M.settle = (ids) => { settle(S().elems, ids); if (ids.length) moveClips(S(), held); };
+  let held = []; M.hold = (ids) => { held = ids.length ? holdClips(S(), ids.concat(M.riders(ids))) : []; };      // a mozgatott elemekre tett bilincsek
   // másolat: ha a hordozó is a másolatok közt van, azon marad, különben állványra kerül
   M.copied = (from, ids) => { from.forEach((s, i) => { const k = s.on ? from.findIndex((q) => q.id === s.on.id) : -1; if (k >= 0) elem(ids[i]).on = Object.assign({}, s.on, { id: ids[k] }); }); M.settle([]); };
   M.onWall = (ev, g) => {
@@ -122,7 +128,7 @@ export function createMesterUi(env) {
   M.closePop = () => F.closePop();
   // ---- képkocka ----
   M.draw = (dt) => {
-    if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), ids = g.ids.concat(M.riders(g.ids)), on = (r) => ids.includes(r[0]) || ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b)).map((x) => x.id)); } }
+    if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), ids = g.ids.concat(M.riders(g.ids)), on = (r) => ids.includes(r[0]) || ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b) || held.some((q) => q.c === x.id)).map((x) => x.id)); } }
     if (A.unit) aimUnit(); if (slide) slideTo(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return;
     const a = F.aim, st = $('#stage'), txt = A.place ? null : A.unit ? M.hud().join('. ') : over ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
     const c = over ? (slide && slide.moved ? 'grab' : 'hand') : M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;

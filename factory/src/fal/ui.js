@@ -169,7 +169,7 @@ export function createFal(env) {
     if (a.k === 'port') return takePort(a);
     // a kijelző érintése; ha nincs rajta mit kezelni, a panel ugyanúgy megfogható, mint a kerete
     if (a.uv) { const c = F.hmi.get(a.id); if (c && c.online && c.model) { if (c.press(...a.uv)) { noise('katt'); F.held = { k: 'touch', c, id: a.id }; } return; } }
-    else if (a.k === 'op') { const it = item(a.id), st = F.sim.st.get(a.id); noise('katt'); if (a.op.latch) { it.sw[a.op.k] = !it.sw[a.op.k]; F.dirty = true; autosave(); } else { F.sim.pressOp(st, a.op.k); F.held = { k: 'op', st }; } return; }
+    else if (a.k === 'op') { const it = item(a.id), st = F.sim.st.get(a.id); if (rest() && !(a.op.latch && [CATS[0], CATS[4]].includes(PARTS[it.type].cat))) { toast('A gép áll. Indítsd el, és utána működtetheted.', '', 2500); return; } noise('katt'); if (a.op.latch) { it.sw[a.op.k] = !it.sw[a.op.k]; F.dirty = true; if (H) H.stale(); autosave(); } else { F.sim.pressOp(st, a.op.k); F.held = { k: 'op', st }; } return; }
     if (a.k === 'fal') { if (F.sel) { F.sel = null; render(); } return; }
     const w = a.wall || { x: 0, y: 0 }; const el = a.k === 'elem' || !!a.uv; F.sel = { k: el ? 'elem' : 'kabel', id: a.id };
     if (el) { const it = item(a.id); F.held = { k: 'elem', id: a.id, x0: w.x, y0: w.y, ox: it.x, oy: it.y, last: [it.x, it.y, it.u] }; } else if (a.k === 'furat') F.held = { k: 'furat', id: a.id, end: a.end }; else F.held = { k: 'kabel', id: a.id, part: a.part, board: a.k === 'bilincs' && !a.floor ? a.board : undefined, node: a.node, clip: a.clip, floor: a.floor, x0: w.x, y0: w.y }; if (!el) F.held.again = again === a.id; if (H) H.picked(); F.tab = 'elem'; render();
@@ -259,7 +259,8 @@ export function createFal(env) {
     eye += (stand() - eye) * Math.min(1, dt * 12); m.y = lastY = feet + eye;
   }
   // ---------------- hang ----------------
-  function sounds() { const s = F.sim.sounds.splice(0), seen = new Set(); for (const [k, id, v] of s) if (!seen.has(k)) { seen.add(k); if (k === 'fust') { toast(`${(item(id) || {}).name || 'Az egyik'} tápegység lefüstölt: a +24 V-ja össze volt kötve egy másik tápegységével.`, 'err'); render(); } noise(k, k === 'koppan' ? Math.min(2, 0.8 + (v || 0) * 1.25) : 1); } if (snd.ready) snd.level('motor', F.on && F.sim.vent ? 0.012 : 0, 1.3); if (snd.ready) snd.level('hiss', F.on ? Math.min(0.09, F.sim.leaks.reduce((a, l) => a + l.q, 0) * 0.022) : 0); }
+  const rest = () => !!H && H.rest();      // Mester mód, álló gép: a szekrényben sem működik semmi
+  function sounds() { if (rest()) { F.sim.sounds.length = 0; if (snd.ready) snd.level('hiss', 0); return; } const s = F.sim.sounds.splice(0), seen = new Set(); for (const [k, id, v] of s) if (!seen.has(k)) { seen.add(k); if (k === 'fust') { toast(`${(item(id) || {}).name || 'Az egyik'} tápegység lefüstölt: a +24 V-ja össze volt kötve egy másik tápegységével.`, 'err'); render(); } noise(k, k === 'koppan' ? Math.min(2, 0.8 + (v || 0) * 1.25) : 1); } if (snd.ready) snd.level('motor', F.on && F.sim.vent ? 0.012 : 0, 1.3); if (snd.ready) snd.level('hiss', F.on ? Math.min(0.09, F.sim.leaks.reduce((a, l) => a + l.q, 0) * 0.022) : 0); }
 
   // ---------------- időzítés, rajzolás ----------------
   function pump(dt, t) { if (!F.sim) return; acc = Math.min(0.1, acc + dt); while (acc >= DT) { acc -= DT; F.sim.step(); } if (t !== undefined) pumpHmi(t); }
@@ -277,7 +278,7 @@ export function createFal(env) {
     if (F.wire) for (const it of F.doc.field || []) for (const p of PARTS[it.type].ports(it.p)) if (p.kind === F.wire.kind && !Mo.canPlug(F.doc, F.wire.ref, [it.id, p.k])) { const e = Mo.portPos(F.doc, [it.id, p.k]); if (e) free.push({ x: e.x, y: e.y, z: e.z, dir: e.dir }); }
     V.stroke(F.hint = strokeHint());
     V.marks(sel, a && a.k === 'port' ? { x: a.x, y: a.y, z: a.field ? a.z : a.port.z + (a.port.kind === 'air' ? 12 : 2), big: a.field } : null, free, F.held && F.held.bad);
-    V.update(F.sim); V.syncCables(F.doc, F.ropes, F.sim, { show: F.show, amps: F.amps, hot: a && !F.wire && (a.k === 'kabel' || a.k === 'bilincs') ? a.id : null, sel: F.sel && F.sel.k === 'kabel' ? F.sel.id : null, drag: F.wire && { ref: F.wire.ref, color: F.wire.o.color } }); V.blow(F.doc, F.sim, dt, F.ropes);
+    const off = rest(); V.update(F.sim, off); V.syncCables(F.doc, F.ropes, F.sim, { show: F.show && !off, amps: F.amps && !off, hot: a && !F.wire && (a.k === 'kabel' || a.k === 'bilincs') ? a.id : null, sel: F.sel && F.sel.k === 'kabel' ? F.sel.id : null, drag: F.wire && { ref: F.wire.ref, color: F.wire.o.color } }); V.blow(F.doc, off ? { leaks: [], burnt: F.sim.burnt, st: F.sim.st } : F.sim, dt, F.ropes);
   }
   // A kép mindig a képernyő felbontásával készül, mint a csarnokban: kisebb felbontásnál minden él és felirat elmosódna. Más finomságot csak a felhasználó
   // választhat (Képélesség). Ha a képkockák tartósan késnek, az árnyék lesz takarékosabb; ha az nem segít, visszaáll.
@@ -323,8 +324,8 @@ export function createFal(env) {
     if (ev.button) return; const x = ev.clientX, y = ev.clientY; let drag = false; const mv = (e) => { if (!drag && Math.hypot(e.clientX - x, e.clientY - y) > 6) { drag = true; startPlace(type, null, true); } if (drag) { const b = canvas.getBoundingClientRect(); F.ptr.x = (e.clientX - b.left) / b.width * 2 - 1; F.ptr.y = 1 - (e.clientY - b.top) / b.height * 2; F.ptr.in = Math.abs(F.ptr.x) < 1 && Math.abs(F.ptr.y) < 1; } };
     const end = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', end); if (!drag) return; sup = true; setTimeout(() => { sup = false; }, 0); if (F.ptr.in) { track(); putPlace(); } else cancel(); }; addEventListener('pointermove', mv); addEventListener('pointerup', end);
   }
-  // a szekrénybe a szoba klímája nem kerülhet, a falra a gépszekrény saját elemei nem
-  const fits = (d) => (H ? d.cat !== CATS[7] : !d.mester);
+  // a szekrénybe a szoba klímája nem kerülhet, sem a fal munkahengerei és a rúdjukat figyelő érzékelők (a gépen saját hengerek vannak), a falra a gépszekrény saját elemei nem
+  const fits = (d) => (H ? d.cat !== CATS[7] && !d.cyl && !d.host && !d.probe : !d.mester);
   const cards = (attr) => CATS.filter((c) => Object.values(PARTS).some((d) => d.cat === c && fits(d))).map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(PARTS).filter(([, d]) => d.cat === c && fits(d)).map(([t, d]) => h('button', { class: 'card' + (F.place && F.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, ...attr(t) }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Vezeték)(?=csatorna)/, '$1\u00AD'))))));
   const catCards = () => cards((t) => ({ onpointerdown: (e) => catDown(e, t), onclick: () => { if (!sup) startPlace(t); } }));
   function renderCat() {

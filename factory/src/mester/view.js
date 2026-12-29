@@ -25,7 +25,8 @@ function part(view, k, at, dir, deep, back) {
   const m = new THREE.Mesh(g, view.mat), q = dirQ(dir); m.quaternion.copy(q); m.scale.set(d.s, d.s, deep ? deep / d.z : d.s); m.position.set(...at.map((v, i) => (v - dir[i] * (back || 0)) * V)); m.castShadow = m.receiveShadow = true; return m;
 }
 const DRAWN = /^(optikai|induktiv|felso|szin|scara)$/;      // ezeknél a fej (megfogó) az elem saját modelljének része
-export const dress = (e) => { const s = rig(e).slots, fej = s.some((q) => (q.k === 'fej' || q.k === 'megfogo') && !mounted(e, q.k)); return Object.assign({}, e, { p: Object.assign({}, e.p, { bare: { fej } }), fitKey: JSON.stringify(e.fit || {}) }); };
+const none = [];
+export const dress = (e, open) => { const s = rig(e).slots, fej = s.some((q) => (q.k === 'fej' || q.k === 'megfogo') && !mounted(e, q.k)); return Object.assign({}, e, { p: Object.assign({}, e.p, { bare: { fej }, nyit: open && open.get(e.id) || none }), fitKey: JSON.stringify(e.fit || {}) }); };
 // az elem csoportjába kerül, így vele mozog, és kattintásra is hozzá tartozik
 export function decorate(view, o, e) {
   const r = rig(e);

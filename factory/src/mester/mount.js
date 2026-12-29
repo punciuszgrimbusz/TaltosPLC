@@ -12,10 +12,18 @@ const at = (e, tarto, o) => Object.assign({}, e, o, { id: e.id || '#', p: normal
 // hozzáér-e a hátlap a hordozó álló részéhez: egy voxellel hátrébb már belelógna
 export const touches = (host, e) => overlaps(Object.assign(at(e, 'fal'), { x: e.x - N[e.rot][0] * V, z: e.z - N[e.rot][1] * V }), host);
 // álló rész van-e a megcélzott pont mögött (a mozgó kocsi, tolólap, robotkar nem hordozhat lapot)
-function solid(host, p, n) {
+export function solid(host, p, n) {
   const g = gridOf(host), i = Math.floor((p.x - n[0] * V / 2) * 16 + 1e-6) - Math.round(host.x * 16) - g.x, j = Math.floor(p.y * 16) - g.y, k = Math.floor((p.z - n[1] * V / 2) * 16 + 1e-6) - Math.round(host.z * 16) - g.z;
   return i >= 0 && j >= 0 && k >= 0 && i < g.w && j < g.h && k < g.d && g.c[i + g.w * (j + g.h * k)] === 1;
 }
+// Kábelbilincs egy elem állványán, keretén, burkolatán: a célzott függőleges felület pontja [x, z, y, kód] (mint a tray.js-ben), vagy null
+const OFF = 0.02;
+export function clipOn(host, p, normal) {
+  if (!normal || Math.abs(normal.y) > 0.1) return null; const i = N.findIndex((n) => n[0] * normal.x + n[1] * normal.z > 0.98); if (i < 0 || p.y < 0.1 || !solid(host, p, N[i])) return null;
+  const n = N[i], r = (v) => Math.round(v * 1000) / 1000; return [r(n[0] ? p.x + n[0] * OFF : p.x), r(n[1] ? p.z + n[1] * OFF : p.z), r(p.y), i + 1];
+}
+// melyik elemen van egy ilyen bilincs
+export const hostOf = (elems, w) => elems.find((e) => { const n = N[(w[3] - 1) % 10]; return Math.hypot(e.x - w[0], e.z - w[1]) < 9 && solid(e, { x: w[0] - n[0] * OFF, y: w[2], z: w[1] - n[1] * OFF }, n); }) || null;
 // a lap helye a megcélzott síkon: { x, z, rot, p, on } vagy null; ha a pálya alja vagy más útban van, a legközelebbi szabad magasságra csúszik
 export function mountSpot(host, p, normal, e) {
   if (!normal || isPlate(host) || Math.abs(normal.y) > 0.1) return null; const rot = N.findIndex((n) => n[0] * normal.x + n[1] * normal.z > 0.98); if (rot < 0) return null;

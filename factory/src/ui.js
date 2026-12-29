@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.20.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.21.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -72,7 +72,7 @@ const assign = (list) => { if (!A.mester) Sc.assignFree(A.scene, list, pinList()
 function touched() { A.dirty = true; view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); autosave(); }
 // módosítás ütközésvizsgálattal: ha új ütközés jönne létre, visszaáll. A már meglévő átfedés (régi jelenet) nem akadály.
 function tryChange(ids, fn, check) {
-  const s = snap(), own = ids; if (A.mester) ids = ids.concat(M.riders(ids)); const had = pairs(A.scene.elems, ids); fn(); if (A.mester) M.settle(own);
+  const s = snap(), own = ids; if (A.mester) { ids = ids.concat(M.riders(ids)); M.hold(own); } const had = pairs(A.scene.elems, ids); fn(); if (A.mester) M.settle(own);
   const bad = [...pairs(A.scene.elems, ids)].find(([k]) => !had.has(k));
   if (bad) { restore(s); view.sync(A.scene.elems); render(); const [a, b] = bad[1]; toast(`Nem fér el: ${a.name} és ${b.name} egymásba lógna.`, 'warn'); return false; }
   const why = check && check(); if (why) { restore(s); view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); toast(why, 'warn'); return false; }
@@ -662,7 +662,7 @@ function refreshLive() { if (A.world === 'fal') { F.refresh(); return; } for (co
 function pump(t) {
   const dt = Math.min(0.1, (t - last) / 1000); last = t;
   if (A.world === 'fal') { F.pump(dt, t); return; }
-  if (!A.mester) pumpHmi(t); else if (A.sim) M.F.pumpHmi(t); else M.F.pump(dt, t);
+  if (!A.mester) pumpHmi(t); else { M.idle(); M.F.pumpHmi(t); }
   if (A.sim && A.playing) { A.acc += dt * A.speed; const n = Math.floor(A.acc / DT + 1e-9); if (n > 0) { const t0 = performance.now(); let k = 0; for (; k < n; k++) { advance(DT); if (performance.now() - t0 > 40) break; } A.acc = k < n ? 0 : A.acc - n * DT; } }
 }
 let lastT = 0;
@@ -684,7 +684,7 @@ async function main() {
   M = createMesterUi(menv); M.env = menv; M.problems = () => M.F.problemList();
   // húzás közben a tulajdonságlap számai is követik a pontot
   const moved = (e, q) => { for (const k of ['x', 'z', 'rot']) { const i = $(`#side [data-point="${q.n}"] [data-k=${k}]`); if (i && A.sel.includes(e.id)) i.value = q[k]; } };
-  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
+  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, hold: (ids) => { if (A.mester) M.hold(ids); }, snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
