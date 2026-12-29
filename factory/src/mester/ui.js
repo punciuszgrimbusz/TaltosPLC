@@ -4,13 +4,14 @@ import { createFal } from '../fal/ui.js';
 import { signalsOf } from '../elements.js';
 import { PARTS } from '../fal/parts.js';
 import { BASE, CABINET, PLATE, cabinetOf, isCabinet, cleanFit, createMester, fileData, fromPanel, normalizeMester, plcItem, syncField } from './model.js';
-import { UNITS, airOf, fitAll, missing, mounted, rig, socketsOf } from './rig.js';
+import { UNITS, airOf, fitAll, groove, missing, mounted, rig, sensorSpot, socketsOf } from './rig.js';
+import { clipAt, isTray, upright, wallSpot } from './tray.js';
 import { grabWay, neatWay, routes } from './route.js';
 import { ELEMENTS } from '../elements.js';
 import { clash, sideOf } from '../fal/model.js';
 import { MSim, fieldProblems } from './sim.js';
 import { MESTER_EXAMPLES } from './examples.js';
-import { Slots, decorate, dress } from './view.js';
+import { Slots, alongGroove, decorate, dress, vec } from './view.js';
 
 export { MESTER_EXAMPLES, createMester, fileData, normalizeMester };
 const clashAllBoards = (doc) => { const i = doc.items.find((x) => clash(doc, x) === 'a szerelőlap széle'); return i && i.name; };
@@ -31,16 +32,17 @@ export function createMesterUi(env) {
     picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {},
     routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node),
     neat: (ids) => neatWay(S(), ids),
-    // a kábel helye a padlón vagy a magas csatornában, amelyikre a célkereszt mutat: [x, z, magasság?]
+    // a kábelbilincs helye ott, ahová a célkereszt mutat: kábelcsatorna vagy fal (tray.js), különben a padló
     floor(o, d) {
+      const l = look(), on = l && l.id && elem(l.id), q = on && clipAt(on, l.point); if (q) return q;
       const c = cabinetOf(S()), at = (y) => { const t = ((y - BASE) * 1000 - o[1]) / d[1]; if (!(t > 0) || t > 60000) return null; const w = fromPanel(c, [0, 1, 2].map((k) => o[k] + d[k] * t)); return [w[0], w[2], t]; }; let b = null;
       for (const e of S().elems) if (ELEMENTS[e.type].tray && e.p.h > 0 && e.p.alak !== 'fuggo') { const q = at(e.p.h + 0.06), [w, l] = ELEMENTS[e.type].size(e.p), [a, z] = e.rot & 1 ? [l, w] : [w, l]; if (q && Math.abs(q[0] - e.x) <= a / 2 + 0.05 && Math.abs(q[1] - e.z) <= z / 2 + 0.05 && (!b || q[2] < b[2])) b = [q[0], q[1], q[2], e.p.h]; }
-      if (b) return [b[0], b[1], b[3]]; const q = at(0); return q && [q[0], q[1]];
+      if (b) return [b[0], b[1], b[3]]; const g = at(0); return g && [g[0], g[1]];
     },
     // a kábel kézben lévő vége: a szerelőlap előtt, máshol a látogató előtt vagy a padló fölött
     hand(o, d, a) { if (a && a.over) { const q = [a.wall.x, a.wall.y, 60]; return a.over.out ? a.over.out(q) : q; } let t = F.walk ? 1500 : 9000; if (d[1] < -0.02) t = Math.min(t, (-430 - o[1]) / d[1]); t = Math.max(300, t); return [0, 1, 2].map((k) => o[k] + d[k] * t); },
     // ami egy gépelem takarásában vagy túl messze van, az nem célozható
-    reach(a, held) { if (!a || held) return a; const lim = F.walk ? REACH : Infinity, q = look(), t = a.t === undefined ? Infinity : a.t; if (t > lim || q && q.id && t / 1000 > q.dist + (a.field ? 0.5 : a.floor ? 0.12 : 0.08)) return a.over && q && a.over.id === q.id ? { k: 'fal', wall: a.wall, over: a.over } : null; return a; },
+    reach(a, held) { if (!a || held) return a; const lim = F.walk ? REACH : Infinity, q = look(), t = a.t === undefined ? Infinity : a.t; if (t > lim || q && q.id && t / 1000 > q.dist + (a.field ? 0.5 : a.floor ? (q.id && isTray(elem(q.id)) ? 0.6 : 0.12) : 0.08)) return a.over && q && a.over.id === q.id ? { k: 'fal', wall: a.wall, over: a.over } : null; return a; },
   };
   const look = () => { const now = performance.now(); if (now - hitAt > 40) { hitAt = now; hit = view.pick(F.walk ? null : M.ev || null); } return hit; };
   const F = M.F = createFal(Object.assign({}, env.fal, { host: H, resize: () => view.resize(), scale: () => {} }));
@@ -64,37 +66,56 @@ export function createMesterUi(env) {
   // ---- kézben lévő egység ----
   function setUnit(u) { A.unit = u; unitAt = null; if (!u) slots.show([], null); hall.render(); }
   M.takeUnit = (u) => { if (A.sim) { toast('Építeni álló gépnél lehet: előbb állítsd le a gépet.', 'warn'); return; } env.cancelPlace(); F.cancel(); F.sel = null; setUnit(u); slots.show(S().elems, u); if (!slots.n) { setUnit(null); toast(`Nincs olyan elem, amelyre még ${UNITS[u].name.toLowerCase()} kellene.`, 'warn'); } };
-  const mount = (e, k, v) => hall.change(() => { e.fit = Object.assign({}, e.fit); if (v) e.fit[k] = true; else delete e.fit[k]; });
+  const mount = (e, k, v) => hall.change(() => { e.fit = Object.assign({}, e.fit); if (v !== false) e.fit[k] = v; else delete e.fit[k]; });
   // érzékelő helye, fojtás nyitása: futó gépnél is állítható, mint a csavarhúzóval
   const tune = (e, k, v) => { if (A.sim) { e.fit[k] = v; e.fit = cleanFit(e, e.fit); A.dirty = true; view.sync(S().elems); refresh(); } else hall.change(() => { e.fit = cleanFit(e, Object.assign({}, e.fit, { [k]: v })); }); };
   M.mountAll = (es) => hall.change(() => es.forEach(fitAll));
   // ---- célzás, egér ----
   M.ptr = (ev) => { const b = view.r.domElement.getBoundingClientRect(); M.ev = ev; F.ptr.x = (ev.clientX - b.left) / b.width * 2 - 1; F.ptr.y = 1 - (ev.clientY - b.top) / b.height * 2; F.ptr.in = Math.abs(F.ptr.x) <= 1 && Math.abs(F.ptr.y) <= 1 && ev.target === view.r.domElement; };
-  M.held = () => !!(F.place || F.wire || F.held);
+  M.sensorPos = (e, pct) => { const [a, b] = groove(e).map((p) => vec(e, p)); const q = a.lerp(b, pct / 100); return [q.x, q.y, q.z]; };
+  M.held = () => !!(F.place || F.wire || F.held || slide);
+  // ---- felszerelt hengerérzékelő csúsztatása a horonyban ----
+  let slide = null, over = null;      // over: a célkereszt alatti érzékelő { e, k }
+  const sensorAt = () => { if (busy() || F.wire || F.place || F.aim && F.aim.k === 'port') return null; const a = look(), e = a && a.fit && a.id && elem(a.id); return e && mounted(e, a.fit) && (!W().on || a.dist < REACH / 1000) ? { e, k: a.fit } : null; };
+  M.slideStart = () => { over = sensorAt(); if (!over) return false; const { e, k } = over; slide = { e, k, was: e.fit, before: H.snap(), d: null, moved: false }; view.setRay(W().on ? null : M.ev || null); slide.d = e.fit[k] - alongGroove(view.ray, e); if (!W().on) hall.select([e.id]); return true; };
+  function slideTo() {
+    const { e, k, d } = slide; view.setRay(W().on ? null : M.ev || null); const q = sensorSpot(e, alongGroove(view.ray, e) + d, k); if (q.pct === e.fit[k]) return;
+    slide.moved = true; e.fit = Object.assign({}, e.fit, { [k]: q.pct }); view.sync(S().elems); refresh(S().panel.cables.filter((c) => c.a[0] === e.id || c.b[0] === e.id).map((c) => c.id));
+  }
+  function slideEnd(keep) { const g = slide; slide = null; if (!g.moved) return; if (!keep) g.e.fit = g.was; else if (A.sim) A.dirty = true; else hall.push(g.before); hall.touched(); hall.renderSide(); }
+  // ---- falra szerelés: az oldalára szerelt és a függőleges csatorna a célzott falhoz igazodik ----
+  const spotOn = (ev, e, skip) => { const a = view.pick(ev, skip), o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id), q = o && wallSpot(o, a.point, e); return q || null; };
+  M.onWall = (ev, g) => { if (!upright(g)) return false; const q = spotOn(ev, g); if (!q) { if (g.free) { g.p = g.free; g.free = null; } return false; } if (!g.free) g.free = g.p; g.p = Object.assign({}, g.p, { h: q.h, tarto: 'fal' }); Object.assign(g, { x: q.x, z: q.z, rot: q.rot }); return true; };
+  M.dragWall = (o) => {
+    const { e, p } = o; if (!upright(e)) return null; const at = o.at || (o.at = [e.x, p.h, e.z]), q = spotOn(W().on ? null : M.ev || null, e, e.id); if (!q) return null;
+    if (!o.d) { const same = p.tarto === 'fal' && q.rot === o.rot, r = (v, s) => Math.round(v / s) * s; o.d = same ? [r(at[0] - q.x, 0.25), at[1] - q.h, r(at[2] - q.z, 0.25)] : [0, 0, 0]; if (q.rot & 1) o.d[0] = 0; else o.d[2] = 0; }
+    return { x: q.x + o.d[0], z: q.z + o.d[2], rot: q.rot, p: Object.assign({}, p, { h: Math.max(0, Math.min(2.5, q.h + o.d[1])), tarto: 'fal' }) };
+  };
   M.aim = (ev) => { if (ev) M.ptr(ev); hitAt = -1e9; if (A.unit) { aimUnit(); return; } if (!busy()) F.track(); setFocus(); };
   // a robot betanított pontja előbbre való, mint a mögötte lévő kábel vagy csatlakozó
   const onMark = () => !!view.marks && (F.walk || !!M.ev) && !!view.pickMark(F.walk ? null : M.ev);
-  const setFocus = () => { M.focus = M.held() || !busy() && !!F.aim && !onMark(); };
+  const setFocus = () => { M.focus = M.held() || !busy() && !!F.aim && !onMark(); over = slide || (M.focus || !busy()) && !onMark() && sensorAt() || null; if (over) M.focus = true; };
   function aimUnit() { slots.show(S().elems, A.unit); view.setRay(F.walk ? null : M.ev || null); const q = slots.pick(view.ray, look()); unitAt = q && (!F.walk || q.dist < REACH / 1000) ? q : null; }
   // true: a kattintás a szekrényé (vagy a kézben lévő egységé) volt
-  M.down = (shift) => { M.aim(); if (A.unit) { if (unitAt) { const e = elem(unitAt.id), l = unitAt.label; mount(e, unitAt.k, true); env.snd.hit('katt'); slots.show(S().elems, A.unit); if (!slots.n) { setUnit(null); toast(`${e.name}: ${l.toLowerCase()} felszerelve. Nincs több szabad hely.`, '', 2500); } } return true; } if (!M.focus) return false; if (A.sel.length) H.picked(); F.down(shift); return true; };
-  M.up = (click) => { if (!F.held) return false; F.up(click); return true; };
-  M.drop = () => { if (A.unit) { setUnit(null); return true; } if (M.held()) { F.cancel(); return true; } M.aim(); const a = F.aim; if (a && a.k === 'port') { F.pull(a); return true; } return false; };
-  M.drop0 = () => { setUnit(null); if (M.held()) F.cancel(); };
+  M.down = (shift) => { M.aim(); if (A.unit || over || !M.focus) F.unselect(); if (A.unit) { if (unitAt) { const e = elem(unitAt.id), l = unitAt.label; mount(e, unitAt.k, unitAt.pct === undefined ? true : unitAt.pct); env.snd.hit('katt'); slots.show(S().elems, A.unit); if (!slots.n) { setUnit(null); toast(`${e.name}: ${l.toLowerCase()} felszerelve. Nincs több szabad hely.`, '', 2500); } } return true; } if (M.slideStart()) return true; if (!M.focus) return false; if (A.sel.length) H.picked(); F.down(shift); return true; };
+  M.up = (click) => { if (slide) { const g = slide; slideEnd(true); if (!g.moved && click && W().on) W().open(g.e.id); return true; } if (!F.held) return false; F.up(click); return true; };
+  M.drop = () => { if (A.unit) { setUnit(null); return true; } if (slide) { slideEnd(false); return true; } if (M.held()) { F.cancel(); return true; } M.aim(); const a = F.aim; if (a && a.k === 'port') { F.pull(a); return true; } return false; };
+  M.drop0 = () => { setUnit(null); if (slide) slideEnd(false); if (M.held()) F.cancel(); };
   M.wheel = (k) => (W().on ? (M.focus || F.place) && F.wheel(k) : (F.place || F.sel && F.sel.k === 'kabel' && F.aim && F.aim.id === F.sel.id) && F.wheel(k));
-  M.key = (e) => { const k = e.key.toLowerCase(); if (A.unit && k === 'escape') { e.preventDefault(); setUnit(null); return true; } if (F.pop || M.focus || F.sel || k === 'v' && !e.ctrlKey && !e.metaKey) return F.panelKey(e); return false; };
+  M.key = (e) => { const k = e.key.toLowerCase(); if (A.unit && k === 'escape') { e.preventDefault(); setUnit(null); return true; } if (slide && k === 'escape') { e.preventDefault(); slideEnd(false); return true; } if (over && !slide && (k === 'delete' || k === 'x' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); if (A.sim) toast('Leszerelni álló gépnél lehet.', 'warn'); else { mount(over.e, over.k, false); env.snd.hit('katt'); hall.renderSide(); } return true; } if (F.pop || M.focus || F.sel || k === 'v' && !e.ctrlKey && !e.metaKey) return F.panelKey(e); return false; };
   // Ctrl+V: amit legutóbb a szekrényben másoltál
   M.paste = () => { if (A.clip || !F.clip) return false; F.paste(); return true; };
   M.closePop = () => F.closePop();
   // ---- képkocka ----
   M.draw = (dt) => {
     if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), on = (r) => g.ids.includes(r[0]) || g.ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b)).map((x) => x.id)); } }
-    if (A.unit) aimUnit(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return;
-    const a = F.aim, st = $('#stage'), txt = A.place ? null : A.unit ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
-    const c = M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;
+    if (A.unit) aimUnit(); if (slide) slideTo(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return;
+    const a = F.aim, st = $('#stage'), txt = A.place ? null : A.unit ? M.hud().join('. ') : over ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
+    const c = over ? (slide && slide.moved ? 'grab' : 'hand') : M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;
   };
-  M.hud = () => (A.unit ? [unitAt ? `${elem(unitAt.id).name}: ${unitAt.label}` : UNITS[A.unit].name, unitAt ? 'Kattintás: felszereled. Jobb gomb: kész' : 'A zöld helyek valamelyikére szerelhető. Jobb gomb: kész'] : F.hudText());
-  M.hot = () => !!(A.unit ? unitAt : F.aim && F.aim.k !== 'fal');
+  const overHud = () => { const { e, k } = over; return [`${e.name}: ${rig(e).slots.find((s) => s.k === k).label.toLowerCase()}, a löket ${e.fit[k]} %-ánál`, slide ? 'Engedd el a helyén. Jobb gomb: mégse' : 'Húzás: csúsztatás a hengeren, X: leszerelés']; };
+  M.hud = () => (over && !A.unit ? overHud() : A.unit ? [unitAt ? `${elem(unitAt.id).name}: ${unitAt.label}` : UNITS[A.unit].name, unitAt ? 'Kattintás: felszereled. Jobb gomb: kész' : A.unit === 'hengererz' ? 'Mutass egy munkahenger zöld hornyára, oda pattan, ahová célzol. Jobb gomb: kész' : 'A zöld helyek valamelyikére szerelhető. Jobb gomb: kész'] : F.hudText());
+  M.hot = () => !!(A.unit ? unitAt : over || F.aim && F.aim.k !== 'fal');
   // ---- katalógus: Gép | Szekrény ----
   const seg = (f) => h('span', { class: 'seg wide', role: 'group', 'aria-label': 'Mit teszünk le' }, [['gep', 'Gép'], ['panel', 'Szekrény']].map(([k, l]) => h('button', { 'data-pal': k, class: M.pal === k ? 'on' : '', onclick: () => { M.pal = k; f(); } }, l)));
   const unitCards = (go) => h('div', {}, h('h3', {}, 'Felszerelhető egységek'), h('div', { class: 'cards' }, Object.entries(UNITS).map(([k, u]) => h('button', { class: 'card' + (A.unit === k ? ' on' : ''), 'data-unit': k, title: u.desc, disabled: !!A.sim, onclick: () => go(k) }, h('img', { src: icon(k), alt: '' }), u.name))));

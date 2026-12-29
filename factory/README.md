@@ -76,14 +76,17 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
 3. **Kis gépszekrények**: állítható méretben, bárhová leteheted őket, és a szerelőlapjukra is bármi kerülhet. A lábakon álló szekrényből a kábelek az alján
    vagy az oldalán lévő furaton jönnek ki; a tömszelencét megfogva áthúzhatod máshová.
 4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es, a nagyobb gépeké M23-as. A szekrények **I/O
-   szigeteit** M12-es, M23-as vagy 26 pólusú kábel köti össze; külön tápot nem kérnek, a 24 V a kábelükön érkezik. A **24 V-os elosztóról** tápkábel mehet másik
-   szekrénybe vagy közvetlenül a HMI-re. Két tápegység +24 V-ját ne kösd össze: indításkor az egyik lefüstölhet.
-5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Saját 24 V-ot kér, a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban
+   szigeteit** M12-es, M23-as vagy 26 pólusú kábel köti össze; külön tápot nem kérnek, a 24 V a kábelükön érkezik. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
+   szekrénybe vagy közvetlenül a HMI-re; a kis **tápelosztó** ebből a kábelből ad külön +24 V-os és 0 V-os kapcsokat. Két tápegység +24 V-ját ne kösd össze: indításkor
+   az egyik lefüstölhet. Ilyenkor sehol nincs áram, amíg a kormos, KIÉGETT cédulás tápot ki nem cseréled a Tulajdonságoknál.
+5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Rendes +24 V-ot és 0 V-ot kér a kapcsain (külön az elektronikának és a kimeneteknek), a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban
    ez a SIM-IO eszköz. Ha elveszíti a PLC-t, 3 másodperc múlva minden kimenetét lekapcsolja.
-6. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A véghelyzet-érzékelőket külön kell rátenni és a helyükre csúsztatni; a sebességét a
+6. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A **hengerérzékelő** külön elem: vedd a kezedbe, és kattints a henger zöld hornyán
+   oda, ahol jeleznie kell. Később megfogva eltolhatod, X-szel leveszed; a sebességét a
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
 7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
-   a padlóra, állítható magasságú állványra vagy falra kerülhet; a szintek között a függőleges eleme visz fel. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
+   a padlóra, állítható magasságú állványra vagy falra kerülhet; a szintek között a függőleges eleme visz fel. Az **oldalára szerelt** kivitel a fal vagy egy állvány
+   síkjában áll: falszakaszra célozva magától ráigazodik. A kábel bilincse mindegyikbe és a falra is letehető. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
 8. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
 9. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
 

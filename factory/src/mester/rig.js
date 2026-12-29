@@ -61,6 +61,14 @@ export function rigOf(type, p, fit) {
   void ARM; void PX; void legXs;
   return out;
 }
+// Hengerérzékelő helye a löketen (%): a két végponthoz közelebbi szabad jelhez tartozik, és nem csúszik a másik érzékelőbe; null: nincs szabad hely
+export function sensorSpot(e, pct, k) {
+  const l = rig(e).slots.filter((s) => s.unit === 'hengererz'), free = k ? [k] : l.filter((s) => !mounted(e, s.k)).map((s) => s.k); if (!free.length) return null; k = free.length > 1 ? (pct < 50 ? 'hatul' : 'elol') : free[0];
+  const o = l.find((s) => s.k !== k && mounted(e, s.k)), gap = Math.ceil(100 * 5 / (e.p.stroke * 16 + 1) / 5) * 5, ok = (v) => v >= 0 && v <= 100 && (!o || Math.abs(v - e.fit[o.k]) >= gap); pct = Math.max(0, Math.min(100, Math.round(pct / 5) * 5));
+  for (let d = 0; d <= 100; d += 5) for (const v of [pct - d, pct + d]) if (ok(v)) return { k, pct: v }; return { k, pct };
+}
+// a horony két vége (0 % és 100 %) az elem saját rendszerében, voxelben
+export function groove(e) { const f = (v) => rigOf(e.type, e.p, { hatul: v }).slots.find((s) => s.k === 'hatul').at; return [f(0), f(100)]; }
 const cache = new Map();
 export function rig(e) { const k = e.type + JSON.stringify(e.p) + (e.type === 'henger' ? JSON.stringify(e.fit || {}) : ''); let r = cache.get(k); if (!r) { if (cache.size > 400) cache.clear(); cache.set(k, r = rigOf(e.type, e.p, e.fit)); } return r; }
 export const mounted = (e, k) => !k || !!(e.fit && (e.fit[k] || e.fit[k] === 0));

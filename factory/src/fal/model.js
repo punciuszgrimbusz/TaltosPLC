@@ -61,7 +61,7 @@ export function normalizeDoc(s, field, boards) {
     const e = canPlug(out, c.a, c.b); if (e) continue;
     out.cables.push({ id: newId('c'), a: [String(c.a[0]), String(c.a[1])], b: [String(c.b[0]), String(c.b[1])], slack: clamp(num(c.slack, 20), 0, 100), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '', clips: (Array.isArray(c.clips) ? c.clips : []).filter((q) => Array.isArray(q)).slice(0, 60).map((q) => onBoard(out, num(q[0], 0), num(q[1], 0))).filter(Boolean) });
     const last = out.cables[out.cables.length - 1]; if (c.swap && isBus(out, last)) last.swap = true;
-    if (field && Array.isArray(c.way)) { const w = c.way.filter((q) => Array.isArray(q) && (q.length === 2 || q.length === 3) && q.every(Number.isFinite)).slice(0, 60); if (w.length) last.way = w; }
+    if (field && Array.isArray(c.way)) { const w = c.way.filter((q) => Array.isArray(q) && q.length >= 2 && q.length <= 4 && q.every(Number.isFinite)).slice(0, 60); if (w.length) last.way = w; }
     if (field) for (const k of ['ga', 'gb']) if (Array.isArray(c[k]) && ['alul', 'bal', 'jobb'].includes(c[k][0]) && Number.isFinite(c[k][1])) last[k] = [c[k][0], Math.round(c[k][1])];
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
@@ -140,7 +140,7 @@ export function canPlug(doc, a, b, skip) {
   if (sameRef(a, b)) return 'A két vége nem mehet ugyanabba a csatlakozóba.';
   if (p.kind !== q.kind && (PINS[p.kind] || PINS[q.kind])) { const k = ['hc', 'm23', 'm12', 'pwr'].find((n) => p.kind === n || q.kind === n); return `${PLUG_NAME[k]} csak ugyanolyan aljzatba dugható. A szekrényben ehhez ${PLUG_NEED[k]} kell.`; }
   if (p.kind !== q.kind) return p.kind === 'bus' || q.kind === 'bus' ? 'Az RS485-kábel csak RS485-csatlakozóba (lila keret) dugható.' : p.kind === 'net' || q.kind === 'net' ? 'Hálózati kábel csak hálózati aljzatba (NET) dugható.' : 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
-  if (p.kind === 'el' && sideOf(doc, a) !== sideOf(doc, b)) return 'Szál vezeték nem mehet át egyik szekrényből a másikba. Használj I/O szigetet többpólusú kábellel, a tápnak pedig 24 V-os elosztót tápkábellel.';
+  if (p.kind === 'el' && sideOf(doc, a) !== sideOf(doc, b)) return 'Szál vezeték nem mehet át egyik szekrényből a másikba. Használj I/O szigetet többpólusú kábellel, a tápnak pedig tápkábelt: 24 V-os kábelelosztótól a másik szekrény tápelosztójáig.';
   for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'el' ? MAX_WIRES : p.kind === 'bus' ? MAX_BUS : 1)) return p.kind === 'bus' ? 'Ebben az RS485-csatlakozóban már két kábel van. A buszt eszközről eszközre fűzd tovább.' : PINS[p.kind] ? 'Ebben az aljzatban már van kábel.' : p.kind === 'net' ? 'Ebben az aljzatban már van hálózati kábel. Elágazáshoz hálózati kapcsoló kell.' : p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
   if (doc.cables.some((c) => c !== skip && ((sameRef(c.a, a) && sameRef(c.b, b)) || (sameRef(c.a, b) && sameRef(c.b, a))))) return 'Ez a két pont már össze van kötve.';
   return null;
@@ -156,7 +156,7 @@ export const plugOf = (doc, c) => { const p = portOf(doc, c.a); return p && PINS
 export const isField = (doc, c) => !!doc.field && [c.a, c.b].some((r) => onField(doc, r));
 export const PLUG_COLOR = { m12: '#d9a21f', m23: '#d8681c', hc: '#5b6a75', pwr: '#3a4147' };
 export const PLUG_NAME = { m12: 'M12-es kábel', m23: 'M23-as kábel', hc: '26 pólusú kábel', pwr: '24 V-os tápkábel' };
-const PLUG_NEED = { m12: 'M12-es sorkapocs, M12-elosztó vagy M12-es I/O sziget', m23: 'M23-as I/O sziget', hc: '26 pólusú I/O sziget', pwr: '24 V-os elosztó' };
+const PLUG_NEED = { m12: 'M12-es sorkapocs, M12-elosztó vagy M12-es I/O sziget', m23: 'M23-as I/O sziget', hc: '26 pólusú I/O sziget', pwr: '24 V-os kábelelosztó vagy tápelosztó' };
 export const BUS_COLOR = '#7b3fa6', NET_COLOR = '#1d6b40';      // az RS485-kábel lila köpenye, a hálózati kábel sötétzöldje
 export function cableColor(doc, c) {
   if (isBus(doc, c)) return BUS_COLOR;

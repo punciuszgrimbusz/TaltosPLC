@@ -412,7 +412,7 @@ ha a blokk írja a kimeneteket, a `%Q` címüket ne írd máshol.
 | Zárlatos kimenet | az állomás letiltja a kimeneteit | Zarlat = 1, Kesz = 0 |
 
 A két külön táp miatt a kimenetek egy vészleállító érintkezőjén át lekapcsolhatók úgy, hogy közben a kommunikáció él, és a program
-látja, mi történt. Az M12-es kivitelnél a tápkábel mindkettőt adja.
+látja, mi történt. Az M12-es kivitelnek ugyanez a négy kapcsa van.
 
 ### Mintakeretek
 
@@ -433,7 +433,7 @@ látja, mi történt. Az M12-es kivitelnél a tápkábel mindkettőt adja.
 | DI0…DI15 | érzékelők, nyomógombok kimenete (24 V = 1) |
 | DQ0…DQ15 | motorindítás, szeleptekercs, lámpa; a másik végük az M-re megy |
 | RS vagy NET | RS485-busz, illetve hálózati kábel a PLC-hez vagy egy switchhez |
-| X0…X8 (M12-es kivitel) | X0: tápkábel; X1–X4: bemenetek; X5–X8: kimenetek, aljzatonként két csatorna |
+| X1…X8 (M12-es kivitel) | X1–X4: bemenetek; X5–X8: kimenetek, aljzatonként két csatorna |
 
 ## 8. Hibakeresés
 

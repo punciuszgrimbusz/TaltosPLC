@@ -22,7 +22,7 @@ export function carry(from, cam, pitch) {
 export function createGrab(env) {
   const { A, view } = env, G = { on: null };
   const elem = (id) => A.scene.elems.find((e) => e.id === id);
-  G.elems = (ids, from) => { G.on = { k: 'elem', ids, from, org: ids.map((id) => { const e = elem(id); return { e, x: e.x, z: e.z, rot: e.rot }; }), before: env.snap(), had: pairs(A.scene.elems, ids), ok: null, bad: null, dx: 0, dz: 0 }; };
+  G.elems = (ids, from) => { G.on = { k: 'elem', ids, from, org: ids.map((id) => { const e = elem(id); return { e, x: e.x, z: e.z, rot: e.rot, p: e.p }; }), before: env.snap(), had: pairs(A.scene.elems, ids), ok: null, bad: null, dx: 0, dz: 0 }; };
   G.mark = (id, n, from) => { const e = elem(id), q = e.p.points.find((o) => o.n === n); G.on = { k: 'mark', id, n, from, e, p0: e.p, at: toWorld(e, q), before: env.snap() }; view.setHot(G.on); aim(q); };
   G.point = () => { const g = G.on; return g && g.k === 'mark' ? g.e.p.points.find((o) => o.n === g.n) : null; };
   G.why = () => { const q = G.point(); return q ? why(G.on.e.p, q) : ''; };
@@ -35,11 +35,14 @@ export function createGrab(env) {
   }
   function check() {
     const g = G.on, bad = [...pairs(A.scene.elems, g.ids)].find(([k]) => !g.had.has(k)); g.bad = bad ? bad[1] : null;
-    if (!bad) g.ok = g.org.map((o) => [o.e.x, o.e.z, o.e.rot]); view.setBad(!!bad); view.sync(A.scene.elems);
+    if (!bad) g.ok = g.org.map((o) => [o.e.x, o.e.z, o.e.rot, o.e.p]); view.setBad(!!bad); view.sync(A.scene.elems);
   }
   // p: ahová a fogás pontja került
+  // env.wall: a falra szerelhető elem helye, ha épp falra mutatsz ({ x, z, rot, p })
   G.to = (p) => {
-    const g = G.on; if (!g || !p) return; const dx = p.x - g.from.x, dz = p.z - g.from.z;
+    const g = G.on; if (!g) return; const o1 = g.k === 'elem' && g.org.length === 1 && g.org[0], w1 = o1 && env.wall && env.wall(o1);
+    if (w1) { if (o1.e.x !== w1.x || o1.e.z !== w1.z || o1.e.rot !== w1.rot || JSON.stringify(o1.e.p) !== JSON.stringify(w1.p)) { Object.assign(o1.e, w1); g.dx = null; check(); } return; }
+    if (!p) return; const dx = p.x - g.from.x, dz = p.z - g.from.z;
     if (g.k === 'elem') { const x = Math.round(dx / SNAP) * SNAP, z = Math.round(dz / SNAP) * SNAP; if (x === g.dx && z === g.dz) return; g.dx = x; g.dz = z; for (const o of g.org) { o.e.x = lim(o.x + x); o.e.z = lim(o.z + z); } check(); return; }
     let w = { x: g.at.x + dx, z: g.at.z + dz };
     if (A.sim) { let d = NEAR; for (const q of A.sim.parts) { const r = Math.hypot(q.pos.x - w.x, q.pos.z - w.z); if (r < d && Math.hypot(q.pos.x - q.pPos.x, q.pos.z - q.pPos.z) < 5e-4) { d = r; g.part = q; } } w = d < NEAR ? g.part.pos : w; }
@@ -54,8 +57,8 @@ export function createGrab(env) {
     const g = G.on; if (!g) return; G.on = null;
     if (g.k === 'mark') { view.poseArm(g.id, null); view.setHot(null); if (!keep) { g.e.p = g.p0; view.drawMarks(); } }
     else {
-      view.setBad(false); const put = !keep ? g.org.map((o) => [o.x, o.z, o.rot]) : g.bad ? g.ok || g.org.map((o) => [o.x, o.z, o.rot]) : null;
-      if (put) { g.org.forEach((o, i) => { [o.e.x, o.e.z, o.e.rot] = put[i]; }); view.sync(A.scene.elems); }
+      view.setBad(false); const back = () => g.org.map((o) => [o.x, o.z, o.rot, o.p]), put = !keep ? back() : g.bad ? g.ok || back() : null;
+      if (put) { g.org.forEach((o, i) => { [o.e.x, o.e.z, o.e.rot, o.e.p] = put[i]; }); view.sync(A.scene.elems); }
       if (keep && g.bad) env.toast(`Ide nem fér el: ${g.bad[0].name} és ${g.bad[1].name} egymásba lógna.`, 'warn');
     }
     if (env.snap() !== g.before) { A.undo.push(g.before); if (A.undo.length > 100) A.undo.shift(); A.redo = []; env.touched(); } else if (env.idle) env.idle();

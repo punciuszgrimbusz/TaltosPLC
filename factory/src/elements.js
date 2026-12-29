@@ -503,6 +503,25 @@ export const ELEMENTS = {
       return [g('fix', m, -L / 2, 0, -4)];
     },
   },
+  // ugyanaz a csatorna az oldalára szerelve: a hátlapja a fal vagy az állvány síkjában áll, elölről nyitott
+  falcsatorna: {
+    name: 'Kábel\u00ADcsatorna, oldalára szerelve', cat: 'Szekrények és kábelek', prefix: 'KCF', desc: 'A hátlapjával a fal vagy egy állvány síkjában álló kábelcsatorna, elölről nyitott. Célozz lerakáskor egy falszakaszra: a csatorna magától ráfordul, és a magassága is odaáll. Ráhúzhatod a kábeleket, és az Elrendezés is használja.', mester: true, tray: 'side',
+    params: [sel('alak', 'Alak', 'egyenes', { egyenes: 'Egyenes, vízszintes', fuggo: 'Egyenes, függőleges', sarok: 'Sarok', te: 'T-elágazás', kereszt: 'Kereszteződés' }), Object.assign(sel('allas', 'Állása', 'a', { a: '0°', b: '90°', c: '180°', d: '270°' }), { show: (p) => p.alak === 'sarok' || p.alak === 'te' }), Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.5, 'm'), { show: (p) => p.alak === 'egyenes' || p.alak === 'fuggo' }), num('h', 'Alsó éle a padlótól', 1, 0, 2.5, 0.125, 'm'),
+      sel('tarto', 'Rögzítés', 'allvany', { allvany: 'Állványon', fal: 'Falra csavarozva' }), sel('fedel', 'Fedél', 'nyitott', { nyitott: 'Levéve', zart: 'Feltéve' })],
+    signals: () => [], size: (p) => [p.alak === 'egyenes' ? p.len : 0.5, 0.25], fix: (p) => { if (p.alak === 'fuggo') p.len = Math.min(p.len, 3); return p; },
+    build: (p) => {
+      const y = Math.round(p.h * 16), v = p.alak === 'fuggo', L = p.alak === 'egyenes' ? p.len * 16 : 8, H = v ? p.len * 16 : 8, m = new Vox(L, y + H, 4), k = 'abcd'.indexOf(p.allas);
+      m.box(0, y, 0, L, H, 1, C.steel);
+      // nyitott oldalak: 0 jobbra, 1 lefelé, 2 balra, 3 felfelé
+      const open = { egyenes: [0, 2], fuggo: [1, 3], kereszt: [0, 1, 2, 3], sarok: [k, (k + 1) % 4], te: [k, (k + 1) % 4, (k + 2) % 4] }[p.alak];
+      if (!open.includes(0)) m.box(L - 1, y, 1, 1, H, 2, C.steel); if (!open.includes(2)) m.box(0, y, 1, 1, H, 2, C.steel); if (!open.includes(1)) m.box(0, y, 1, L, 1, 2, C.steel); if (!open.includes(3)) m.box(0, y + H - 1, 1, L, 1, 2, C.steel);
+      if (L === 8 && H === 8) for (const a of [0, 7]) for (const b of [0, 7]) m.box(a, y + b, 1, 1, 1, 2, C.steel);
+      if (p.fedel === 'zart') m.box(0, y, 3, L, H, 1, C.frame, 0.03);
+      const out = [g('fix', m, -L / 2, 0, -2)];
+      if (p.tarto === 'allvany') for (const x of L > 40 ? [3, (L >> 1) - 1, L - 5] : L > 8 ? [2, L - 4] : [3]) { const f = new Vox(2, Math.max(1, y), 8); f.box(0, 0, 0, 2, 1, 8, C.dark); if (y > 1) f.box(0, 1, 2, 2, y - 1, 2, C.dark); out.push(g('lab' + x, f, x - L / 2, 0, -4)); }
+      return y || p.tarto === 'fal' ? out : out.slice(0, 1);
+    },
+  },
   falszakasz: {
     name: 'Falszakasz', cat: 'Szekrények és kábelek', prefix: 'Fal', desc: 'Szabadon álló falrész, amelyre csatorna szerelhető.', mester: true,
     params: [num('len', 'Hossz', 3, 1, 10, 0.5, 'm'), num('hgt', 'Magasság', 2.5, 1, 3, 0.25, 'm')], signals: () => [], size: (p) => [p.len, 0.25],

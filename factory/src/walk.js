@@ -165,6 +165,7 @@ export function createWalk(env) {
     const o = $('#pop'), keep = o.scrollTop, act = o.contains(document.activeElement) ? document.activeElement.dataset.p : null, p = h('div', { class: 'pane' }); env.pane(p);
     o.replaceChildren(h('button', { id: 'pop-x', title: 'Bezárás (Esc)', 'aria-label': 'Bezárás', onclick: () => close() }, '✕'), p, h('p', { class: 'back' }, 'Esc vagy kattintás a képre: vissza a sétához')); o.scrollTop = keep; const f = act && o.querySelector(`[data-p="${act}"]`); if (f) f.focus();
   }
+  W.open = open;
   function shut() { if (!W.pop) return; if (W.pop === '#') { P().closePop(); return; } const a = document.activeElement, o = $('#pop'); if (o && a && o.contains(a)) a.blur(); W.pop = null; A.sel = []; view.select([]); if ($('#pop')) $('#pop').remove(); }
   // a szekrény elemének beállítóablaka (fal/ui.js) nyílik vagy csukódik
   function panelPop(v) { W.pop = v ? '#' : null; W.keys.clear(); W.zoom = false; hud(); }
