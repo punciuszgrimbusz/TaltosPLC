@@ -70,9 +70,9 @@ export class Sim {
     if (friction !== undefined) d.setFriction(friction).setFrictionCombineRule(friction < 0.2 ? this.R.CoefficientCombineRule.Min : this.R.CoefficientCombineRule.Average);
     return this.world.createCollider(d);
   }
-  kinematic(e, x, y, z, hx, hy, hz) {
+  kinematic(e, x, y, z, hx, hy, hz, tilt) {
     const p = this.toWorld(e, x, y, z);
-    const b = this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(p.x, p.y, p.z).setRotation(this.quat(e)));
+    const b = this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(p.x, p.y, p.z).setRotation(this.quat(e, tilt)));
     this.world.createCollider(this.R.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.3).setCollisionGroups(MOVE), b);
     return b;
   }
@@ -214,16 +214,19 @@ export class Sim {
       }
       case 'henger': {
         const S = p.stroke, L = (S * 16 + 5) * V;
-        this.fixed(e, L / 2 - S, (p.h + 4.5) * V, 0, L / 2, 4 * V, 3 * V);
-        const y = (p.h + 5) * V, x0 = 6.5 * V, b = this.kinematic(e, x0, y, 0, 1.5 * V, 4 * V, 4 * V);
+        const ang = p.szog * Math.PI / 180, at = (x, y) => ELEMENTS.henger.turn(p, [x / V, y / V, 0]).map((q) => q * V), mid = at(L / 2 - S, (p.h + 4.5) * V), end = (k, d) => (i.e.fit && typeof i.e.fit[k] === 'number' ? i.e.fit[k] / 100 : d);
+        this.fixed(e, mid[0], mid[1], 0, L / 2, 4 * V, 3 * V, undefined, ang); if (ang) this.fixed(e, mid[0], mid[1] / 2, -12.5 * V, 1.5 * V, mid[1] / 2, 1.5 * V);
+        const y = (p.h + 5) * V, x0 = 6.5 * V, p0 = at(x0, y), b = this.kinematic(e, p0[0], p0[1], 0, 1.5 * V, 4 * V, 4 * V, ang);
         i.pre = () => {
           if (p.kind === 'ket') { const k = out('Ki'), v = out('Be'); if (k && !v) i.on = true; else if (v && !k) i.on = false; } else i.on = !!out('Ki');
           const dv = S / p.tout * DT;
           i.move = Math.max(0, Math.min(S, i.move + (i.on ? dv : -dv))); if (this.moveOf) i.move = this.moveOf(i, S);
           if (S - i.move < 1e-6) i.move = S; else if (i.move < 1e-6) i.move = 0;
-          b.setNextKinematicTranslation(this.toWorld(e, x0 + i.move, y, 0));
+          const q = at(x0 + i.move, y); b.setNextKinematicTranslation(this.toWorld(e, q[0], q[1], 0));
         };
-        i.sense = () => { set('Hatul', i.move <= 0.02 * S); set('Elol', i.move >= 0.98 * S); };
+        // az érzékelő a dugattyú mágnesét látja; a helye a hengeren (a löket %-ában) csak a Mester módban állítható
+        const near = (k, d) => { const q = end(k, d) * S; return q <= 0.02 * S ? i.move <= 0.02 * S : q >= 0.98 * S ? i.move >= 0.98 * S : Math.abs(i.move - q) <= Math.max(0.04 * S, 0.03); };
+        i.sense = () => { set('Hatul', near('hatul', 0)); set('Elol', near('elol', 1)); };
         break;
       }
       case 'kapu': {

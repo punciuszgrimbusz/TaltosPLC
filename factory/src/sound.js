@@ -3,7 +3,7 @@
 const KEY = 'taltosgyar.hang.v1';
 // f: kezdő magasság (Hz), v: hangerő, t: hossz (s), w: hullámforma; noise: zaj, szűrő határfrekvenciája
 const ONCE = {
-  katt: { f: 900, v: 0.03, t: 0.05, w: 'square' }, valt: { f: 210, v: 0.12, t: 0.05, w: 'triangle' }, koppan: { f: 95, v: 0.12, t: 0.12, w: 'triangle' },
+  fust: { f: 70, v: 0.3, t: 0.5, w: 'sawtooth' }, katt: { f: 900, v: 0.03, t: 0.05, w: 'square' }, valt: { f: 210, v: 0.12, t: 0.05, w: 'triangle' }, koppan: { f: 95, v: 0.12, t: 0.12, w: 'triangle' },
   dobban: { f: 130, v: 0.16, t: 0.09, w: 'sine', noise: 700, nv: 0.1 }, lada: { f: 170, v: 0.14, t: 0.14, w: 'triangle', noise: 1400, nv: 0.12 }, ad: { f: 320, v: 0.05, t: 0.06, w: 'triangle' }, pukk: { noise: 2600, nv: 0.11, t: 0.16, high: true },
 };
 export function createSound() {

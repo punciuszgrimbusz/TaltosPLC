@@ -1,8 +1,8 @@
 // Csövek és vezetékek lógása: pontsor távolság- és hajlításkényszerrel (Verlet), a fal és az elemek előtt. Egység: mm.
 import { PARTS, sizeOf } from './parts.js';
-import { bodyRect, endPos, portPos, isAir } from './model.js';
+import { bodyRect, parts, portPos, sideOf, isAir } from './model.js';
 
-export const THICK = { m12: 4, m23: 7 };      // többeres kábel sugara
+export const THICK = { m12: 4, m23: 7, hc: 9, pwr: 4.5 };      // többeres kábel sugara
 const STEP = 1 / 90, GRAV = 9000;
 export class Rope {
   constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; this.whip = 0; this.want = 0; this.time = 0; this.base = null; }
@@ -83,12 +83,12 @@ export class Ropes {
     const now = new Map(this.boxes.map((b) => [b.join(), b])), was = this.bk || new Map(), diff = [...now].filter(([k]) => !was.has(k)).concat([...was].filter(([k]) => !now.has(k))).map((x) => x[1]); this.bk = now;
     if (diff.length) for (const r of this.map.values()) { const p = r.pos; let hit = false; for (let i = 0; i < p.length && !hit; i += 3) for (const b of diff) if (p[i] > b[0] - 25 && p[i] < b[2] + 25 && p[i + 1] > b[1] - 25 && p[i + 1] < b[3] + 25) { hit = true; break; } if (hit) r.wake(); }
     const zAt = (x, y) => { let z = 0; for (const b of this.boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) z = Math.max(z, b[4]); return z; }, seen = new Set();
-    doc.cables.forEach((c, i) => { const a = endPos(doc, c, 'a'), b = endPos(doc, c, 'b'); if (!a || !b) return; seen.add(c.id); let r = this.map.get(c.id); if (!r) this.map.set(c.id, r = new Rope(c.id)); r.gland = a.gland ? 1 : b.gland ? 2 : 0; r.shape(a, b, c.clips, c.slack, isAir(doc, c), i, zAt); });
+    doc.cables.forEach((c, i) => { for (const q of parts(doc, c)) { seen.add(q.key); let r = this.map.get(q.key); if (!r) this.map.set(q.key, r = new Rope(q.key)); r.of = c.id; r.board = q.board; r.ci = q.clips; r.gland = q.gland; r.gl = q.gland === 1 ? q.a : q.gland ? q.b : null; r.shape(q.a, q.b, q.clips.map((k) => c.clips[k]), c.slack, isAir(doc, c), i, zAt); } });
     if (doc.routes) for (const [k, r] of doc.routes) { this.map.set(k, r); seen.add(k); }      // a padlón futó szakaszok (mester/route.js)
     if (drag && this.drag(doc, drag)) seen.add('*');
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
   }
-  drag(doc, d) { const a = portPos(doc, d.ref, doc.cables.filter((c) => c.a.join() === d.ref.join() || c.b.join() === d.ref.join()).length); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : a.kind === 'm23' ? 7 : 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
+  drag(doc, d) { const a = portPos(doc, d.ref, doc.cables.filter((c) => c.a.join() === d.ref.join() || c.b.join() === d.ref.join()).length); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); const b = sideOf(doc, d.ref); if (b && b.out) { [a.x, a.y, a.z] = b.out([a.x, a.y, a.z]); a.dir = b.dir(a.dir); a.side = null; } r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : THICK[a.kind] || 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
   run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; for (const r of this.map.values()) r.step(this.boxes); } }
   settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
 }

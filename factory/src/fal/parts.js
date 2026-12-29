@@ -20,9 +20,16 @@ const hu = (v, d) => v.toLocaleString('hu', { minimumFractionDigits: d, maximumF
 export const BUS_AB = 15, BUS_A = '#37a551', BUS_B = '#c62f27';      // az erek távolsága a közepétől (mm)
 const bus = (k, x, y, z) => ({ k, x, y, z, dir: null, kind: 'bus', label: 'RS485' });
 // többpólusú ipari csatlakozók a gépelemek bekötéséhez (Mester mód): egy kábel, benne minden ér
-// M12: 1 = L+, 3 = M, 4 és 2 = jelek; M23: 1 = L+, 2 = M, 3..14 = jelek
-export const PINS = { m12: ['1', '2', '3', '4'], m23: Array.from({ length: 14 }, (_, i) => String(i + 1)) };
-export const PLUG_POWER = { m12: ['1', '3'], m23: ['1', '2'] }, PLUG_SIG = { m12: ['4', '2'], m23: PINS.m23.slice(2) };
+// M12: 1 = L+, 3 = M, 4 és 2 = jelek; M23: 1 = L+, 2 = M, 3..14 = jelek; hc: 26 pólusú nehéz ipari csatlakozó, 3..26 = jelek; pwr: tápkábel, 1 = L+, 2 = M
+const count = (n) => Array.from({ length: n }, (_, i) => String(i + 1));
+export const PINS = { m12: count(4), m23: count(14), hc: count(26), pwr: count(2) };
+export const PLUG_POWER = { m12: ['1', '3'], m23: ['1', '2'], hc: ['1', '2'], pwr: ['1', '2'] }, PLUG_SIG = { m12: ['4', '2'], m23: PINS.m23.slice(2), hc: PINS.hc.slice(2), pwr: [] };
+// passzív elosztók és I/O szigetek: a kábel melyik erére jut az aljzatok egy-egy jele. 'X0' a gyűjtőkábel, a többi a gépek felé néz.
+const ISLES = { m23: ['m23', 'm12', 6], hc12: ['hc', 'm12', 12], hc23: ['hc', 'm23', 2], y: ['m12', 'm12', 2] };
+export function islandPins(mod) {
+  const [t, s, n] = ISLES[mod], out = [], P = PLUG_POWER, sig = PLUG_SIG[t], per = Math.min(PLUG_SIG[s].length, sig.length / n); for (const j of [0, 1]) out.push(['X0.' + P[t][j], ...count(n).map((i) => `X${i}.${P[s][j]}`)]);
+  for (let i = 0; i < n; i++) for (let j = 0; j < per; j++) out.push(['X0.' + sig[i * per + j], `X${i + 1}.${PLUG_SIG[s][j]}`]); return out;
+}
 const multi = (kind, k, x, y, label, z) => ({ k, x, y, z, dir: null, kind, label });
 // a többpólusú csatlakozó érintkezői külön villamos pontok
 export const pinPorts = (p) => (PINS[p.kind] ? PINS[p.kind].map((n) => Object.assign({}, p, { k: p.k + '.' + n, kind: 'el', of: p.k })) : [p]);
@@ -108,7 +115,8 @@ function sockets(m, ports) {
     const x = q(p.x + m.w / 2) + M, y = q(p.y + m.h / 2) + M;
     if (p.kind === 'el') { const z = q(p.z); m.v.box(x - 2, y - 2, z - 1, 4, 4, 1, SOCK[p.color], 0.03).box(x - 1, y - 1, z - 1, 2, 2, 1, 0x060708, 0); continue; }
     if (p.kind === 'bus') { const z = q(p.z); m.v.box(x - 6, y - 3, z - 1, 12, 6, 1, BUS_FRAME, 0.03); for (const [d, c] of [[-3, 0x37a551], [3, SOCK.red]]) m.v.box(x + d - 2, y - 2, z - 1, 4, 4, 1, c, 0.03).box(x + d - 1, y - 1, z - 1, 2, 2, 1, 0x060708, 0); continue; }
-    if (PINS[p.kind]) { const z = q(p.z), r = p.kind === 'm12' ? 3 : 5; m.v.cyl('z', x, y, r, z - 1, 2, 0xb9c2c8, 0.03).cyl('z', x, y, r - 1, z, 1, 0x15181a, 0); m.v.box(x - 1, y - 1, z, 2, 2, 1, p.kind === 'm12' ? 0xe0b51c : ORANGE, 0); continue; }
+    if (p.kind === 'hc') { const z = q(p.z); m.v.box(x - 7, y - 4, z - 1, 14, 8, 2, 0x9aa4ab, 0.03).box(x - 6, y - 3, z, 12, 6, 1, 0x15181a, 0); for (let i = 0; i < 10; i++) m.v.box(x - 5 + (i % 5) * 2, y - 2 + ((i / 5) | 0) * 2, z, 1, 1, 1, ORANGE, 0); continue; }
+    if (PINS[p.kind]) { const z = q(p.z), r = p.kind === 'm23' ? 5 : 3; m.v.cyl('z', x, y, r, z - 1, 2, 0xb9c2c8, 0.03).cyl('z', x, y, r - 1, z, 1, 0x15181a, 0); m.v.box(x - 1, y - 1, z, 2, 2, 1, { m12: 0xe0b51c, pwr: RED }[p.kind] || ORANGE, 0); continue; }
     if (p.kind === 'net') { const z = q(p.z); m.v.box(x - 2, y - 2, z - 1, 4, 4, 1, NET_GREEN, 0.02).box(x - 1, y - 1, z - 1, 2, 2, 1, 0x060708, 0); continue; }
     const z = q(p.z), [dx, dy] = p.dir;       // dugaszolható csőcsatlakozó: fekete test, kék oldógyűrű
     for (let i = 0; i < 3; i++) { const c = i === 2 ? BLUE : DARK, X = dx ? (dx > 0 ? x + i : x - 1 - i) : x - 2, Y = dy ? (dy > 0 ? y + i : y - 1 - i) : y - 2; m.v.box(X, Y, z - 2, dx ? 1 : 4, dy ? 1 : 4, 4, c, 0.04); if (i) m.v.box(dx ? X : X + 1, dy ? Y : Y + 1, z - 1, dx ? 1 : 2, dy ? 1 : 2, 2, i === 2 ? 0x101214 : DARK, 0); }
@@ -260,17 +268,39 @@ export const PARTS = {
     parts: (p) => [cap('szem', 0, 10, 14, BLACK, { z: 40, len: 5 }), cap('jel', 0, 10, 14, COLORS[p.color][1], { z: 41, len: 10, show: (st) => st.on })], sym: (g, p, st) => { if (st && st.on) { g.save(); g.globalAlpha = 0.35; circ(g, 0, 3, 11, true); g.restore(); } circ(g, 0, 3, 11); line(g, -8, -5, 8, 11); line(g, -8, 11, 8, -5); line(g, 0, -8, 0, -18); g.beginPath(); g.moveTo(-3.5, -14); g.lineTo(3.5, -14); g.lineTo(0, -8); g.closePath(); g.stroke(); } },
   // ================= Villamos ellátás és PLC =================
   tap: {
-    name: 'Tápegység 24 V DC', cat: CATS[4], prefix: 'G', size: [140, 120, 50], max: 1, desc: 'Az L+ és M hüvelyek adják a 24 V-ot. Zárlatnál lekapcsol, és a hiba megszüntetéséig pirosan jelez.', params: [],
+    name: 'Tápegység 24 V DC', cat: CATS[4], prefix: 'G', size: [140, 120, 50], max: 1, many: true, desc: 'Az L+ és M hüvelyek adják a 24 V-ot. Zárlatnál lekapcsol, és a hiba megszüntetéséig pirosan jelez.', params: [],
     ports: () => [-50, -25, 0].map((x, i) => el('L' + (i + 1), x, 5, 'L+', 'red', 50)).concat([-50, -25, 0].map((x, i) => el('M' + (i + 1), x, -30, 'M', 'blue', 50))), joins: () => [['L1', 'L2', 'L3'], ['M1', 'M2', 'M3']],
     supply: (p, st) => (is(st, 'be') ? ['L1', 'M1'] : null), ops: () => [{ k: 'be', x: 42.5, y: -12.5, w: 25, h: 45, label: 'Főkapcsoló', latch: true }],
-    body: (m) => { m.soft(0, 0, 0, 140, 120, 50, 0x4a545c, 0.03).box(10, 95, 45, 120, 15, 5, 0x2f3a42); }, parts: () => [{ k: 'be', x: 42.5, y: -12.5, z: 50, w: 15, h: 35, len: 5, color: 0x1a1d1f, slideY: (st) => (is(st, 'be') ? 5 : -5) }, led(42.5, 27.5, 0x40e060, (st) => is(st, 'be') && !st.fault), led(57.5, 27.5, 0xff3020, (st) => st.fault)],
+    body: (m) => { m.soft(0, 0, 0, 140, 120, 50, 0x4a545c, 0.03).box(10, 95, 45, 120, 15, 5, 0x2f3a42); }, parts: () => [{ k: 'be', x: 42.5, y: -12.5, z: 50, w: 15, h: 35, len: 5, color: 0x1a1d1f, slideY: (st) => (is(st, 'be') ? 5 : -5) }, led(42.5, 27.5, 0x40e060, (st) => is(st, 'be') && !st.fault && !st.burnt), led(57.5, 27.5, 0xff3020, (st) => st.fault)],
     plate: (g) => { g.fillStyle = '#f3f1e8'; txt(g, '24 V DC', -25, 43, 10); txt(g, 'L+', -62, 24, 7, 'left'); txt(g, 'M', -62, -12, 7, 'left'); txt(g, 'I', 60, 0, 8); txt(g, '0', 60, -24, 8); }, sym: (g) => { g.strokeRect(-20, -13, 40, 26); line(g, -20, -13, 20, 13); txt(g, '~', -10, 5, 12); txt(g, '=', 10, -5, 12); },
   },
   sorkapocs: { name: 'Potenciál\u00ADelosztó', cat: CATS[4], prefix: 'X', size: [230, 70, 35], desc: 'Két sín, soronként nyolc összekötött hüvellyel. A pirosra az L+, a kékre az M kerüljön: innen ágaztathatod szét.', params: [],
     ports: () => [0, 1].flatMap((r) => Array.from({ length: 8 }, (_, i) => el((r ? 'M' : 'L') + (i + 1), -87.5 + i * 25, r ? -15 : 15, r ? 'M' : 'L+', r ? 'blue' : 'red', 35))), joins: () => [[1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'L' + i), [1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'M' + i)],
     body: (m) => m.soft(0, 0, 0, 230, 70, 35, 0xd5d8d4, 0.03).box(15, 45, 30, 200, 10, 5, 0xc62f27).box(15, 15, 30, 200, 10, 5, 0x2b62c2), plate: (g) => { g.fillStyle = '#23282c'; txt(g, 'L+', -108, 15, 7); txt(g, 'M', -108, -15, 7); }, sym: (g) => { for (const y of [6, -6]) { line(g, -30, y, 30, y); for (const x of [-20, -7, 7, 20]) circ(g, x, y, 1.8, true); } } },
   // ---- átmenet a gép csatlakozói és a szekrény vezetékei között (Mester mód) ----
-  m12kapocs: multiTerm('m12'), m23kapocs: multiTerm('m23'),
+  m12kapocs: multiTerm('m12'), m23kapocs: multiTerm('m23'), hckapocs: multiTerm('hc'),
+  // passzív I/O sziget: a gyűjtőkábel ereit osztja szét gépoldali aljzatokra; saját tápja nincs, a 24 V a gyűjtőkábelen jön
+  m12sziget: {
+    name: 'I/O sziget aljzatokkal', cat: CATS[4], prefix: 'IS', mester: true, own: true, passive: true, size: (p) => ({ w: { m23: 230, hc12: 380, hc23: 230, y: 150 }[p.mod], h: p.mod === 'y' ? 90 : 140, d: 45 }),
+    desc: 'Több gépkábel jeleit gyűjti egyetlen többpólusú kábelre, a gép melletti szekrényben. Saját táp nem kell hozzá: a 24 V a gyűjtőkábelen érkezik.',
+    params: [{ key: 'mod', label: 'Kivitel', kind: 'sel', def: 'm23', options: { m23: 'M23 → 6 × M12', hc12: '26 pólus → 12 × M12', hc23: '26 pólus → 2 × M23', y: 'M12 → 2 × M12 (jelenként egy)' } }],
+    feed: (p) => PLUG_POWER[ISLES[p.mod][0]].map((k) => 'X0.' + k),
+    ports: (p) => { const [t, s, n] = ISLES[p.mod]; if (p.mod === 'y') return [multi(t, 'X0', -45, 0, 'X0', 45), multi(s, 'X1', 10, 0, 'X1', 45), multi(s, 'X2', 50, 0, 'X2', 45)]; const w = PARTS.m12sziget.size(p).w; return [multi(t, 'X0', -w / 2 + 40, 0, 'X0', 45), ...count(n).map((k, i) => (n === 2 ? multi(s, 'X' + k, 5 + i * 65, 0, 'X' + k, 45) : multi(s, 'X' + k, -w / 2 + 105 + (i % (n / 2)) * 47, i < n / 2 ? 32 : -30, 'X' + k, 45)))]; },
+    joins: (p) => islandPins(p.mod), body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 45, 0x39424a, 0.02),
+    parts: (p) => PARTS.m12sziget.ports(p).map((x) => { const P = PLUG_POWER[x.kind]; return led(x.x + 17.5, x.y + (x.kind === 'm12' ? 17.5 : 27.5), 0x40e060, (st) => st.v(`${x.k}.${P[0]}`) === 1 && st.v(`${x.k}.${P[1]}`) === 0); }),
+    plate: (g, p, it) => { for (const x of PARTS.m12sziget.ports(p)) { const big = x.kind !== 'm12'; g.fillStyle = '#f3f1e8'; txt(g, x.k, x.x - 6, x.y + (big ? 31 : 20), 7); } tagsOn(g, it, PARTS.m12sziget.ports(p)); },
+    sym: (g) => { g.strokeRect(-30, -12, 60, 24); circ(g, -20, 0, 7); for (let i = 0; i < 3; i++) circ(g, i * 13, 0, 4); },
+  },
+  // 24 V-os elosztó: tápkábel a többi szekrénybe és a saját tápot kérő készülékekhez (HMI)
+  tapeloszto: {
+    name: '24 V-os elosztó', cat: CATS[4], prefix: 'XG', size: [230, 110, 45], mester: true, own: true, desc: 'A szekrény 24 V-ját adja tovább tápkábelen másik szekrénynek vagy közvetlenül egy készüléknek, például a HMI-nek. Az L+ és M hüvely és mind a négy aljzat össze van kötve, bármelyiken jöhet a táp.',
+    params: [], ports: () => [el('L+', -90, 20, 'L+', 'red', 45), el('M', -90, -25, 'M', 'blue', 45), ...[0, 1, 2, 3].map((i) => multi('pwr', 'P' + (i + 1), -40 + i * 42, -5, 'P' + (i + 1), 45))], joins: () => [['L+', 'P1.1', 'P2.1', 'P3.1', 'P4.1'], ['M', 'P1.2', 'P2.2', 'P3.2', 'P4.2']],
+    body: (m) => m.soft(0, 0, 0, 230, 110, 45, 0x39424a, 0.02), parts: () => [led(97.5, 42.5, 0x40e060, (st) => st.v('L+') === 1 && st.v('M') === 0)],
+    plate: (g, p, it) => { g.fillStyle = '#f3f1e8'; txt(g, 'L+', -90, 4, 7); txt(g, 'M', -90, -41, 7); for (let i = 0; i < 4; i++) txt(g, 'P' + (i + 1), -40 + i * 42, 20, 8); tagsOn(g, it, PARTS.tapeloszto.ports()); }, sym: (g) => { g.strokeRect(-30, -12, 60, 24); txt(g, '24 V', 0, 0, 11); },
+  },
+  // szabadon elhelyezhető feliratcsík
+  felirat: { name: 'Feliratcsík', cat: CATS[4], prefix: 'F', mester: true, own: true, size: (p) => ({ w: Math.max(40, Math.round((String(p.text).length * p.m * 0.62 + 16) / 10) * 10), h: p.m + 10, d: 5 }), desc: 'Szabad szövegű felirat a szerelőlapra: egy sor kapocs, egy szelepcsoport vagy a szekrény jelölésére.',
+    params: [{ key: 'text', label: 'Szöveg', kind: 'text', def: 'Felirat', max: 40 }, { key: 'm', label: 'Betűméret', kind: 'num', def: 20, min: 10, max: 60, step: 10, unit: 'mm' }], ports: () => [], body: (m, p, s) => m.box(0, 0, 0, s.w, s.h, 5, 0xf2f0e6), plate: (g, p) => { g.fillStyle = '#14181a'; txt(g, p.text, 0, 0, p.m); }, sym: (g) => { g.strokeRect(-26, -9, 52, 18); txt(g, 'ABC', 0, 0, 12); } },
   // rendezés: a vezetékcsatornában és a fésűben futó kábelnek nem kell bilincs (duct / comb: model.js tidy, snapClip)
   csatorna: {
     name: 'Vezetékcsatorna', cat: CATS[4], prefix: 'CS', size: (p) => ({ w: p.len, h: DUCT, d: DUCT }), mester: true, own: true, duct: true,
@@ -287,13 +317,13 @@ export const PARTS = {
     sym: (g) => { line(g, -30, -6, 30, -6); for (let x = -30; x <= 30; x += 10) line(g, x, -6, x, 8); },
   },
   m12blokk: {
-    name: 'M12-elosztó, 4 aljzattal', cat: CATS[4], prefix: 'XD', size: [230, 140, 45], mester: true, own: true,
-    desc: 'Négy M12-es érzékelő- vagy motorkábel fogadója. Az L+ és az M közös; aljzatonként két jel jön ki: a 4-es (első) és a 2-es (második) ér.',
-    params: [], ports: () => [el('L+', -90, -45, 'L+', 'red', 45), el('M', -90, -10, 'M', 'blue', 45), ...[0, 1, 2, 3].flatMap((i) => [multi('m12', 'X' + (i + 1), -40 + i * 45, 30, 'X' + (i + 1), 45), el(`${i + 1}4`, -40 + i * 45, -15, `X${i + 1}/4`, 'black', 45), el(`${i + 1}2`, -40 + i * 45, -45, `X${i + 1}/2`, 'black', 45)])],
+    name: 'M12-elosztó, 4 aljzattal', cat: CATS[4], prefix: 'XD', size: [230, 140, 45], mester: true, own: true, passive: true,
+    desc: 'Négy M12-es érzékelő- vagy motorkábel fogadója. Aljzatonként két jel jön ki: a 4-es (első) és a 2-es (második) ér. Külön táp nem kell hozzá: a szekrény közös 24 V-ját adja tovább.',
+    feed: () => ['L+', 'M'], params: [], ports: () => [el('L+', -90, -45, 'L+', 'red', 45), el('M', -90, -10, 'M', 'blue', 45), ...[0, 1, 2, 3].flatMap((i) => [multi('m12', 'X' + (i + 1), -40 + i * 45, 30, 'X' + (i + 1), 45), el(`${i + 1}4`, -40 + i * 45, -15, `X${i + 1}/4`, 'black', 45), el(`${i + 1}2`, -40 + i * 45, -45, `X${i + 1}/2`, 'black', 45)])],
     joins: () => [['L+', 'X1.1', 'X2.1', 'X3.1', 'X4.1'], ['M', 'X1.3', 'X2.3', 'X3.3', 'X4.3'], ...[1, 2, 3, 4].flatMap((i) => [[`${i}4`, `X${i}.4`], [`${i}2`, `X${i}.2`]])],
     body: (m) => m.soft(0, 0, 0, 230, 140, 45, 0x39424a, 0.02),
     parts: () => [0, 1, 2, 3].flatMap((i) => [led(-60 + i * 45, 52.5, 0x40e060, (st) => st.v(`X${i + 1}.1`) === 1 && st.v(`X${i + 1}.3`) === 0), led(-20 + i * 45, 52.5, 0xffb020, (st) => st.v(`X${i + 1}.4`) === 1)]),
-    plate: (g) => { g.fillStyle = '#f3f1e8'; txt(g, 'L+', -90, -61, 7); txt(g, 'M', -90, 6, 7); for (let i = 0; i < 4; i++) { txt(g, 'X' + (i + 1), -40 + i * 45, 52, 8); txt(g, '4', -26 + i * 45, -15, 7); txt(g, '2', -26 + i * 45, -45, 7); } },
+    plate: (g, p, it) => { g.fillStyle = '#f3f1e8'; txt(g, 'L+', -90, -61, 7); txt(g, 'M', -90, 6, 7); for (let i = 0; i < 4; i++) { txt(g, 'X' + (i + 1), -40 + i * 45, 52, 8); txt(g, '4', -26 + i * 45, -15, 7); txt(g, '2', -26 + i * 45, -45, 7); } tagsOn(g, it, PARTS.m12blokk.ports()); },
     sym: (g) => { g.strokeRect(-30, -12, 60, 24); for (let i = 0; i < 4; i++) circ(g, -21 + i * 14, 0, 4.5); },
   },
   plc: {
@@ -398,17 +428,21 @@ function controller(tdd, prefix, what) {
 }
 // a szobában álló készülék kapcsolt konnektora: 24 V-os vezérlés, a készülék vezetéke a falról a padlóig megy
 // sorkapocs többpólusú aljzattal: a kábel minden ere saját hüvelyen
+// az aljzatok saját felirata (elem.tags: { X1: 'Szalag motor' }): fehér mező az aljzat alatt
+function tagsOn(g, it, ports) {
+  if (it && it.tags) for (const x of ports) { const t = it.tags[x.k]; if (!t) continue; const m12 = x.kind === 'm12' || x.kind === 'pwr', y = x.y - (m12 ? 20 : 33), w = m12 ? 43 : 62; g.fillStyle = '#f6f4ea'; g.fillRect(x.x - w / 2, y - 5, w, 10); g.fillStyle = '#14181a'; const f = Math.min(7.5, w * 1.6 / t.length); txt(g, t, x.x, y, f); }
+}
 function multiTerm(kind) {
-  const m12 = kind === 'm12', w = m12 ? 130 : 250, n = m12 ? 4 : 14, sg = PLUG_SIG[kind], [lp, m0] = PLUG_POWER[kind], col = (k) => (k === lp ? 'red' : k === m0 ? 'blue' : 'black');
-  const at = m12 ? (i) => [-37.5 + i * 25, -30] : (i) => [-75 + (i % 7) * 25 + 20, i < 7 ? 10 : -40];
+  const m12 = kind === 'm12', hc = kind === 'hc', w = m12 ? 130 : hc ? 320 : 250, sg = PLUG_SIG[kind], [lp, m0] = PLUG_POWER[kind], col = (k) => (k === lp ? 'red' : k === m0 ? 'blue' : 'black');
+  const at = m12 ? (i) => [-37.5 + i * 25, -30] : hc ? (i) => [-70 + (i % 9) * 25, 35 - ((i / 9) | 0) * 45] : (i) => [-75 + (i % 7) * 25 + 20, i < 7 ? 10 : -40];
   const lab = (k) => (k === lp ? 'L+' : k === m0 ? 'M' : k);
   return {
-    name: m12 ? 'M12-es sorkapocs' : 'M23-as sorkapocs', cat: CATS[4], prefix: 'X', size: m12 ? [w, 110, 45] : [w, 150, 45], mester: true, own: true,
-    desc: m12 ? 'Egy M12-es kábel fogadója: 1 = L+, 3 = M, 4 = első jel, 2 = második jel. Innen vezetékkel mész tovább a PLC-hez.' : 'Egy M23-as, 14 eres kábel fogadója: 1 = L+, 2 = M, 3–14 = jelek. A robot és a sok jeles érzékelők ilyen kábelt kapnak.',
-    params: [], ports: () => [multi(kind, 'X', m12 ? 0 : -95, m12 ? 25 : -15, m12 ? 'M12' : 'M23', 45), ...PINS[kind].map((k, i) => el(k, ...at(i), lab(k), col(k), 45))], joins: () => PINS[kind].map((k) => [k, 'X.' + k]),
-    body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 45, 0x39424a, 0.02), parts: () => [led(m12 ? 32.5 : -97.5, m12 ? 27.5 : 27.5, 0x40e060, (st) => st.v(lp) === 1 && st.v(m0) === 0)],
-    plate: (g) => { g.fillStyle = '#f3f1e8'; PINS[kind].forEach((k, i) => { const [x, y] = at(i); txt(g, lab(k), x, y + 15.5, 7); }); },
-    sym: (g) => { circ(g, 0, 0, 12); for (let i = 0; i < (m12 ? 4 : 7); i++) circ(g, 7 * Math.cos(i * 6.283 / (m12 ? 4 : 7)), 7 * Math.sin(i * 6.283 / (m12 ? 4 : 7)), 1.5, true); void sg; void n; },
+    name: m12 ? 'M12-es sorkapocs' : hc ? 'I/O sziget, 26 pólusú' : 'I/O sziget, M23-as', cat: CATS[4], prefix: 'X', size: m12 ? [w, 110, 45] : hc ? [w, 180, 45] : [w, 150, 45], mester: true, own: true, passive: true,
+    desc: (m12 ? 'Egy M12-es kábel fogadója: 1 = L+, 3 = M, 4 = első jel, 2 = második jel.' : hc ? 'Egy 26 pólusú csatlakozóvezeték fogadója kapcsokkal: 1 = L+, 2 = M, 3–26 = jelek. Két szekrény közé, sok jelhez.' : 'Egy M23-as, 14 eres kábel fogadója kapcsokkal: 1 = L+, 2 = M, 3–14 = jelek. A robot és a sok jeles érzékelők ilyen kábelt kapnak.') + ' Innen vezetékkel mész tovább a PLC-hez. Külön táp nem kell hozzá: a szekrény közös 24 V-ját kapja, másik szekrényben a kábelen érkezik.',
+    feed: () => [lp, m0], params: [], ports: () => [multi(kind, 'X', m12 ? 0 : hc ? -120 : -95, m12 ? 25 : hc ? -20 : -15, m12 ? 'M12' : hc ? '26 pólus' : 'M23', 45), ...PINS[kind].map((k, i) => el(k, ...at(i), lab(k), col(k), 45))], joins: () => PINS[kind].map((k) => [k, 'X.' + k]),
+    body: (m, p, s) => m.soft(0, 0, 0, s.w, s.h, 45, 0x39424a, 0.02), parts: () => [led(m12 ? 32.5 : hc ? -122.5 : -97.5, 27.5, 0x40e060, (st) => st.v(lp) === 1 && st.v(m0) === 0)],
+    plate: (g, p, it) => { g.fillStyle = '#f3f1e8'; PINS[kind].forEach((k, i) => { const [x, y] = at(i); txt(g, lab(k), x, y + 15.5, 7); }); tagsOn(g, it, [{ k: 'X', x: m12 ? 0 : hc ? -120 : -95, y: m12 ? 25 : -20, kind }]); },
+    sym: (g) => { circ(g, 0, 0, 12); for (let i = 0; i < (m12 ? 4 : 7); i++) circ(g, 7 * Math.cos(i * 6.283 / (m12 ? 4 : 7)), 7 * Math.sin(i * 6.283 / (m12 ? 4 : 7)), 1.5, true); void sg; },
   };
 }
 function mains(name, prefix, desc, param, room, info) {
@@ -493,7 +527,7 @@ const LOOK = {
   tapegyseg: { name: [12, -14, 9], dark: 1 }, eloszto: { name: [-80, -17, 8], sym: [0, -4, 0.8] }, tidom: { name: [0, -12, 7], sym: [0, 1, 0.7], dark: 1 }, mero: { name: [0, 11, 7] }, henger1: { cyl: 1 }, henger2: { cyl: 1 },
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
-  csatorna: { bare: 1 }, fesu: { bare: 1, dark: 1 }, m12kapocs: { name: [-60, 45, 8], dark: 1 }, m23kapocs: { name: [-118, 60, 9], dark: 1 }, m12blokk: { name: [-108, 45, 9], dark: 1 },
+  csatorna: { bare: 1 }, fesu: { bare: 1, dark: 1 }, m12kapocs: { name: [-60, 45, 8], dark: 1 }, m23kapocs: { name: [-118, 60, 9], dark: 1 }, m12blokk: { name: [-108, 45, 9], dark: 1 }, hckapocs: { name: [-150, 78, 10], dark: 1 }, m12sziget: { name: [0, 0, 9], dark: 1 }, tapeloszto: { name: [-90, 46, 9], dark: 1 }, felirat: { bare: 1 },
   tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, hmi: {}, halozat: { name: [0, 26, 10], dark: 1 }, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, jelzo: { dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
   xymd02: { name: [0, 0, 8] }, radiator: { name: [-20, 42, 8] }, parasito: { name: [-20, 42, 8] }, szellozteto: { name: [-20, 42, 8] }, ...Object.fromEntries(['futesvez', 'paravez', 'szellvez'].map((k) => [k, { name: [-8, 50, 10], sym: [-2, 13, 0.85], dark: 1 }])),
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },

@@ -152,6 +152,14 @@ function deck(L, W, top, r) {
   return m;
 }
 
+// szekrényváz (Mester mód): lábak, fenéklemez, hátlap, oldalak, tető; L: láb, top: a tető alja (voxel)
+const cabinet = (w, L, top, W, D) => {
+  const m = new Vox(W || w, top + 2, D || 8); for (const x of [0, w - 3]) for (const z of [0, 6]) m.box(x, 0, z, 3, L, 2, C.dark);
+  m.box(0, L, 0, w, top + 2 - L, 2, C.light, 0.02).box(0, L, 2, w, 2, 6, C.light, 0.02).box(0, top, 2, w, 2, 6, C.light, 0.02).box(2, L + 2, 2, w - 4, 3, 1, C.frame); for (const x of [0, w - 2]) m.box(x, L, 2, 2, top - L, 6, C.light, 0.02); return m;
+};
+// a munkahenger forgáspontja (a henger eleje) és a ferde henger vízszintes kiterjedése voxelben, a kitolt lappal együtt
+export const CYL_X = 5;
+const cylBox = (p) => { const S = p.stroke * 16, l = [[-S, 0], [-S, 10], [5, 0], [5, 10], [S + 8, 1], [S + 8, 9]].map(([x, y]) => ELEMENTS.henger.turn(p, [x, p.h + y, 0])[0]); return [Math.min(...l, l[0]), Math.max(...l)]; };
 export const ELEMENTS = {
   szalag: {
     name: 'Szállítószalag', cat: 'Anyagmozgatás', prefix: 'Szalag', desc: 'Motoros szalag. A Fut jelre a nyíl irányába viszi a darabokat.',
@@ -336,25 +344,34 @@ export const ELEMENTS = {
     sign: (p) => ({ x: p.size / 2 + 0.01, y: p.wall / 32, z: 0 }),
   },
   henger: {
-    name: 'Munkahenger', cat: 'Beavatkozók', prefix: 'Henger', desc: 'Pneumatikus henger tolólappal. Egyoldali működésűnél rugó húzza vissza, kétoldalinál (5/2-es bistabil szelep) külön jel kell a visszahúzáshoz.',
-    params: [sel('kind', 'Működés', 'egy', { egy: 'Egyoldali (rugós visszatérítés)', ket: 'Kétoldali (5/2 bistabil szelep)' }), num('stroke', 'Löket', 1, 0.25, 2, 0.25, 'cella'), num('tout', 'Löketidő', 0.5, 0.1, 5, 0.1, 's'), LEVEL],
+    name: 'Munkahenger', cat: 'Beavatkozók', prefix: 'Henger', desc: 'Pneumatikus henger tolólappal, vízszintesen, ferdén vagy függőlegesen. Egyoldali működésűnél rugó húzza vissza, kétoldalinál (5/2-es bistabil szelep) külön jel kell a visszahúzáshoz.',
+    params: [sel('kind', 'Működés', 'egy', { egy: 'Egyoldali (rugós visszatérítés)', ket: 'Kétoldali (5/2 bistabil szelep)' }), num('stroke', 'Löket', 1, 0.25, 2, 0.25, 'cella'), num('szog', 'Állás (90 = fel, -90 = le)', 0, -90, 90, 15, 'fok'), num('tout', 'Löketidő', 0.5, 0.1, 5, 0.1, 's'), LEVEL],
+    // álló hengernél a munkamagasság a henger elejéé: legalább akkora, hogy se a hátulja, se a kitolt lap ne érjen a padlóba
+    fix: (p) => { const a = p.szog * Math.PI / 180, s = Math.sin(a), low = Math.min((-p.stroke * 16 - 5) * s, (p.stroke * 16 + 3) * s) - 4 * Math.cos(a); if (p.szog) p.h = Math.min(MAX_LEVEL, Math.max(p.h, Math.ceil(-low - 4) + 1)); },
     signals: (p) => [Q('Ki', 'Kitolás')].concat(p.kind === 'ket' ? [Q('Be', 'Visszahúzás')] : [])
       .concat([I('Hatul', 'Hátsó véghelyzet', { opt: true }), I('Elol', 'Első véghelyzet')]),
-    size: (p) => [p.stroke + 0.5, 0.5],
+    size: (p) => (p.szog ? [(cylBox(p)[1] - cylBox(p)[0]) / 16, 1.75] : [p.stroke + 0.5, 0.5]),
     // a behúzott tolólap homloklapja +8 voxelnél van; a henger hátrafelé nyúlik a löket szerint
-    offset: (p) => (8 - (p.stroke * 16 + 8) / 2) / 16,
+    offset: (p) => (p.szog ? (cylBox(p)[0] + cylBox(p)[1]) / 32 : (8 - (p.stroke * 16 + 8) / 2) / 16),
+    // a henger egy pontja (vízszintes állásban megadva) és egy iránya a beállított állásban; a forgáspont a henger eleje
+    turn: (p, [x, y, z]) => { const a = p.szog * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), v = y - p.h - 4.5; return [CYL_X + (x - CYL_X) * c - v * s, p.h + 4.5 + (x - CYL_X) * s + v * c, z]; },
     build: (p) => {
-      const S = p.stroke * 16, h = p.h, L = S + 5, m = new Vox(L, h + 10, 8);
-      m.cyl('x', h + 4.5, 4, 2.6, 0, L, C.light, 0.04);
-      m.box(0, h + 1, 1, 2, 7, 6, C.dark).box(L - 2, h + 1, 1, 2, 7, 6, C.dark);
-      m.box(0, h, 1, L, 1, 6, C.frame);
-      for (const x of [1, L - 3]) m.box(x, 0, 3, 2, h, 2, C.leg).box(x - 1, 0, 1, 4, 1, 6, C.dark);
-      if (!p.bare) m.box(Math.floor(L / 2) - 2, h + 7, 2, 5, 3, 4, C.blue);
+      const S = p.stroke * 16, h = p.h, L = S + 5, m = new Vox(L, 10, 8), leg = [];
+      m.cyl('x', 4.5, 4, 2.6, 0, L, C.light, 0.04);
+      m.box(0, 1, 1, 2, 7, 6, C.dark).box(L - 2, 1, 1, 2, 7, 6, C.dark);
+      m.box(0, 0, 1, L, 1, 6, C.frame);
+      if (!p.bare) m.box(Math.floor(L / 2) - 2, 7, 2, 5, 3, 4, C.blue);
       const rod = new Vox(S + 3, 2, 2).box(0, 0, 0, S + 3, 2, 2, 0xc9d2d8, 0.03);
       const plate = new Vox(3, 8, 8).box(0, 0, 0, 1, 8, 8, C.dark).box(1, 0, 0, 2, 8, 8, C.amber);
-      return [g('fix', m, -S, 0, -4), g('rud', rod, 5 - S - 3, h + 4, -1, { move: 'x' }), g('lap', plate, 5, h + 1, -4, { move: 'x' }),
-        g('ledHatul', cube(1, 1, 1, C.yellow, 0), 1 - S, h + 8, 3, { glow: C.yellow }), g('ledElol', cube(1, 1, 1, C.yellow, 0), 3, h + 8, 3, { glow: C.yellow }),
-        g('ledSzelep', cube(1, 1, 1, C.green, 0), Math.floor(L / 2) - S, h + 10, 0, { glow: C.green })].filter((q) => !p.bare || q.name !== 'ledSzelep');
+      if (!p.szog) { const v = new Vox(L, h, 8); for (const x of [1, L - 3]) v.box(x, 0, 3, 2, h, 2, C.leg).box(x - 1, 0, 1, 4, 1, 6, C.dark); leg.push(g('lab', v, -S, 0, -4)); }
+      else {
+        // oldalsó oszlop konzollal: a henger alatt és fölött szabad marad az út
+        const [cx, cy] = ELEMENTS.henger.turn(p, [CYL_X - L / 2, h + 4.5, 0]), x = Math.round(cx), y = Math.round(cy), v = new Vox(6, y + 2, 12); v.box(0, 0, 0, 6, 1, 4, C.dark).box(1, 1, 0, 3, y + 1, 3, C.leg).box(1, y - 2, 3, 3, 3, 9, C.frame); leg.push(g('lab', v, x - 3, 0, -14));
+      }
+      const at = (name, vox, x, y, z, o) => { if (!p.szog) return g(name, vox, x, y, z, o); const q = ELEMENTS.henger.turn(p, [x, y, z]); return g(name, vox, q[0], q[1], z, Object.assign({ tilt: { angle: p.szog * Math.PI / 180, x: q[0], y: q[1] } }, o)); };
+      return [...leg, at('fix', m, -S, h, -4), at('rud', rod, 5 - S - 3, h + 4, -1, { move: 'x' }), at('lap', plate, 5, h + 1, -4, { move: 'x' }),
+        at('ledHatul', cube(1, 1, 1, C.yellow, 0), 1 - S, h + 8, 3, { glow: C.yellow }), at('ledElol', cube(1, 1, 1, C.yellow, 0), 3, h + 8, 3, { glow: C.yellow }),
+        at('ledSzelep', cube(1, 1, 1, C.green, 0), Math.floor(L / 2) - S, h + 10, 0, { glow: C.green })].filter((q) => !p.bare || !/^led/.test(q.name));
     },
   },
   kapu: {
@@ -453,38 +470,43 @@ export const ELEMENTS = {
       return [g('fix', m, -3, 0, -3)].concat(L.map((l, i) => g(l.key, new Vox(6, 4, 6).cyl('y', 3, 3, 2.9, 0, 4, C[l.color], 0.02), -3, H + 1 + 5 * i, -3, { glow: C[l.color], lamp: true })));
     },
   },
-  // a Mester mód kapcsolószekrénye: a szerelőlapja a Gyakorlófal, a jobb ajtaján az elempaletta (src/mester)
+  // a Mester mód szekrényei: a szerelőlapjuk olyan, mint a Gyakorlófal (src/mester). A nagy gépszekrényből jelenetenként egy van, a kicsikből bármennyi.
   kapcsoloszekreny: {
-    name: 'Kapcsoló\u00ADszekrény', cat: 'Kezelés és jelzés', prefix: 'Szekreny', desc: 'A gép villamos és pneumatikus szekrénye. A szerelőlapjára tápegység, PLC, relék és szelepek kerülnek, a gépről jövő kábelek a sorkapcsaira.', mester: true, max: 1,
+    name: 'Kapcsoló\u00ADszekrény', cat: 'Szekrények és kábelek', prefix: 'Szekreny', desc: 'A gép nagy közös szekrénye. A szerelőlapjára tápegység, PLC, relék és szelepek kerülnek; a kábelek az alján vagy az oldalán lévő furatokon lépnek ki.', mester: true, max: 1,
     params: [], signals: () => [], size: () => [3.5, 0.5],
     build: () => {
-      const m = new Vox(76, 39, 16); m.box(0, 0, 0, 56, 4, 8, C.dark).box(0, 4, 0, 56, 35, 2, C.light, 0.02);
-      for (const x of [0, 54]) m.box(x, 4, 2, 2, 35, 6, C.light, 0.02); m.box(0, 37, 2, 56, 2, 6, C.light, 0.02).box(2, 4, 2, 52, 5, 1, C.frame);
+      const m = cabinet(56, 4, 37, 76, 16);
       for (let i = 0; i < 20; i++) { const z = 3 + Math.round(i * 0.546); m.box(55 + i, 4, z, 1, 35, 1, C.light, 0.02); }
       return [g('fix', m, -28, 0, -4)];
     },
   },
-  // padlócsatorna a gép kábeleinek (Mester mód): a kábelek nyomvonala ezt keresi (mester/route.js)
+  kisszekreny: {
+    name: 'Kis gép\u00ADszekrény', cat: 'Szekrények és kábelek', prefix: 'KSZ', desc: 'Állítható méretű szekrény, bárhová letehető. A szerelőlapjára ugyanazok az alkatrészek kerülhetnek, mint a nagyéra: I/O sziget, szelep, relé, elosztó. A lábai közt és az oldalán lévő furatokon jönnek ki a kábelek.', mester: true,
+    params: [num('w', 'Szélesség', 1.25, 0.75, 3, 0.25, 'm'), num('hh', 'Szerelőlap magassága', 0.75, 0.5, 1.75, 0.25, 'm'), num('lab', 'Láb magassága', 0.5, 0.25, 1.5, 0.125, 'm')], signals: () => [], size: (p) => [p.w, 0.5],
+    build: (p) => [g('fix', cabinet(p.w * 16, p.lab * 16, Math.round((p.lab + 0.35 + p.hh) * 16)), -p.w * 8, 0, -4)],
+  },
+  // kábelcsatorna a gép kábeleinek (Mester mód): a kábelek rendezett nyomvonala ezt keresi (mester/route.js)
   kabelcsatorna: {
-    name: 'Kábel\u00ADcsatorna', cat: 'Kezelés és jelzés', prefix: 'KCS', desc: 'Fém csatorna a padlón. A gép kábelei magától ezen futnak, ha útba esik. Egyenes, sarok- és elágazó elemből tetszőleges nyomvonal rakható ki.', mester: true, tray: true,
-    params: [sel('alak', 'Alak', 'egyenes', { egyenes: 'Egyenes', sarok: 'Sarok', te: 'T-elágazás', kereszt: 'Kereszteződés' }), Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.5, 'cella'), { show: (p) => p.alak === 'egyenes' }), sel('fedel', 'Fedél', 'nyitott', { nyitott: 'Levéve', zart: 'Feltéve' })],
-    signals: () => [], size: (p) => [p.alak === 'egyenes' ? p.len : 0.5, 0.5],
+    name: 'Kábel\u00ADcsatorna', cat: 'Szekrények és kábelek', prefix: 'KCS', desc: 'Fém csatorna a gép kábeleinek: a padlóra, állítható magasságú állványra vagy falra. A függőleges elem köti össze a különböző magasságokat. Az Elrendezés a kábeleket ezekbe vezeti.', mester: true, tray: true,
+    params: [sel('alak', 'Alak', 'egyenes', { egyenes: 'Egyenes', sarok: 'Sarok', te: 'T-elágazás', kereszt: 'Kereszteződés', fuggo: 'Függőleges' }), Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.5, 'm'), { show: (p) => p.alak === 'egyenes' || p.alak === 'fuggo' }), num('h', 'Magasság a padlótól', 0, 0, 2.5, 0.125, 'm'),
+      Object.assign(sel('tarto', 'Rögzítés', 'allvany', { allvany: 'Állványon', fal: 'Falon, konzollal' }), { show: (p) => p.h > 0 || p.alak === 'fuggo' }), Object.assign(sel('fedel', 'Fedél', 'nyitott', { nyitott: 'Levéve', zart: 'Feltéve' }), { show: (p) => p.alak !== 'fuggo' })],
+    signals: () => [], size: (p) => [p.alak === 'egyenes' ? p.len : 0.5, 0.5], fix: (p) => { if (p.alak === 'fuggo') p.len = Math.min(p.len, 3); return p; },
     build: (p) => {
-      const L = p.alak === 'egyenes' ? p.len * 16 : 8, m = new Vox(L, 3, 8);
-      if (p.alak === 'egyenes' || p.alak === 'te') m.box(0, 0, 0, L, 2, 1, C.steel); if (p.alak === 'egyenes') m.box(0, 0, 7, L, 2, 1, C.steel);
-      if (p.alak === 'sarok') m.box(0, 0, 0, L, 2, 1, C.steel).box(0, 0, 0, 1, 2, 8, C.steel); if (p.alak !== 'egyenes') for (const x of [0, 7]) for (const z of [0, 7]) m.box(x, 0, z, 1, 2, 1, C.steel);
-      if (p.fedel === 'zart') m.box(0, 2, 0, L, 1, 8, C.frame, 0.03);
+      const y = Math.round(p.h * 16), wall = p.tarto === 'fal';
+      if (p.alak === 'fuggo') { const n = p.len * 16, m = new Vox(8, y + n, 8); m.box(0, y, 0, 8, n, 1, C.steel).box(0, y, 1, 1, n, 2, C.steel).box(7, y, 1, 1, n, 2, C.steel); if (!wall) { for (const x of [0, 7]) m.box(x, 0, 0, 1, Math.max(1, y), 1, C.dark); m.box(0, 0, 0, 1, 1, 8, C.dark).box(7, 0, 0, 1, 1, 8, C.dark); } return [g('fix', m, -4, 0, -4)]; }
+      const L = p.alak === 'egyenes' ? p.len * 16 : 8, m = new Vox(L, y + 3, 8);
+      if (y) m.box(0, y, 0, L, 1, 8, C.steel);
+      if (p.alak === 'egyenes' || p.alak === 'te') m.box(0, y, 0, L, 2, 1, C.steel); if (p.alak === 'egyenes') m.box(0, y, 7, L, 2, 1, C.steel);
+      if (p.alak === 'sarok') m.box(0, y, 0, L, 2, 1, C.steel).box(0, y, 0, 1, 2, 8, C.steel); if (p.alak !== 'egyenes') for (const x of [0, 7]) for (const z of [0, 7]) m.box(x, y, z, 1, 2, 1, C.steel);
+      if (p.fedel === 'zart') m.box(0, y + 2, 0, L, 1, 8, C.frame, 0.03);
+      if (y > 1) for (const x of L > 40 ? [3, L >> 1, L - 5] : L > 8 ? [2, L - 4] : [3]) if (wall) m.box(x, y - 1, 0, 2, 1, 7, C.dark).box(x, Math.max(0, y - 4), 0, 2, Math.min(4, y), 1, C.dark); else m.box(x, 1, 3, 2, y - 1, 2, C.dark).box(x, 0, 1, 2, 1, 6, C.dark);
       return [g('fix', m, -L / 2, 0, -4)];
     },
   },
-  // gép melletti kötőszekrény: hat M12-es kábel jelei egyetlen M23-as gyűjtőkábelen (Mester mód)
-  kotodoboz: {
-    name: 'Kötő\u00ADszekrény', cat: 'Kezelés és jelzés', prefix: 'KD', desc: 'Kis elosztó a gép mellé. Hat M12-es kábelt fogad, és egyetlen M23-as gyűjtőkábellel köti a gépszekrénybe. A 24 V-ot is onnan kapja, és továbbadja az aljzatainak.', mester: true,
-    params: [], signals: () => [], size: () => [1, 0.5],
-    build: () => {
-      const m = new Vox(16, 20, 8); m.box(1, 0, 1, 14, 1, 6, C.dark).box(7, 1, 3, 2, 6, 2, C.steel).box(0, 6, 1, 16, 14, 5, C.light, 0.02).box(1, 7, 6, 14, 12, 1, C.frame, 0.02);
-      return [g('fix', m, -8, 0, -4)];
-    },
+  falszakasz: {
+    name: 'Falszakasz', cat: 'Szekrények és kábelek', prefix: 'Fal', desc: 'Szabadon álló falrész, amelyre csatorna szerelhető.', mester: true,
+    params: [num('len', 'Hossz', 3, 1, 10, 0.5, 'm'), num('hgt', 'Magasság', 2.5, 1, 3, 0.25, 'm')], signals: () => [], size: (p) => [p.len, 0.25],
+    build: (p) => [g('fix', new Vox(p.len * 16, p.hgt * 16, 4).box(0, 0, 0, p.len * 16, p.hgt * 16, 4, C.light, 0.03).box(0, 0, 0, p.len * 16, 3, 4, C.frame), -p.len * 8, 0, -2)],
   },
   szekreny: {
     hall: true, name: 'PLC-szekrény', cat: 'Kezelés és jelzés', prefix: 'Szekreny', desc: 'Kapcsolószekrény: a lámpái a PLC állapotát mutatják (zöld: RUN, sárga: STOP, piros: hiba).', passive: true,
@@ -578,7 +600,7 @@ function post(col) {
 }
 
 const HMI_SIZE = { kozepes: [20, 12], nagy: [30, 18] };      // a kijelző voxelben (5:3)
-export const CATEGORIES = ['Anyagmozgatás', 'Darabok', 'Beavatkozók', 'Érzékelők', 'Kezelés és jelzés', 'Járószintek', 'Környezet'];
+export const CATEGORIES = ['Anyagmozgatás', 'Darabok', 'Beavatkozók', 'Érzékelők', 'Kezelés és jelzés', 'Járószintek', 'Szekrények és kábelek', 'Környezet'];
 export const defOf = (type) => ELEMENTS[type];
 export function defaultParams(type) { const o = {}; for (const p of ELEMENTS[type].params) o[p.key] = structuredClone(p.def); return o; }
 export const signalsOf = (e) => ELEMENTS[e.type].signals(e.p);

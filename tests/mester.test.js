@@ -13,7 +13,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
   // minden gépelem: csatlakozói egyediek, a felszerelés előtt hiányoznak, forgatva is a helyükön vannak
   for (const [t, d] of Object.entries(ELEMENTS)) { if (!Rig.hasRig(t) || d.hall) continue; const s = M.createMester('t'), e = createElem(s, t, 3, 3, 0); e.fit = {}; s.elems.push(e); const r = Rig.rig(e), keys = [...r.sockets, ...r.air, ...r.ports].map((q) => q.k);
-    ok(new Set(keys).size === keys.length && keys.length, t + ': egyedi csatlakozók'); ok(Rig.missing(e).length === r.slots.length, t + ': felszerelés nélkül minden hiányzik'); Rig.fitAll(e); ok(!Rig.missing(e).length, t + ': felszerelve');
+    ok(new Set(keys).size === keys.length && keys.length, t + ': egyedi csatlakozók'); ok(Rig.missing(e).length === r.slots.filter((q) => !q.opt).length, t + ': felszerelés nélkül minden hiányzik'); Rig.fitAll(e); ok(!Rig.missing(e).length, t + ': felszerelve');
     for (const rot of [0, 1, 2, 3]) { e.rot = rot; M.syncField(s, true); for (const k of keys) { const q = M.portAt(s, e, k); ok(q && [q.x, q.y, q.z].every(Number.isFinite), `${t} ${k} helye (${rot})`); } } }
 
   // az új gép szekrényében bent van a közös ellátás, és ez nem jelez hibát a kikapcsolt állapoton kívül
@@ -39,13 +39,46 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
   { const t = run(make('m-robot')).go(0.5); press(t, 'Start'); t.go(55); ok(sim(t).joined >= 4 && count(t, 'Kesz_dobozok') >= 2 && !sim(t).lost, 'a robot dobozokat rak össze'); }
 
   // a félkész gép: a hiányokat sorolja, és bekötés nélkül semmi nem mozdul
-  { const t = run(make('m-felkesz')).go(0.3), p = t.problems(); ok(p.some((x) => /még nincs felszerelve/.test(x)) && p.some((x) => /KD1/.test(x)), 'a félkész gép hiányai'); ok(!sim(t).output(t.el('Szalag').id + '.Fut'), 'nem mozdul'); }
+  { const t = run(make('m-felkesz')).go(0.3), p = t.problems(); ok(p.some((x) => /még nincs felszerelve/.test(x)) && p.some((x) => /IS1.*X0/.test(x)), 'a félkész gép hiányai'); ok(!sim(t).output(t.el('Szalag').id + '.Fut'), 'nem mozdul'); }
 
   // törölt gépelem kábele is eltűnik; a leszerelt egységé szintén
   { const s = make('m-valogato'), k = s.panel.cables.length, b = s.elems.find((e) => e.name === 'Szalag'); b.fit = {}; M.syncField(s, true); ok(s.panel.cables.length === k - 1, 'leszerelt motor kábele'); s.elems = s.elems.filter((e) => e.name !== 'Magas'); M.syncField(s, true); ok(s.panel.cables.length === k - 2, 'törölt érzékelő kábele'); }
 
   // vezetékcsatorna: a rendezés a csatornában vezet
   { const s = make('m-robot'), ducts = s.panel.items.filter((i) => i.type === 'csatorna'), inside = (q) => ducts.some((d) => { const [w, h] = d.rot & 1 ? [30, d.p.len / 2] : [d.p.len / 2, 30]; return Math.abs(q.x - d.x) <= w && Math.abs(q.y - d.y) <= h; }); W.tidy(s.panel); const clips = s.panel.cables.flatMap((c) => c.clips || []).map((q) => Array.isArray(q) ? { x: q[0], y: q[1] } : q); ok(clips.length > 40 && clips.filter(inside).length > clips.length * 0.3, `csatornában futó vezetékek (${clips.filter(inside).length}/${clips.length})`); }
+
+  // ---- kis szekrények, I/O szigetek, tápok ----
+  const cabin = (s, name, x, z, p) => { const e = createElem(s, 'kisszekreny', x, z, 0, p); e.name = name; e.fit = {}; s.elems.push(e); M.syncField(s, true); return e; };
+  const put = (s, e, type, name, px, py, p) => { const i = W.createItem(s.panel, type, (e ? e.slot : 0) * W.STRIDE + px, py, 0, p); i.name = name; i.sw.be = true; s.panel.items.push(i); return i; };
+  const base = () => { const s = M.createMester('t'); for (const i of s.panel.items) i.sw.be = true; return s; };
+  // külön táp nélküli sziget a gépszekrényben, 26 pólusú kábel a kis szekrénybe, onnan M12
+  { const s = base(), a = cabin(s, 'KS1', 4, 2, { w: 1.5, hh: 0.75, lab: 0.5 }), hc = put(s, null, 'hckapocs', 'XH', -300, 700), is = put(s, a, 'm12sziget', 'IS', 0, 300, { mod: 'hc12' }), g = createElem(s, 'gomb', 6, 5, 0); g.name = 'G'; Rig.fitAll(g); s.elems.push(g); M.syncField(s, true);
+    ok(!W.clash(s.panel, is), 'a sziget elfér a kis szekrényben'); ok(W.connect(s.panel, [hc.id, 'X'], [is.id, 'X0']) !== false, '26 pólusú kábel'); W.connect(s.panel, [is.id, 'X3'], [g.id, 'X1']); const t = run(s).go(0.3), st = t.ws.st;
+    ok(st.get(hc.id).v('1') === 1 && st.get(hc.id).v('2') === 0, 'a sziget táp bekötése nélkül is kap 24 V-ot'); ok(st.get(is.id).v('X0.1') === 1 && st.get(g.id).el['P:X1'], 'a kábelen a gépig jut a 24 V');
+    t.ws.pressOp && sim(t).press(g.id, true); t.go(0.2); const lit = Array.from({ length: 24 }, (_, k) => k + 3).filter((k) => st.get(hc.id).v(String(k)) === 1); ok(lit.length === 1 && lit[0] === 7, 'a nyomógomb jele a 7-es éren: ' + lit);
+    const cb = s.panel.cables.find((c) => c.b[0] === is.id || c.a[0] === is.id); ok(W.leaves(s.panel, cb), 'kilép a szekrényből'); const gl = s.panel.gland(cb, 'a'); ok(gl && gl.wall === 'alul', 'alapból alul lép ki'); cb.ga = ['bal', 300]; ok(s.panel.gland(cb, 'a').wall === 'bal', 'oldalra tett furat');
+    ok(!W.canPlug(s.panel, [hc.id, '3'], [is.id, 'X0']) || W.canPlug(s.panel, [hc.id, '3'], [is.id, 'X0']) !== true, 'szál vezeték nem megy többpólusú aljzatba');
+    M.syncField(s, true); const b = M.normalizeMester(JSON.parse(M.fileData(s))); ok(b.panel.items.some((i) => i.name === 'IS') && b.panel.cables.length === s.panel.cables.length && b.panel.cables.some((c) => c.ga && c.ga[0] === 'bal'), 'a kis szekrény tartalma mentve');
+    s.elems = s.elems.filter((e) => e !== a); M.syncField(s, true); ok(!s.panel.items.some((i) => i.name === 'IS'), 'törölt szekrény tartalma is törlődik'); }
+  // feliratok
+  { const s = base(), i = put(s, null, 'm12blokk', 'XD', -300, 700); Object.assign(i, W.cleanLabels({ note: ' Adagoló ', tags: { X1: 'Motor', X2: '', rossz: 'x' } })); const b = M.normalizeMester(JSON.parse(M.fileData(s))).panel.items.find((q) => q.name === 'XD'); ok(b.note === 'Adagoló' && b.tags.X1 === 'Motor' && Object.keys(b.tags).length === 1, 'feliratok mentve'); }
+  // 24 V-os tápkábel közvetlenül a HMI-nek
+  { const s = base(), x = put(s, null, 'tapeloszto', 'XG', -300, 700), e = createElem(s, 'hmi', 3, 3, 0); e.fit = {}; s.elems.push(e); M.syncField(s, true); const id = (nm) => s.panel.items.find((i) => i.name === nm).id; W.connect(s.panel, [id('X1'), 'L3'], [x.id, 'L+']); W.connect(s.panel, [id('X1'), 'M3'], [x.id, 'M']); W.connect(s.panel, [x.id, 'P2'], [e.id, 'X1']); const t = run(s).go(0.1); ok(t.ws.st.get(e.id).el['P:X1'], 'a HMI 24 V-ot kap'); }
+  // két tápegység: külön L+ mellett rendben, összekötve lefüstölhet az egyik; több közös M földhurok
+  { const mk = (lp, ms) => { const s = base(), a = cabin(s, 'KS1', 4, 2, { w: 2, hh: 1.25, lab: 0.5 }), G2 = put(s, a, 'tap', 'G2', -350, 600), A = put(s, null, 'tapeloszto', 'XG1', -300, 700), B = put(s, a, 'tapeloszto', 'XG2', 0, 600), A2 = put(s, null, 'tapeloszto', 'XG3', 100, 700), B2 = put(s, a, 'tapeloszto', 'XG4', 0, 350), id = (nm) => s.panel.items.find((i) => i.name === nm).id, L = (x, k, y, q) => ok(W.connect(s.panel, [x, k], [y, q]) !== false, k + q);
+      L(id('X1'), 'M3', A.id, 'M'); L(id('X1'), 'M4', A2.id, 'M'); L(G2.id, 'M2', B.id, 'M'); if (lp) { L(id('X1'), 'L3', A.id, 'L+'); L(G2.id, 'L2', B.id, 'L+'); } if (ms > 1) L(G2.id, 'M3', B2.id, 'M'); L(A.id, 'P1', B.id, 'P1'); if (ms > 1) L(A2.id, 'P1', B2.id, 'P1'); return s; };
+    let t = run(mk(false, 1)); t.ws.rnd = () => 0; t.ws.powerUp(); t.go(0.1); ok(!t.ws.burnt.size && !t.ws.loop && !t.problems().some((x) => /24 V-juk|Földhurok/.test(x)), 'csak közös M: szabályos');
+    t = run(mk(true, 1)); t.ws.rnd = () => 0; t.ws.powerUp(); t.go(0.1); ok(t.ws.burnt.size === 1 && t.problems().some((x) => /tönkrement/.test(x)), 'összekötött +24 V: az egyik lefüstöl'); const [b] = t.ws.burnt; t.ws.renew(b); t.ws.rnd = () => 0.99; t.go(0.1); ok(!t.ws.burnt.size && t.problems().some((x) => /24 V-juk össze/.test(x)), 'szerencsével megússza, de az Ellenőrzés figyelmeztet');
+    let k = 0; for (let i = 0; i < 400; i++) { const w = new WallSim(t.s.panel); w.powerUp(); w.step(); k += w.burnt.size; } ok(k > 90 && k < 190, `véletlen esély (${k}/400)`);
+    t = run(mk(false, 2)).go(0.1); ok(t.ws.loop && t.problems().some((x) => /Földhurok/.test(x)), 'földhurok');
+    // közös 0 V nélkül a másik táp jele nem értelmezhető
+    const s = mk(false, 1); s.panel.cables = s.panel.cables.filter((c) => !(c.a[1] === 'P1')); t = run(s).go(0.1); const g1 = s.panel.items.find((i) => i.name === 'G1').id, g2 = s.panel.items.find((i) => i.name === 'G2').id; ok(!t.ws.same(g1 + '.M1', g2 + '.M1'), 'külön 0 V'); }
+  // munkahenger: fojtás, érzékelőhely, állás
+  { const time = (fit) => { const s = make('m-valogato'), h = s.elems.find((e) => e.name === 'Henger'); h.fit = M.cleanFit(h, Object.assign({}, h.fit, { fa: undefined }, fit)); M.syncField(s, true); const t = run(s).go(0.3), v = s.panel.items.find((i) => i.name === 'V1'), st = t.ws.st.get(h.id); let out = 0, back = 0; const q = t.ws.st.get(v.id); q.press.k1 = true; q.down = 1e9; while (st.x < st.it.p.stroke - 1 && out < 9) { t.go(0.01); out += 0.01; } q.press = {}; while (st.x > 1 && back < 9) { t.go(0.01); back += 0.01; } return [out, back]; };
+    const a = time({}), b = time({ fa: 20 }), c = time({ fa: 60 }); ok(a[0] < 1 && Math.abs(b[0] - a[0]) < 0.15, `a fojtás a kitolást nem lassítja (${a[0].toFixed(2)} / ${b[0].toFixed(2)} s)`); ok(b[1] > 2 * a[1] && b[1] > c[1] && b[1] < 9, `a behúzást igen (${a[1].toFixed(2)} / ${c[1].toFixed(2)} / ${b[1].toFixed(2)} s)`); }
+  for (const szog of [-90, -45, 45, 90]) { const s = base(), e = createElem(s, 'henger', 3, 3, 0, { szog, h: 6 }); const { normalizeParams } = await src('scene.js'); e.p = normalizeParams('henger', e.p); Rig.fitAll(e); s.elems.push(e); M.syncField(s, true); const { gridOf } = await src('collide.js'), g = gridOf(e); ok(g.y >= 0, `${szog} fok: nem ér a padló alá (${g.y})`); const q = M.portAt(s, e, 'X2'); ok(q && Number.isFinite(q.y), 'csatlakozó helye'); const t = run(s); t.go(0.1); ok(sim(t).input(e.id + '.Hatul') === (e.fit.hatul === 0 ? 1 : 0), 'véghelyzet'); }
+  // 1-es változatú fájl: a kötődobozból kis szekrény lesz, a kábelei megmaradnak
+  { const s = make('m-valogato'), j = JSON.parse(M.fileData(s)), ks = j.elems.find((e) => e.name === 'KS1'), is = j.panel.items.find((i) => i.name === 'IS1'); j.version = 1; Object.assign(ks, { type: 'kotodoboz', name: 'KD1', p: {} }); delete ks.slot; j.panel.items = j.panel.items.filter((i) => i !== is); for (const c of j.panel.cables) { delete c.way; for (const e of ['a', 'b']) if (c[e][0] === is.id) c[e][0] = ks.id; } const b = M.normalizeMester(j); ok(b.elems.some((e) => e.type === 'kisszekreny') && !b.elems.some((e) => e.type === 'kotodoboz') && b.panel.items.some((i) => i.type === 'm12sziget' && i.name === 'KD1') && b.panel.cables.length === s.panel.cables.length, `régi fájl átalakítva (${b.panel.cables.length}/${s.panel.cables.length})`); const t = run(b).go(0.5); assert.deepStrictEqual(t.problems(), []); }
 
   // átadás a Studiónak: csak a bekötött lábak, a gép neveivel
   { const s = make('m-valogato'), io = W.wallIo(s.panel).filter((r) => r.wired); ok(io.length === 11 && io.some((r) => r.addr === '%I0.0'), 'bekötött jelek'); const x = M.exportMester(s.panel); ok(x.plc.tags.length >= 11 && x.sol.devices.length >= 1, 'projekt a Studiónak'); }

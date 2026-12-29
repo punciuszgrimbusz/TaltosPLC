@@ -8,6 +8,8 @@ import { V } from '../voxel.js';
 export const UNITS = {
   motor: { name: 'Hajtómotor', short: 'Motor', desc: 'Beépített hajtásvezérlővel: 24 V-ot és indítójelet kér.' },
   erzekelo: { name: 'Érzékelőfej', short: 'Érzékelő', desc: '24 V-ot kér, és tárgynál vagy véghelyzetben jelet ad.' },
+  hengererz: { name: 'Hengerérzékelő', short: 'Érzékelő', desc: 'A munkahenger hornyába pattintható mágneses érzékelő. A helye a henger hosszában állítható, ott jelez, ahol a dugattyú elhalad alatta.' },
+  fojto: { name: 'Fojtó-visszacsapó szelep', short: 'Fojtó', desc: 'A munkahenger csatlakozójára csavarható. A távozó levegőt fojtja, így a henger sebessége állítható: az A oldalon a behúzásé, a B oldalon a kitolásé.' },
   megfogo: { name: 'Vákuumos megfogó', short: 'Megfogó', desc: 'A robot karjának a végére kerül. A vákuumot sűrített levegőből állítja elő, legalább 3 bar kell hozzá.' },
 };
 export const GATE_BAR = 2.5, GRIP_BAR = 3, STROKE = 150;      // a kapu és a megfogó nyomása (bar), a henger lökete cellánként (mm)
@@ -17,7 +19,7 @@ const slot = (k, unit, label, at, dir) => ({ k, unit, label, at, dir });
 const sock = (k, label, sigs, at, dir, need) => { const kind = sigs.length > 2 ? 'm23' : 'm12'; return { k, kind, label, at, dir, fall: dir[1] ? PZ : null, slot: need || null, sigs: sigs.map((s, i) => ({ key: s.key, dir: s.dir, label: s.label, pin: PLUG_SIG[kind][i] })) }; };
 const pipe = (k, label, at, dir, need) => ({ k, label, at, dir, slot: need || null });
 
-export function rigOf(type, p) {
+export function rigOf(type, p, fit) {
   const all = signalsOf({ type, p }), S = (...k) => k.map((x) => all.find((s) => s.key === x)).filter(Boolean), out = { slots: [], sockets: [], air: [], ports: [] }, L = (p.len || 0) * 16, h = p.h || 0;
   const drive = (at, plug) => { out.slots.push(slot('motor', 'motor', 'Hajtómotor', at, PZ)); out.sockets.push(sock('X1', 'Motor', S('Fut', 'Vissza'), plug, PZ, 'motor')); };
   switch (type) {
@@ -34,9 +36,13 @@ export function rigOf(type, p) {
       out.sockets.push(sock('X1', 'Görgőhajtás', S('Fut', 'Vissza'), [0, 20, 16], PZ, 'gorgo'), sock('X2', 'Emelőmotor', S('Fel', 'Le'), [0, 11, 16], PZ, 'emelo'), sock('X3', 'Szintjelek', S('Lent', 'Fent'), [-1.8, 5, 12.2], PZ), sock('X4', 'Középső szint, darab', S('Kozep', 'Darab'), [1.8, 5, 12.2], PZ)); break;
     case 'adagolo': { const b = ELEMENTS.adagolo.bin(p), z = b.d / 2 + 3.5, y = h + b.y + 10; out.slots.push(slot('motor', 'motor', 'Adagolómotor', [0, y, z], PZ)); out.sockets.push(sock('X1', 'Adagolómotor', S('Adagol'), [0, y, z + 1.7], PZ, 'motor')); break; }
     case 'henger': {
-      const s = p.stroke * 16; out.slots.push(slot('hatul', 'erzekelo', 'Hátsó véghelyzet-érzékelő', [2 - s, h + 9, 0], UPY), slot('elol', 'erzekelo', 'Első véghelyzet-érzékelő', [3, h + 9, 0], UPY));
-      out.sockets.push(sock('X1', 'Hátsó véghelyzet', S('Hatul'), [2 - s, h + 11.5, 0], UPY, 'hatul'), sock('X2', 'Első véghelyzet', S('Elol'), [3, h + 11.5, 0], UPY, 'elol'));
-      out.air.push(pipe('A', 'A (kitolás)', [1 - s, h + 4.5, 3.2], PZ)); if (p.kind === 'ket') out.air.push(pipe('B', 'B (behúzás)', [3.5, h + 4.5, 3.2], PZ)); break;
+      // az érzékelők a henger hornyában csúsztathatók (a löket %-ában), a fojtó-visszacsapó szelepek a csatlakozókra csavarhatók
+      const s = p.stroke * 16, f = fit || {}, pos = (k, d) => (typeof f[k] === 'number' ? f[k] : d) / 100, x = (q) => 2 - s + (s + 1) * q, T = (a) => ELEMENTS.henger.turn(p, a), up = p.szog ? [-Math.sin(p.szog * Math.PI / 180), Math.cos(p.szog * Math.PI / 180), 0] : UPY;
+      const er = (k, label, d) => Object.assign(slot(k, 'hengererz', label, T([x(pos(k, d)), h + 9, 0]), up), { num: [0, 100, d], unitName: '% löket', step: 5, what: 'Helye' }), fo = (k, label, at) => Object.assign(slot(k, 'fojto', label, T(at), PZ), { num: [5, 100, 40], unitName: '% nyitás', step: 5, what: 'Fojtás', opt: true });
+      const so = (k, label, sg, fk, d) => { const q = sock(k, label, S(sg), T([x(pos(fk, d)), h + 11.5, 0]), up, fk); q.fall = PZ; return q; };
+      out.slots.push(er('hatul', 'Hátsó véghelyzet-érzékelő', 0), er('elol', 'Első véghelyzet-érzékelő', 100), fo('fa', 'Fojtó-visszacsapó az A csatlakozón', [1 - s, h + 4.5, 3.2])); if (p.kind === 'ket') out.slots.push(fo('fb', 'Fojtó-visszacsapó a B csatlakozón', [3.5, h + 4.5, 3.2]));
+      out.sockets.push(so('X1', 'Hátsó véghelyzet', 'Hatul', 'hatul', 0), so('X2', 'Első véghelyzet', 'Elol', 'elol', 100));
+      const pi = (k, label, X, fk) => pipe(k, label, T([X, h + 4.5, f[fk] ? 6.4 : 3.2]), PZ); out.air.push(pi('A', 'A (kitolás)', 1 - s, 'fa')); if (p.kind === 'ket') out.air.push(pi('B', 'B (behúzás)', 3.5, 'fb')); break;
     }
     case 'kapu': out.slots.push(slot('veg', 'erzekelo', 'Véghelyzet-érzékelő', [0, h + 18, 12.2], PZ)); out.sockets.push(sock('X1', 'Zárt állás', S('Zarva'), [0, h + 18, 14.7], PZ, 'veg')); out.air.push(pipe('A', 'A (zárás)', [0, h + 24, 12.2], PZ)); break;
     case 'optikai': case 'induktiv': case 'felso': case 'szin': {
@@ -45,26 +51,22 @@ export function rigOf(type, p) {
     }
     case 'gomb': case 'kapcsolo': case 'vesz': out.sockets.push(sock('X1', 'Kezelőszerv', all, [-1.2, 10, 0], NX)); break;
     case 'oszlop': out.sockets.push(sock('X1', 'Lámpák', all, [-1.5, 3, 0], NX)); break;
-    case 'hmi': out.sockets.push(sock('X1', 'Tápfeszültség', [], [-2.2, 12, 0], NX)); out.ports.push({ k: 'NET', kind: 'net', label: 'NET', at: [-2.2, 9, 0], dir: NX }, { k: 'RS', kind: 'bus', label: 'RS485', at: [-2.2, 6, 0], dir: NX }); break;
+    case 'hmi': out.sockets.push(Object.assign(sock('X1', '24 V-os táp', [], [-2.2, 12, 0], NX), { kind: 'pwr' })); out.ports.push({ k: 'NET', kind: 'net', label: 'NET', at: [-2.2, 9, 0], dir: NX }, { k: 'RS', kind: 'bus', label: 'RS485', at: [-2.2, 6, 0], dir: NX }); break;
     case 'scara': {
       const y = 6, t = tip(p, home(p)); out.slots.push(slot('megfogo', 'megfogo', 'Vákuumos megfogó', [t.x * 16, h + p.lift + 1.5, t.z * 16], [0, -1, 0]));
       out.sockets.push(sock('X1', 'Parancsok', all.filter((s) => s.dir === 'Q'), [-5.7, y, -2.2], NX), sock('X2', 'Visszajelzések', all.filter((s) => s.dir === 'I'), [-5.7, y, 2.2], NX)); out.air.push(pipe('P', 'P (vákuum)', [-5.7, y + 4.5, 0], NX)); break;
     }
-    // a kötőszekrény aljzatai csak továbbadják az ereket (JOINS)
-    case 'kotodoboz': out.sockets.push(Object.assign(sock('X0', 'Gyűjtőkábel a szekrénybe', [], [-8, 12, -0.5], NX), { kind: 'm23' }), ...[1, 2, 3, 4, 5, 6].map((n) => sock('X' + n, 'Gép felőli aljzat', [], [-5 + (n - 1) % 3 * 5, n < 4 ? 16 : 10, 3], PZ))); break;
     default:
   }
   void ARM; void PX; void legXs;
   return out;
 }
 const cache = new Map();
-export function rig(e) { const k = e.type + JSON.stringify(e.p); let r = cache.get(k); if (!r) { if (cache.size > 400) cache.clear(); cache.set(k, r = rigOf(e.type, e.p)); } return r; }
-export const mounted = (e, k) => !k || !!(e.fit && e.fit[k]);
+export function rig(e) { const k = e.type + JSON.stringify(e.p) + (e.type === 'henger' ? JSON.stringify(e.fit || {}) : ''); let r = cache.get(k); if (!r) { if (cache.size > 400) cache.clear(); cache.set(k, r = rigOf(e.type, e.p, e.fit)); } return r; }
+export const mounted = (e, k) => !k || !!(e.fit && (e.fit[k] || e.fit[k] === 0));
 // a most meglévő csatlakozók: a fel nem szerelt egységé még nincs ott
 export const socketsOf = (e) => rig(e).sockets.filter((s) => mounted(e, s.slot));
 export const airOf = (e) => rig(e).air.filter((s) => mounted(e, s.slot));
-// az M23-as gyűjtőkábel erei és az M12-es aljzatok: 1 = L+, 2 = M, utána aljzatonként a 4-es és a 2-es ér
-export const JOINS = [['X0.1', ...[1, 2, 3, 4, 5, 6].map((n) => `X${n}.1`)], ['X0.2', ...[1, 2, 3, 4, 5, 6].map((n) => `X${n}.3`)], ...[1, 2, 3, 4, 5, 6].flatMap((n) => [[`X0.${2 * n + 1}`, `X${n}.4`], [`X0.${2 * n + 2}`, `X${n}.2`]])];
-export const missing = (e) => rig(e).slots.filter((s) => !mounted(e, s.k));
-export const fitAll = (e) => { e.fit = Object.fromEntries(rig(e).slots.map((s) => [s.k, true])); return e; };
-export const hasRig = (type) => !!ELEMENTS[type] && !ELEMENTS[type].mester && signalsOf({ type, p: Object.fromEntries(ELEMENTS[type].params.map((d) => [d.key, d.def])) }).length > 0 || type === 'hmi' || type === 'adagolo' || type === 'kotodoboz';
+export const missing = (e) => rig(e).slots.filter((s) => !s.opt && !mounted(e, s.k));
+export const fitAll = (e) => { e.fit = Object.fromEntries(rig(e).slots.filter((s) => !s.opt).map((s) => [s.k, s.num ? s.num[2] : true])); return e; };
+export const hasRig = (type) => !!ELEMENTS[type] && !ELEMENTS[type].mester && signalsOf({ type, p: Object.fromEntries(ELEMENTS[type].params.map((d) => [d.key, d.def])) }).length > 0 || type === 'hmi' || type === 'adagolo';
