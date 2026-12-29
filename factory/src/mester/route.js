@@ -10,6 +10,7 @@ import { ownerOf } from './merge.js';
 import { buildNet, threader, trayAt, trayOf } from './net.js';
 import { gridOf } from '../collide.js';
 import { Loose } from './loose.js';
+import { withLegs } from './legs.js';
 import { BASE, cabinetOf, fromPanel, isCabinet, spin, toPanel } from './place.js';
 
 const G = 0.25, N = 161, HALF = 20, FLOOR = -BASE * 1000, LANE = 0.026, FOOT = 470;      // rács (cella), sávköz, a szekrény előtti sáv (mm)
@@ -55,29 +56,33 @@ export function gland(s, c, end) {
 function grid(s) {
   const cost = new Float32Array(N * N).fill(1), put = (e, w, m) => { const [a, b] = footprint(e), x0 = cell(e.x - a / 2 - m + G / 2 - 0.01), x1 = cell(e.x + a / 2 + m - G / 2 + 0.01), z0 = cell(e.z - b / 2 - m + G / 2 - 0.01), z1 = cell(e.z + b / 2 + m - G / 2 + 0.01); for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) cost[z * N + x] = w; };
   for (const e of s.elems) if (isPlate(e)) { if (!e.on) put(e, 2, 0); } else if (!ELEMENTS[e.type].tray) put(e, isCabinet(e) ? 12 : 4, isCabinet(e) ? 0 : 0.05);
-  // csatorna: a padlón lévő a padló olcsó sávja, a magasabban lévő külön réteg a saját magasságával; a függőleges elem köti össze őket
-  const high = new Map(), mark = (x, z, h, e) => { const q = cell(z) * N + cell(x); if (h > 0) { const o = high.get(q) || { h: 0 }; o.h = Math.max(h, o.h); if (upright(e) && (!o.e || !vertical(e))) o.e = e; high.set(q, o); } else cost[q] = 0.25; };
+  // csatorna: a padlón lévő a padló olcsó sávja, a magasabban lévő külön réteg a saját magasságával (egymás fölött több is lehet); a függőleges elem köti össze őket
+  const high = new Map(), hs = [0], mark = (x, z, h, e) => { const q = cell(z) * N + cell(x); if (!(h > 0)) { cost[q] = 0.25; return null; } let L = hs.indexOf(h); if (L < 0) L = hs.push(h) - 1; let l = high.get(q); if (!l) high.set(q, l = []); let o = l.find((t) => t.L === L); if (!o) l.push(o = { L, h }); if (upright(e) && (!o.e || !vertical(e))) o.e = e; return o; };
   // a csatorna a teljes hosszán járható; a fél méteres idomok (sarok, elágazás, függőleges) mindkét irányban, hogy a szomszédhoz csatlakozzanak
   for (const e of s.elems) if (ELEMENTS[e.type].tray) {
-    const [a, b] = footprint(e), run = (len, ux, uz) => { const m = len / 2 - G / 2; for (let k = -m; k <= m + 1e-6; k += G / 2) { const x = e.x + ux * k, z = e.z + uz * k; mark(x, z, vertical(e) ? e.p.h + e.p.len : upright(e) ? e.p.h + 0.25 : e.p.h, e); if (vertical(e) || upright(e) && e.p.alak !== 'egyenes') high.get(cell(z) * N + cell(x)).up = true; } };
+    const [a, b] = footprint(e), run = (len, ux, uz) => { const m = len / 2 - G / 2; for (let k = -m; k <= m + 1e-6; k += G / 2) { const x = e.x + ux * k, z = e.z + uz * k; const o = mark(x, z, vertical(e) ? e.p.h + e.p.len : upright(e) ? e.p.h + 0.25 : e.p.h, e); if (vertical(e) || upright(e) && e.p.alak !== 'egyenes') o.up = true; } };
     // az álló csatorna csak a saját síkjában járható (az oldalára szerelt negyed méter mély)
     if (vertical(e)) { run(0.5, 1, 0); run(0.5, 0, 1); } else { if (a >= b) run(a, 1, 0); if (b >= a) run(b, 0, 1); }
   }
-  return { cost, high };
+  return { cost, high, hs };
 }
 const UP = [0, 1, 0], D = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-// A* két rétegen: 0 = padló, 1 = magas csatorna; rétegváltás csak csatornánál, a függőleges elemben olcsón
-function search({ cost, high }, s, e) {
-  const Z = N * N, g = new Float64Array(Z * 8).fill(Infinity), from = new Int32Array(Z * 8).fill(-1), heap = [], h = (x, z) => 0.2 * (Math.abs(x - e[0]) + Math.abs(z - e[1]));
+// A* rétegeken: 0 = padló, a többi a magasan lévő csatornák egy-egy magassága (hs); rétegváltás csak csatornánál, a függőleges elemben olcsón
+function search({ cost, high, hs }, s, e) {
+  const Z = N * N, S = Z * 4 * hs.length, g = new Float64Array(S).fill(Infinity), from = new Int32Array(S).fill(-1), heap = [], h = (x, z) => 0.2 * (Math.abs(x - e[0]) + Math.abs(z - e[1]));
   const push = (f, k) => { heap.push([f, k]); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
   const pop = () => { const t = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; let i = 0; for (;;) { let m = 2 * i + 1; if (m >= heap.length) break; if (m + 1 < heap.length && heap[m + 1][0] < heap[m][0]) m++; if (heap[i][0] <= heap[m][0]) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return t; };
   for (let d = 0; d < 4; d++) { const k = (s[1] * N + s[0]) * 4 + d; g[k] = 0; push(0, k); }
   const step = (m, c, k, x, z) => { if (c < g[m] - 1e-9) { g[m] = c; from[m] = k; push(c + h(x, z), m); } };
   while (heap.length) {
-    const [f, k] = pop(), d = k & 3, q = k >> 2, L = q >= Z ? 1 : 0, w = q - L * Z, x = w % N, z = (w - x) / N; if (f > g[k] + h(x, z) + 1e-9) continue;
-    if (!L && x === e[0] && z === e[1]) { const out = []; for (let r = k; r >= 0; r = from[r]) { const c = r >> 2, l = c >= Z ? 1 : 0, v = c - l * Z, X = v % N, p = [X, (v - X) / N, l ? high.get(v).h : 0], o = out[0]; if (!o || o.some((t, i) => t !== p[i])) out.unshift(p); } return out; }
-    const t = high.get(w); if (t) for (let n = 0; n < 4; n++) step(((L ? 0 : Z) + w) * 4 + n, g[k] + (t.up ? 0.5 : 2 + t.h * 6), k, x, z);
-    for (let n = 0; n < 4; n++) { if (((n + 2) & 3) === d && g[k] > 0) continue; const X = x + D[n][0], Y = z + D[n][1]; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; const v = Y * N + X, u = L && high.get(v); if (L && !u) continue; step((L * Z + v) * 4 + n, g[k] + (L ? 0.25 + (u.h !== t.h ? (u.up || t.up ? 0.5 : 2 + Math.abs(u.h - t.h) * 6) : 0) : cost[v]) + (n !== d ? 1.5 : 0), k, X, Y); }
+    const [f, k] = pop(), d = k & 3, q = k >> 2, L = Math.floor(q / Z), w = q - L * Z, x = w % N, z = (w - x) / N; if (f > g[k] + h(x, z) + 1e-9) continue;
+    if (!L && x === e[0] && z === e[1]) { const out = []; for (let r = k; r >= 0; r = from[r]) { const c = r >> 2, l = Math.floor(c / Z), v = c - l * Z, X = v % N, p = [X, (v - X) / N, hs[l]], o = out[0]; if (!o || o.some((t, i) => t !== p[i])) out.unshift(p); } return out; }
+    const all = high.get(w) || [], t = L ? all.find((o) => o.L === L) : null, change = (a, b) => (a && a.up || b && b.up ? 0.5 : 2 + Math.abs((a ? a.h : 0) - (b ? b.h : 0)) * 6);
+    for (const o of L ? [null, ...all] : all) if (o !== t) for (let n = 0; n < 4; n++) step(((o ? o.L * Z : 0) + w) * 4 + n, g[k] + change(t, o), k, x, z);
+    for (let n = 0; n < 4; n++) {
+      if (((n + 2) & 3) === d && g[k] > 0) continue; const X = x + D[n][0], Y = z + D[n][1]; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; const v = Y * N + X, turn = n !== d ? 1.5 : 0;
+      if (!L) step(v * 4 + n, g[k] + cost[v] + turn, k, X, Y); else for (const u of high.get(v) || []) step((u.L * Z + v) * 4 + n, g[k] + 0.25 + (u !== t && u.L !== L ? change(t, u) : 0) + turn, k, X, Y);
+    }
   }
   return null;
 }
@@ -92,7 +97,7 @@ function corners(path, off, a, b) {
 }
 // az álló csatornákba eső pontok a hátlapjuk síkjára kerülnek, a sávjuk ott magassági eltolás; a szomszédos padlópont utánuk igazodik, hogy a vonal derékszögű maradjon
 function plates(way, high, off) {
-  const out = way.map((w) => w.slice()), at = (w) => { const x = cell(w[0] - off), z = cell(w[1] - off), t = high.get(z * N + x); return t && t.e; };
+  const out = way.map((w) => w.slice()), at = (w) => { const x = cell(w[0] - off), z = cell(w[1] - off), t = (high.get(z * N + x) || []).find((o) => o.h === w[2]); return t && t.e; };
   way.forEach((w, i) => {
     if (!w[2]) return; const e = at(w); if (!e) return; const c = code(e), n = normalOf(c)[0] ? 0 : 1, x = n ? (e.rot === 2 ? -1 : 1) * (w[0] - e.x) * 16 : (e.rot === 1 ? -1 : 1) * (w[1] - e.z) * 16;
     const q = onPlate(e, x, vertical(e) ? w[2] + 0.06 : e.p.h + 0.25 + off); out[i] = q; for (const j of [i - 1, i + 1]) if (way[j] && !way[j][2] && Math.abs(way[j][n] - w[n]) < 0.02) out[j][n] = q[n];
@@ -144,7 +149,7 @@ export function neatWay(s, ids) {
 // ---- a csarnok a szabadon lógó kábel szemszögéből (loose.js): a padlón fekvő csatornák teteje és az álló gépelemek voxelei, a nagy szekrény mm-rendszerében ----
 let envMemo = { key: '', cab: null, env: null };
 function envOf(s, net, cab) {
-  const l = s.elems, key = JSON.stringify([cab.x, cab.z, cab.rot, l.map((e) => [e.type, e.x, e.z, e.rot, e.p])]); if (envMemo.key === key) return envMemo.env;
+  const l = withLegs(s.elems), key = JSON.stringify([cab.x, cab.z, cab.rot, l.map((e) => [e.type, e.x, e.z, e.rot, e.p])]); if (envMemo.key === key) return envMemo.env;
   const mm = (w) => toPanel(cab, w), M = 1.35, tops = net.trays.filter((T) => !T.up && !T.e.p.h).map((T) => { const v = (T.long ? 4 : T.L) + M, a = mm(T.to(-T.L - M, -v, 0)), b = mm(T.to(T.L + M, v, 0)); return [Math.min(a[0], b[0]), Math.min(a[2], b[2]), Math.max(a[0], b[0]), Math.max(a[2], b[2]), FLOOR + (T.wall + (T.lid ? 1 : 0)) * 62.5]; });
   let list = null; const solids = () => list || (list = l.filter((e) => !(ELEMENTS[e.type].tray && !upright(e) && !e.p.h)).map((e) => { const g = gridOf(e), x = Math.round(e.x * 16) + g.x, z = Math.round(e.z * 16) + g.z, a = mm([x / 16, g.y / 16, z / 16]), b = mm([(x + g.w) / 16, (g.y + g.h) / 16, (z + g.d) / 16]); return { x, y: g.y, z, w: g.w, h: g.h, d: g.d, c: g.c, lo: [0, 1, 2].map((k) => Math.min(a[k], b[k])), hi: [0, 1, 2].map((k) => Math.max(a[k], b[k])), key: [e.type, e.x, e.z, e.rot, JSON.stringify(e.p)].join() }; }));
   const env = { key,

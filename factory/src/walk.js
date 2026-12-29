@@ -59,7 +59,7 @@ export function createWalk(env) {
     if (!canvas.requestPointerLock) { bad(); return; }
     try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(bad); } catch (e) { bad(); }
   }
-  function solids() { if (rev !== view.rev) { rev = view.rev; const g = grab.on && grab.on.k === 'elem' ? grab.on.ids : []; statics = solidsOf(A.scene.elems.filter((e) => !g.includes(e.id))); w.solids = statics; w.unstick(); } }
+  function solids() { if (rev !== view.rev) { rev = view.rev; const g = grab.on && grab.on.k === 'elem' ? grab.on.ids : []; statics = solidsOf((P() ? P().solid(A.scene.elems) : A.scene.elems).filter((e) => !g.includes(e.id))); w.solids = statics; w.unstick(); } }
   // első belépéskor a kamera alól indul, a gép felé nézve; később onnan, ahol abbamaradt
   function start() { const c = view.getCam(), dx = c.target[0] - c.pos[0], dz = c.target[2] - c.pos[2]; solids(); w.spot(clamp(c.pos[0], -EDGE, EDGE), clamp(c.pos[2], -EDGE, EDGE)); W.yaw = Math.atan2(-dx, -dz); W.pitch = -0.12; foot = m.feet; seen = true; }
   function set(v) {
@@ -116,7 +116,7 @@ export function createWalk(env) {
   function hud() {
     tips();
     const e = $('#hud'), a = W.aim, el = a && a.id && elem(a.id), d = el && ELEMENTS[el.type]; let t = '', s = '', hit = false;
-    if (W.pop) { /* a beállítóablak beszél */ } else if (P() && (A.unit || P().focus) && !held && !A.place) { [t, s] = P().hud(); hit = P().hot(); } else if (A.place) { t = ELEMENTS[A.place.type].name; s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : ELEMENTS[A.place.type].tip || 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
+    if (W.pop) { /* a beállítóablak beszél */ } else if (P() && (A.unit || P().focus) && !held && !A.place) { [t, s] = P().hud(); hit = P().hot(); } else if (A.place) { t = ELEMENTS[A.place.type].name; s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : P() && P().placeTip(A.place) || ELEMENTS[A.place.type].tip || 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
     else if (grab.on && grab.on.k === 'mark') { const q = grab.point(), w = grab.why(); t = `${q.n}. ${q.name}`; s = w ? `Nem érhető el: ${w}` : `X ${num(q.x)}, Z ${num(q.z)}, ${num(q.rot)}°. R vagy görgő: forgatás, engedd el a helyén, jobb gomb: mégse`; hit = true; }
     else if (grab.on) { const o = grab.on, n = o.org[0].e; t = n.name; s = o.bad ? `Itt nem fér el: ütközik ezzel: ${(o.bad[0] === n ? o.bad[1] : o.bad[0]).name}` : 'R vagy görgő: forgatás, engedd el a helyén, jobb gomb: mégse'; hit = true; }
     else if (W.mark && elem(W.mark.id) && !held) { const b = elem(W.mark.id), q = b.p.points.find((x) => x.n === W.mark.n), w = q && why(b.p, q); if (q) { t = `${q.n}. ${q.name}`; s = (w ? `Nem érhető el: ${w}. ` : '') + 'Tartsd nyomva, és húzd a helyére'; hit = true; } }

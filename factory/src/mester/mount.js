@@ -17,7 +17,7 @@ const N = [[0, 1], [1, 0], [0, -1], [-1, 0]];      // a lap előre mutató irán
 const onOf = (host, e) => { const q = toLocal(host, e); return { id: host.id, x: Math.round(q.x * 100) / 100, z: Math.round(q.z * 100) / 100, rot: (e.rot - host.rot + 4) % 4 }; };
 const at = (e, tarto, o) => Object.assign({}, e, o, { id: e.id || '#', p: normalizeParams(e.type, Object.assign({}, e.p, { tarto }, o && o.h !== undefined ? { h: o.h } : {})) });
 // hozzáér-e a hátlap a hordozó álló részéhez: egy voxellel hátrébb már belelógna
-export const touches = (host, e) => overlaps(Object.assign(at(e, 'fal'), { x: e.x - N[facing(e)][0] * V, z: e.z - N[facing(e)][1] * V }), host);
+export const touches = (host, e) => overlaps(Object.assign(at(e, 'fal'), { x: e.x - N[facing(e)][0] * V, z: e.z - N[facing(e)][1] * V }), host, true);
 // álló rész van-e a megcélzott pont mögött (a mozgó kocsi, tolólap, robotkar nem hordozhat lapot)
 export function solid(host, p, n) {
   const g = gridOf(host), i = Math.floor((p.x - n[0] * V / 2) * 16 + 1e-6) - Math.round(host.x * 16) - g.x, j = Math.floor(p.y * 16) - g.y, k = Math.floor((p.z - n[1] * V / 2) * 16 + 1e-6) - Math.round(host.z * 16) - g.z;
@@ -51,6 +51,23 @@ export function reseat(host, e, p) {
   for (let k = 0; k <= W; k += V) for (const s of k ? [1, -1] : [1]) for (const dy of [0, -0.15, 0.15]) { const w = mountSpot(host, { x: f.at[0] + (n.z ? s * k : 0), y: y + dy, z: f.at[2] + (n.x ? s * k : 0) }, n, q); if (w) return w; }
   return null;
 }
+// ---- csatorna csatornára: a már lerakott csatorna is felület, a következő fölé, alá vagy vele egy szintben keresztbe kerül. A lábakat, áthidalókat a legs.js adja ----
+const GAP = 0.375, clearOf = (elems, e) => !elems.some((o) => o.id !== e.id && Math.hypot(o.x - e.x, o.z - e.z) < 18 && overlaps(e, o));
+export const levelUp = (o) => o.p.h + (o.p.mod !== 'sik' ? GAP : vertical(o) ? o.p.len : 0.625);
+// o: a megcélzott, állványon vagy a padlón álló csatorna, p: a célzott pont, below: alulról nézi → a lehetséges helyek [{ key, name, x, z, rot, p }], csak ami elfér
+export function stackSpots(elems, o, p, e, below) {
+  const q = toLocal(o, p), side = o.p.mod === 'sik', long = e.p.alak === 'egyenes', a0 = snap(q.x / 16, 0.25), a = o.p.alak !== 'egyenes' || vertical(o) || Math.abs(a0) <= (long && e.p.len === o.p.len ? 0.5 : 0.25) ? 0 : a0, w = toWorld(o, { x: a * 16, z: 0 }), out = [];
+  const base = { mod: side ? 'sik' : 'fekvo', irany: vertical(o) ? 'fugg' : 'vizsz', konz: '0', tarto: 'allvany' }, tr = side ? [{ rot: o.rot, p: {} }] : long ? [{ rot: o.rot, p: {} }, { rot: (o.rot + 1) % 4, p: {}, x: true }] : [0, 1, 2, 3].map((k) => ({ rot: (o.rot + k) % 4, p: {}, n: k }));
+  if (side && !long) tr.push(...['b', 'c', 'd'].map((allas, k) => ({ rot: o.rot, p: { allas }, n: k + 1 }))); const mk = (key, name, t, h, more) => { const v = Object.assign({}, e, { id: e.id || '#', x: w.x, z: w.z, rot: t.rot, p: normalizeParams(e.type, Object.assign({}, e.p, base, t.p, { h }, more)) }); delete v.on; return Math.abs(v.p.h - h) < 1e-6 && { key: key + (t.x ? 'x' : t.n || ''), name, x: v.x, z: v.z, rot: v.rot, p: v.p, v }; };
+  const seek = (key, name, t, h, d, more) => { for (; h >= 0 && h <= 2.5; h += d) { const c = mk(key, name, t, h, more); if (c && clearOf(elems, c.v)) { delete c.v; out.push(c); return; } } };
+  const up = () => { for (const t of tr) seek('fel', t.x ? 'fölötte, keresztben' : 'fölötte', t, levelUp(o), 0.125); }, down = () => { const l = !side ? GAP : vertical(o) && long ? Math.min(3, e.p.len) : 0.625; for (const t of tr) seek('le', t.x ? 'alatta, keresztben' : 'alatta', t, o.p.h - l, -0.125); };
+  const cross = () => { if (side && long) { const v = !vertical(o), len = Math.min(3, e.p.len), h = Math.max(0, Math.min(2.5, snap(p.y - (v ? len / 2 : 0.25), 0.125))), c = mk('ker', 'keresztben, egy szintben', tr[0], h, { irany: v ? 'fugg' : 'vizsz' }); if (c && clearOf(elems, c.v)) { delete c.v; out.push(c); } } else for (const t of long ? tr.slice(1) : tr) { const c = mk('ker', long ? 'keresztben, egy szintben' : 'egy szintben', t, o.p.h); if (c && clearOf(elems, c.v)) { delete c.v; out.push(c); } } };
+  if (below) { down(); up(); cross(); } else { up(); cross(); down(); } return out;
+}
+// a másik csatornába ütköző elem magasabbra emelve, vagy null: így húzva is a másik fölé kerül
+export function liftOver(elems, e, o) { if (!isTray(e) || !isTray(o) || e.on) return null; for (let h = Math.ceil(levelUp(o) * 8) / 8; h <= 2.5; h += 0.125) { const p = normalizeParams(e.type, Object.assign({}, e.p, { h })); if (clearOf(elems, Object.assign({}, e, { p }))) return p; } return null; }
+// a falon a már ott lévő csatorna fölé csúsztatva: q a mountSpot eredménye
+export function raise(elems, host, e, q) { const v = (o) => Object.assign({}, e, o, { id: e.id || '#' }), bad = (o) => elems.some((t) => t.id !== e.id && isTray(t) && overlaps(v(o), t)); if (!q || !bad(q)) return q; for (let h = q.p.h + 0.125; h <= top(host, v(q)); h += 0.125) { const w = slideSpot(host, v(q), q.x, q.z, h); if (w && !bad(w)) return w; } return q; }
 // a már falon lévő csatorna hordozója (régi fájl), vagy undefined
 export const hostFor = (elems, e) => elems.find((o) => o !== e && !mountable(o) && Math.hypot(o.x - e.x, o.z - e.z) < 12 && touches(o, e) && !overlaps(e, o));
 export const attach = (e, host) => { e.on = onOf(host, e); };

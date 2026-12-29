@@ -27,7 +27,8 @@ export function frame(e) {
 export const ownerOf = (T, p) => T.src.map((e) => { const F = frame(e), [u] = F.from(p); return { e, d: Math.abs(u) - F.L }; }).sort((a, b) => a.d - b.d)[0].e;
 
 const axisOf = (d) => d.findIndex((v) => v), bottom = (T) => (T.wall === 2 && !T.up ? 0 : -1);
-function run(e) {
+// a csatorna befoglaló doboza a csarnok voxeleiben (lo, hi), láb és fedél nélkül
+export function run(e) {
   const T = frame(e), c = [T.to(-T.L, -4, bottom(T)), T.to(T.L, 4, T.wall)], at = (f) => [0, 1, 2].map((k) => Math.round(f(c[0][k], c[1][k]) * 16)), lo = at(Math.min), hi = at(Math.max), ax = axisOf(T.U), n = axisOf(T.N);
   return { e, T, lo, hi, ax, n, plane: [T.up, T.N, lo[n]].join(), src: [e], cuts: [], ext: [Infinity, -Infinity] };
 }

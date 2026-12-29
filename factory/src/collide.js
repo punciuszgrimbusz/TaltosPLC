@@ -10,8 +10,9 @@ const SOLID = 1, SWEEP = 2, cache = new Map();
 const travel = (e, g) => (g.name === 'kocsi' ? [0, e.p.up] : g.name !== 'lap' && g.name !== 'rud' ? [0, 0] : g.move === 'x' ? [Math.round(e.p.stroke * VPC), 0] : g.move === 'y' ? [0, -15] : [0, 0]);
 
 // → { x, y, z: a rács sarka az elem közepéhez képest, w, h, d, c }
-export function gridOf(e) {
-  const key = e.type + '|' + e.rot + JSON.stringify(e.p);
+// bare: a kábelcsatorna a lába nélkül (a lábak egymáshoz igazodnak: mester/legs.js)
+export function gridOf(e, bare) {
+  const key = (bare ? 'b|' : '') + e.type + '|' + e.rot + JSON.stringify(e.p);
   let r = cache.get(key); if (r) return r;
   const co = Math.round(Math.cos(e.rot * Math.PI / 2)), si = Math.round(Math.sin(e.rot * Math.PI / 2)), pts = [];
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
@@ -22,6 +23,7 @@ export function gridOf(e) {
   };
   const def = ELEMENTS[e.type], k = def.shear ? def.shear(e.p) : 0;
   for (const g of def.build(e.p)) {
+    if (bare && g.name === 'labak') continue;
     if (g.arm) continue;      // a robot karja más elemek fölött jár: az ütközését futás közben a sim.js figyeli
     const m = g.vox, [tx, ty] = travel(e, g), n = Math.max(Math.abs(tx), Math.abs(ty));
     for (let z = 0; z < m.d; z++) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
@@ -38,15 +40,16 @@ export function gridOf(e) {
   cache.set(key, r);
   return r;
 }
-export function overlaps(a, b) {
-  const A = gridOf(a), B = gridOf(b), V = VPC;
+// a kábelcsatorna lába, konzolja nem foglal helyet: ami alá kerül, az elől eltűnik (full: azzal együtt)
+export function overlaps(a, b, full) {
+  const ta = !!ELEMENTS[a.type].tray, tb = !!ELEMENTS[b.type].tray, both = ta && tb, A = gridOf(a, ta && !full), B = gridOf(b, tb && !full), V = VPC;
   const ax = Math.round(a.x * V) + A.x, az = Math.round(a.z * V) + A.z, bx = Math.round(b.x * V) + B.x, bz = Math.round(b.z * V) + B.z;
   const x0 = Math.max(ax, bx), x1 = Math.min(ax + A.w, bx + B.w), y0 = Math.max(A.y, B.y), y1 = Math.min(A.y + A.h, B.y + B.h), z0 = Math.max(az, bz), z1 = Math.min(az + A.d, bz + B.d);
   if (x0 >= x1 || y0 >= y1 || z0 >= z1) return false;
   for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const p = A.c[(x - ax) + A.w * ((y - A.y) + A.h * (z - az))]; if (!p) continue;
     const q = B.c[(x - bx) + B.w * ((y - B.y) + B.h * (z - bz))];
-    if (q && ((p | q) & SOLID)) return !(ELEMENTS[a.type].tray && ELEMENTS[b.type].tray && joinable(a, b));      // a kábelcsatornák egymásba csúsztathatók
+    if (q && ((p | q) & SOLID)) return !(both && joinable(a, b));      // a kábelcsatornák egymásba csúsztathatók
   }
   return false;
 }
