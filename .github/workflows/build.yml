@@ -195,8 +195,11 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v4
 
+  # Csak külön indításra (Actions → Építés és tesztek → Run workflow, main ág) és verziócímkénél: a felhasználó szól, mikor
+  # kell új telepítő (2026-12-29). A webes változat ettől függetlenül minden main-push után frissül.
   windows:
     name: Windows alkalmazás
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: [tesztek, firmware, panel, remote-io, web]
     runs-on: windows-latest
     steps:
@@ -262,11 +265,11 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.zip
             desktop/dist-gyar/*.exe
-      # Minden main-push után GitHub Release (v<Studio-verzió>, „Latest”), hogy az exe ne csak a lejáró, bejelentkezést
+      # A main ágon kézzel indítva GitHub Release is készül (v<Studio-verzió>, „Latest”), hogy az exe ne csak a lejáró, bejelentkezést
       # kívánó Actions-artifactként legyen meg. Ugyanazon verziónál a fájlok cserélődnek. Állandó letöltési link:
       # https://github.com/<repo>/releases/latest/download/TaltosPLC-Studio-telepito.exe (verziószám nélküli másolat).
       - name: Kiadás a main ágról (legfrissebb Studio)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
