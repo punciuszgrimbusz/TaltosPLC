@@ -3,14 +3,17 @@ import * as THREE from 'three';
 import { createFal } from '../fal/ui.js';
 import { signalsOf } from '../elements.js';
 import { PARTS } from '../fal/parts.js';
-import { BASE, CABINET, PLATE, cabinetOf, cleanFit, createMester, fileData, fromPanel, normalizeMester, plcItem, syncField } from './model.js';
+import { BASE, CABINET, PLATE, cabinetOf, isCabinet, cleanFit, createMester, fileData, fromPanel, normalizeMester, plcItem, syncField } from './model.js';
 import { UNITS, airOf, fitAll, missing, mounted, rig, socketsOf } from './rig.js';
-import { grabWay, routes } from './route.js';
+import { grabWay, neatWay, routes } from './route.js';
+import { ELEMENTS } from '../elements.js';
+import { clash, sideOf } from '../fal/model.js';
 import { MSim, fieldProblems } from './sim.js';
 import { MESTER_EXAMPLES } from './examples.js';
 import { Slots, decorate, dress } from './view.js';
 
 export { MESTER_EXAMPLES, createMester, fileData, normalizeMester };
+const clashAllBoards = (doc) => { const i = doc.items.find((x) => clash(doc, x) === 'a szerelőlap széle'); return i && i.name; };
 const REACH = 5500, THROTTLE = 120, clean = (t) => t.replace('a falon', 'a gépszekrényben');
 
 export function createMesterUi(env) {
@@ -27,13 +30,18 @@ export function createMesterUi(env) {
     hmis: () => S().elems.filter((e) => e.type === 'hmi'), problems: (sim) => fieldProblems(S(), sim).concat(sim.problems()).map((p) => Object.assign(p, { text: clean(p.text) })),
     picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {},
     routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node),
-    floor(o, d) { const y = -BASE * 1000, t = (y - o[1]) / d[1]; if (!(t > 0) || t > 60000) return null; const w = fromPanel(cabinetOf(S()), [o[0] + d[0] * t, y, o[2] + d[2] * t]); return [w[0], w[2]]; },
+    neat: (ids) => neatWay(S(), ids),
+    // a kábel helye a padlón vagy a magas csatornában, amelyikre a célkereszt mutat: [x, z, magasság?]
+    floor(o, d) {
+      const c = cabinetOf(S()), at = (y) => { const t = ((y - BASE) * 1000 - o[1]) / d[1]; if (!(t > 0) || t > 60000) return null; const w = fromPanel(c, [0, 1, 2].map((k) => o[k] + d[k] * t)); return [w[0], w[2], t]; }; let b = null;
+      for (const e of S().elems) if (ELEMENTS[e.type].tray && e.p.h > 0 && e.p.alak !== 'fuggo') { const q = at(e.p.h + 0.06), [w, l] = ELEMENTS[e.type].size(e.p), [a, z] = e.rot & 1 ? [l, w] : [w, l]; if (q && Math.abs(q[0] - e.x) <= a / 2 + 0.05 && Math.abs(q[1] - e.z) <= z / 2 + 0.05 && (!b || q[2] < b[2])) b = [q[0], q[1], q[2], e.p.h]; }
+      if (b) return [b[0], b[1], b[3]]; const q = at(0); return q && [q[0], q[1]];
+    },
     // a kábel kézben lévő vége: a szerelőlap előtt, máshol a látogató előtt vagy a padló fölött
-    hand(o, d, w) { if (w && Math.abs(w.x) < 1750 && w.y > -200 && w.y < 1900 && o[2] > 0) return [w.x, w.y, 60]; let t = F.walk ? 1500 : 9000; if (d[1] < -0.02) t = Math.min(t, (-430 - o[1]) / d[1]); t = Math.max(300, t); return [0, 1, 2].map((k) => o[k] + d[k] * t); },
+    hand(o, d, a) { if (a && a.over) { const q = [a.wall.x, a.wall.y, 60]; return a.over.out ? a.over.out(q) : q; } let t = F.walk ? 1500 : 9000; if (d[1] < -0.02) t = Math.min(t, (-430 - o[1]) / d[1]); t = Math.max(300, t); return [0, 1, 2].map((k) => o[k] + d[k] * t); },
     // ami egy gépelem takarásában vagy túl messze van, az nem célozható
-    reach(a, held) { if (!a || held) return a; const lim = F.walk ? REACH : Infinity, q = look(), t = a.t === undefined ? Infinity : a.t; if (t > lim || q && q.id && t / 1000 > q.dist + (a.field ? 0.5 : a.floor ? 0.12 : 0.08)) return a.wall && plate(a.wall, q) ? { k: 'fal', wall: a.wall } : null; return a; },
+    reach(a, held) { if (!a || held) return a; const lim = F.walk ? REACH : Infinity, q = look(), t = a.t === undefined ? Infinity : a.t; if (t > lim || q && q.id && t / 1000 > q.dist + (a.field ? 0.5 : a.floor ? 0.12 : 0.08)) return a.over && q && a.over.id === q.id ? { k: 'fal', wall: a.wall, over: a.over } : null; return a; },
   };
-  const plate = (w, q) => q && q.id === (cabinetOf(S()) || {}).id && Math.abs(w.x) < 1660 && w.y > 0 && w.y < 1720;
   const look = () => { const now = performance.now(); if (now - hitAt > 40) { hitAt = now; hit = view.pick(F.walk ? null : M.ev || null); } return hit; };
   const F = M.F = createFal(Object.assign({}, env.fal, { host: H, resize: () => view.resize(), scale: () => {} }));
   Object.defineProperties(F, { walk: { get: () => W().on, set() {} }, mouse: { get: () => !W().on, set() {} }, dirty: { get: () => A.dirty, set: (v) => { if (v) A.dirty = true; } } });
@@ -50,13 +58,15 @@ export function createMesterUi(env) {
   M.attach = () => { const s = S(), c = cabinetOf(s); if (!F.view) { F.initView(); F.view.root.position.z = PLATE; } group.position.set(c.x, 0, c.z); group.rotation.y = c.rot * Math.PI / 2; group.updateMatrixWorld(true); syncField(s, true); s.panel.routes = routes(s); F.attach(s.panel); prime(); rev = view.rev; };
   M.enter = () => { F.on = true; group.visible = true; view.dress = dress; view.decorate = decorate; $('#app').classList.add('mester'); };
   M.leave = () => { F.closePop(true); F.cancel(); setUnit(null); F.on = false; F.sel = null; group.visible = false; view.dress = view.decorate = null; M.focus = false; $('#app').classList.remove('mester'); $('#hint').textContent = ''; };
-  M.play = (R, seed) => { F.sim.reset(); F.sim.plc = F.ctl(); prime(); return new MSim(R, S(), F.sim, seed); };
+  M.play = (R, seed) => { F.sim.reset(); F.sim.powerUp(); F.sim.plc = F.ctl(); prime(); return new MSim(R, S(), F.sim, seed); };
   M.stopped = () => { if (!F.sim) return; for (const s of F.sim.st.values()) s.sig = null; F.sim.reset(); F.sim.plc = F.ctl(); };
   M.live = () => !!plcItem(S().panel);
   // ---- kézben lévő egység ----
   function setUnit(u) { A.unit = u; unitAt = null; if (!u) slots.show([], null); hall.render(); }
   M.takeUnit = (u) => { if (A.sim) { toast('Építeni álló gépnél lehet: előbb állítsd le a gépet.', 'warn'); return; } env.cancelPlace(); F.cancel(); F.sel = null; setUnit(u); slots.show(S().elems, u); if (!slots.n) { setUnit(null); toast(`Nincs olyan elem, amelyre még ${UNITS[u].name.toLowerCase()} kellene.`, 'warn'); } };
   const mount = (e, k, v) => hall.change(() => { e.fit = Object.assign({}, e.fit); if (v) e.fit[k] = true; else delete e.fit[k]; });
+  // érzékelő helye, fojtás nyitása: futó gépnél is állítható, mint a csavarhúzóval
+  const tune = (e, k, v) => { if (A.sim) { e.fit[k] = v; e.fit = cleanFit(e, e.fit); A.dirty = true; view.sync(S().elems); refresh(); } else hall.change(() => { e.fit = cleanFit(e, Object.assign({}, e.fit, { [k]: v })); }); };
   M.mountAll = (es) => hall.change(() => es.forEach(fitAll));
   // ---- célzás, egér ----
   M.ptr = (ev) => { const b = view.r.domElement.getBoundingClientRect(); M.ev = ev; F.ptr.x = (ev.clientX - b.left) / b.width * 2 - 1; F.ptr.y = 1 - (ev.clientY - b.top) / b.height * 2; F.ptr.in = Math.abs(F.ptr.x) <= 1 && Math.abs(F.ptr.y) <= 1 && ev.target === view.r.domElement; };
@@ -78,7 +88,7 @@ export function createMesterUi(env) {
   M.closePop = () => F.closePop();
   // ---- képkocka ----
   M.draw = (dt) => {
-    if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => g.ids.includes(x.a[0]) || g.ids.includes(x.b[0])).map((x) => x.id)); } }
+    if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), on = (r) => g.ids.includes(r[0]) || g.ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b)).map((x) => x.id)); } }
     if (A.unit) aimUnit(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return;
     const a = F.aim, st = $('#stage'), txt = A.place ? null : A.unit ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
     const c = M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;
@@ -88,22 +98,24 @@ export function createMesterUi(env) {
   // ---- katalógus: Gép | Szekrény ----
   const seg = (f) => h('span', { class: 'seg wide', role: 'group', 'aria-label': 'Mit teszünk le' }, [['gep', 'Gép'], ['panel', 'Szekrény']].map(([k, l]) => h('button', { 'data-pal': k, class: M.pal === k ? 'on' : '', onclick: () => { M.pal = k; f(); } }, l)));
   const unitCards = (go) => h('div', {}, h('h3', {}, 'Felszerelhető egységek'), h('div', { class: 'cards' }, Object.entries(UNITS).map(([k, u]) => h('button', { class: 'card' + (A.unit === k ? ' on' : ''), 'data-unit': k, title: u.desc, disabled: !!A.sim, onclick: () => go(k) }, h('img', { src: icon(k), alt: '' }), u.name))));
-  const icons = {}; function icon(k) { if (!icons[k]) { const c = h('canvas', { width: 64, height: 48 }), g = c.getContext('2d'); g.imageSmoothingEnabled = false; const r = (x, y, w, q, col) => { g.fillStyle = col; g.fillRect(x, y, w, q); }; if (k === 'motor') { r(10, 12, 30, 26, '#2f6fb5'); for (const x of [15, 23, 31]) r(x, 12, 3, 26, '#24578f'); r(40, 15, 8, 20, '#23292e'); r(48, 22, 8, 6, '#b4bdc4'); r(14, 38, 22, 4, '#1b2023'); } else if (k === 'erzekelo') { r(16, 16, 26, 18, '#23292e'); r(16, 12, 26, 4, '#e5a01c'); r(42, 20, 7, 10, '#b4bdc4'); r(12, 20, 4, 10, '#d0342c'); } else { r(28, 6, 8, 16, '#b4bdc4'); r(20, 22, 24, 8, '#2f6fb5'); r(24, 30, 16, 5, '#23292e'); r(20, 35, 24, 5, '#101416'); } icons[k] = c.toDataURL(); } return icons[k]; }
+  const icons = {}; function icon(k) { if (!icons[k]) { const c = h('canvas', { width: 64, height: 48 }), g = c.getContext('2d'); g.imageSmoothingEnabled = false; const r = (x, y, w, q, col) => { g.fillStyle = col; g.fillRect(x, y, w, q); }; if (k === 'motor') { r(10, 12, 30, 26, '#2f6fb5'); for (const x of [15, 23, 31]) r(x, 12, 3, 26, '#24578f'); r(40, 15, 8, 20, '#23292e'); r(48, 22, 8, 6, '#b4bdc4'); r(14, 38, 22, 4, '#1b2023'); } else if (k === 'erzekelo') { r(16, 16, 26, 18, '#23292e'); r(16, 12, 26, 4, '#e5a01c'); r(42, 20, 7, 10, '#b4bdc4'); r(12, 20, 4, 10, '#d0342c'); } else if (k === 'hengererz') { r(12, 20, 34, 9, '#23292e'); r(12, 14, 12, 6, '#23292e'); r(37, 22, 5, 5, '#f0a020'); r(6, 23, 6, 3, '#101416'); } else if (k === 'fojto') { r(22, 18, 12, 24, '#23292e'); r(20, 38, 16, 5, '#c79a3a'); r(34, 23, 12, 9, '#2b7fd0'); r(25, 8, 6, 10, '#b4bdc4'); } else { r(28, 6, 8, 16, '#b4bdc4'); r(20, 22, 24, 8, '#2f6fb5'); r(24, 30, 16, 5, '#23292e'); r(20, 35, 24, 5, '#101416'); } icons[k] = c.toDataURL(); } return icons[k]; }
   const cats = (seg_, gep, panel, unit) => [seg_, ...(M.pal === 'gep' ? [unitCards(unit), ...gep()] : panel())];
   M.cat = (hallCards) => cats(seg(hall.renderCat), hallCards, () => F.catCards(), M.takeUnit);
   M.palette = (hallCards, close, redraw) => cats(seg(redraw), hallCards, () => F.cards((t) => ({ onclick: () => { close(); F.startPlace(t); } })), (u) => { close(); M.takeUnit(u); });
-  M.palAt = () => { const c = cabinetOf(S()), p = view.cam.position; M.pal = c && Math.hypot(p.x - c.x, p.z - c.z) < 3.2 ? 'panel' : 'gep'; };
+  M.palAt = () => { const p = view.cam.position; M.pal = S().elems.some((c) => isCabinet(c) && Math.hypot(p.x - c.x, p.z - c.z) < (c.type === CABINET ? 3.2 : 1.8)) ? 'panel' : 'gep'; };
   // ---- tulajdonságok: felszerelés és csatlakozók ----
   M.pane = (p, e, run, live) => {
-    const r = rig(e), n = missing(e).length, doc = S().panel; if (r.slots.length) p.append(h('h4', {}, 'Felszerelés'), h('div', { class: 'stat fit' }, r.slots.flatMap((s) => { const on = mounted(e, s.k); return [h('span', { class: on ? '' : 'bad' }, s.label), h('span', {}, h('button', { 'data-fit': s.k, disabled: run, onclick: () => { mount(e, s.k, !on); hall.renderSide(); } }, on ? 'Leszerelés' : 'Felszerelés'))]; })),
+    const r = rig(e), n = missing(e).length, doc = S().panel; if (r.slots.length) p.append(h('h4', {}, 'Felszerelés'), h('div', { class: 'stat fit' }, r.slots.flatMap((s) => { const on = mounted(e, s.k); return [h('span', { class: on ? '' : 'bad' }, s.label), h('span', {}, h('button', { 'data-fit': s.k, disabled: run, onclick: () => { mount(e, s.k, !on); hall.renderSide(); } }, on ? 'Leszerelés' : 'Felszerelés')), ...(on && s.num ? [h('span', {}, s.what), h('span', { class: 'u' }, h('input', { type: 'number', 'data-num': s.k, min: s.num[0], max: s.num[1], step: s.step, value: e.fit[s.k], onchange: (ev) => { if (ev.target.value !== '') tune(e, s.k, +ev.target.value); ev.target.value = e.fit[s.k]; } }), h('span', {}, s.unitName))] : [])]; })),
       n > 1 ? h('div', { class: 'row' }, h('button', { id: 'fit-all', class: 'pri', disabled: run, onclick: () => { M.mountAll([e]); hall.renderSide(); } }, 'Minden felszerelése')) : '');
     const l = [...socketsOf(e), ...airOf(e).map((a) => Object.assign({ kind: 'air' }, a)), ...r.ports]; if (l.length) { const st = h('div', { class: 'stat' }); p.append(h('h4', {}, 'Csatlakozók'), st);
-      for (const q of l) { const c = doc.cables.find((x) => (x.a[0] === e.id && x.a[1] === q.k) || (x.b[0] === e.id && x.b[1] === q.k)), v = h('span', {}); st.append(h('span', {}, `${q.k} ${q.kind === 'air' ? q.label.replace(/^\w+ /, '') : q.label || ''} (${{ air: 'levegő', m12: 'M12', m23: 'M23', net: 'hálózat', bus: 'RS485' }[q.kind]})`), v); const f = () => { const w = F.sim.st.get(e.id), t = !c ? 'nincs bekötve' : q.kind === 'air' ? Math.max(0, F.sim.press(e.id + '.' + q.k)).toFixed(1).replace('.', ',') + ' bar' : q.sigs ? (w && w.el['P:' + q.k] ? '24 V rendben' : e.type === 'kotodoboz' ? 'bekötve' : 'nincs 24 V') : 'bekötve'; if (v.textContent !== t) { v.textContent = t; v.className = !c || t === 'nincs 24 V' ? 'bad' : ''; } }; f(); live.push(f); } }
+      for (const q of l) { const c = doc.cables.find((x) => (x.a[0] === e.id && x.a[1] === q.k) || (x.b[0] === e.id && x.b[1] === q.k)), v = h('span', {}); st.append(h('span', {}, `${q.k} ${q.kind === 'air' ? q.label.replace(/^\w+ /, '') : q.label || ''} (${{ air: 'levegő', m12: 'M12', m23: 'M23', hc: '26 pólus', pwr: '24 V táp', net: 'hálózat', bus: 'RS485' }[q.kind]})`), v); const f = () => { const w = F.sim.st.get(e.id), t = !c ? 'nincs bekötve' : q.kind === 'air' ? Math.max(0, F.sim.press(e.id + '.' + q.k)).toFixed(1).replace('.', ',') + ' bar' : q.sigs ? (w && w.el['P:' + q.k] ? '24 V rendben' : 'nincs 24 V') : 'bekötve'; if (v.textContent !== t) { v.textContent = t; v.className = !c || t === 'nincs 24 V' ? 'bad' : ''; } }; f(); live.push(f); } }
     const sg = signalsOf(e); if (sg.length) { const st = h('div', { class: 'stat' }); p.append(h('h4', {}, 'Jelek'), st); for (const s of sg) { const v = h('span', { class: 'val' }); st.append(h('span', {}, s.label), h('span', {}, v)); const f = () => hall.paint(v, e.id + '.' + s.key); f(); live.push(f); } }
   };
   M.scenePane = (p) => { const chk = (id, l, v, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', id, checked: v, onchange: (ev) => f(ev.target.checked) }), l), n = S().elems.filter((e) => missing(e).length);
-    p.append(chk('m-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), chk('m-amps', 'Áram mutatása a vezetékeken (V)', F.amps, F.setAmps), h('h4', {}, 'Kábelek és felszerelés'), h('div', { class: 'row' }, h('button', { id: 'm-tidy', disabled: !S().panel.cables.length, title: 'A szekrényben derékszögű, bilincselt nyomvonal, a padlón közös köteg vagy kábelcsatorna', onclick: () => F.tidyAll() }, 'Minden kábel elrendezése'), h('button', { id: 'm-fit', disabled: !!A.sim || !n.length, onclick: () => M.mountAll(n) }, n.length ? `Hiányzó egységek felszerelése (${n.length} elem)` : 'Minden egység fel van szerelve')),
-      h('p', {}, 'Tedd le a gép elemeit, szereld fel a motorokat és az érzékelőfejeket, majd kösd be őket a gépszekrénybe: kattints egy csatlakozóra, utána a másikra. A hiányzó bekötéseket az Ellenőrzés sorolja fel.')); };
+    p.append(chk('m-show', 'Nyomás mutatása a csövek színével', F.show, (v) => { F.show = v; }), chk('m-amps', 'Áram mutatása a vezetékeken (V)', F.amps, F.setAmps), h('h4', {}, 'Kábelek és felszerelés'), h('div', { class: 'row' }, h('button', { id: 'm-tidy', disabled: !S().panel.cables.length, title: 'A szekrényben derékszögű, bilincselt nyomvonal, a szekrényeken kívül közös köteg vagy kábelcsatorna', onclick: () => F.tidyAll() }, 'Minden kábel elrendezése'), h('button', { id: 'm-fit', disabled: !!A.sim || !n.length, onclick: () => M.mountAll(n) }, n.length ? `Hiányzó egységek felszerelése (${n.length} elem)` : 'Minden egység fel van szerelve')),
+      h('p', {}, 'Tedd le a gép elemeit, szereld fel a motorokat és az érzékelőfejeket, majd kösd be őket a gépszekrénybe vagy egy kis szekrény I/O szigetére: kattints egy csatlakozóra, utána a másikra. A szekrényen kívüli kábelt megfogva kábelenként rendezheted, a furatát a tömszelencénél fogva. A hiányzó bekötéseket az Ellenőrzés sorolja fel.')); };
+  // a kisebbre vett szekrényben is el kell férnie mindennek
+  M.fits = () => { syncField(S()); const l = clashAllBoards(S().panel); return l ? `${l} nem férne el a szerelőlapon. Előbb tedd arrébb.` : ''; };
   M.isCab = (id) => { const e = elem(id); return !!e && e.type === CABINET; };
   M.catalog = (t, d) => (A.mester ? !d.hall && t !== CABINET : !d.mester);
   M.elemsChanged = (s) => JSON.stringify(JSON.parse(s).elems) !== JSON.stringify(S().elems);

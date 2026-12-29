@@ -263,8 +263,8 @@ export class View {
       if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); if (i && i.e.type === 'szin') { const c = i.color || '#ffffff'; n.led.material.emissive.set(c); n.led.material.color.set(i.on ? c : '#595959'); o.beam.material.color.set(c); } }
       if (o.sign) this.drawSign(o, i ? i.count : 0);
       if (o.screen && this.hmi) { const c = this.hmi.get(id), s = o.screen, mt = s.m.material; if (c && s.src !== c) { mt.map.dispose(); mt.map = this.screenTex(c.canvas); s.src = c; s.ver = c.ver; } if (c && s.ver !== c.ver) { s.ver = c.ver; mt.map.needsUpdate = true; } }
-      if (n.lap) for (const k of ['lap', 'rud']) { const m = n[k]; if (!m) continue; const u = m.userData; if (u.move === 'x') m.position.x = u.base.x + mv; else m.position.y = u.base.y - mv; }
-      if (n.ledSzelep) { glow('ledSzelep', i && i.on); glow('ledHatul', !i || i.move <= 0.02 * i.e.p.stroke); glow('ledElol', i && i.move >= 0.98 * i.e.p.stroke); }
+      if (n.lap) for (const k of ['lap', 'rud']) { const m = n[k]; if (!m) continue; const u = m.userData; if (u.move === 'x') { const a = m.rotation.z; m.position.x = u.base.x + mv * Math.cos(a); m.position.y = u.base.y + mv * Math.sin(a); } else m.position.y = u.base.y - mv; }
+      if (n.ledHatul) { glow('ledSzelep', i && i.on); glow('ledHatul', !i || i.move <= 0.02 * i.e.p.stroke); glow('ledElol', i && i.move >= 0.98 * i.e.p.stroke); }
       else if (n.led && !o.beam) glow('led', i && i.on);
       if (n.sapka) { n.sapka.position.x = n.sapka.userData.base.x - (i && i.on ? V : 0); glow('sapka', i && i.on); }
       if (n.kar) n.kar.position.z = n.kar.userData.base.z + (i && i.on ? 4 * V : 0);

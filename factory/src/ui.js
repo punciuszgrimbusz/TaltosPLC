@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.16.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.17.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -71,10 +71,11 @@ function change(fn) { const s = snap(); fn(); if (push(s)) touched(); }
 const assign = (list) => { if (!A.mester) Sc.assignFree(A.scene, list, pinList()); };
 function touched() { A.dirty = true; view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); autosave(); }
 // módosítás ütközésvizsgálattal: ha új ütközés jönne létre, visszaáll. A már meglévő átfedés (régi jelenet) nem akadály.
-function tryChange(ids, fn) {
+function tryChange(ids, fn, check) {
   const s = snap(), had = pairs(A.scene.elems, ids); fn();
   const bad = [...pairs(A.scene.elems, ids)].find(([k]) => !had.has(k));
   if (bad) { restore(s); view.sync(A.scene.elems); render(); const [a, b] = bad[1]; toast(`Nem fér el: ${a.name} és ${b.name} egymásba lógna.`, 'warn'); return false; }
+  const why = check && check(); if (why) { restore(s); view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); toast(why, 'warn'); return false; }
   if (push(s)) touched();
   return true;
 }
@@ -228,7 +229,7 @@ function advance(sec) { if (!A.sim) return; const plc = A.mester ? M.F.plc : A.p
 // ---------------- Építés ----------------
 function startPlace(type, src) {
   if (A.sim) { toast('Építeni álló gépnél lehet: előbb nyomd meg a Leállítás gombot.', 'warn'); return; }
-  if (A.mester) { if (ELEMENTS[type || src.type].mester && ELEMENTS[type || src.type].max) return; M.drop0(); M.F.sel = null; }
+  if (A.mester) { if (ELEMENTS[type || src.type].max) return; M.drop0(); M.F.sel = null; }
   A.place = src ? { type: src.type, ...(src.fit ? { fit: src.fit } : {}), p: structuredClone(src.p), rot: src.rot, io: {}, x: 0, z: 0, visible: false } : { type, p: defaultParams(type), rot: 0, x: 0, z: 0, visible: false };
   // új elem a kijelölt (vagy utoljára lerakott) elem munkamagasságán
   // (járószintnél a legutóbbi járószintén, így a lépcső, a híd és a pódium magától egy szintbe kerül)
@@ -392,7 +393,9 @@ function help() {
     r('Robot pontjai', 'A kijelölt (séta közben a megnézett) robot számozott pontjait az egérrel húzhatod a helyükre, futó gépnél is. Húzás közben R: forgatás 15 fokkal.'),
     r('Sétapálya', 'A Járószintek csoport lépcsőiből, hídjaiból és pódiumaiból. Az azonos magasságúak pontosan egymáshoz illeszkednek. Egy lépcsőfoknyi szintre magától fellép a látogató, a magasabbra ugrani kell.'),
     A.mester && r('Összeszerelés', 'A bal oldali „Felszerelhető egységek” közül vedd kézbe a hajtómotort, az érzékelőfejet vagy a megfogót, és kattints egy zöld helyre. Felszerelés és bekötés nélkül az elem nem működik.'),
-    A.mester && r('Bekötés', 'Kattints egy csatlakozóra, majd a másikra. Jobb gomb: mégse, illetve kihúzás. A gép érzékelőinek és motorjainak kábele M12-es, a kötőszekrényé és a roboté M23-as: a gépszekrényben sorkapocs vagy elosztó fogadja őket.'),
+    A.mester && r('Bekötés', 'Kattints egy csatlakozóra, majd a másikra. Jobb gomb: mégse, illetve kihúzás. A gép érzékelőinek és motorjainak kábele M12-es, a roboté M23-as, szekrények közé 26 pólusú is húzható. A szekrényben I/O sziget, sorkapocs vagy elosztó fogadja őket: ezekhez külön táp nem kell, a szekrény 24 V-ját kapják. A HMI-nek 24 V-os tápkábel jár.'),
+    A.mester && r('Kis szekrények', 'Bárhová letehetők, a méretük állítható, és bármi szerelhető beléjük. A kábel a szekrény alján vagy oldalán, tömszelencén lép ki: azt megfogva teheted máshová. Szekrényből szekrénybe csak többeres kábel vagy cső mehet, szál vezeték nem.'),
+    A.mester && r('Feliratok', 'Bármelyik szerelt elem fölé és az I/O szigetek minden aljzata alá írhatsz: kattints az elemre. Külön felirati tábla is van a Szekrény katalógusban.'),
     A.mester && r('Kábelek rendezése', 'Fogd meg a kábelt a szekrényben vagy a padlón, és húzd a helyére. „Elrendezés” (séta közben T): magától rendbe teszi, ha van vezetékcsatorna, abban vezeti. Görgő húzás közben: hossz.'),
     A.mester && r('Ellenőrzés', 'Az alsó sávban sorolja fel, mi nincs felszerelve, bekötve vagy hol hiányzik a feszültség.'),
     r('Futás közben', 'A gombokat kattintva kezeled, a darabokat az egérrel megfoghatod és áthelyezheted.'), r('Studio (élő)', 'A PLC-t a másik ablakban nyitott Studio szimulátora futtatja, közben ott megy a megfigyelés.'), r('Kényszer', 'Az I/O-táblában egy jel 0-ra vagy 1-re rögzíthető: így próbálható ki egy beragadt érzékelő.'))),
@@ -418,7 +421,7 @@ function setParam(e, key, v) {
   tryChange([e.id], () => {
     const was = ELEMENTS[e.type].byPlace && signalsOf(e).map((s) => e.io[s.key]); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [key]: v })); if (!was) return;
     const now = signalsOf(e); e.io = {}; now.forEach((s, i) => { if (was[i]) e.io[s.key] = was[i]; }); if (now.length > was.length) assign([e]);
-  });
+  }, A.mester ? () => M.fits() : null);
 }
 function paneElem(p) {
   const e = A.sel.length === 1 && elem(A.sel[0]), run = !!A.sim;

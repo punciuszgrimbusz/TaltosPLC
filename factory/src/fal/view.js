@@ -4,18 +4,22 @@ import { canvasTex, speckle } from '../view.js';
 import { Vox, meshVox } from '../voxel.js';
 import { demoCanvas } from '../hmi.js';
 import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M, BUS_AB, BUS_A, BUS_B } from './parts.js';
-import { W, H, BUS_COLOR, NET_COLOR, cableColor, isBus, toWall, turn } from './model.js';
+import { W, H, BUS_COLOR, NET_COLOR, PLUG_COLOR, baseId, boardOf, cableColor, isBus, toWall, turn } from './model.js';
 
 // elempaletta a fal jobb oldalán, a néző felé fordítva (mm; x0: a fal felőli éle)
 export const PAL = { x0: 1700, w: 1340, h: 1700, a: 0.5, cols: 8 };
 export const BASE = 0.6;                        // a fal alsó éle (m)
 const S = 16 * VX;                              // voxelmodell → mm
 const BLK = 0x20262b;
+const keyOf = (it) => it.type + JSON.stringify(it.p) + it.name + (it.note || '') + (it.tags ? JSON.stringify(it.tags) : ''), cut = (g, e) => g === 3 || g === e + 1;      // cut: a kábelszakasz e. vége kábelkivezetés, nincs rajta dugó
 const INK = '#1c2226', PAPER = '#f1efe6', PX = 6, DASH = 44;
+const ONE = new THREE.Matrix4();
 const NY = new THREE.Vector3(0, 1, 0), NZ = new THREE.Vector3(0, 0, 1);
 const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
 
 // aktív vezeték: a saját színe megmarad, rajta világos csíkok; uLive.x erősség, .y eltolás (mm)
+// kijelölt kábel: a fény színe, rétegenként a vastagsága (mm) és az átlátszósága
+const HALO = 0x7dff9b, HALOS = [[2.5, 0.42], [6, 0.2], [11, 0.1]];
 const BARE = 70, FAN = 26, TWIST = 24;      // RS485: a köpeny nélküli vég hossza, az erek szétágazása, egy csavarás (mm)
 const wireMat = () => {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.55 }), u = m.userData.live = { value: new THREE.Vector2() };
@@ -163,7 +167,7 @@ export class FalView {
   }
   // előlap: név, rajzjel, csatlakozószámok
   plate(it) {
-    const key = it.type + JSON.stringify(it.p) + '|' + it.name; let t = this.plates.get(key); if (t) return t;
+    const key = it.type + JSON.stringify(it.p) + '|' + it.name + (it.tags ? JSON.stringify(it.tags) : ''); let t = this.plates.get(key); if (t) return t;
     // minden kicsinyítési szintet külön rajzolunk: távolról a vonalak vastagabbak, így a jel nem mosódik el
     const s = sizeOf(it.type, it.p), px = Math.min(PX, 4096 / Math.max(s.w, s.h)), W = Math.round(s.w * px), H0 = Math.round(s.h * px), mips = [];
     for (let l = 0, n = Math.floor(Math.log2(Math.max(W, H0))); l <= n; l++) mips.push(this.face(it, s, Math.max(1, W >> l), Math.max(1, H0 >> l), px / 2 ** l));
@@ -188,7 +192,7 @@ export class FalView {
     return c;
   }
   make(it, ghost) {
-    const d = PARTS[it.type], s = sizeOf(it.type, it.p), o = { key: it.type + JSON.stringify(it.p) + it.name, g: new THREE.Group(), own: [], parts: [], s }, vm = ghost ? this.ghostMat : this.mat;
+    const d = PARTS[it.type], s = sizeOf(it.type, it.p), o = { key: keyOf(it), g: new THREE.Group(), own: [], parts: [], s }, vm = ghost ? this.ghostMat : this.mat;
     const m = new THREE.Mesh(this.buf(it.type + JSON.stringify(it.p), () => modelOf(it.type, it.p)), vm); m.scale.setScalar(S); m.position.set(-s.w / 2 - M * VX, -s.h / 2 - M * VX, 0); m.castShadow = m.receiveShadow = !ghost; o.g.add(m);
     const pm = plateMat(this.plate(it)), pg = new THREE.PlaneGeometry(s.w, s.h), pl = new THREE.Mesh(pg, pm); pl.position.z = s.d + 0.4; if (ghost) pm.opacity = 0.7; o.own.push(pm, pg); o.g.add(pl); pl.renderOrder = 1;
     if (d.screen) {      // HMI-panel kijelzője: élőben a panel vászna (update), a palettán és a kézben minta
@@ -204,22 +208,41 @@ export class FalView {
       }
       const q = new THREE.Mesh(geo, mat); if (!p.needle) q.scale.setScalar(S); q.position.set(p.x, p.y, z); q.castShadow = !ghost && !p.glow; q.receiveShadow = !ghost; o.parts.push([p, q, p.x, p.y, z]); if (p.show) q.visible = this.sample === true; o.g.add(q);
     }
+    if (it.note) { const m = this.strip(it.note, 16); m.position.set(0, (it.rot & 1 ? s.w : s.h) / 2 + 10, 1.5); if (it.rot) { const q = new THREE.Group(); q.rotation.z = -it.rot * Math.PI / 2; q.add(m); o.g.add(q); } else o.g.add(m); o.own.push(m.geometry, m.material.map, m.material); }
     if (this.into) o.g.traverse((x) => { x.castShadow = false; });      // a csarnok árnyéktérképén ekkora elem már nem látszana
     return o;
   }
   screenTex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }
-  drop(o) { this.dirty = true; this.root.remove(o.g); o.own.forEach((x) => x.dispose()); }
-  place(o, it) { if (o !== this.ghost && (o.g.position.x !== it.x || o.g.position.y !== it.y || o.g.rotation.z !== it.rot * Math.PI / 2)) this.dirty = true; o.g.position.set(it.x, it.y, 0); o.g.rotation.z = it.rot * Math.PI / 2; }
+  // szerelőlapok (Mester mód): laponként egy csoport a szekrény helyén; a benne lévő elemek a közös számegyenes koordinátáit kapják
+  boards(doc) {
+    this.bd = doc.boards ? doc : null; const seen = new Set(); this.grp = this.grp || new Map();
+    for (const b of doc.boards || []) { if (!b.out) continue; seen.add(b.k); let q = this.grp.get(b.k); if (!q) { q = { g: new THREE.Group(), m: new THREE.Matrix4() }; q.g.matrixAutoUpdate = false; this.root.add(q.g); this.grp.set(b.k, q); } const v = (a) => new THREE.Vector3(...b.dir(a)); q.m.makeBasis(v([1, 0, 0]), v([0, 1, 0]), v([0, 0, 1])).setPosition(...b.out([b.x0, 0, 0])).multiply(new THREE.Matrix4().makeTranslation(-b.x0, 0, 0)); if (!q.g.matrix.equals(q.m)) { q.g.matrix.copy(q.m); q.g.matrixWorldNeedsUpdate = true; this.dirty = true; } }
+    for (const [k, q] of this.grp) if (!seen.has(k)) { this.root.remove(q.g); this.grp.delete(k); }
+    // névtábla a kis szekrények tetején
+    const names = this.names = this.names || new Map(), on = new Set(); for (const b of doc.boards || []) if (b.out) { const key = b.k + '|' + b.name; on.add(key); let m = names.get(key); if (!m) names.set(key, m = this.strip(b.name, 70)); this.into2(m, b.x0); m.position.set(b.x0, b.h + 62, 382); }
+    for (const [k, m] of names) if (!on.has(k)) { m.removeFromParent(); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); names.delete(k); }
+  }
+  group(x) { const b = this.bd && boardOf(this.bd, x), q = b && this.grp.get(b.k); return q ? q.g : this.root; }
+  into2(o, x) { const g = this.group(x); if (o.parent !== g) g.add(o); }
+  mat4(x) { const b = this.bd && boardOf(this.bd, x), q = b && this.grp.get(b.k); return q ? q.m : null; }
+  // feliratcsík: fehér lapka, h mm magas
+  strip(text, h) {
+    const px = 64, c = document.createElement('canvas'), f = `600 ${px * 0.66}px Bahnschrift, "Segoe UI", Roboto, sans-serif`; let g = c.getContext('2d'); g.font = f; const w = Math.ceil(g.measureText(text).width + px * 0.6); c.width = w; c.height = px; g = c.getContext('2d'); g.fillStyle = '#f6f4ea'; g.fillRect(0, 0, w, px); g.fillStyle = '#14181a'; g.font = f; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, px * 0.53);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return new THREE.Mesh(new THREE.PlaneGeometry(w * h / px, h), new THREE.MeshLambertMaterial({ map: t }));
+  }
+  drop(o) { this.dirty = true; o.g.removeFromParent(); o.own.forEach((x) => x.dispose()); }
+  place(o, it) { this.into2(o.g, it.x); if (o !== this.ghost && (o.g.position.x !== it.x || o.g.position.y !== it.y || o.g.rotation.z !== it.rot * Math.PI / 2)) this.dirty = true; o.g.position.set(it.x, it.y, 0); o.g.rotation.z = it.rot * Math.PI / 2; }
   sync(doc) {
+    this.boards(doc);
     const seen = new Set();
-    for (const it of doc.items) { seen.add(it.id); let o = this.items.get(it.id); if (o && o.key !== it.type + JSON.stringify(it.p) + it.name) { this.drop(o); o = null; } if (!o) { o = this.make(it); this.items.set(it.id, o); this.root.add(o.g); this.dirty = true; } this.place(o, it); }
+    for (const it of doc.items) { seen.add(it.id); let o = this.items.get(it.id); if (o && o.key !== keyOf(it)) { this.drop(o); o = null; } if (!o) { o = this.make(it); this.items.set(it.id, o); this.dirty = true; } this.place(o, it); }
     for (const [id, o] of this.items) if (!seen.has(id)) { this.drop(o); this.items.delete(id); }
     if (this.plates.size > 160) { const used = new Set(); this.root.traverse((x) => { if (x.material && x.material.map) used.add(x.material.map); }); for (const [k, t] of this.plates) if (!used.has(t)) { t.dispose(); this.plates.delete(k); } }
   }
   setGhost(it, bad) {
-    const key = it && it.type + JSON.stringify(it.p) + it.name;
+    const key = it && keyOf(it);
     if (this.ghost && (!it || this.ghost.key !== key)) { this.drop(this.ghost); this.ghost = null; }
-    if (!it) return; if (!this.ghost) { this.ghost = this.make(it, true); this.root.add(this.ghost.g); }
+    if (!it) return; if (!this.ghost) { this.ghost = this.make(it, true); }
     this.place(this.ghost, it); this.ghostMat.emissive.setHex(bad ? 0xff2a1a : 0xf0a30a); this.ghostMat.emissiveIntensity = bad ? 0.8 : 0.18;
   }
   // élő állapotok: gombok, lámpák, mutatók, rudak
@@ -235,22 +258,23 @@ export class FalView {
     }
   }
   // ---- csövek, vezetékek ----
-  tube(o, rope) {
+  tube(o, rope) { const C = this.curve(rope); this.skin(o, C, rope.n * 2 - 1, rope.r); if (o.cores) this.pair(o, rope, C, rope.n * 2 - 1); }
+  curve(rope) {
     const n = rope.n, sub = 2, rows = (n - 1) * sub + 1, p = rope.pos, C = this.path && this.path.length >= rows * 3 ? this.path : (this.path = new Float64Array(rows * 3 + 300));
     // középvonal: simított görbe a pontokon át
     for (let r = 0; r < rows; r++) {
       const i = Math.min(n - 2, (r / sub) | 0), t = r / sub - i, i0 = Math.max(0, i - 1) * 3, i1 = i * 3, i2 = i1 + 3, i3 = Math.min(n - 1, i + 2) * 3;
       for (let k = 0; k < 3; k++) { const a = p[i0 + k], b = p[i1 + k], d = p[i2 + k], e = p[i3 + k]; C[r * 3 + k] = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t); }
     }
-    this.skin(o, C, rows, rope.r); if (o.cores) this.pair(o, rope, C, rows);
+    return C;
   }
   // RS485: a két végén a lila köpenyből kibújik a csavart érpár, az A (zöld) és a B (piros) ér a saját aljzatába fut
   pair(o, rope, C, rows) {
     const at = new Float64Array(rows); for (let r = 1; r < rows; r++) at[r] = at[r - 1] + Math.hypot(C[r * 3] - C[r * 3 - 3], C[r * 3 + 1] - C[r * 3 - 2], C[r * 3 + 2] - C[r * 3 - 1]);
     const L = at[rows - 1], bare = Math.min(BARE, L * 0.35), N = 40, pts = this.core || (this.core = new Float64Array((N + 1) * 3)); let r0 = 0, r1 = rows - 1; while (r0 < rows - 2 && at[r0 + 1] < bare) r0++; while (r1 > r0 + 1 && L - at[r1 - 1] < bare) r1--;
-    if (rope.gland === 1) r0 = 0; if (rope.gland === 2) r1 = rows - 1; o.mesh.geometry.setDrawRange(r0 * o.R * 6, (r1 - r0) * o.R * 6);
+    if (cut(rope.gland, 0)) r0 = 0; if (cut(rope.gland, 1)) r1 = rows - 1; o.mesh.geometry.setDrawRange(r0 * o.R * 6, (r1 - r0) * o.R * 6);
     o.cores.forEach((q, i) => {
-      const end = i >> 1; if (rope.gland === end + 1) { if (q.mesh) q.mesh.visible = false; return; }
+      const end = i >> 1; if (cut(rope.gland, end)) { if (q.mesh) q.mesh.visible = false; return; }
       const w = i & 1 ? 1 : -1, side = rope.sides[end], s = end && o.swap ? -w : w; let r = 0;
       for (let k = 0; k <= N; k++) {
         const d = k / N * (bare + 8), x = end ? L - d : d; while (r < rows - 2 && at[r + 1] < x) r++; while (r > 0 && at[r] > x) r--; const f = Math.min(1, Math.max(0, (x - at[r]) / (at[r + 1] - at[r] || 1))), g = r * 3, c = [0, 1, 2].map((j) => C[g + j] * (1 - f) + C[g + 3 + j] * f);
@@ -281,35 +305,47 @@ export class FalView {
     }
     g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true; if (A) g.attributes.along.needsUpdate = true;
   }
+  // a kijelölt kábel körül világoszöld, kifelé halványuló fény: a kábel eredeti színe alatta látszik
+  halo(part, rope, on, bx) {
+    const H = this.halos || (this.halos = new Map()); let h = H.get(part); if (!on) { if (h) h.g.visible = false; return; }
+    if (!h) { h = { g: new THREE.Group(), ver: -1, rings: HALOS.map(([k, op]) => ({ k, air: true, mat: new THREE.MeshBasicMaterial({ color: HALO, transparent: true, opacity: op, depthWrite: false, toneMapped: false }) })) }; for (const q of h.rings) q.g = h.g; H.set(part, h); } this.into2(h.g, bx);
+    h.g.visible = true; if (h.ver === rope.ver) return; h.ver = rope.ver; const C = this.curve(rope); for (const q of h.rings) { this.skin(q, C, rope.n * 2 - 1, rope.r + q.k); q.mesh.castShadow = q.mesh.receiveShadow = false; q.mesh.renderOrder = 6; }
+  }
   syncCables(doc, ropes, sim, o2) {
     const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(), flow = sim.flow(); let np = 0, nc = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
     // a gépekhez menő kábel padlón futó szakasza (Mester mód) ugyanannak a kábelnek a színét és jelzéseit kapja
-    if (doc.routes) for (const c of doc.cables) if (doc.routes.has(c.id + '~')) list.push(Object.assign(Object.create(c), { key: c.id + '~' }));
+    if (doc.field) for (const c of doc.cables) for (const [k, road] of [['~', true], ['^', false]]) if (ropes.map.has(c.id + k)) list.push(Object.assign(Object.create(c), { key: c.id + k, road }));
     for (const c of list) {
       const part = c.key || c.id, rope = ropes.map.get(part); if (!rope) continue; seen.add(part); let o = this.cables.get(part); const air = rope.air, gland = rope.gland || 0;
-      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; if (c.drag ? c.drag.kind === 'bus' : isBus(doc, c)) o.cores = [0, 1, 2, 3].map((i) => ({ g: o.g, air: true, mat: this.busMat[i & 1] })); this.cables.set(part, o); this.root.add(o.g); }
+      if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; if (c.drag ? c.drag.kind === 'bus' : isBus(doc, c)) o.cores = [0, 1, 2, 3].map((i) => ({ g: o.g, air: true, mat: this.busMat[i & 1] })); this.cables.set(part, o); } const bx = c.drag || c.road ? 0 : rope.pos[0], bm = this.mat4(bx); this.into2(o.g, bx);
       const swap = !!(c.drag ? c.drag.o && c.drag.o.swap : c.swap); if (o.ver !== rope.ver || o.swap !== swap) { o.ver = rope.ver; o.swap = swap; this.tube(o, rope); this.dirty = true; }
       C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? NET_COLOR : c.drag.kind === 'bus' ? BUS_COLOR : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
       if (air) { if (o2.show) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); } else { const dir = o2.amps && flow.get(c.id) || 0, v = dir ? 1 : o2.amps && sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; }   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
-      if (o2.hot === c.id || o2.sel === c.id) glow = Math.max(glow, 0) + (o2.sel === c.id ? 0.7 : 0.3);
-      o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(0xffa51f) : C); o.mat.emissiveIntensity = glow;
+      if (o2.hot === c.id || o2.sel === c.id) glow += 0.3;
+      o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(HALO) : C); o.mat.emissiveIntensity = o2.sel === c.id ? 0.38 : glow; this.halo(part, rope, o2.sel === c.id, bx);
       const p = rope.pos;
-      if (o.cores) { for (const [e, k] of [[0, 0], [1, (rope.n - 1) * 3]]) if (gland !== e + 1) for (const w of [-1, 1]) { const d = rope.sides[e] || [0.35, 0], a = w * (e && o.swap ? -1 : 1), M = this.busMat[w < 0 ? 0 : 1]; if (np < 1024) { this.plugs.setMatrixAt(np, M4.identity().setPosition(p[k] + d[0] * BUS_AB * a, p[k + 1] + d[1] * BUS_AB * a, p[k + 2] - 9)); this.plugs.setColorAt(np++, M.color); } } } else if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of c.key ? [] : [gland === 1 ? -1 : 0, gland === 2 ? -1 : (rope.n - 1) * 3]) if (k >= 0 && np < 1024) { this.plugs.setMatrixAt(np, (rope.r > 3 ? M4.makeScale(1.6, 1.6, 1.3) : M4.identity()).setPosition(p[k], p[k + 1], p[k + 2] - 9)); this.plugs.setColorAt(np++, col); } }
+      if (o.cores) { for (const [e, k] of [[0, 0], [1, (rope.n - 1) * 3]]) if (!cut(gland, e)) for (const w of [-1, 1]) { const d = rope.sides[e] || [0.35, 0], a = w * (e && o.swap ? -1 : 1), M = this.busMat[w < 0 ? 0 : 1]; if (np < 1024) { this.plugs.setMatrixAt(np, M4.identity().setPosition(p[k] + d[0] * BUS_AB * a, p[k + 1] + d[1] * BUS_AB * a, p[k + 2] - 9).premultiply(bm || ONE)); this.plugs.setColorAt(np++, M.color); } } } else if (!air) { const col = o.mat.emissive.clone().multiplyScalar(glow * 0.6).add(o.mat.color); for (const k of c.road ? [] : [cut(gland, 0) ? -1 : 0, cut(gland, 1) ? -1 : (rope.n - 1) * 3]) if (k >= 0 && np < 1024) { this.plugs.setMatrixAt(np, (rope.r > 3 ? M4.makeScale(1.6, 1.6, 1.3) : M4.identity()).setPosition(p[k], p[k + 1], p[k + 2] - 9).premultiply(bm || ONE)); this.plugs.setColorAt(np++, col); } }
       // a gép felőli vég: a dugó a csatlakozó irányában áll
-      if (c.key && !o.cores) for (const e of [0, 1]) if (gland !== e + 1 && np < 1024) { const k = e ? (rope.n - 1) * 3 : 0, d = this.tmpV.fromArray(rope.dirs[e]), z = air ? 1.2 : rope.r > 5 ? 2.6 : 1.7; M4.makeRotationFromQuaternion(this.tmpQ.setFromUnitVectors(NZ, d)).scale(new THREE.Vector3(z, z, 1.3)).setPosition(p[k] - d.x * 9, p[k + 1] - d.y * 9, p[k + 2] - d.z * 9); this.plugs.setMatrixAt(np, M4); this.plugs.setColorAt(np++, air ? C.set(0x20262b) : o.mat.color); }
-      if (c.key && rope.own) for (const i of rope.at) { const k = i * 3; if (nc < 2048 && i > 0 && i < rope.n - 1) this.clips.setMatrixAt(nc++, M4.makeRotationFromEuler(new THREE.Euler(-Math.PI / 2, 0, -Math.atan2(p[k + 5] - p[k - 1], p[k + 3] - p[k - 3]) + Math.PI / 2)).scale(new THREE.Vector3(1.5, 1.5, 1.5)).setPosition(p[k], p[k + 1] - rope.r + 2, p[k + 2])); }
-      let q = 0; if (!c.key) for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.8; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1)); }
+      if (c.road && !o.cores) for (const e of [0, 1]) if (!cut(gland, e) && np < 1024) { const k = e ? (rope.n - 1) * 3 : 0, d = this.tmpV.fromArray(rope.dirs[e]), z = air ? 1.2 : rope.r > 5 ? 2.6 : 1.7; M4.makeRotationFromQuaternion(this.tmpQ.setFromUnitVectors(NZ, d)).scale(new THREE.Vector3(z, z, 1.3)).setPosition(p[k] - d.x * 9, p[k + 1] - d.y * 9, p[k + 2] - d.z * 9); this.plugs.setMatrixAt(np, M4); this.plugs.setColorAt(np++, air ? C.set(0x20262b) : o.mat.color); }
+      if (c.road && rope.own) for (const i of rope.at) { const k = i * 3; if (nc < 2048 && i > 0 && i < rope.n - 1) this.clips.setMatrixAt(nc++, M4.makeRotationFromEuler(new THREE.Euler(-Math.PI / 2, 0, -Math.atan2(p[k + 5] - p[k - 1], p[k + 3] - p[k - 3]) + Math.PI / 2)).scale(new THREE.Vector3(1.5, 1.5, 1.5)).setPosition(p[k], p[k + 1] - rope.r + 2, p[k + 2])); }
+      let q = 0; if (!c.road) for (let i = 2; i < rope.n - 2 && q < c.clips.length && nc < 2048; i++) if (rope.pin[i]) { const k = i * 3, w = air ? 1 : 0.8; q++; this.clips.setMatrixAt(nc++, M4.makeRotationZ(Math.atan2(p[k + 4] - p[k - 2], p[k + 3] - p[k - 3]) + Math.PI / 2).scale(new THREE.Vector3(w, w, w)).setPosition(p[k], p[k + 1], p[k + 2] - rope.r + 1).premultiply(bm || ONE)); }
     }
+    // tömszelencék a szekrények furataiban
+    if (doc.boards) { let n = 0; if (!this.holes) { const geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 10); this.holes = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.6 }), 400); this.holes.frustumCulled = false; this.root.add(this.holes); }
+      for (const r of ropes.map.values()) if (r.gl && r.board && n < 400) { const G = r.gl, b = r.board, bottom = G.wall === 'alul', w = { m23: 40, hc: 48 }[G.kind] || 26, k = G.wall === 'bal' ? -1 : 1; if (bottom) M4.makeScale(w, 155, w).setPosition(G.x, -290, G.z); else M4.makeRotationZ(Math.PI / 2).scale(new THREE.Vector3(w, 160, w)).setPosition(b.x0 + k * (b.w / 2 + 90), G.y, G.z); const m = this.mat4(G.x); if (m) M4.premultiply(m); this.holes.setMatrixAt(n, M4); this.holes.setColorAt(n++, C.set(o2.sel === r.of || o2.hot === r.of ? HALO : BLK)); }
+      this.holes.count = n; this.holes.instanceMatrix.needsUpdate = true; if (this.holes.instanceColor) this.holes.instanceColor.needsUpdate = true; } else if (this.holes) this.holes.count = 0;
     this.plugs.count = np; this.clips.count = nc; this.plugs.instanceMatrix.needsUpdate = this.clips.instanceMatrix.needsUpdate = true; if (this.plugs.instanceColor) this.plugs.instanceColor.needsUpdate = true;
-    for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; this.root.remove(o.g); for (const q of [o, ...(o.cores || [])]) if (q.mesh) q.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); }
+    for (const [id, o] of this.cables) if (!seen.has(id)) { this.dirty = true; o.g.removeFromParent(); for (const q of [o, ...(o.cores || [])]) if (q.mesh) q.mesh.geometry.dispose(); o.mat.dispose(); this.cables.delete(id); const h = this.halos && this.halos.get(id); if (h) { h.g.removeFromParent(); for (const q of h.rings) { if (q.mesh) q.mesh.geometry.dispose(); q.mat.dispose(); } this.halos.delete(id); } }
   }
   puffs() { const m = this.puff = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }), 320); m.count = 0; m.frustumCulled = false; this.root.add(m); this.cloud = []; }
   // kiáramló levegő: apró kockák a nyitott csatlakozónál
   blow(doc, sim, dt, ropes) {
     if (this.fan) { const f = this.fan; f.v += ((sim.vent ? 4 + sim.vent / 50 : 0) - f.v) * Math.min(1, dt * 1.6); if (f.v > 0.02) f.hub.rotation.z -= f.v * dt; }
     if (this.steam && sim.mist && Math.random() < dt * 22 * (0.4 + Math.min(2, sim.mist / 700))) { const r = () => Math.random() - 0.5, s = this.steam; this.cloud.push({ x: s.x + r() * 20, y: s.y, z: s.z + r() * 20, vx: 18 + r() * 40, vy: 190 + r() * 60, vz: r() * 40, t: 0, s: 14, life: 1.7, k: 0.9, grow: 42 }); }
+    // lefüstölt tápegység: néhány másodpercig füstöl
+    for (const id of sim.burnt) { const st = sim.st.get(id); if (!st) continue; st.smoke = (st.smoke === undefined ? 7 : st.smoke) - dt; if (st.smoke < 0 || Math.random() > dt * 26) continue; const P = new THREE.Vector3(st.it.x, st.it.y + 40, 60), m = this.mat4(st.it.x), r = () => Math.random() - 0.5; if (m) P.applyMatrix4(m); this.cloud.push({ x: P.x + r() * 70, y: P.y, z: P.z + r() * 20, vx: r() * 60, vy: 170 + r() * 80, vz: 30 + r() * 50, t: 0, s: 12, life: 1.9, k: 0.8, grow: 48 }); }
     const tip = ropes && ropes.map.get('*');
-    for (const l of sim.leaks) if (l.loose) this.jet(l, tip, dt); else if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; this.cloud.push({ x, y, z: l.port.z, vx: dx * 420 + r() * 160, vy: dy * 420 + r() * 160, vz: 60 + r() * 120, t: 0 }); }
+    for (const l of sim.leaks) if (l.loose) this.jet(l, tip, dt); else if (this.cloud.length < 150 && Math.random() < Math.min(1, l.q * 0.5) * dt * 60) { const it = doc.items.find((i) => i.id === l.id); if (!it) continue; const [x, y] = toWall(it, l.port.x + l.port.dir[0] * 14, l.port.y + l.port.dir[1] * 14), [dx, dy] = turn(it.rot, l.port.dir[0], l.port.dir[1]), r = () => Math.random() - 0.5; const m = this.mat4(it.x), P = new THREE.Vector3(x, y, l.port.z), U = new THREE.Vector3(dx * 420 + r() * 160, dy * 420 + r() * 160, 60 + r() * 120); if (m) { P.applyMatrix4(m); U.transformDirection(m).multiplyScalar(430); } this.cloud.push({ x: P.x, y: P.y, z: P.z, vx: U.x, vy: U.y, vz: U.z, t: 0 }); }
     const M4 = new THREE.Matrix4(); this.cloud = this.cloud.filter((c) => (c.t += dt) < (c.life || 0.45)); this.cloud.forEach((c, i) => { const k = Math.exp(-(c.k || 4) * c.t), s = c.grow ? (c.s + c.t * c.grow) * Math.min(1, (c.life - c.t) * 2) : (c.s || 4) + c.t * 26; c.x += c.vx * k * dt; c.y += c.vy * k * dt; c.z += c.vz * k * dt; M4.makeScale(s, s, s).setPosition(c.x, c.y, c.z); this.puff.setMatrixAt(i, M4); }); this.puff.count = this.cloud.length; this.puff.instanceMatrix.needsUpdate = true;
   }
   // a kézben lévő cső szabad végéből kiáramló levegő, a cső pillanatnyi irányában
@@ -324,14 +360,14 @@ export class FalView {
       const g = new THREE.Group(), flat = (op) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x35d873, transparent: true, opacity: op, depthWrite: false, toneMapped: false })); m.renderOrder = 4; g.add(m); return m; };
       o = this.strk = { g, area: flat(0.38), on: flat(0.6), edge: new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x1fae55 })) }; o.edge.renderOrder = 5; g.add(o.edge); this.root.add(g);
     }
-    o.g.visible = true; o.g.position.set(h.c.x, h.c.y, 48); o.g.rotation.z = h.c.rot * Math.PI / 2; const put = (m, a, b, z) => { m.position.set((a + b) / 2, 0, z); m.scale.set(Math.max(1, b - a), 2 * h.hh, 1); };
+    this.into2(o.g, h.c.x); o.g.visible = true; o.g.position.set(h.c.x, h.c.y, 48); o.g.rotation.z = h.c.rot * Math.PI / 2; const put = (m, a, b, z) => { m.position.set((a + b) / 2, 0, z); m.scale.set(Math.max(1, b - a), 2 * h.hh, 1); };
     put(o.area, h.x0, h.x1, 0); put(o.edge, h.x0, h.x1, 0.3); o.on.visible = !!h.on; if (h.on) put(o.on, h.on[0], h.on[1], 0.2);
   }
   // kijelölés, célzott csatlakozó, szabad csatlakozók kábelhúzáskor
   marks(it, port, free, bad) {
-    const b = this.selBox; b.visible = !!it; if (it) { const s = sizeOf(it.type, it.p); b.position.set(it.x, it.y, s.d / 2 + 2); b.rotation.z = it.rot * Math.PI / 2; b.scale.set(s.w + 12, s.h + 12, s.d + 8); b.material.color.setHex(bad ? 0xff3b2a : 0xffb01f); }
-    this.ring.visible = !!port; if (port) { this.ring.position.set(port.x, port.y, port.z + 3); this.ring.scale.setScalar(port.big ? 2.2 : 1); }
-    const m = new THREE.Matrix4(); free.forEach((p, i) => { if (i < 400) { if (p.dir) m.makeRotationFromQuaternion(this.tmpQ.setFromUnitVectors(NZ, this.tmpV.fromArray(p.dir))).scale(new THREE.Vector3(2.4, 2.4, 2.4)).setPosition(p.x, p.y, p.z); else m.makeTranslation(p.x, p.y, p.z + 2); this.free.setMatrixAt(i, m); } }); this.free.count = Math.min(400, free.length); this.free.instanceMatrix.needsUpdate = true;
+    const b = this.selBox; b.visible = !!it; if (it) { this.into2(b, it.x); const s = sizeOf(it.type, it.p); b.position.set(it.x, it.y, s.d / 2 + 2); b.rotation.z = it.rot * Math.PI / 2; b.scale.set(s.w + 12, s.h + 12, s.d + 8); b.material.color.setHex(bad ? 0xff3b2a : 0xffb01f); }
+    this.ring.visible = !!port; if (port) { this.into2(this.ring, port.big ? 0 : port.x); this.ring.position.set(port.x, port.y, port.z + 3); this.ring.scale.setScalar(port.big ? 2.2 : 1); }
+    const m = new THREE.Matrix4(); free.forEach((p, i) => { if (i < 400) { if (p.dir) m.makeRotationFromQuaternion(this.tmpQ.setFromUnitVectors(NZ, this.tmpV.fromArray(p.dir))).scale(new THREE.Vector3(2.4, 2.4, 2.4)).setPosition(p.x, p.y, p.z); else { m.makeTranslation(p.x, p.y, p.z + 2); const q = this.mat4(p.x); if (q) m.premultiply(q); } this.free.setMatrixAt(i, m); } }); this.free.count = Math.min(400, free.length); this.free.instanceMatrix.needsUpdate = true;
   }
   camera(pl) { this.cam.position.set(pl.x, pl.y, pl.z); this.cam.rotation.set(pl.pitch, pl.yaw, 0); if (this.cam.fov !== pl.fov) { this.cam.fov = pl.fov; this.cam.updateProjectionMatrix(); } this.cam.updateMatrixWorld(); }
   // Az árnyéktérkép a látott falrészt fedi: közelről finomabb. A lefedett rész tartalékkal nagyobb a látottnál, és csak akkor

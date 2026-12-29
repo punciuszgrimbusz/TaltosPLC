@@ -12,6 +12,10 @@ const MODELS = {
   m12: { s: 0.3, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 3.4, 0, 4, STEEL, 0.05).cyl('z', 3.5, 3.5, 2.6, 4, 1, STEEL).cyl('z', 3.5, 3.5, 1.7, 4, 1, 0x15181a) },
   m23: { s: 0.42, make: () => new Vox(7, 7, 4).cyl('z', 3.5, 3.5, 3.4, 0, 3, STEEL, 0.05).cyl('z', 3.5, 3.5, 2.7, 3, 1, 0x15181a).set(3, 3, 3, BRASS) },
   air: { s: 0.3, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 2.9, 0, 3, BRASS, 0.05).cyl('z', 3.5, 3.5, 3.4, 3, 2, 0x2b7fd0).cyl('z', 3.5, 3.5, 1.8, 4, 1, 0x101416) },
+  hc: { s: 0.45, make: () => new Vox(10, 6, 5).box(0, 0, 0, 10, 6, 4, 0x8f989f, 0.05).box(1, 1, 4, 8, 4, 1, 0x15181a) },
+  pwr: { s: 0.3, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 3.4, 0, 4, 0xb03128, 0.05).cyl('z', 3.5, 3.5, 2.6, 4, 1, STEEL).cyl('z', 3.5, 3.5, 1.7, 4, 1, 0x15181a) },
+  hengererz: { s: 0.4, z: 5, make: () => new Vox(12, 4, 5).box(0, 0, 0, 12, 4, 3, DARK, 0.05).box(1, 0, 3, 4, 4, 2, DARK, 0.05).box(9, 1, 3, 2, 2, 1, 0xf0a020) },
+  fojto: { s: 0.4, z: 8, make: () => new Vox(7, 9, 8).cyl('z', 3.5, 3.5, 3, 0, 8, 0x2a2f34, 0.05).cyl('z', 3.5, 3.5, 3.4, 0, 2, BRASS, 0.05).box(2, 6, 3, 3, 3, 3, STEEL) },
   net: { s: 0.3, make: () => new Vox(8, 7, 4).box(0, 0, 0, 8, 7, 4, 0x1f5a37, 0.05).box(1, 1, 3, 6, 4, 1, 0x101416) },
   bus: { s: 0.3, make: () => new Vox(9, 6, 4).box(0, 0, 0, 9, 6, 4, 0x7a3fa8, 0.05).box(1, 1, 3, 3, 4, 1, 0x35a853).box(5, 1, 3, 3, 4, 1, 0xd0342c) },
 };
@@ -24,7 +28,7 @@ export const dress = (e) => { const s = rig(e).slots, fej = s.some((q) => (q.k =
 // az elem csoportjába kerül, így vele mozog, és kattintásra is hozzá tartozik
 export function decorate(view, o, e) {
   const r = rig(e);
-  for (const s of r.slots) if (mounted(e, s.k) && !DRAWN.test(e.type)) { const k = r.sockets.find((q) => q.slot === s.k), out = k ? s.dir.reduce((a, v, i) => a + v * (k.at[i] - s.at[i]), 0) : 2; o.group.add(part(view, s.unit === 'motor' ? 'motor' : 'fej', s.at, s.dir, out + 2, 2)); }
+  for (const s of r.slots) if (mounted(e, s.k) && !DRAWN.test(e.type)) { const k = r.sockets.find((q) => q.slot === s.k), out = k ? s.dir.reduce((a, v, i) => a + v * (k.at[i] - s.at[i]), 0) : 2; const m = part(view, MODELS[s.unit] ? s.unit : 'fej', s.at, s.dir, s.unit === 'hengererz' ? 0 : s.unit === 'fojto' ? 3.6 : out + 2, s.unit === 'hengererz' ? 0.5 : s.unit === 'fojto' ? 0.3 : 2); if (s.unit === 'hengererz' && e.p.szog) m.rotation.set(0, 0, 0), m.quaternion.setFromAxisAngle(Z, e.p.szog * Math.PI / 180).multiply(dirQ([0, 1, 0])); o.group.add(m); }
   for (const q of socketsOf(e)) o.group.add(part(view, q.kind, q.at, q.dir, 0, 0.9));
   for (const q of airOf(e)) o.group.add(part(view, 'air', q.at, q.dir, 0, 0.9)); for (const q of r.ports) o.group.add(part(view, q.kind, q.at, q.dir, 0, 0.6));
 }

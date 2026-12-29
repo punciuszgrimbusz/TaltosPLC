@@ -9,7 +9,7 @@ const SOLID = 1, SWEEP = 2, cache = new Map();
 const travel = (e, g) => (g.name === 'kocsi' ? [0, e.p.up] : g.name !== 'lap' && g.name !== 'rud' ? [0, 0] : g.move === 'x' ? [Math.round(e.p.stroke * VPC), 0] : g.move === 'y' ? [0, -15] : [0, 0]);
 
 // → { x, y, z: a rács sarka az elem közepéhez képest, w, h, d, c }
-function gridOf(e) {
+export function gridOf(e) {
   const key = e.type + '|' + e.rot + JSON.stringify(e.p);
   let r = cache.get(key); if (r) return r;
   const co = Math.round(Math.cos(e.rot * Math.PI / 2)), si = Math.round(Math.sin(e.rot * Math.PI / 2)), pts = [];
@@ -26,7 +26,7 @@ function gridOf(e) {
     for (let z = 0; z < m.d; z++) for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       if (!m.solid(x, y, z)) continue;
       const u = x + 0.5, v = y + 0.5 + (g.shear ? k * (x + 0.5) : 0), wz = g.pos[2] + z + 0.5;
-      if (g.tilt) { const c = Math.cos(g.tilt.angle), s = Math.sin(g.tilt.angle); put(g.tilt.x + u * c - v * s, g.tilt.y + u * s + v * c, wz, SOLID); continue; }
+      if (g.tilt) { const c = Math.cos(g.tilt.angle), s = Math.sin(g.tilt.angle); for (let t = 0; t <= n; t++) { const r = u + Math.sign(tx) * t; put(g.tilt.x + r * c - v * s, g.tilt.y + r * s + v * c, wz, n ? SWEEP : SOLID); } continue; }
       for (let t = 0; t <= n; t++) put(g.pos[0] + u + Math.sign(tx) * t, g.pos[1] + v + Math.sign(ty) * t, wz, n ? SWEEP : SOLID);
     }
   }
