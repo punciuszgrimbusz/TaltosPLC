@@ -1,37 +1,22 @@
 // Mester mód – a kábelcsatornák mint tömör testek. A kábel a csatorna belsejében fut; ki és be a nyitott végén, a szomszéd csatornába a közös nyíláson,
 // vagy a pereme fölött jut, a fenekén, a hátlapján és az oldalán soha nem megy át.
-// Minden csatornának saját rendszere van (voxel): u a hossza mentén, v keresztben (a belseje |v| < 3), n a fenekétől (hátlapjától) kifelé.
-import { toLocal, toWorld } from '../grab.js';
+// Minden csatornának saját rendszere van (merge.js: frame), voxelben: u a hossza mentén, v keresztben (a belseje |v| < 3), n a fenekétől (hátlapjától) kifelé.
+import { toLocal } from '../grab.js';
 import { ELEMENTS } from '../elements.js';
-import { code, isSide, isTray, vertical } from './tray.js';
+import { dressed, split } from './merge.js';
+import { code, isTray } from './tray.js';
 
 const V = 1 / 16, INNER = 3, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
-const FLAT = { egyenes: [0, 2], sarok: [0, 1], te: [0, 1, 2], kereszt: [0, 1, 2, 3] }, TURN = [0, 3, 2, 1];
-// a nyitott oldalak: 0: +u, 1: +v, 2: -u, 3: -v
-function sides(e) {
-  const a = e.p.alak; if (!isSide(e)) return FLAT[a];
-  const k = 'abcd'.indexOf(e.p.allas); return { egyenes: [0, 2], kereszt: [0, 1, 2, 3], sarok: [k, (k + 1) % 4].map((i) => TURN[i]), te: [k, (k + 1) % 4, (k + 2) % 4].map((i) => TURN[i]) }[a];
-}
-function frame(e) {
-  const vert = vertical(e), up = isSide(e), long = e.p.alak === 'egyenes', L = long ? e.p.len * 8 : 4, y = Math.round(e.p.h * 16);
-  const [U, W, N, O, wall] = vert ? [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, y + L, -1], 2] : up ? [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0, y + 4, -1], 2] : [[1, 0, 0], [0, 0, 1], [0, 1, 0], [0, y + (y ? 1 : 0), 0], y ? 1 : 2];
-  const T = { e, vert, up, long, L, wall, open: sides(e), lid: e.p.fedel === 'zart', y0: y / 16 };
-  T.to = (u, v, n) => { const l = [0, 1, 2].map((k) => O[k] + U[k] * u + W[k] * v + N[k] * n), w = toWorld(e, { x: l[0], z: l[2] }); return [w.x, l[1] / 16, w.z]; };
-  T.from = (p) => { const q = toLocal(e, { x: p[0], z: p[2] }), l = [q.x - O[0], p[1] * 16 - O[1], q.z - O[2]]; return [dot(l, U), dot(l, W), dot(l, N)]; };
-  const o = T.to(0, 0, 0), dir = (u, v, n) => T.to(u, v, n).map((q, k) => Math.round((q - o[k]) * 16)); T.U = dir(1, 0, 0); T.V = dir(0, 1, 0); T.N = dir(0, 0, 1);
-  // a köteg sávja a világ irányaihoz igazodik, így két egymás utáni csatornában ugyanott marad
-  const sg = (d) => (d[0] + d[1] + d[2] < 0 ? -1 : 1); T.su = sg(T.U); T.sv = sg(T.V); return T;
-}
 const axis = (s) => s & 1, sign = (s) => (s < 2 ? 1 : -1);
 // az s. oldal pontja: d-vel a végén túl, t a sáv keresztben
 const side = (T, s, d, t, n) => (axis(s) ? T.to(t, sign(s) * (T.L + d), n) : T.to(sign(s) * (T.L + d), t, n));
 const sideDir = (T, s) => (axis(s) ? T.V : T.U).map((q) => q * sign(s));
 function inside(T, p, slack) { const [u, v, n] = T.from(p); return Math.abs(u) <= T.L + slack && Math.abs(v) <= (T.long ? 4 : T.L) + (slack > 1 ? slack - 1 : 0) && n >= -1.6 && n <= T.wall + (T.vert ? 2.6 : 0.6); }
 
-// Két csatorna találkozása: az egyik nyitott vége előtt (0,5–6 voxelen belül) a másik belseje van
+// Két csatorna találkozása: az egyik nyitott vége előtt (0,5–6 voxelen belül) a másik belseje van. Az egymásba csúsztatottakat előbb a merge.js bontja fel.
 export function buildNet(elems) {
-  const trays = elems.filter(isTray).map(frame), joins = [], free = new Map(); trays.forEach((T, i) => { T.i = i; T.g = i; T.joins = []; });
+  const trays = split(elems.filter(isTray)), joins = [], free = new Map(); trays.forEach((T, i) => { T.i = i; T.g = i; T.joins = []; });
   for (const A of trays) for (const s of A.open) {
     const d = sideDir(A, s); let hit = null;
     for (let k = 1; k <= 12 && !hit; k++) for (const B of trays) {
@@ -45,6 +30,11 @@ export function buildNet(elems) {
   for (const j of joins) { const B = j.b, u = B.from(j.p)[0]; for (const s of B.open) if (dist(side(B, s, 0, 0, 0.4), j.p) < 0.4 || B.long && Math.abs(dot(j.d, B.N)) === 1 && sign(s) * u > B.L - 0.5) free.delete(B.i + ':' + s); }
   for (let k = 0; k < trays.length; k++) for (const j of joins) j.a.g = j.b.g = Math.min(j.a.g, j.b.g);
   return { trays, joins, free };
+}
+// Egymásba csúszhat-e két átfedő csatorna: ha felbontva mindkettőből marad, és minden darabjuk egy hálózatba kerül
+export function joinable(a, b) {
+  const { trays } = buildNet([a, b]), len = (e) => (e.p.alak === 'egyenes' ? e.p.len : 0.5); if (trays.every((T) => !T.e.part) || trays.some((T) => T.g !== trays[0].g)) return false;
+  const both = trays.find((T) => T.src.length > 1); return both ? both.e.p.len > Math.max(len(a), len(b)) + 0.01 : [a, b].every((e) => trays.some((T) => T.src.includes(e)));
 }
 // a csatorna, amelybe egy töréspont esik (tray.js alakjában), vagy null
 export function trayAt(net, w) {
@@ -120,7 +110,9 @@ export function threader(net, off, n, r) {
 // Az átmenetek a modellben: elem-azonosító → { nyit: [[x, y, z, w, h, d]] kivágandó, told: [[x, y, z]] hozzáadandó voxelek }, az elem saját rendszerében.
 // Minden csatorna belseje a nyitott végén a szomszéd belsejéig ér, és a szomszéd falát ott megnyitja; a köztük maradó rést a csatorna meghosszabbított
 // vályúja tölti ki, a belső sarokba ferde lemez kerül.
-export function openings(elems) {
+let openMemo = {};      // húzás közben képkockánként kérik: ugyanarra a csatornasorra nem számol újra
+export function openings(elems) { const key = JSON.stringify(elems.filter(isTray).map((e) => [e.id, e.x, e.z, e.rot, e.p])); if (openMemo.key !== key) openMemo = { key, out: findOpenings(elems) }; return openMemo.out; }
+function findOpenings(elems) {
   const { trays, joins } = buildNet(elems), out = new Map(), get = (T) => { if (!out.has(T.e.id)) out.set(T.e.id, { nyit: [], told: [] }); return out.get(T.e.id); };
   const bodyN = (T) => (T.wall === 2 && !T.up ? 0 : -1), body = (T, p) => { const [u, v, n] = T.from(p); return Math.abs(u) < T.L && Math.abs(v) < (T.long ? 4 : T.L) && n > bodyN(T) && n < T.wall + (T.lid ? 1 : 0); };
   for (const T of trays) T.ext = [1, 1, 1, 1];
@@ -153,5 +145,5 @@ export function openings(elems) {
       }
     }
   }
-  return new Map([...out].map(([k, q]) => [k, { nyit: q.nyit, told: q.told }]));
+  return dressed(elems.filter(isTray), trays, new Map([...out].map(([k, q]) => [k, { nyit: q.nyit, told: q.told }])));
 }

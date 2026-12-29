@@ -132,7 +132,7 @@ export function createMesterUi(env) {
   M.up = (click) => { if (slide) { const g = slide; slideEnd(true); if (!g.moved && click && W().on) W().open(g.e.id); return true; } if (!F.held) return false; F.up(click); return true; };
   M.drop = () => { if (A.unit) { setUnit(null); return true; } if (slide) { slideEnd(false); return true; } if (M.held()) { F.cancel(); return true; } M.aim(); const a = F.aim; if (a && a.k === 'port') { F.pull(a); return true; } return false; };
   M.drop0 = () => { setUnit(null); if (slide) slideEnd(false); if (M.held()) F.cancel(); };
-  M.wheel = (k) => (W().on ? (M.focus || F.place) && F.wheel(k) : (F.place || F.sel && F.sel.k === 'kabel' && F.aim && F.aim.id === F.sel.id) && F.wheel(k));
+  M.wheel = (k) => (W().on ? (M.focus || F.place) && F.wheel(k) : (F.place || F.canFlip() || F.sel && F.sel.k === 'kabel' && F.aim && F.aim.id === F.sel.id) && F.wheel(k));
   M.key = (e) => { const k = e.key.toLowerCase(); if (A.unit && k === 'escape') { e.preventDefault(); setUnit(null); return true; } if (slide && k === 'escape') { e.preventDefault(); slideEnd(false); return true; } if (over && !slide && (k === 'delete' || k === 'x' && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); if (A.sim) toast('Leszerelni álló gépnél lehet.', 'warn'); else { mount(over.e, over.k, false); env.snd.hit('katt'); hall.renderSide(); } return true; } if (F.pop || M.focus || F.sel || k === 'v' && !e.ctrlKey && !e.metaKey) return F.panelKey(e); return false; };
   // Ctrl+V: amit legutóbb a szekrényben másoltál
   M.paste = () => { if (A.clip || !F.clip) return false; F.paste(); return true; };
@@ -140,7 +140,7 @@ export function createMesterUi(env) {
   // ---- képkocka ----
   M.draw = (dt) => {
     if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), ids = g.ids.concat(M.riders(g.ids)), on = (r) => ids.includes(r[0]) || ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b) || held.some((q) => q.c === x.id)).map((x) => x.id)); } }
-    if (A.unit) aimUnit(); if (slide) slideTo(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return;
+    if (A.unit) aimUnit(); if (slide) slideTo(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return; const hd = $('#hud'), pair = !A.unit && !over && !A.place && !!(F.aim && F.aim.port && F.aim.port.pair); F.chips(hd, pair); if (hd.className !== (pair ? 'hud pick' : 'hud')) hd.className = pair ? 'hud pick' : 'hud';
     const a = F.aim, st = $('#stage'), txt = A.place ? null : A.unit ? M.hud().join('. ') : over ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
     const c = over ? (slide && slide.moved ? 'grab' : 'hand') : M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;
   };
@@ -174,7 +174,7 @@ export function createMesterUi(env) {
   M.catalog = (t, d) => (A.mester ? !d.hall && t !== CABINET : !d.mester);
   M.elemsChanged = (s) => JSON.stringify(JSON.parse(s).elems) !== JSON.stringify(S().elems);
   // tesztekhez: egy elem csatlakozói, a kézben lévő egység első szabad helye
-  M.ports = (it) => PARTS[it.type].ports(it.p).map((q) => ({ k: q.k, kind: q.kind })); M.freeSlot = () => { const m = slots.g.children[0]; return m && { id: m.userData.id, k: m.userData.k, x: m.position.x, y: m.position.y, z: m.position.z }; };
+  M.ports = (it) => PARTS[it.type].ports(it.p).map((q) => ({ k: q.k, kind: q.kind, x: q.x, y: q.y, z: q.z })); M.freeSlot = () => { const m = slots.g.children[0]; return m && { id: m.userData.id, k: m.userData.k, x: m.position.x, y: m.position.y, z: m.position.z }; };
   M.setMode = (m) => { if (m !== 'plc' || !F.plc) A.tab = 'plc'; F.setMode(m); };
   return M;
 }

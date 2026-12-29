@@ -9,7 +9,7 @@ export class Rope {
   // ends: [{x,y,z,dir}] kezdő- és végpont; clips: [[x,y]]; zAt(x,y): az ott lévő elem magassága
   shape(a, b, clips, slack, air, lane, zAt) {
     const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : a.kind === 'net' ? 3.4 : a.kind === 'bus' ? 4 : THICK[a.kind] || 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
-    const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]); this.sides = [a.side, b.side || null];
+    const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]); this.sides = [a.side, b.side || null]; this.dirs = [a.dir, b.dir];
     if (key === this.key) return;
     // szakaszonként annyi pont, amennyi a (lazasággal növelt) hosszhoz kell; a régi alak átmintavételezve marad
     const spans = []; let n = 1;
@@ -88,7 +88,7 @@ export class Ropes {
     if (drag && this.drag(doc, drag)) seen.add('*');
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
   }
-  drag(doc, d) { const a = portPos(doc, d.ref, nextPlug(doc, d.ref, d.o && d.o.ch)); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); const b = sideOf(doc, d.ref); if (b && b.out) { [a.x, a.y, a.z] = b.out([a.x, a.y, a.z]); a.dir = b.dir(a.dir); a.side = null; } r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : THICK[a.kind] || 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
+  drag(doc, d) { const a = portPos(doc, d.ref, nextPlug(doc, d.ref)); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); const b = sideOf(doc, d.ref); if (b && b.out) { [a.x, a.y, a.z] = b.out([a.x, a.y, a.z]); a.dir = b.dir(a.dir); a.side = null; } r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : THICK[a.kind] || 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
   run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; const t0 = performance.now(), late = []; for (const r of this.map.values()) if (r.around) late.push(r); else r.step(this.boxes);
       // a szekrényeken kívüli kábelek (mester/loose.js) soronként kapnak időt: sok egyszerre mozgó kábel sem akasztja meg a képet
       for (let i = 0, n = late.length; i < n && performance.now() - t0 < 5; i++) { this.turn = ((this.turn || 0) + 1) % n; late[this.turn].step(); } } }

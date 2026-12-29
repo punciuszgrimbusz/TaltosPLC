@@ -3,6 +3,7 @@
 // keresztezheti egymást (azt a program reteszeli).
 import { ELEMENTS } from './elements.js';
 import { VPC } from './voxel.js';
+import { joinable } from './mester/net.js';
 
 const SOLID = 1, SWEEP = 2, cache = new Map();
 // a mozgó csoport útja voxelben, az elem saját tengelyén
@@ -45,7 +46,7 @@ export function overlaps(a, b) {
   for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const p = A.c[(x - ax) + A.w * ((y - A.y) + A.h * (z - az))]; if (!p) continue;
     const q = B.c[(x - bx) + B.w * ((y - B.y) + B.h * (z - bz))];
-    if (q && ((p | q) & SOLID)) return true;
+    if (q && ((p | q) & SOLID)) return !(ELEMENTS[a.type].tray && ELEMENTS[b.type].tray && joinable(a, b));      // a kábelcsatornák egymásba csúsztathatók
   }
   return false;
 }
