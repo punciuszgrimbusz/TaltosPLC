@@ -19,7 +19,8 @@ function pickOn(doc, ropes, o, d, opt, bd) {
   let best = null, score = 1;
   for (const it of items) for (const p of PARTS[it.type].ports(it.p)) {
     if (opt.kind && p.kind !== opt.kind) continue;
-    if (p.pair) { for (const ch of [0, 1]) { const [x, y] = toWall(it, p.x + (ch ? 1 : -1) * half(p), p.y), q = near(x, y, p.z), s = q[1] / 13; if (q[0] > 0 && s < score) { score = s; best = { k: 'port', s, id: it.id, port: p, ref: [it.id, p.k], ch, t: q[0], x, y }; } } continue; }
+    // kétcsatornás aljzat: az egész egy célpont, a csatornát a felület adja (ui.js: channel); ch = melyik feléhez van közelebb
+    if (p.pair) { const [x, y] = toWall(it, p.x, p.y), q = near(x, y, p.z), s = q[1] / 24; if (q[0] > 0 && s < score) { const [l, r] = [-1, 1].map((k) => near(...toWall(it, p.x + k * half(p), p.y), p.z)[1]); score = s; best = { k: 'port', s, id: it.id, port: p, ref: [it.id, p.k], ch: r < l ? 1 : 0, t: q[0], x, y }; } continue; }
     const air = p.kind === 'air', [x, y] = toWall(it, p.x + (air ? p.dir[0] * 8 : 0), p.y + (air ? p.dir[1] * 8 : 0)), n = air ? 0 : cablesAt(doc, [it.id, p.k]).length, q = near(x, y, air ? p.z : p.z + (n ? 6 + n * 12 : 0)), s = q[1] / (air ? 15 : p.kind === 'bus' ? 20 : 12.5);
     if (q[0] > 0 && s < score) { score = s; best = { k: 'port', s, id: it.id, port: p, ref: [it.id, p.k], t: q[0], x, y }; }
   }

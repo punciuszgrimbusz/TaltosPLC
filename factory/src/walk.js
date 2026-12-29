@@ -49,7 +49,7 @@ export class Walker {
 
 export function createWalk(env) {
   const { A, view, h, $, toast, grab } = env, canvas = view.r.domElement, w = new Walker(), m = w.m;
-  const W = { on: false, pop: null, aim: null, mark: null, keys: new Set(), zoom: false, yaw: 0, pitch: -0.08, fov: FOV, w };
+  const W = { on: false, pop: null, aim: null, mark: null, keys: new Set(), zoom: false, duck: false, yaw: 0, pitch: -0.08, fov: FOV, w };
   const P = () => (A.mester ? A.mester : null);      // Mester mód: a gépszekrény szerelése (mester/ui.js)
   let seen = false, rev = -1, statics = [], eye = BODY.stand - EYE, foot = 0, aimAt = 0, held = null;
   const elem = (id) => A.scene.elems.find((e) => e.id === id);
@@ -63,7 +63,7 @@ export function createWalk(env) {
   // első belépéskor a kamera alól indul, a gép felé nézve; később onnan, ahol abbamaradt
   function start() { const c = view.getCam(), dx = c.target[0] - c.pos[0], dz = c.target[2] - c.pos[2]; solids(); w.spot(clamp(c.pos[0], -EDGE, EDGE), clamp(c.pos[2], -EDGE, EDGE)); W.yaw = Math.atan2(-dx, -dz); W.pitch = -0.12; foot = m.feet; seen = true; }
   function set(v) {
-    if (W.on === v) return; W.on = v; release(); W.keys.clear(); W.zoom = false; $('#app').classList.toggle('walk', v); view.ctl.enabled = !v && A.world === 'gyar';
+    if (W.on === v) return; W.on = v; release(); W.keys.clear(); W.zoom = W.duck = false; $('#app').classList.toggle('walk', v); view.ctl.enabled = !v && A.world === 'gyar';
     if (v) { A.sel = []; view.select([]); if (!seen) start(); solids(); W.fov = FOV; camera(); view.resize(); } else { shut(); W.aim = W.mark = null; view.setBots([]); view.setHot(null); view.walkCam(null); $('#hud').className = 'hud'; if ($('#tips')) $('#tips').remove(); view.resize(); if (!v && document.pointerLockElement === canvas) document.exitPointerLock(); }
     env.render();
   }
@@ -83,7 +83,7 @@ export function createWalk(env) {
   function step(dt) {
     const k = W.keys, on = (...c) => c.some((x) => k.has(x)), f = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown'), s = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), l = Math.hypot(f, s) || 1, v = W.pop ? 0 : (on('ShiftLeft', 'ShiftRight') ? RUN : SPEED) * (m.h < BODY.stand ? 0.6 : 1) * dt / l;
     solids(); movers(); const c = carried(dt);
-    w.step(dt, (s * Math.cos(W.yaw) - f * Math.sin(W.yaw)) * v + c[0], (-f * Math.cos(W.yaw) - s * Math.sin(W.yaw)) * v + c[1], k.has('KeyC'), k.has('jump')); k.delete('jump');
+    w.step(dt, (s * Math.cos(W.yaw) - f * Math.sin(W.yaw)) * v + c[0], (-f * Math.cos(W.yaw) - s * Math.sin(W.yaw)) * v + c[1], W.duck, k.has('jump')); k.delete('jump');
     eye += (m.h - EYE - eye) * Math.min(1, dt * 12); foot = m.ground ? foot + (m.feet - foot) * Math.min(1, dt * 14) : m.vy > 0 || foot < m.feet ? m.feet : Math.max(m.feet, foot + Math.min(0, m.vy * dt));
     const z = W.zoom ? ZOOM : FOV; W.fov += (z - W.fov) * Math.min(1, dt * 14); if (Math.abs(W.fov - z) < 0.05) W.fov = z;
     camera(); if (!W.pop) look();
@@ -185,7 +185,8 @@ export function createWalk(env) {
     if ((e.ctrlKey || e.metaKey) && grab.on) { e.preventDefault(); return true; }
     if (P() && !grab.on && !A.place && !/^Key[WASDCQEF]$/.test(e.ctrlKey || e.metaKey ? '' : e.code) && P().key(e)) return true;
     if (e.ctrlKey || e.metaKey) { if (k === 'c' || k === 'd') A.sel = W.aim && W.aim.id ? [W.aim.id] : []; return false; }
-    if (/^Key[WASDC]$|^Shift|^Space$|^Arrow/.test(e.code)) { if (/^(Space|Arrow)/.test(e.code)) e.preventDefault(); if (e.code !== 'Space') W.keys.add(e.code); else if (!e.repeat) W.keys.add('jump'); return true; }
+    if (e.code === 'KeyC') { if (!e.repeat) W.duck = !W.duck; return true; }      // guggolás: egy nyomás le, a következő fel
+    if (/^Key[WASD]$|^Shift|^Space$|^Arrow/.test(e.code)) { if (/^(Space|Arrow)/.test(e.code)) e.preventDefault(); if (e.code !== 'Space') W.keys.add(e.code); else if (!e.repeat) W.keys.add('jump'); return true; }
     if (e.code === 'KeyQ') { W.zoom = true; return true; } if (k === 'f') { start(); return true; }
     if (k === 'e' && !grab.on) { e.preventDefault(); palette(); return true; }
     if (grab.on) { if (k === 'r') grab.turn(); return k !== 'tab'; }

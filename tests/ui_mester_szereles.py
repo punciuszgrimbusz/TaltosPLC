@@ -98,10 +98,10 @@ with sync_playwright() as p:
 
     # bekötött elem törlése séta közben: a kép nem áll meg
     ev('G.A.dirty = false'); pg.click('#walk'); pg.wait_for_function('G.walk.on && !!document.pointerLockElement', timeout=8000)
-    look = '''([x, y, z]) => { const W = G.walk, c = G.view.cam.position; W.yaw = Math.atan2(c.x - x, c.z - z); W.pitch = Math.atan2(y - c.y, Math.hypot(x - c.x, z - c.z)); }'''
+    turn = '''([x, y, z]) => { const W = G.walk, c = G.view.cam.position; W.yaw = Math.atan2(c.x - x, c.z - z); W.pitch = Math.atan2(y - c.y, Math.hypot(x - c.x, z - c.z)); }'''
     def frame(n=2):
         for _ in range(n): ev('G.draw(0.016)'); pg.wait_for_timeout(45)
-    def face(w): frame(2); ev(look, w); frame(3)
+    def face(w): frame(2); ev(turn, w); frame(3)
     cab = ev('(() => { const c = G.A.scene.elems.find((e) => e.type === "kapcsoloszekreny"); return [c.x, c.z]; })()'); ev('([x, z]) => { Object.assign(G.walk.w.m, { x, z, feet: 0, vy: 0, ground: true }); }', [cab[0], cab[1] + 1.9]); frame(20)
     for typ in ['sorkapocs', 'plc', 'tap']:
         q = ev('''(t) => { const F = G.mester.F, i = F.doc.items.find((q) => q.type === t), v = F.view.root.localToWorld(new (G.view.cam.position.constructor)(i.x - 60, i.y + 26, 30)); return [i.id, v.x, v.y, v.z]; }''', typ); face(q[1:]); a = ev('G.mester.F.aim && [G.mester.F.aim.k, G.mester.F.aim.id]')
@@ -124,14 +124,35 @@ with sync_playwright() as p:
     ev("""() => { const s = G.A.scene, F = G.mester.F, Mo = F.model; s.elems = s.elems.filter((e) => e.type === 'kapcsoloszekreny'); G.touched(); F.doc.cables.length = 0; const st = s.elems[0].slot || 0; F.doc.items = F.doc.items.filter((i) => ['tap', 'legellato'].includes(i.type));
       for (const [t, n, x, y, q] of [['taviom12', 'RIO', -300, 700], ['m12sziget', 'IS', 200, 700, { mod: 'm23' }], ['m23kapocs', 'XR', -100, 450]]) F.doc.items.push(Object.assign(Mo.createItem(F.doc, t, st * Mo.STRIDE + x, y, 0, q), { name: n })); G.touched(); }""")
     pg.click('[data-pal=gep]'); ev('cam([0, 7, 9], [0, 0, 0])'); ga = place('gomb', 2, 1)['id']; gb = place('gomb', 3, 1)['id']; look = lambda: ev('(() => { const i = it("RIO"), j = it("IS"), q = G.mester.F.view.root.localToWorld(new (G.view.cam.position.constructor)((i.x + j.x) / 2, i.y, 0)); cam([q.x, q.y + 0.05, q.z + 1.1], [q.x, q.y - 0.02, q.z]); })()')
-    half = lambda n, k, ch: ev('([n, k, ch]) => { const F = G.mester.F, q = F.model.portPos(F.doc, [it(n).id, k], { ch }); return pmm(q.x, q.y, q.z - 16); }', [n, k, ch]); ch = lambda i: ev('(i) => { const F = G.mester.F, c = link(i, "X1")[0]; return c ? F.model.chanOf(F.doc, c, c.a[0] === i ? "b" : "a") : null; }', i)
-    look(); shot('szer_10_aljzatok'); go(half('RIO', 'X1', 0)); a0 = hint(); go(half('RIO', 'X1', 1)); a1 = hint(); check('X1.0 (DI0)' in a0 and 'X1.1 (DI1)' in a1, 'ránézve látszik a csatorna: ' + a0 + ' | ' + a1)
-    click(half('RIO', 'X1', 1)); check(ev('!!G.mester.F.wire'), 'kábel a DI1-ről'); ev('cam([2.5, 3, 4], [2.5, 0.6, 1])'); click(ev('(i) => port(i, "X1")', ga)); check(ch(ga) == 1, 'az első gomb a DI1-en')
-    click(ev('(i) => port(i, "X1")', gb)); look(); go(half('RIO', 'X1', 0)); shot('szer_10_valaszt'); click(half('RIO', 'X1', 0)); check(ch(gb) == 0 and ch(ga) == 1, 'a második gomb ugyanazon az aljzaton a DI0-n'); shot('szer_10_ket_kabel')
-    go(half('RIO', 'X1', 1)); pg.keyboard.press('x'); draw(); check(ch(ga) is None and ch(gb) == 0, 'X: csak a célzott csatorna kábele törlődik'); pg.keyboard.press('Control+z'); draw(); check(ch(ga) == 1, 'visszavonás')
+    # az aljzat egésze egy célpont: kattintás után csúszka jön fel, balra / jobbra húzva választ
+    at = lambda n, k, dx=0, dy=0: ev('([n, k, dx, dy]) => { const F = G.mester.F, r = [it(n).id, k], q = F.model.portPos(F.doc, r, { ch: 0 }), w = F.model.portPos(F.doc, r, { ch: 1 }); return pmm((q.x + w.x) / 2 + dx, q.y + dy, q.z - 16); }', [n, k, dx, dy]); ch = lambda i: ev('(i) => { const F = G.mester.F, c = link(i, "X1")[0]; return c ? F.model.chanOf(F.doc, c, c.a[0] === i ? "b" : "a") : null; }', i)
+    menu = lambda: pg.evaluate("(() => { const e = document.querySelector('#chsel'); return e ? [...e.querySelectorAll('button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()) : null; })()"); wire = lambda: ev('!!G.mester.F.wire')
+    def slide(p, d, hold=False):
+        go(p); pg.mouse.down(); draw()
+        if not hold: pg.mouse.up(); draw()
+        for i in range(1, 9): pg.mouse.move(p[0] + d * 10 * i, p[1]); draw()
+        if hold: pg.mouse.up(); draw()
+    def click0(p): go(p); pg.mouse.down(); pg.mouse.up(); draw()
+    look(); shot('szer_10_aljzatok'); go(at('RIO', 'X1')); check('X1.0 (DI0)' in hint() and 'X1.1 (DI1)' in hint(), 'ránézve mindkét csatorna látszik: ' + hint())
+    seen = []
+    for dx, dy in [(-16, 0), (16, 0), (0, 14), (0, -14)]: go(at('RIO', 'X1', dx, dy)); seen.append('RIO X1.0' in hint())
+    check(all(seen), 'az aljzat bármely részén jó: ' + str(seen))
+    p0 = at('RIO', 'X1', -14, 5); click0(p0); check(menu() == ['X1.0 (DI0) Szabad', 'X1.1 (DI1) Szabad'] and not wire(), 'kattintásra csúszka: ' + str(menu())); pg.mouse.move(p0[0] + 40, p0[1]); draw(); check(menu() and not wire(), 'félig húzva még nem választ'); shot('szer_10_csuszka')
+    pg.keyboard.press('Escape'); draw(); check(not menu() and not wire(), 'Esc: mégse')
+    click0(p0); pg.mouse.click(*p0, button='right'); draw(); check(not menu() and not wire(), 'jobb gomb: mégse')
+    slide(p0, 1); check(not menu() and wire() and ev('G.mester.F.wire.o.ch') == 1, 'jobbra húzva a DI1-ről indul a kábel'); ev('cam([2.5, 3, 4], [2.5, 0.6, 1])'); click(ev('(i) => port(i, "X1")', ga)); check(ch(ga) == 1, 'az első gomb a DI1-en')
+    click(ev('(i) => port(i, "X1")', gb)); look(); go(at('RIO', 'X1', 14)); shot('szer_10_valaszt'); check('X1.0' in hint() and 'X1.1' not in hint(), 'egy szabad csatorna: magától azt adja: ' + hint()); click(at('RIO', 'X1', 14)); check(not menu() and ch(gb) == 0 and ch(ga) == 1, 'a második gomb kérdés nélkül a DI0-n'); shot('szer_10_ket_kabel')
+    go(at('RIO', 'X1')); pg.keyboard.press('x'); draw(); m = menu(); shot('szer_10_torles'); pg.keyboard.press('ArrowRight'); draw(); check(m and 'Törlés' in m[1] and ch(ga) is None and ch(gb) == 0, 'X: két kábelnél kérdez, csak a választott törlődik: ' + str(m)); pg.keyboard.press('Control+z'); draw(); check(ch(ga) == 1, 'visszavonás')
     ev('(i) => { const F = G.mester.F; F.sel = { k: "kabel", id: link(i, "X1")[0].id }; F.render(); }', ga); draw(); pg.select_option('#c-chan', '0'); draw(); check(ch(ga) == 0 and ch(gb) == 1, 'a kábel lapján a két csatorna felcserélhető'); shot('szer_10_lap')
-    pg.keyboard.press('Escape'); ev('([a, b]) => { const F = G.mester.F, Mo = F.model; F.doc.cables.length = 0; Mo.connect(F.doc, [a, "X1"], [it("IS").id, "X1"]); G.touched(); }', [ga, gb]); look(); shot('szer_10_sziget_egy'); go(half('IS', 'X1', 1)); check('X1.1' in hint(), 'a sima szigeten is: ' + hint())
-    ev('([b]) => { const F = G.mester.F; F.model.connect(F.doc, [b, "X1"], [it("IS").id, "X1"]); G.touched(); }', [gb]); look(); check(ch(ga) == 0 and ch(gb) == 1, 'sima sziget: két gomb egy aljzaton'); shot('szer_10_sziget_ketto')
+    pg.keyboard.press('Escape'); ev('([a, b]) => { const F = G.mester.F, Mo = F.model; F.doc.cables.length = 0; Mo.connect(F.doc, [a, "X1"], [it("IS").id, "X1"]); G.touched(); }', [ga, gb]); look(); shot('szer_10_sziget_egy'); slide(at('IS', 'X1'), 1, True); check(wire() and ev('G.mester.F.wire.o.ch') == 1 and ch(ga) == 0, 'sima sziget, nyomva tartva húzva: új kábel a szabad csatornáról'); ev('cam([2.5, 3, 4], [2.5, 0.6, 1])'); click(ev('(i) => port(i, "X1")', gb)); look(); check(ch(ga) == 0 and ch(gb) == 1, 'sima sziget: két gomb egy aljzaton'); shot('szer_10_sziget_ketto')
+    slide(at('IS', 'X1'), -1); check(wire() and ch(ga) is None and ch(gb) == 1, 'balra húzva a foglalt csatorna kábele jön ki'); pg.keyboard.press('Escape'); draw(); check(ch(ga) == 0, 'mégse: visszakerül')
+    # átalakító, a kábel kézben: bedugáskor ugyanez a csúszka
+    ev("""([a]) => { const F = G.mester.F, Mo = F.model; F.doc.cables.length = 0; const st = G.A.scene.elems[0].slot || 0; F.doc.items = F.doc.items.filter((i) => i.name !== 'IS'); F.doc.items.push(Object.assign(Mo.createItem(F.doc, 'm12blokk', st * Mo.STRIDE + 200, 700, 0, {}), { name: 'IS' })); G.touched(); F.wire = { ref: [a, 'X1'], air: false, kind: 'm12', to: [0, 0, 60], before: null, o: {} }; }""", [ga]); look(); click0(at('IS', 'X1', -12)); m = menu(); shot('szer_10_atalakito'); check(m and 'X1.1' in m[1] and ch(ga) is None, 'átalakító, bedugáskor is csúszka: ' + str(m)); hit = ev("""() => { const e = document.querySelector('#chsel [data-ch="1"]'), r = e.getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); return e.contains(t); }"""); draw(); check(hit and ch(ga) == 1 and not wire(), 'a választott csatornára dugja (rákoppintva is)')
+    # séta közben (befogott egér): a nézet áll, a mozdulat a csúszkáé
+    ev('(() => { G.mester.F.doc.cables.length = 0; G.touched(); G.A.dirty = false; })()'); pg.click('#walk'); pg.wait_for_function('G.walk.on && !!document.pointerLockElement', timeout=8000)
+    q = ev("""(() => { const F = G.mester.F, r = F.model.portPos(F.doc, [it('RIO').id, 'X1'], { ch: 0 }), v = F.view.root.localToWorld(new (G.view.cam.position.constructor)(r.x + 11, r.y, r.z)); return [v.x, v.y, v.z]; })()"""); ev('([x, z]) => { Object.assign(G.walk.w.m, { x, z, feet: 0, vy: 0, ground: true }); }', [q[0], q[2] + 1.5]); frame(20); face(q)
+    pg.mouse.down(); pg.mouse.up(); frame(2); m = menu(); yaw = ev('G.walk.yaw'); shot('szer_10_seta'); ev("""() => { for (let i = 0; i < 9; i++) document.querySelector('canvas').dispatchEvent(new MouseEvent('mousemove', { movementX: i < 8 ? 10 : 0, bubbles: true, cancelable: true })); }""")
+    check(bool(m) and wire() and ev('G.mester.F.wire.o.ch') == 1 and ev('G.walk.on') and abs(ev('G.walk.yaw') - yaw) < 0.03, 'séta közben is, a nézet közben áll: ' + str(m)); frame(2); shot('szer_10_seta_kabel')
 
     b.close()
 print('\nHibák: ' + str(len(errors)) if errors else '\nMinden rendben.')

@@ -35,7 +35,7 @@ A darabokat a pálya végén **ütköző** állítja meg. Kész minták: *Doboz 
 
 A **jelzőoszlopnak** egy–öt lámpája lehet, mindegyik színe választható, és minden lámpának saját jele van. A falon ugyanez kézzel kötendő be.
 
-**Séta (Tab)**: a csarnok belső nézetben is bejárható. W A S D: járás, Shift: futás, Szóköz: ugrás, C: guggolás, Q: ráközelítés, Tab: vissza.
+**Séta (Tab)**: a csarnok belső nézetben is bejárható. W A S D: járás, Shift: futás, Szóköz: ugrás, C: guggolás (még egyszer: felállás), Q: ráközelítés, Tab: vissza.
 Séta közben építhetsz is: E: elempaletta, kattintás: az elem beállításai, nyomva tartva: áthelyezés, R vagy görgő: forgatás, Ctrl+C / Ctrl+V: másolás, Delete: törlés.
 A megnézett robot pontjai is húzhatók. F5: indítás és szünet, Shift + F5: leállítás. Futó gépnél a gombokat megnyomod, a darabokat megfogod. Sétapályához
 **lépcső**, **híd** és **pódium** van (Járószintek), korláttal; kész minta a *Sétapálya* példa.
@@ -48,7 +48,7 @@ Fent a **Gyakorlófal** gombbal váltasz át. Pneumatikai oktatófal: szelepek, 
 csak az működik, amit csővel, illetve vezetékkel rendesen bekötöttél.
 
 1. A **Példák** menüben a *Három henger, egy PLC* kész programmal indul. Kattints a képre: W A S D: járás, egér: nézelődés, Q nyomva tartva: ráközelítés, Tab: vissza a menükhöz.
-   Szóköz: ugrás (a fal alatti asztalra is), C nyomva tartva vagy röviden koppintva: guggolás.
+   Szóköz: ugrás (a fal alatti asztalra is), C: guggolás, még egyszer C: felállás.
 2. Elem: a fal jobb oldalán álló palettáról kattintással veszed kézbe, majd kattints a helyére a falon (R vagy görgő: forgatás). A hengerérzékelő a hengerre pattan.
    Végálláskapcsolót vagy érzékelőt egy hengerhez közelítve zöld mező mutatja a löketet, és azt, hol kapcsolna.
 3. Cső és vezeték: kattints az egyik csatlakozóra, majd a másikra. Csövet a csatlakozójára kattintva, vezetéket a jobb gombbal húzol ki.
@@ -76,7 +76,7 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
 3. **Kis gépszekrények**: állítható méretben, bárhová leteheted őket, és a szerelőlapjukra is bármi kerülhet. A lábakon álló szekrényből a kábelek az alján
    vagy az oldalán lévő kábelátvezetőn jönnek ki (megfogva áthúzhatod máshová), onnan pedig szabadon lógnak, ahogy a Gyakorlófalon.
 4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es, a nagyobb gépeké M23-as. A szekrények **I/O
-   szigeteit** egyetlen M23-as kábel köti össze: a gép felől 8 db M12-es aljzat (X1–X8), a PLC felől aljzatonként egy kapocspár (X1.0 és X1.1), amelyen jelet, 0 V-ot vagy 24 V-ot is átvihetsz. Egy aljzaton két külön csatorna van: a bal felére célozva a .0-t, a jobb felére a .1-et választod, és két érzékelő is mehet rá; a távoli I/O aljzatain ugyanígy választasz például a DI0 és a DI1 között. Külön tápot nem kérnek, a 24 V a kábelükön érkezik, és bármelyik csatorna lehet be- vagy kimenet. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
+   szigeteit** egyetlen M23-as kábel köti össze: a gép felől 8 db M12-es aljzat (X1–X8), a PLC felől aljzatonként egy kapocspár (X1.0 és X1.1), a +24 V-ot és a 0 V-ot pedig egyszer kell bekötni, a központi L+ és M kapocsra. Egy aljzaton két külön csatorna van: rákattintva a csúszkát balra vagy jobbra húzod a kívánt csatornához, és két érzékelő is mehet rá; a távoli I/O aljzatain ugyanígy választasz például a DI0 és a DI1 között. Az aljzatos szigetnek nem kell külön táp, a 24 V a kábelén érkezik, és bármelyik csatorna lehet be- vagy kimenet. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
    szekrénybe vagy közvetlenül a HMI-re; a kis **tápelosztó** ebből a kábelből ad külön +24 V-os és 0 V-os kapcsokat. Két tápegység +24 V-ját ne kösd össze: indításkor
    az egyik lefüstölhet. Ilyenkor sehol nincs áram, amíg a kormos, KIÉGETT cédulás tápot ki nem cseréled a Tulajdonságoknál.
 5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Rendes +24 V-ot és 0 V-ot kér a kapcsain (külön az elektronikának és a kimeneteknek), a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban

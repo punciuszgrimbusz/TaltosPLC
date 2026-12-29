@@ -1,4 +1,5 @@
 // Mester mód – adatmodell (.tmester): a csarnok elemei a felszerelt egységekkel, és a kapcsolószekrény teljes bekötése
+import { PARTS } from '../fal/parts.js';
 import { ELEMENTS, rayOf } from '../elements.js';
 import { FORMAT as HALL, createElem, createScene, normalizeScene } from '../scene.js';
 import { FORMAT as WALL, STRIDE, boardOf, canPlug, clash, connect, createDoc, createItem, leaves, removeItems, settleClips, tidy, exportWall, normalizeDoc, pruneCables, wallIo, plcItem } from '../fal/model.js';
@@ -39,6 +40,8 @@ function upgrade(j) {
   });
 }
 // a 0.18-as M12-es távoli I/O a tápkábelt közvetlenül kapta (X0): most tápelosztó kerül mellé, onnan megy külön a +24 V és a 0 V
+// a 0.22 előtti gépekben a szigeteknek nem volt központi tápkapcsa: bekötés nélkül kapták a szekrény 24 V-ját, és ez náluk így marad
+const autoFeed = (p) => (p && Array.isArray(p.items) ? Object.assign({}, p, { items: p.items.map((i) => (i && Object.hasOwn(PARTS, i.type) && PARTS[i.type].central ? Object.assign({}, i, { p: Object.assign({}, i.p, { auto: true }) }) : i)) }) : p);
 function splitPower(doc, was) {
   for (const c of Array.isArray(was && was.cables) ? was.cables : []) for (const [e, f] of [['a', 'b'], ['b', 'a']]) {
     const i = c && Array.isArray(c[e]) && Array.isArray(c[f]) && c[e][1] === 'X0' && doc.items.find((q) => q.id === String(c[e][0]) && q.type === 'taviom12'), b = i && boardOf(doc, i.x); if (!b) continue;
@@ -63,7 +66,7 @@ function loosen(s, was) {
 export function normalizeMester(j) {
   if (!j || j.format !== FORMAT || !Array.isArray(j.elems)) throw new Error('Ez nem Mester mód-fájl (.tmester).');
   if (+j.version > 4) throw new Error('Ezt a gépet a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
-  const v1 = !(+j.version > 1), v3 = !(+j.version > 3); j = upgrade(j); if (v3) j = Object.assign({}, j, { elems: j.elems.map(oneTray) }); const s = Object.assign(normalizeScene(Object.assign({}, j, { format: HALL, version: +j.version > 2 ? 2 : 1 }), true), { format: FORMAT, mester: true }), from = new Map(j.elems.filter((e) => e && e.id).map((e) => [String(e.id), e]));
+  const v1 = !(+j.version > 1), v3 = !(+j.version > 3); j = upgrade(j); if (v3) j = Object.assign({}, j, { elems: j.elems.map(oneTray), panel: autoFeed(j.panel) }); const s = Object.assign(normalizeScene(Object.assign({}, j, { format: HALL, version: +j.version > 2 ? 2 : 1 }), true), { format: FORMAT, mester: true }), from = new Map(j.elems.filter((e) => e && e.id).map((e) => [String(e.id), e]));
   let cab = false; s.elems = s.elems.filter((e) => e.type !== CABINET || (cab ? false : (cab = true)));
   if (!cab) s.elems.unshift(createElem(s, CABINET, 0, -5, 0));
   for (const e of s.elems) { const o = from.get(e.id) || {}; e.fit = cleanFit(e, o.fit); e.io = {}; if (isCabinet(e) && e.type !== CABINET) e.slot = o.slot; if ('karcsu' in e.p) e.p.karcsu = 'igen'; if (mountable(e) && o.on && ['x', 'z', 'rot'].every((k) => Number.isFinite(o.on[k]))) e.on = { id: String(o.on.id), x: o.on.x, z: o.on.z, rot: ((Math.round(o.on.rot) % 4) + 4) % 4 }; }

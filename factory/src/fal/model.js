@@ -24,7 +24,8 @@ export function normParams(type, p) {
     const v = p && p[d.key]; if (v === undefined || v === '' || v === null) continue;
     if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'ip') { if (T.IPV4_RE.test(String(v).trim())) out[d.key] = String(v).trim(); } else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (d.kind === 'text') out[d.key] = String(v).replace(/\s+/g, ' ').trim().slice(0, d.max) || d.def; else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
   }
-  if (p && p.nagy && PARTS[type].big) out.nagy = true; return out;
+  if (p && p.nagy && PARTS[type].big) out.nagy = true;
+  if (p && p.auto && PARTS[type].central) out.auto = true; return out;      // a 0.22 előtti gépekben a szigetek bekötés nélkül is megkapták a szekrény 24 V-ját: ott ez megmarad
 }
 // saját feliratok: note = az elem fölötti címke, tags = az aljzatok felirata
 export function cleanLabels(i) { const t = (v, n) => String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n), o = {}; if (t(i.note, 40)) o.note = t(i.note, 40); const l = i.tags && typeof i.tags === 'object' ? Object.entries(i.tags).map(([k, v]) => [String(k), t(v, 18)]).filter(([k, v]) => v && /^[XP]\d*$/.test(k)) : []; if (l.length) o.tags = Object.fromEntries(l); return o; }

@@ -36,8 +36,8 @@ function valogatoGep() {
   m.put('plc', 'PLC', -500, 1050, { cpu: 'c6' }).put('sz32tek', 'V1', -1200, 760).put('m23kapocs', 'XR1', -720, 540).put('m12blokk', 'XD1', -340, 540);
   for (const [n, x, y, len, rot] of [['CS1', -500, 1260, 860], ['CS2', -500, 790, 860], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.tag('XR1', 'KS1 szekrény').tag('XD1', 'Henger, jelzőoszlop', { X1: 'Hátul', X2: 'Elöl', X3: 'Lámpák' }).tag('V1', 'Henger szelepe');
-  // az I/O szigeteknek és az átalakítónak nem kell külön táp: a szekrény 24 V-ját kapják
-  return m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'IS1:X0 > XR1:X',
+  // a 24 V az XR1 és az XD1 központi kapcsán megy ki a gépre
+  return m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'X1:L3 > XR1:L+', 'X1:M3 > XR1:M', 'X1:L4 > XD1:L+', 'X1:M4 > XD1:M', 'IS1:X0 > XR1:X',
     'Start:X1 > IS1:X1', 'Stop:X1 > IS1:X2', 'Magas:X1 > IS1:X3', 'Hengernel:X1 > IS1:X4', 'Szalag:X1 > IS1:X5', 'Adagolo:X1 > IS1:X6', 'Henger:X1 > XD1:X1', 'Henger:X2 > XD1:X2', 'Jelzo:X1 > XD1:X3',
     'XR1:3 > PLC:I0.0', 'XR1:5 > PLC:I0.1', 'XR1:7 > PLC:I0.2', 'XR1:9 > PLC:I0.3', 'XR1:11 > PLC:Q0.0', 'XR1:13 > PLC:Q0.1', 'XD1:14 > PLC:I0.4', 'XD1:24 > PLC:I0.5', 'XD1:34 > PLC:Q0.3', 'XD1:32 > PLC:Q0.4',
     'PLC:Q0.2 > V1:Y1+', 'V1:Y1- > X1:M5', 'Z1:1 > V1:1', 'V1:2 > Henger:A').done();
@@ -51,7 +51,7 @@ function tavoliGep() {
   m.put('plc', 'PLC', -400, 1050, { cpu: 'sim32' }).put('sz32tek', 'V1', -1200, 760).put('m12blokk', 'XD1', -340, 540).put('tapeloszto', 'XG1', -720, 540);
   for (const [n, x, y, len, rot] of [['CS1', -400, 1280, 1060], ['CS2', -400, 790, 1060], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.tag('XD1', 'Henger', { X1: 'Hátul', X2: 'Elöl' }).tag('XG1', '24 V kifelé', { P1: 'KS1' }).tag('V1', 'Henger szelepe');
-  m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'X1:L3 > XG1:L+', 'X1:M3 > XG1:M', 'XG1:P1 > XT1:X1', 'XT1:L1 > RIO1:L+', 'XT1:M1 > RIO1:M', 'XT1:L2 > RIO1:2L+', 'XT1:M2 > RIO1:2M', 'PLC:NET > RIO1:NET',
+  m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'X1:L3 > XG1:L+', 'X1:M3 > XG1:M', 'XG1:P1 > XT1:X1', 'XT1:L1 > RIO1:L+', 'XT1:M1 > RIO1:M', 'XT1:L2 > RIO1:2L+', 'XT1:M2 > RIO1:2M', 'PLC:NET > RIO1:NET', 'X1:L4 > XD1:L+', 'X1:M4 > XD1:M',
     'Start:X1 > RIO1:X1', 'Stop:X1 > RIO1:X2', 'Magas:X1 > RIO1:X3', 'Hengernel:X1 > RIO1:X4', 'Szalag:X1 > RIO1:X5', 'Adagolo:X1 > RIO1:X6', 'Jelzo:X1 > RIO1:X7', 'Henger:X1 > XD1:X1', 'Henger:X2 > XD1:X2',
     'XD1:14 > PLC:I0.4', 'XD1:24 > PLC:I0.5', 'PLC:Q0.2 > V1:Y1+', 'V1:Y1- > X1:M5', 'Z1:1 > V1:1', 'V1:2 > Henger:A');
   // a program ugyanaz: csak a távoli jelek címe változik a SIM-IO állomás csatornáira
@@ -68,7 +68,7 @@ function robotGep() {
   for (const [n, x, y, len, rot] of [['CS1', -180, 1330, 1300], ['CS2', -180, 960, 1300], ['CS3', -180, 560, 1300], ['CS4', -880, 1000, 1160, 1], ['CS5', 520, 945, 830, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.put('plc', 'PLC', -180, 1145, { cpu: 's3' }).put('m23kapocs', 'XR1', -480, 760).put('m23kapocs', 'XR2', 120, 760).put('m12blokk', 'XD1', -580, 400).put('m12blokk', 'XD2', -180, 400).put('m12blokk', 'XD3', 220, 400);
   m.tag('XR1', 'Robot, parancsok').tag('XR2', 'Robot, visszajelzések').tag('XD1', '', { X1: 'Start', X2: 'Stop', X3: 'Alj itt', X4: 'Fedél itt' }).tag('XD2', '', { X1: 'Kimenet', X2: 'Lámpák', X3: 'Kimenő sz.' }).tag('XD3', '', { X1: 'Alj szalag', X2: 'Fedél szalag', X3: 'Alj adagoló', X4: 'Fedél adag.' });
-  m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'Z1:1 > Robot:P', 'Robot:X1 > XR1:X', 'Robot:X2 > XR2:X',
+  m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', ...['XR1', 'XR2', 'XD1', 'XD2', 'XD3'].flatMap((n, i) => [`X1:L${i + 3} > ${n}:L+`, `X1:M${i + 3} > ${n}:M`]), 'Z1:1 > Robot:P', 'Robot:X1 > XR1:X', 'Robot:X2 > XR2:X',
     ...[0, 1, 2, 3, 4, 5].map((i) => `PLC:Q0.${i} > XR1:${i + 3}`), ...['I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7', 'I1.0'].map((t, i) => `XR2:${i + 3} > PLC:${t}`),
     'Start:X1 > XD1:X1', 'Stop:X1 > XD1:X2', 'Alj_itt:X1 > XD1:X3', 'Fedel_itt:X1 > XD1:X4', 'Kimenet_foglalt:X1 > XD2:X1', 'Jelzo:X1 > XD2:X2', 'Kimeno_szalag:X1 > XD2:X3', 'Alj_szalag:X1 > XD3:X1', 'Fedel_szalag:X1 > XD3:X2', 'Alj_adagolo:X1 > XD3:X3', 'Fedel_adagolo:X1 > XD3:X4',
     'XD1:14 > PLC:I0.0', 'XD1:24 > PLC:I0.1', 'XD1:34 > PLC:I1.1', 'XD1:44 > PLC:I1.2', 'XD2:14 > PLC:I1.3', 'PLC:Q1.0 > XD2:24', 'PLC:Q1.1 > XD2:22', 'PLC:Q0.7 > XD2:34', 'PLC:Q0.6 > XD3:14', 'XD3:14 > XD3:24', 'XD3:24 > XD3:34', 'XD3:34 > XD3:44');

@@ -95,11 +95,11 @@ with sync_playwright() as p:
     pg.evaluate('() => { F.mouse = false; TaltosGyar.freeze(false); }'); m0 = ev('Object.assign({}, F.me)'); pg.mouse.move(700, 450); pg.click('#walk'); pg.wait_for_timeout(400); lock = ev('document.pointerLockElement && F.walk'); check(bool(lock), 'Séta: az egér a nézetet irányítja')
     pg.keyboard.down('w'); pg.wait_for_timeout(600); pg.keyboard.up('w'); m1 = ev('Object.assign({}, F.me)'); pg.keyboard.down('d'); pg.wait_for_timeout(600); pg.keyboard.up('d'); m2 = ev('Object.assign({}, F.me)'); check(m1['z'] < m0['z'] - 0.15 and m2['x'] > m1['x'] + 0.15, f"W előre ({m0['z']:.2f} → {m1['z']:.2f}), D jobbra ({m1['x']:.2f} → {m2['x']:.2f})")
     pg.keyboard.down('w'); pg.keyboard.down('Shift'); pg.wait_for_timeout(2500); pg.keyboard.up('Shift'); pg.keyboard.up('w'); check(ev('F.me.z') >= 0.39, 'a falon nem lehet átmenni'); pg.keyboard.press('Space'); pg.wait_for_timeout(150); check(ev('F.me.y') > 1.63, 'ugrás'); pg.screenshot(path=out + '/fal_seta.png')
-    # guggolás Ctrl-lal: nyomva tartva, illetve röviden koppintva; Ctrl + S hátra lép, nem ment
+    # guggolás: a C egy nyomásra le, a következőre fel; Ctrl + S hátra lép, nem ment
     def until(js):
         try: pg.wait_for_function(js, timeout=15000); return True
         except Exception: return False
-    LOW, UP = 'F.me.y < 1', 'F.me.y > 1.6'; ev('Object.assign(F.me, { x: 0, z: 2.5, yaw: 0, pitch: 0 })'); pg.keyboard.down('c'); a = until(LOW); z1 = ev('F.me.z'); pg.keyboard.down('s'); a = a and until(f'F.me.z > {z1 + 0.1}'); pg.keyboard.up('s'); pg.keyboard.up('c'); check(a and until(UP), 'C nyomva: guggolás, közben járás; elengedve feláll')
+    LOW, UP = 'F.me.y < 1', 'F.me.y > 1.6'; ev('Object.assign(F.me, { x: 0, z: 2.5, yaw: 0, pitch: 0 })'); pg.keyboard.press('c'); a = until(LOW); z1 = ev('F.me.z'); pg.keyboard.down('s'); a = a and until(f'F.me.z > {z1 + 0.1}'); pg.keyboard.up('s'); check(a and ev(LOW), 'C: guggolás, elengedve is, közben járás'); pg.keyboard.press('c'); check(until(UP), 'még egyszer C: feláll')
     pg.keyboard.down('Control'); pg.wait_for_timeout(400); check(ev(UP), 'a Ctrl nem guggol'); pg.keyboard.up('Control')
     # fel az asztalra ugrással, majd le
     ev('Object.assign(F.me, { x: 0, z: 0.75 })'); pg.keyboard.down('w'); until('F.me.z < 0.551'); z1 = ev('F.me.z'); pg.keyboard.press('Space'); a = until('F.me.z < 0.3 && F.me.vy === 0'); pg.keyboard.up('w'); y1 = ev('F.me.y'); pg.screenshot(path=out + '/fal_asztalon.png'); check(a and z1 > 0.549 and abs(y1 - 2.06) < 0.03, f'az asztalon áll: {y1:.2f}')
