@@ -172,7 +172,12 @@ export class View {
   setBots(ids) { if ((this.bots || []).join() === ids.join()) return; this.bots = ids; this.drawMarks(); }
   // a célzott vagy megfogott pont kiemelése: { id, n } vagy null
   setHot(m) { const k = m ? m.id + '|' + m.n : ''; if (this.hot === k) return; this.hot = k; this.heat(); }
-  heat() { if (this.marks) this.marks.traverse((m) => { if (m.isSprite) { const on = m.userData.mark.id + '|' + m.userData.mark.n === this.hot; m.scale.setScalar(on ? 0.46 : 0.34); m.renderOrder = on ? 8 : 7; } }); }
+  heat() {
+    if (this.marks) this.marks.traverse((m) => {
+      if (m.isSprite) { const on = m.userData.mark.id + '|' + m.userData.mark.n === this.hot; m.scale.setScalar(on ? 0.46 : 0.34); m.renderOrder = on ? 9 : 7; }
+      if (m.userData.fat) m.visible = m.userData.fat === this.hot;
+    });
+  }
   // a kijelölt robot betanított pontjai és munkaterülete a képen; a pontok megfoghatók (pickMark)
   drawMarks(sel = this.markIds || []) {
     this.markIds = sel; const ids = new Set([...sel, ...(this.bots || [])]);
@@ -186,6 +191,10 @@ export class View {
         line([[x - c, y, z + s], [x + c, y, z - s], [x - s, y, z - c], [x + s, y, z + c], [x, y, z], [x, top, z]], col);
         const t = canvasTex(32, 32, (g) => { g.fillStyle = ok ? '#ffb01f' : '#ff3b2a'; g.beginPath(); g.arc(16, 16, 15, 0, 7); g.fill(); g.fillStyle = '#14181a'; DIGITS[q.n].forEach((row, k) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) g.fillRect(10 + b * 4, 6 + k * 4, 4, 4); }); });
         const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); m.scale.setScalar(0.34); m.position.set(x, top, z); m.renderOrder = 7; m.userData.mark = { id, n: q.n }; G.add(m);
+        // kiemelve vastag szár és talp: a számozott karika magasan van, közelről kilóg a képből
+        const fat = new THREE.Group(), part = (geo, my, yaw = 0) => { const b = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.92, depthTest: false })); b.renderOrder = 8; b.position.y = my; b.rotation.y = yaw; fat.add(b); };
+        part(new THREE.CylinderGeometry(0.045, 0.045, top - y, 12), (y + top) / 2); part(new THREE.TorusGeometry(0.3, 0.04, 8, 32).rotateX(Math.PI / 2), y); for (const k of [0, Math.PI / 2]) part(new THREE.BoxGeometry(0.6, 0.05, 0.07), y, a + k);
+        fat.position.set(x, 0, z); fat.visible = false; fat.userData.fat = id + '|' + q.n; G.add(fat);
         // láthatatlan fogantyú: a kereszt és a rúd is megfogható
         for (const [geo, my] of [[new THREE.CylinderGeometry(0.3, 0.3, 0.06, 12), y], [new THREE.CylinderGeometry(0.09, 0.09, top - y, 6), (y + top) / 2]]) { const b = new THREE.Mesh(geo, new THREE.MeshBasicMaterial()); b.visible = false; b.position.set(x, my, z); b.userData.mark = { id, n: q.n }; G.add(b); }
       }
