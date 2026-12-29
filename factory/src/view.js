@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { demoCanvas } from './hmi.js';
 import { ELEMENTS, rayOf, partModel, partKey } from './elements.js';
 import { Vox, meshVox, V } from './voxel.js';
-import { home, link, minReach, solve } from './scara.js';
+import { home, level, link, minReach, solve, topOf } from './scara.js';
 
 export const canvasTex = (w, h, draw, repeat) => {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -15,6 +15,9 @@ export const canvasTex = (w, h, draw, repeat) => {
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 export const speckle = (g, w, h, base, amp) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = 1 + (rnd() - 0.5) * amp; g.fillStyle = `rgb(${base.map((c) => Math.round(Math.min(255, c * k))).join(',')})`; g.fillRect(x, y, 1, 1); } };
 const DIGITS = [[7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7]];   // 3 × 5-ös képpontos számjegyek
+
+// a modell kulcsa: a robot betanított pontjai közül csak a magasságuk változtat a formáján
+const keyOf = (e) => e.type + JSON.stringify(e.p, (k, v) => (k === 'points' ? v.map((q) => q.h).join() : v));
 
 export class View {
   constructor(host) {
@@ -99,7 +102,7 @@ export class View {
     return g;
   }
   makeElem(e, ghost) {
-    const def = ELEMENTS[e.type], key = e.type + JSON.stringify(e.p), o = { key, nodes: {}, group: new THREE.Group(), own: [] };
+    const def = ELEMENTS[e.type], key = keyOf(e), o = { key, nodes: {}, group: new THREE.Group(), own: [] };
     if (def.carrier) { o.carrier = new THREE.Group(); o.turns = def.carrier === 'fordul'; o.group.add(o.carrier); }      // az elemmel együtt forduló / emelkedő rész
     // robot: egymásba ágyazott karok, a csuklók sorrendjében
     if (e.type === 'scara') { const l = link(e.p); o.arm = [0, l, l].map((x) => { const q = new THREE.Group(); q.position.x = x; return q; }); o.group.add(o.arm[0]); o.arm[0].add(o.arm[1]); o.arm[1].add(o.arm[2]); this.armTo(o, home(e.p)); }
@@ -162,22 +165,32 @@ export class View {
     for (const { m, rs, y } of o.rollers) { rs.forEach((r, i) => { M.makeRotationY(r.yaw).multiply(R.makeRotationZ(-a)).setPosition(r.x * V, y + (r.y || 0) * V, r.z * V); m.setMatrixAt(i, M); }); m.instanceMatrix.needsUpdate = true; if (!m.boundingSphere) m.computeBoundingSphere(); }
   }
   armTo(o, j) { const [a, b, c] = o.arm; a.rotation.y = j[0]; b.rotation.y = j[1]; c.rotation.y = j[2] - j[0] - j[1]; c.position.y = -j[3]; }
-  // a kijelölt robot betanított pontjai és munkaterülete a képen
-  drawMarks(ids) {
+  // pont húzásakor, álló gépnél a kar a pont fölé áll; j = null: vissza alaphelyzetbe
+  poseArm(id, j) { const o = this.elems.get(id); if (o) o.pose = j && [...j, 0]; }
+  // a séta közben megnézett robotok: a kijelöltek mellett ezeknek is látszanak a pontjai
+  setBots(ids) { if ((this.bots || []).join() === ids.join()) return; this.bots = ids; this.drawMarks(); }
+  // a célzott vagy megfogott pont kiemelése: { id, n } vagy null
+  setHot(m) { const k = m ? m.id + '|' + m.n : ''; if (this.hot === k) return; this.hot = k; this.heat(); }
+  heat() { if (this.marks) this.marks.traverse((m) => { if (m.isSprite) { const on = m.userData.mark.id + '|' + m.userData.mark.n === this.hot; m.scale.setScalar(on ? 0.46 : 0.34); m.renderOrder = on ? 8 : 7; } }); }
+  // a kijelölt robot betanított pontjai és munkaterülete a képen; a pontok megfoghatók (pickMark)
+  drawMarks(sel = this.markIds || []) {
+    this.markIds = sel; const ids = new Set([...sel, ...(this.bots || [])]);
     if (this.marks) { this.scene.remove(this.marks); this.marks.traverse((m) => { if (m.geometry && !m.isSprite) m.geometry.dispose(); if (m.material) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); } }); this.marks = null; }
     for (const id of ids) {
       const o = this.elems.get(id), e = o && o.e; if (!e || e.type !== 'scara') continue; const p = e.p, y = p.h * V + 0.02; this.marks = this.marks || new THREE.Group();
       const G = new THREE.Group(), line = (pts, col, op = 0.95) => { const m = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts.map((q) => new THREE.Vector3(...q))), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthTest: false })); m.renderOrder = 6; G.add(m); };
       const ring = (d) => { const a = []; for (let i = 0; i < 64; i++) for (const k of [i, i + 1]) a.push([d * Math.cos(k * Math.PI / 32), y, d * Math.sin(k * Math.PI / 32)]); line(a, 0x2f8fe0, 0.6); }; ring(p.reach); ring(minReach(p));
       for (const q of p.points) {
-        const ok = !!solve(p, q), col = ok ? 0xffb01f : 0xff3b2a, x = q.x * V, z = q.z * V, a = q.rot * Math.PI / 180, c = 0.3 * Math.cos(a), s = 0.3 * Math.sin(a), near = p.points.filter((o) => o.n < q.n && Math.hypot(o.x - q.x, o.z - q.z) < 6).length, top = y + p.lift * V + near * 0.36;
+        const y = level(p, q) * V + 0.02, ok = !!solve(p, q), col = ok ? 0xffb01f : 0xff3b2a, x = q.x * V, z = q.z * V, a = q.rot * Math.PI / 180, c = 0.3 * Math.cos(a), s = 0.3 * Math.sin(a), near = p.points.filter((o) => o.n < q.n && Math.hypot(o.x - q.x, o.z - q.z) < 6).length, top = topOf(p) * V + 0.02 + near * 0.36;
         line([[x - c, y, z + s], [x + c, y, z - s], [x - s, y, z - c], [x + s, y, z + c], [x, y, z], [x, top, z]], col);
         const t = canvasTex(32, 32, (g) => { g.fillStyle = ok ? '#ffb01f' : '#ff3b2a'; g.beginPath(); g.arc(16, 16, 15, 0, 7); g.fill(); g.fillStyle = '#14181a'; DIGITS[q.n].forEach((row, k) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) g.fillRect(10 + b * 4, 6 + k * 4, 4, 4); }); });
-        const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); m.scale.setScalar(0.34); m.position.set(x, top, z); m.renderOrder = 7; G.add(m);
+        const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); m.scale.setScalar(0.34); m.position.set(x, top, z); m.renderOrder = 7; m.userData.mark = { id, n: q.n }; G.add(m);
+        // láthatatlan fogantyú: a kereszt és a rúd is megfogható
+        for (const [geo, my] of [[new THREE.CylinderGeometry(0.3, 0.3, 0.06, 12), y], [new THREE.CylinderGeometry(0.09, 0.09, top - y, 6), (y + top) / 2]]) { const b = new THREE.Mesh(geo, new THREE.MeshBasicMaterial()); b.visible = false; b.position.set(x, my, z); b.userData.mark = { id, n: q.n }; G.add(b); }
       }
       G.position.set(e.x, 0, e.z); G.rotation.y = e.rot * Math.PI / 2; this.marks.add(G);
     }
-    if (this.marks) this.scene.add(this.marks);
+    if (this.marks) { this.scene.add(this.marks); this.marks.updateMatrixWorld(true); this.heat(); }
   }
   drawSign(o, n) {
     if (o.sign.n === n) return; o.sign.n = n;
@@ -195,7 +208,7 @@ export class View {
     for (const e of elems) {
       seen.add(e.id);
       let o = this.elems.get(e.id);
-      if (o && o.key !== e.type + JSON.stringify(e.p)) { this.drop(o); o = null; }
+      if (o && o.key !== keyOf(e)) { this.drop(o); o = null; }
       if (!o) { o = this.makeElem(e); o.group.userData.id = e.id; this.elems.set(e.id, o); this.root.add(o.group); }
       this.place(o, e);
     }
@@ -221,7 +234,7 @@ export class View {
     }
   }
   setGhost(e) {
-    if (this.ghost && (!e || this.ghost.key !== e.type + JSON.stringify(e.p))) { this.drop(this.ghost); this.ghost = null; }
+    if (this.ghost && (!e || this.ghost.key !== keyOf(e))) { this.drop(this.ghost); this.ghost = null; }
     if (!e) return;
     if (!this.ghost) { this.ghost = this.makeElem(e, true); this.root.add(this.ghost.group); }
     this.place(this.ghost, e); this.ghost.group.visible = e.visible !== false;
@@ -234,7 +247,7 @@ export class View {
       const glow = (k, on) => { const m = n[k]; if (m) { m.material.emissiveIntensity = on ? 0.95 : m.userData.dim; m.material.color.setScalar(on || m.userData.dim ? 1 : 0.35); } };
       if (o.rollers) this.rollTo(o, mv);
       if (o.carrier) { const q = i ? mix(i.prevPos, i.pos) : 0; if (o.turns) o.carrier.rotation.y = q; else o.carrier.position.y = q; }
-      if (o.arm) { this.armTo(o, i ? i.pj.map((v, k) => mix(v, i.j[k])) : o.home || (o.home = home(o.e.p))); glow('ledFog', i && i.held); glow('ledHiba', i && i.err); }
+      if (o.arm) { this.armTo(o, i ? i.pj.map((v, k) => mix(v, i.j[k])) : o.pose || o.home || (o.home = home(o.e.p))); glow('ledFog', i && i.held); glow('ledHiba', i && i.err); }
       if (o.belt) o.belt.offset.x = -Math.floor((((mv % 1) + 1) % 1) * 16) / 16;
       if (o.beam) { const p = i ? i.hit : null, len = o.range; o.beam.scale.x = p !== null && p !== undefined ? Math.max(0.01, p) : len; o.beam.material.opacity = i && i.on ? 0.95 : 0.4; glow('led', i && i.on); if (i && i.e.type === 'szin') { const c = i.color || '#ffffff'; n.led.material.emissive.set(c); n.led.material.color.set(i.on ? c : '#595959'); o.beam.material.color.set(c); } }
       if (o.sign) this.drawSign(o, i ? i.count : 0);
@@ -280,6 +293,8 @@ export class View {
     let o = h.object; while (o && !o.userData.id && !o.userData.part) o = o.parent;
     return o ? { id: o.userData.id, part: o.userData.part, point: h.point, dist: h.distance, uv: h.object.userData.screen && h.uv ? [h.uv.x, 1 - h.uv.y] : null } : null;
   }
+  // a robot betanított pontja az egér vagy a célkereszt alatt: { id, n, point, dist }
+  pickMark(ev) { if (!this.marks) return null; this.setRay(ev); const m = this.ray.intersectObject(this.marks, true).find((x) => x.object.userData.mark); return m ? { ...m.object.userData.mark, point: m.point.clone(), dist: m.distance } : null; }
   onPlane(ev, y) { this.setRay(ev); return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3()); }
   onFacing(ev, p) { this.setRay(ev); const n = this.cam.getWorldDirection(new THREE.Vector3()); return this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(p.x, p.y, p.z)), new THREE.Vector3()); }
   // képernyőpont az elem fölött (feliratokhoz)

@@ -359,15 +359,32 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     // két egymástól eltérő méretű fél nem pattan össze; elcsúszva letett fedél sem
     const c = cell(0, 'jobb'), [x, z] = c.w(24, 20); c.sim.addPart(PARTS.alj, x, 1.27, z); c.sim.addPart(PARTS.fedel, x + 0.2, 1.75, z); run(c.sim, 1); ok(c.sim.joined === 0, 'elcsúszva nem pattan be'); c.sim.free();
   }
+  {
+    // pontonkénti magasság: alacsonyabbról magasabbra és vissza, minden állásban
+    const mk = (rot, hi) => { const c = cell(rot, 'jobb', (s) => { s.elems[0].p = S.normalizeParams('scara', Object.assign({}, s.elems[0].p, { points: s.elems[0].p.points.map((q) => (q.n === 2 ? Object.assign({}, q, { h: hi }) : q)) })); s.elems[2].p.h = hi; }); return c; };
+    for (const [rot, hi] of [[0, 40], [1, 64], [3, 8]]) {
+      const { sim, i, move, w, r, set } = mk(rot, hi), [ax, az] = w(24, -20), [bx, bz] = w(24, 20); ok(Z.topOf(r.p) === Math.max(16, hi) + 20 && Z.strokeOf(r.p) === Math.abs(hi - 16) + 20);
+      const q = sim.addPart(E2.normalizePart({ id: 't', name: 'Csomag', w: 7, h: 7, d: 7 }), ax, 1.25, az); run(sim, 0.5);
+      move(1, 2); run(sim, 0.3); ok(Math.hypot(q.pos.x - bx, q.pos.z - bz) < 0.06 && Math.abs(q.pos.y - (hi + 3.5) / 16) < 0.06 && !i.err, `lerakva ${hi} voxelen: ${q.pos.y}`);
+      move(2, 1); run(sim, 0.3); ok(Math.hypot(q.pos.x - ax, q.pos.z - az) < 0.06 && Math.abs(q.pos.y - 19.5 / 16) < 0.06, `vissza: ${q.pos.y}`); set('P1', 0); sim.free();
+    }
+    // darab nélkül a pont magasságáig ereszkedik; menet közben átírt magasságnál a szerszám nem ugrik
+    const c = cell(0, 'jobb', (s) => { s.elems.length = 1; }); c.r.p.points[0].h = 30; ok(c.go(1)); c.set('Le', 1); ok(c.until('Lent', 1)); const y = c.sim.tool(c.i).y; ok(Math.abs(y - 30 / 16) < 1e-6, 'a pont magasságáig ' + y);
+    c.r.p.points[1].h = 50; c.sim.step(); ok(Math.abs(c.sim.tool(c.i).y - y) < 1e-6, 'nem ugrik'); c.sim.free();
+    ok(!('h' in Z.normalizePoints([{ h: null }])[0]) && Z.normalizePoints([{ h: '999' }])[0].h === 80 && Z.level({ h: 16 }, {}) === 16);
+    // húzás: helyi és világkoordináta oda-vissza; célkereszttel nincs ugrás, és korlátos a távolság
+    const K = await src('grab.js'); for (const rot of [0, 1, 2, 3]) { const e = { x: 1.5, z: -2, rot }, v = K.toLocal(e, K.toWorld(e, { x: 12, z: -7 })); ok(Math.abs(v.x - 12) < 1e-9 && Math.abs(v.z + 7) < 1e-9); }
+    for (const from of [{ x: 0.5, y: 1, z: -2 }, { x: -1, y: 1.8, z: 3 }]) { const cam = { x: 0, y: 1.78, z: 0 }, yaw = Math.atan2(-from.x, -from.z), pitch = Math.atan2(from.y - cam.y, Math.hypot(from.x, from.z)), f = K.carry(from, cam, pitch), a = f(cam, yaw, pitch), b = f(cam, yaw, pitch + 1); ok(Math.hypot(a.x - from.x, a.z - from.z) < 1e-9 && Math.hypot(b.x, b.z) <= 12.001, 'a fogás helyéről indul'); }
+  }
   // a két robotos példa: folyamatosan termel, hiba és elveszett darab nélkül
-  for (const [id, min, name] of [['doboz', 6, 'Kész doboz'], ['dobozolo', 2, 'Kész doboz (2 tárggyal)']]) {
+  for (const [id, min, name] of [['doboz', 6, 'Kész doboz'], ['dobozolo', 2, 'Kész doboz (2 tárggyal)'], ['atrako', 0, 'Csomag']]) {
     const s = S.normalizeScene(JSON.parse(JSON.stringify(EXAMPLES.find((x) => x.id === id).make()))), by = (nm) => s.elems.find((e) => e.name === nm), plc = new SoftPlc().load(s.plc.sol, s.plc.plcId);
     ok(!plc.errors.length && ![...S.ioProblems(s, plc.pins)].length && !C.pairs(s.elems, s.elems.map((e) => e.id)).size, id + ': hibátlan jelenet');
     const { HallEar } = await src('sound.js'), ear = new HallEar(), heard = {}; let emel = 0;
     const sim = new Sim(RAPIER, s, plc), r = sim.insts.find((q) => q.e.type === 'scara'); plc.run(0); run(sim, 0.5); sim.press(by('Start').id, true); run(sim, 0.1); sim.press(by('Start').id, false);
     for (let k = 0; k < 6500; k++) { sim.step(); if (r.err) ok(false, id + ': ' + r.err); if (k % 2) { const v = ear.listen(sim, () => 1); emel = Math.max(emel, v.lv.emel); for (const [h] of v.hits) heard[h] = 1; } }
-    const got = Object.assign({}, ...sim.insts.filter((q) => q.e.type === 'lada').map((q) => q.names)); ok(plc.state === 'RUN' && sim.joined >= min && got[name] >= 1 && Object.keys(got).length === 1 && sim.lost === 0, `${id}: ${sim.joined} ` + JSON.stringify(got)); ok(emel > 0 && heard.pukk && heard.koppan, 'a robot hangja');
-    console.log(`  ${id}, 65 s: ${sim.joined} doboz`); sim.free();
+    const got = Object.assign({}, ...sim.insts.filter((q) => q.e.type === 'lada').map((q) => q.names)); ok(plc.state === 'RUN' && sim.joined >= min && got[name] >= (id === 'atrako' ? 5 : 1) && Object.keys(got).length === 1 && sim.lost === 0, `${id}: ${sim.joined} ` + JSON.stringify(got)); ok(emel > 0 && (id === 'atrako' || heard.pukk && heard.koppan), 'a robot hangja');
+    console.log(`  ${id}, 65 s: ${JSON.stringify(got)}`); sim.free();
   }
   console.log(`Táltos Gyár: ${n} ellenőrzés rendben`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -258,6 +258,30 @@ function dobozOssze() {
   ], 'taltos-s3');
   return s;
 }
+// alacsony szalagról a magasra rak át: a lerakási pontnak saját magassága van
+function atrako() {
+  const s = createScene('Átrakás magasabb szalagra'), names = ['Felvétel lent', 'Lerakás fent'], LO = 12, HI = 40;
+  const rt = robotTags(names, ['%Q0.0', '%Q0.1'], '%Q0.2', '%Q0.3', ['%I0.2', '%I0.3'], '%I0.4', '%I0.5', '%I0.6'), csomag = { id: 'csomag', name: 'Csomag', shape: 'doboz', w: 8, h: 7, d: 8, color: '#c98b4a', metal: false, share: 1 };
+  add(s, 'scara', 'Robot', 0, 0, 0, { h: LO, reach: 2.75, points: [pt(1, names[0], -4, -28), Object.assign(pt(2, names[1], 12, 28), { h: HI })] }, robotIo(rt));
+  add(s, 'szalag', 'Also_szalag', -2.5, -1.75, 0, { len: 5, h: LO }, { Fut: '%Q0.4' }); add(s, 'adagolo', 'Adagolo', -4.25, -1.75, 0, { h: LO, items: [csomag], ival: 4 }, { Adagol: '%Q0.4' }); add(s, 'utkozo', 'Utkozo', 0, -1.75, 0, { h: LO });
+  add(s, 'optikai', 'Csomag_itt', -0.25, -1, 1, { h: LO, off: 4, range: 0.75 }, { Jel: '%I0.7' });
+  add(s, 'szalag', 'Felso_szalag', 2.5, 1.75, 0, { len: 5, h: HI }, { Fut: '%Q0.5' }); add(s, 'optikai', 'Fent_foglalt', 0.75, 1, 3, { h: HI, off: 4, range: 0.75 }, { Jel: '%I1.0' });
+  add(s, 'lada', 'Atrakott', 5.75, 1.75, 0, { size: 1.5, wall: 14, empty: 8 });
+  add(s, 'gomb', 'Start', -2, 1.5, 3, { color: 'green' }, { Jel: '%I0.0' }); add(s, 'gomb', 'Stop', -1.25, 1.5, 3, { color: 'red', contact: 'NC' }, { Jel: '%I0.1' });
+  attach(s, 'Atrakas', [
+    ['Start', '%I0.0', 'Start nyomógomb (záró)'], ['Stop', '%I0.1', 'Stop nyomógomb (nyitó: nyugalomban 1)'], ...rt, ['Csomag_itt', '%I0.7', 'Csomag az ütközőnél'], ['Fent_foglalt', '%I1.0', 'Csomag van a felső szalag elején'],
+    ['Also_szalag', '%Q0.4', 'Alsó szalag adagolóval'], ['Felso_szalag', '%Q0.5', 'Felső szalag'],
+    ['Uzem', '%M0.0', 'A gép üzemel'], ['Lepes', '%MW10', 'A lépéslánc aktuális lépése', 'Int'], ['Kesz_db', '%MW12', 'Átrakott csomagok száma', 'Int'],
+  ], [
+    uzem,
+    net('Alsó szalag', 'Folyamatosan jár: az ütközőnél a csomagok feltorlódnak.', [on('Uzem'), CO('=', '"Also_szalag"')]),
+    net('Felső szalag', 'Áll, amíg a robot rárakja a csomagot.', [on('Uzem'), PAR([cmp('CMP_LT', 20)], [cmp('CMP_GT', 23)]), CO('=', '"Felso_szalag"')]),
+    net('0. lépés: indulás', '', [on('Uzem'), at(0), on('Csomag_itt'), off('Fent_foglalt'), on('Robot_fent'), goTo(10)]),
+    ...robotSteps([[10, 'fel', 1, 'Lent, az ütközőnél.'], [20, 'le', 2, 'Fent: a pont magassága a felső szalagé, ezért a robot a csomagot magasabban viszi át.']], 30),
+    net('30. lépés: számlálás, elölről', '', [on('Uzem'), at(30), { t: 'B', k: 'ADD', dt: 'Int', dt2: '', pins: { IN1: '"Kesz_db"', IN2: '1', OUT: '"Kesz_db"' } }, goTo(0)]),
+  ], 'taltos-s3');
+  return s;
+}
 // tárgyakat pakol a szalagon érkező nyitott dobozba, majd rázárja a fedelet
 function dobozolo() {
   const s = createScene('Dobozoló sor robottal'), names = ['Tárgy felvétele', 'Dobozba balra', 'Dobozba jobbra', 'Fedél felvétele', 'Doboz lezárása'], X = -1;      // X: a kapunál álló doboz közepe; a robot elölről fordul át, ezért a kapu a túloldalon van
@@ -296,6 +320,7 @@ export const EXAMPLES = [
   { id: 'ketszint', name: 'Kétszintes válogató', desc: 'Kész programmal: az emelő a magas darabot fentre, a többit lentre viszi, a fémet a fordítóasztal oldalra adja.', make: ketszint },
   { id: 'doboz', name: 'Doboz összerakása robottal', desc: 'Kész programmal: a SCARA robot a doboz aljára ráteszi a fedelet, a kész dobozt a kimenő szalagra rakja.', make: dobozOssze },
   { id: 'dobozolo', name: 'Dobozoló sor robottal', desc: 'Kész programmal, szimulált PLC-vel: a robot két tárgyat tesz a szalagon érkező dobozba, majd rázárja a fedelet.', make: dobozolo },
+  { id: 'atrako', name: 'Átrakás magasabb szalagra', desc: 'Kész programmal: a robot az alacsony szalagról a magasra rakja a csomagokat, a lerakási pontnak saját magassága van.', make: atrako },
   { id: 'nyolcsor', name: 'Nyolcsoros válogatóüzem', desc: 'Kész programmal, sok jellel: nyolc sort egyetlen szimulált PLC (Táltos SIM) vezérel, soronként ugyanazzal a függvényblokkal.', make: nyolcsoros },
   { id: 'setapalya', name: 'Sétapálya', desc: 'Lépcsők, hidak és ugrálható pódiumok egy szalag körül. Indítsd el a Séta gombbal, és járd végig.', make: setapalya },
   { id: 'fem', name: 'Fémválogató – feladat', desc: 'Kész gép, program nélkül: a fém darabokat kell a hengerrel kiválogatni. A programot a Studióban írd meg.', make: femValogato },

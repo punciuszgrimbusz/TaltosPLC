@@ -2,7 +2,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ELEMENTS, CATEGORIES, PARTS, PART_LIMITS, COLOR_LIMITS, MAX_LEVEL, colorDiff, colorName, defaultParams, hollow, normalizePart, signalsOf, SHAPES } from './elements.js';
 import * as Sc from './scene.js';
-import { POINT_LIMITS, why } from './scara.js';
+import { POINT_LIMITS, level, why } from './scara.js';
 import { Sim, DT } from './sim.js';
 import { SoftPlc } from './plc.js';
 import { StudioLink, linkHint, driverName } from './studio.js';
@@ -12,9 +12,10 @@ import { EXAMPLES } from './examples.js';
 import { createFal } from './fal/ui.js';
 import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
+import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 
-const VERSION = '0.14.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1', SNAP = 0.25;
+const VERSION = '0.15.0', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -25,6 +26,7 @@ function h(tag, a, ...ch) {
 const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0, world: 'gyar' };
 let F = null;      // a Gyakorlófal
 let W = null;      // séta a csarnokban
+let G = null;      // megfogott elem vagy robotpont
 const snd = createSound(), ear = new HallEar();
 let view, thumbs = {};
 const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
@@ -254,6 +256,8 @@ function bindMouse() {
     if (ev.button !== 0 || act) return;
     const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
     if (A.place) { movePlace(ev); act = { k: 'place', x: ev.clientX, y: ev.clientY }; return; }
+    // a kijelölt robot pontja futó gépnél is húzható
+    const mk = !A.teach && view.pickMark(ev); if (mk) { take(); G.mark(mk.id, mk.n, mk.point); act = { k: 'mark', y0: mk.point.y, x: ev.clientX, y: ev.clientY }; $('#stage').className = 'grab'; return; }
     const hit = view.pick(ev);
     if (A.teach) { teach(hit); return; }
     if (A.sim) {
@@ -265,24 +269,21 @@ function bindMouse() {
     if (hit) {
       const multi = ev.ctrlKey || ev.shiftKey;
       if (multi) select(A.sel.includes(hit.id) ? A.sel.filter((i) => i !== hit.id) : A.sel.concat(hit.id)); else if (!A.sel.includes(hit.id)) select([hit.id]);
-      take(); act = { k: 'drag', y0: hit.point.y, from: hit.point.clone(), x: ev.clientX, y: ev.clientY, org: A.sel.map((id) => ({ e: elem(id), x: elem(id).x, z: elem(id).z })), moved: false, before: snap(), had: pairs(A.scene.elems, A.sel), ok: null, bad: null };
+      take(); if (A.sel.length) G.elems([...A.sel], hit.point.clone()); act = { k: 'drag', y0: hit.point.y, x: ev.clientX, y: ev.clientY, moved: false };
     } else act = { k: 'click', hit: null, x: ev.clientX, y: ev.clientY };
   });
   c.addEventListener('pointermove', (ev) => {
     if (A.world !== 'gyar' || W.on) return;
     if (A.place) { movePlace(ev); return; }
+    if (!act && !ev.buttons && view.marks) { const mk = view.pickMark(ev); view.setHot(mk); if (mk) { $('#stage').className = 'hand'; return; } if (!A.sim) $('#stage').className = ''; }
     if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && (hit.uv || ELEMENTS[elem(hit.id).type].press) ? 'press' : ''; } return; }
     if (act.k === 'touch') { const hit = view.pick(ev); if (hit && hit.uv && hit.id === act.id) act.c.move(...hit.uv); return; }
     if (act.k === 'grab' && A.sim) { const p = view.onFacing(ev, act.q.pos); if (p) A.sim.grab = { q: act.q, to: { x: lim(p.x), y: Math.max(0.3, Math.min(6, p.y)), z: lim(p.z) } }; }
-    if (act.k === 'drag') {
+    if (act.k === 'drag' || act.k === 'mark') {
       if (!act.moved && Math.hypot(ev.clientX - act.x, ev.clientY - act.y) < 5) return;
       const p = view.onPlane(ev, act.y0); if (!p) return; act.moved = true;
-      const dx = Math.round((p.x - act.from.x) / SNAP) * SNAP, dz = Math.round((p.z - act.from.z) / SNAP) * SNAP;
-      for (const o of act.org) { o.e.x = lim(o.x + dx); o.e.z = lim(o.z + dz); }
       // ütköző helyen piros; elengedéskor az utolsó szabad helyre ugrik vissza
-      const bad = [...pairs(A.scene.elems, A.sel)].find(([k]) => !act.had.has(k)); act.bad = bad ? bad[1] : null;
-      if (!bad) act.ok = act.org.map((o) => [o.e.x, o.e.z]);
-      view.setBad(!!bad); view.sync(A.scene.elems);
+      G.to(p);
     }
   });
   const end = (ev) => {
@@ -293,12 +294,7 @@ function bindMouse() {
     if (a.k === 'grab' && A.sim) A.sim.grab = null;
     if (a.k === 'press' && A.sim) A.sim.press(a.id, false);
     if (a.k === 'click' && still) select(a.hit ? [a.hit.id] : []);
-    if (a.k === 'drag') view.setBad(false);
-    if (a.k === 'drag' && a.bad) {
-      a.org.forEach((o, i) => { [o.e.x, o.e.z] = a.ok ? a.ok[i] : [o.x, o.z]; }); view.sync(A.scene.elems);
-      toast(`Ide nem fér el: ${a.bad[0].name} és ${a.bad[1].name} egymásba lógna.`, 'warn');
-    }
-    if (a.k === 'drag' && a.moved && snap() !== a.before) { A.undo.push(a.before); A.redo = []; touched(); }
+    if (a.k === 'drag' || a.k === 'mark') { $('#stage').className = ''; G.end(); }
   };
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
   c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (A.place && !W.on) cancelPlace(); });
@@ -318,13 +314,15 @@ function bindKeys() {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || $('.modal'), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
     if (A.world === 'fal') { F.key(e, typing); return; }
     if (W.on && !$('.modal') && W.key(e)) return;
+    // húzás közben csak a forgatás és a visszalépés él
+    if (G.on) { if (k === 'r' || k === 'escape') { e.preventDefault(); if (k === 'r') G.turn(); else G.end(false); } if (!typing) return; }
     if (ctrl && k === 's') { e.preventDefault(); saveScene(e.shiftKey); return; }
     if (typing) return;
     const go = (fn) => { e.preventDefault(); fn(); };
     if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
     if (k === 'tab' && (W.on || document.activeElement === document.body)) { go(() => (W.on ? W.set(false) : W.lock())); return; }
     if (k === 'escape') { if (A.teach) { A.teach = null; renderSide(); } else if (A.place) cancelPlace(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
-    else if (k === 'f5') go(() => (A.playing ? pause() : play()));
+    else if (k === 'f5' && e.shiftKey) go(stopSim); else if (k === 'f5') go(() => (A.playing ? pause() : play()));
     else if (k.startsWith('arrow') && A.sel.length && !A.sim) go(() => { const s = e.shiftKey ? 1 / 16 : SNAP; nudge(k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0); });
   });
 }
@@ -353,17 +351,18 @@ function help() {
   modal('Kezelés', h('div', {}, h('table', {}, h('tbody', {},
     r('Elem lerakása', 'Kattints a katalógusban, majd a padlóra (Shift: több egymás után), vagy húzd be.'), r('R', 'Forgatás 90°-kal'), r('Húzás, nyilak', 'Mozgatás negyed cellánként; Shift + nyíl: egy voxel'),
     r('Ctrl/Shift + kattintás', 'Több elem kijelölése'), r('Ctrl+C, V, D, Z, Y, S', 'Másolás, beillesztés, kettőzés, visszavonás, újra, mentés'), r('Delete', 'Törlés'),
-    r('Húzás üres helyen', 'Kamera forgatása; jobb gombbal eltolás, görgővel közelítés; F: minden a képbe'), r('F5', 'Indítás és szünet'),
+    r('Húzás üres helyen', 'Kamera forgatása; jobb gombbal eltolás, görgővel közelítés; F: minden a képbe'), r('F5', 'Indítás és szünet; Shift + F5: leállítás'),
     r('Séta', 'A Séta gombbal vagy a Tab billentyűvel. W A S D: járás, egér: nézelődés, Shift: futás, Szóköz: ugrás, C nyomva tartva: guggolás, Q nyomva tartva: ráközelítés, F: vissza a kiindulóhelyre, Tab vagy Esc: kilépés.'),
-    r('Séta közben', 'Álló gépnél egy elemre kattintva a beállításai jelennek meg, R: forgatás, Ctrl+C és Ctrl+V: másolás, Delete: törlés. Futó gépnél (F5) a gombokat nyomod, a darabokat megfogod.'),
+    r('Építés séta közben', 'E: elempaletta. Egy elemre kattintva a beállításai jelennek meg, nyomva tartva viheted máshová, közben R vagy görgő: forgatás. Ctrl+C és Ctrl+V: másolás, Delete: törlés, Ctrl+Z: visszavonás.'), r('Gép indítása séta közben', 'F5: indítás és szünet, Shift + F5: leállítás. Futó gépnél a gombokat nyomod, a darabokat megfogod.'),
+    r('Robot pontjai', 'A kijelölt (séta közben a megnézett) robot számozott pontjait az egérrel húzhatod a helyükre, futó gépnél is. Húzás közben R: forgatás 15 fokkal.'),
     r('Sétapálya', 'A Járószintek csoport lépcsőiből, hídjaiból és pódiumaiból. Az azonos magasságúak pontosan egymáshoz illeszkednek. Egy lépcsőfoknyi szintre magától fellép a látogató, a magasabbra ugrani kell.'),
     r('Futás közben', 'A gombokat kattintva kezeled, a darabokat az egérrel megfoghatod és áthelyezheted.'), r('Studio (élő)', 'A PLC-t a másik ablakban nyitott Studio szimulátora futtatja, közben ott megy a megfigyelés.'), r('Kényszer', 'Az I/O-táblában egy jel 0-ra vagy 1-re rögzíthető: így próbálható ki egy beragadt érzékelő.'))),
     h('p', {}, `Táltos Gyár ${VERSION}. Felhasznált nyílt forráskódú könyvtárak: three.js (MIT), Rapier (Apache 2.0).`)), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
 }
-function renderCat() {
-  $('#cat').replaceChildren(...CATEGORIES.map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(ELEMENTS).filter(([, d]) => d.cat === c).map(([t, d]) =>
-    h('button', { class: 'card' + (A.place && A.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Szállító|Darab|Munka|Gyűjtő|Nyomó|Vész|Jelző|Védő|Fordító)(?=[a-zé])/, '$1\u00AD')))))));
-}
+// az elemkatalógus kártyái: a bal oldali sávban és séta közben a palettán
+const cards = (attr) => CATEGORIES.map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(ELEMENTS).filter(([, d]) => d.cat === c).map(([t, d]) =>
+    h('button', { class: 'card' + (A.place && A.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, ...attr(t) }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Szállító|Darab|Munka|Gyűjtő|Nyomó|Vész|Jelző|Védő|Fordító)(?=[a-zé])/, '$1\u00AD'))))));
+function renderCat() { $('#cat').replaceChildren(...cards((t) => ({ disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } }))); }
 
 // ---------------- Rajzolás: jobb oldal ----------------
 let live = [];           // futás közben frissülő mezők: fn()
@@ -474,22 +473,22 @@ function setPoints(e, fn, added) {
 function panePoints(p, e, run, live) {
   const L = POINT_LIMITS, set = (fn, added) => setPoints(e, fn, added); p.append(h('h4', {}, 'Betanított pontok'));
   e.p.points.forEach((q, i) => {
-    const num = (k, label, lim, step) => h('label', {}, label, h('input', { type: 'number', 'data-k': k, min: -lim, max: lim, step, value: q[k], onchange: (ev) => set((l) => { l[i][k] = ev.target.value; }) })), on = A.teach && A.teach.id === e.id && A.teach.n === q.n, bad = why(e.p, q), st = h('span', { class: 'dim', 'data-at': q.n });
+    const num = (k, label, lim, step, min = -lim) => h('label', {}, label, h('input', { type: 'number', 'data-k': k, min, max: lim, step, value: k === 'h' ? level(e.p, q) : q[k], onchange: (ev) => set((l) => { const v = ev.target.value; if (k === 'h' && (v === '' || +v === e.p.h)) delete l[i].h; else l[i][k] = v; }) })), on = A.teach && A.teach.id === e.id && A.teach.n === q.n, bad = why(e.p, q), st = h('span', { class: 'dim', 'data-at': q.n });
     p.append(h('div', { class: 'part', 'data-point': q.n }, h('div', { class: 'ph' }, h('b', {}, q.n + '.'), h('input', { 'data-k': 'name', 'aria-label': `${q.n}. pont neve`, value: q.name, maxlength: 24, onchange: (ev) => set((l) => { l[i].name = ev.target.value; }) }),
       h('button', { class: 'del', title: 'Pont törlése', 'aria-label': `${q.name} törlése`, disabled: run || e.p.points.length < 2, onclick: () => set((l) => l.splice(i, 1)) }, '✕')),
-      h('div', { class: 'pg' }, num('x', 'Előre (X)', L.pos, 0.5), num('z', 'Oldalra (Z)', L.pos, 0.5), num('rot', 'Forgatás (°)', 180, 1)),
+      h('div', { class: 'pg two' }, num('x', 'Előre (X)', L.pos, 0.5), num('z', 'Oldalra (Z)', L.pos, 0.5), num('h', 'Magasság', MAX_LEVEL, 1, 0), num('rot', 'Forgatás (°)', 180, 1)),
       W && W.on ? null : h('div', { class: 'row' }, h('button', { 'data-teach': q.n, class: on ? 'pri' : '', title: 'Kattints a képen a darabra vagy a helyre, ahová a robot álljon', onclick: () => { A.teach = on ? null : { id: e.id, n: q.n }; renderSide(); } }, on ? 'Kattints a helyére a képen (Esc: mégse)' : 'Betanítás a képen')), bad ? h('span', { class: 'bad' }, 'Nem érhető el: ' + bad + '.') : null, st));
     const f = () => { st.textContent = A.sim && A.sim.value(e.id + '.Ott' + q.n) ? 'A robot most itt áll.' : ''; }; f(); live.push(f);
   });
   p.append(h('div', { class: 'row' }, h('button', { id: 'point-add', disabled: run || e.p.points.length >= L.count, onclick: () => set((l) => { const used = new Set(l.map((c) => c.n)); let n = 1; while (used.has(n)) n++; l.push({ n, x: e.p.reach * 10, z: 0 }); }, true) }, '+ Új pont')),
-    h('p', {}, 'Az X és a Z az oszlop közepétől mért távolság voxelben (16 voxel = 1 cella). Magasságot nem kell megadni: a robot addig ereszkedik, amíg fel nem fekszik. Futó gépnél a megállt darabra kattintva a közepét tanítja be.'));
+    h('p', {}, 'Az X és a Z az oszlop közepétől mért távolság voxelben (16 voxel = 1 cella). A magasság a pont alatti felületé a padlótól mérve, például a szalag munkamagassága: a robot legfeljebb idáig ereszkedik, és a legmagasabb pont fölött is átviszi a darabot. Húzáskor nem változik. A pontok a képen is húzhatók, futó gépnél is: a megállt darab közelében a közepére ugranak. Húzás közben R: forgatás 15 fokkal.'));
   const er = h('p', { class: 'bad', id: 'robot-err' }), f = () => { const s = A.sim && A.sim.byId.get(e.id); er.textContent = s && s.err || ''; }; f(); live.push(f); p.append(er);
 }
+const dropPoint = (id, n) => { const e = elem(id); if (A.sim || e.p.points.length < 2) toast(A.sim ? 'Pontot törölni álló gépnél lehet.' : 'Az utolsó pont nem törölhető.', 'warn'); else setPoints(e, (l) => l.splice(l.findIndex((q) => q.n === n), 1)); };
 // kattintás a képen betanítás közben; darabnál a darab közepe számít
 function teach(hit) {
   const t = A.teach, e = t && elem(t.id); A.teach = null; if (!e || !hit) { renderSide(); return; }
-  const w = hit.part ? hit.part.pos : hit.point, a = e.rot * Math.PI / 2, c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), dx = w.x - e.x, dz = w.z - e.z;
-  setPoints(e, (l) => { const q = l.find((o) => o.n === t.n); if (q) { q.x = (dx * c - dz * s) * 16; q.z = (dx * s + dz * c) * 16; } });
+  setPoints(e, (l) => { const q = l.find((o) => o.n === t.n); if (q) Object.assign(q, toLocal(e, hit.part ? hit.part.pos : hit.point)); });
 }
 // a Studio címe: a webes változatnál (gyar/ alatt) és az asztali alkalmazásban ismert, különálló fájlnál nem
 const studioUrl = () => (/\/gyar\/(index\.html)?$/.test(location.pathname) ? '../' : /\/gyar\.html$/.test(location.pathname) ? 'index.html' : null);
@@ -633,8 +632,11 @@ function frame(t) {
 async function main() {
   try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
   await RAPIER.init();
-  view.hmi = A.hmi; bindMouse(); view.startControls();
-  W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
+  view.hmi = A.hmi; view.startControls();
+  // húzás közben a tulajdonságlap számai is követik a pontot
+  const moved = (e, q) => { for (const k of ['x', 'z', 'rot']) { const i = $(`#side [data-point="${q.n}"] [data-k=${k}]`); if (i && A.sel.includes(e.id)) i.value = q[k]; } };
+  G = A.grab = createGrab({ A, view, snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
+  W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
   F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioHint, openStudio, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });

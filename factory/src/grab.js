@@ -1,0 +1,65 @@
+// Mozgatás megfogva: elemek és a robot betanított pontjai. Az egér (felülnézet) és a célkereszt (séta) is ezt használja, a hívó csak azt mondja meg, hová mutat.
+// env = { A (scene, sim, undo, redo), view, snap() a visszavonáshoz, touched() változás után, toast }; mértékek cellában.
+import { pairs } from './collide.js';
+import { LIMIT, normalizeParams } from './scene.js';
+import { solve, why } from './scara.js';
+
+export const SNAP = 0.25, TURN = 15;      // elem lépése cellában, robotpont forgatása fokban
+const NEAR = 0.3;                         // ennyin belül a pont egy álló darab közepére ugrik
+const lim = (v) => Math.max(-LIMIT, Math.min(LIMIT, v)), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const axes = (e) => { const a = e.rot * Math.PI / 2; return [Math.round(Math.cos(a)), Math.round(Math.sin(a))]; };
+// a csarnok pontja az elem saját koordinátáiban, voxelben (és vissza)
+export function toLocal(e, w) { const [c, s] = axes(e), dx = w.x - e.x, dz = w.z - e.z; return { x: (dx * c - dz * s) * 16, z: (dx * s + dz * c) * 16 }; }
+export function toWorld(e, q) { const [c, s] = axes(e); return { x: e.x + (q.x * c + q.z * s) / 16, z: e.z + (q.z * c - q.x * s) / 16 }; }
+
+// Célkereszttel fogott dolog helye a padlón: lefelé nézve közelebb jön, fölfelé távolodik. Laposan nézve egy képzeletbeli
+// meredekebb síkon mozog, különben a látóhatár közelében egy apró egérmozdulattól messzire ugrana.
+export function carry(from, cam, pitch) {
+  const d = Math.hypot(from.x - cam.x, from.z - cam.z), a0 = Math.max(0.34, Math.atan2(cam.y - from.y, d)), H = d * Math.tan(a0);
+  return (c, yaw, p) => { const r = clamp(H / Math.tan(clamp(a0 + pitch - p, 0.09, 1.5)), 0.4, 12); return { x: c.x - Math.sin(yaw) * r, z: c.z - Math.cos(yaw) * r }; };
+}
+
+export function createGrab(env) {
+  const { A, view } = env, G = { on: null };
+  const elem = (id) => A.scene.elems.find((e) => e.id === id);
+  G.elems = (ids, from) => { G.on = { k: 'elem', ids, from, org: ids.map((id) => { const e = elem(id); return { e, x: e.x, z: e.z, rot: e.rot }; }), before: env.snap(), had: pairs(A.scene.elems, ids), ok: null, bad: null, dx: 0, dz: 0 }; };
+  G.mark = (id, n, from) => { const e = elem(id), q = e.p.points.find((o) => o.n === n); G.on = { k: 'mark', id, n, from, e, p0: e.p, at: toWorld(e, q), before: env.snap() }; view.setHot(G.on); aim(q); };
+  G.point = () => { const g = G.on; return g && g.k === 'mark' ? g.e.p.points.find((o) => o.n === g.n) : null; };
+  G.why = () => { const q = G.point(); return q ? why(G.on.e.p, q) : ''; };
+  // álló gépnél a kar is odafordul
+  const aim = (q) => { const g = G.on; if (!A.sim) view.poseArm(g.id, q && solve(g.e.p, q)); };
+  function setPoint(o) {
+    const g = G.on, q = G.point(), l = structuredClone(g.e.p.points); Object.assign(l.find((a) => a.n === g.n), o);
+    const p = normalizeParams(g.e.type, Object.assign({}, g.e.p, { points: l })), r = p.points.find((a) => a.n === g.n); if (r.x === q.x && r.z === q.z && r.rot === q.rot) return;
+    g.e.p = p; aim(r); view.drawMarks(); if (env.moved) env.moved(g.e, r);
+  }
+  function check() {
+    const g = G.on, bad = [...pairs(A.scene.elems, g.ids)].find(([k]) => !g.had.has(k)); g.bad = bad ? bad[1] : null;
+    if (!bad) g.ok = g.org.map((o) => [o.e.x, o.e.z, o.e.rot]); view.setBad(!!bad); view.sync(A.scene.elems);
+  }
+  // p: ahová a fogás pontja került
+  G.to = (p) => {
+    const g = G.on; if (!g || !p) return; const dx = p.x - g.from.x, dz = p.z - g.from.z;
+    if (g.k === 'elem') { const x = Math.round(dx / SNAP) * SNAP, z = Math.round(dz / SNAP) * SNAP; if (x === g.dx && z === g.dz) return; g.dx = x; g.dz = z; for (const o of g.org) { o.e.x = lim(o.x + x); o.e.z = lim(o.z + z); } check(); return; }
+    let w = { x: g.at.x + dx, z: g.at.z + dz };
+    if (A.sim) { let d = NEAR; for (const q of A.sim.parts) { const r = Math.hypot(q.pos.x - w.x, q.pos.z - w.z); if (r < d && Math.hypot(q.pos.x - q.pPos.x, q.pos.z - q.pPos.z) < 5e-4) { d = r; g.part = q; } } w = d < NEAR ? g.part.pos : w; }
+    setPoint(toLocal(g.e, w));
+  };
+  G.turn = (k = 1) => {
+    const g = G.on; if (!g) return;
+    if (g.k === 'mark') { let r = G.point().rot + k * TURN; if (r > 180) r -= 360; else if (r <= -180) r += 360; setPoint({ rot: r }); } else if (g.org.length === 1) { const e = g.org[0].e; e.rot = (e.rot + 4 - k) % 4; check(); }
+  };
+  // keep = false: minden vissza az eredeti helyére
+  G.end = (keep = true) => {
+    const g = G.on; if (!g) return; G.on = null;
+    if (g.k === 'mark') { view.poseArm(g.id, null); view.setHot(null); if (!keep) { g.e.p = g.p0; view.drawMarks(); } }
+    else {
+      view.setBad(false); const put = !keep ? g.org.map((o) => [o.x, o.z, o.rot]) : g.bad ? g.ok || g.org.map((o) => [o.x, o.z, o.rot]) : null;
+      if (put) { g.org.forEach((o, i) => { [o.e.x, o.e.z, o.e.rot] = put[i]; }); view.sync(A.scene.elems); }
+      if (keep && g.bad) env.toast(`Ide nem fér el: ${g.bad[0].name} és ${g.bad[1].name} egymásba lógna.`, 'warn');
+    }
+    if (env.snap() !== g.before) { A.undo.push(g.before); if (A.undo.length > 100) A.undo.shift(); A.redo = []; env.touched(); } else if (env.idle) env.idle();
+    if (keep && g.k === 'mark') { const s = why(g.e.p, g.e.p.points.find((o) => o.n === g.n)); if (s) env.toast(`A ${g.n}. pont itt nem érhető el: ${s}.`, 'warn'); }
+  };
+  return G;
+}

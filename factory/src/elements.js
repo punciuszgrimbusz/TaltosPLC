@@ -3,7 +3,7 @@
 // A `h` (munkamagasság, voxel) a szalag síkja; minden, ami a szalaggal dolgozik, ugyanehhez a szinthez igazodik.
 import { Vox } from './voxel.js';
 import { lampParams, lampsOf } from './lamps.js';
-import { ARM, normalizePoints, minReach, why } from './scara.js';
+import { ARM, normalizePoints, minReach, why, MAX_LEVEL, strokeOf, topOf } from './scara.js';
 
 const C = {
   frame: 0x5b6670, dark: 0x2f353a, leg: 0x474f56, belt: 0x23272b, steel: 0xaab4bc, light: 0xd3d9dc, amber: 0xf0a30a, yellow: 0xf2c200,
@@ -99,7 +99,7 @@ export function partModel(q) {
 
 const num = (key, label, def, min, max, step, unit, show) => ({ key, label, kind: 'num', def, min, max, step, unit: unit || '', show });
 const sel = (key, label, def, options) => ({ key, label, kind: 'select', def, options });
-export const MAX_LEVEL = 80;
+export { MAX_LEVEL };
 export const SLOPE_MAX = { szalag: 0.35, gorgos: 0.2 };      // emelkedés / hossz: kb. 19° és 11°
 const LEVEL = num('h', 'Munkamagasság', 16, 6, MAX_LEVEL, 1, 'voxel');
 const RAIL = (def) => sel('rail', 'Terelősín', def, { nincs: 'Nincs', bal: 'Bal oldalon', jobb: 'Jobb oldalon', ket: 'Mindkét oldalon' });
@@ -371,20 +371,20 @@ export const ELEMENTS = {
     },
   },
   scara: {
-    name: 'SCARA robot', cat: 'Beavatkozók', prefix: 'Robot', desc: 'Kétkarú felvevő és lerakó robot vákuumos megfogóval. A betanított pontok fölé a saját jelükre áll, a Le jelre leereszkedik, a Fog jelre felveszi a darabot. Két fél dobozt össze is rak: a fedél a helyén bepattan.',
-    params: [{ key: 'points', label: 'Pontok', kind: 'points', def: normalizePoints() }, num('reach', 'Kinyúlás', 2.5, 1.5, 4, 0.25, 'cella'), num('lift', 'Z-löket', 20, 10, 40, 1, 'voxel'), sel('hand', 'Kar állása', 'jobb', { jobb: 'Jobbkezes', bal: 'Balkezes' }),
+    name: 'SCARA robot', cat: 'Beavatkozók', prefix: 'Robot', desc: 'Kétkarú felvevő és lerakó robot vákuumos megfogóval, akár különböző magasságú szalagok között is. A betanított pontok fölé a saját jelükre áll, a Le jelre leereszkedik, a Fog jelre felveszi a darabot. Két fél dobozt össze is rak: a fedél a helyén bepattan.',
+    params: [{ key: 'points', label: 'Pontok', kind: 'points', def: normalizePoints() }, num('reach', 'Kinyúlás', 2.5, 1.5, 4, 0.25, 'cella'), num('lift', 'Z-löket a legmagasabb pont fölött', 20, 10, 40, 1, 'voxel'), sel('hand', 'Kar állása', 'jobb', { jobb: 'Jobbkezes', bal: 'Balkezes' }),
       num('speed', 'Csuklósebesség', 180, 30, 360, 10, '°/s'), num('zspeed', 'Emelési sebesség', 2, 0.5, 5, 0.1, 'cella/s'), LEVEL],
     signals: (p) => p.points.map((q) => Q('P' + q.n, `Menj ide: ${q.n}. ${q.name}`)).concat([Q('Le', 'Süllyesztés'), Q('Fog', 'Megfogó (vákuum)')], p.points.map((q) => I('Ott' + q.n, `Ott áll: ${q.n}. ${q.name}`)),
       [I('Fent', 'Z-tengely fent'), I('Lent', 'Z-tengely lent', { hint: 'Akkor is 1, ha a szerszám vagy a megfogott darab felfeküdt valamire.' }), I('Fogva', 'Darab megfogva'), I('Hiba', 'Robothiba', { opt: true, hint: 'Ütközne, nem éri el a pontot, vagy egyszerre több célpont kap jelet.' })]),
     size: () => [1, 1],
-    info: (p) => { const bad = p.points.map((q) => [q, why(p, q)]).filter(([, w]) => w), f = (v) => v.toFixed(2).replace('.', ',').replace(/,?0+$/, ''); return (bad.length ? 'Nem elérhető: ' + bad.map(([q, w]) => `${q.n}. ${q.name} (${w})`).join(', ') + '. ' : '') + `Az oszloptól ${f(minReach(p))} és ${f(p.reach)} cella között dolgozik. A felhúzott szerszám alja ${p.h + p.lift} voxel magasan jár, a karok ${p.h + p.lift + ARM.low} voxel fölött: ennél magasabb elem fölött nem visz át. Vízszintesen csak felhúzott Z-tengellyel indul. Süllyedéskor magától megáll, ha felfekszik valamire.`; },
+    info: (p) => { const bad = p.points.map((q) => [q, why(p, q)]).filter(([, w]) => w), f = (v) => v.toFixed(2).replace('.', ',').replace(/,?0+$/, ''); return (bad.length ? 'Nem elérhető: ' + bad.map(([q, w]) => `${q.n}. ${q.name} (${w})`).join(', ') + '. ' : '') + `Az oszloptól ${f(minReach(p))} és ${f(p.reach)} cella között dolgozik. A felhúzott szerszám alja ${topOf(p)} voxel magasan jár, a karok ${topOf(p) + ARM.low} voxel fölött: ennél magasabb elem fölött nem visz át. Vízszintesen csak felhúzott Z-tengellyel indul. Süllyedéskor magától megáll, ha felfekszik valamire, legkésőbb a pont magasságában.`; },
     build: (p) => {
-      const L = p.reach * 8, y0 = p.h + p.lift, top = y0 + ARM.low, m = new Vox(16, top, 16), a = new Vox(L + 8, ARM.lowH, 8), b = new Vox(L + 8, 11, 8), t = new Vox(4, p.lift + 20, 4);
+      const L = p.reach * 8, y0 = topOf(p), S = strokeOf(p), top = y0 + ARM.low, m = new Vox(16, top, 16), a = new Vox(L + 8, ARM.lowH, 8), b = new Vox(L + 8, 11, 8), t = new Vox(4, S + 20, 4);
       m.box(1, 0, 1, 14, 2, 14, C.dark).box(3, 2, 3, 10, Math.max(1, top - 8), 10, C.light, 0.03).cyl('y', 8, 8, 4.2, top - 6, 6, C.dark).box(3, Math.min(10, top - 10), 3, 10, 2, 10, C.orange);
       for (const x of [1, 14]) for (const z of [1, 14]) m.set(x, 2, z, C.steel);
       a.cyl('y', 4, 4, 4, 0, ARM.lowH, C.orange, 0.04).cyl('y', L + 4, 4, 4, 0, ARM.lowH, C.orange, 0.04).box(4, 0, 1, L, ARM.lowH, 6, C.orange, 0.04).box(8, ARM.lowH - 1, 3, L - 8, 1, 2, C.dark);
       b.cyl('y', 4, 4, 4, 0, ARM.upH, C.light, 0.03).cyl('y', L + 4, 4, 4, 0, ARM.upH, C.light, 0.03).box(4, 0, 1, L, ARM.upH, 6, C.light, 0.03).box(2, ARM.upH, 1, Math.max(4, L - 4), 5, 6, C.light, 0.03).box(2, ARM.upH + 5, 2, Math.max(4, L - 4), 1, 4, C.orange, 0.03);
-      t.box(1, 3, 1, 2, p.lift + 17, 2, C.steel, 0.04).box(0, 2, 0, 4, 1, 4, C.blue).box(1, 1, 1, 2, 1, 2, C.dark).box(0, 0, 0, 4, 1, 4, C.black).box(1, p.lift + 19, 1, 2, 1, 2, C.dark);
+      t.box(1, 3, 1, 2, S + 17, 2, C.steel, 0.04).box(0, 2, 0, 4, 1, 4, C.blue).box(1, 1, 1, 2, 1, 2, C.dark).box(0, 0, 0, 4, 1, 4, C.black).box(1, S + 19, 1, 2, 1, 2, C.dark);
       // arm: 1 = az oszlopon forduló alsó kar, 2 = a végén a felső, 3 = az orsó a megfogóval
       return [g('fix', m, -8, 0, -8), g('kar1', a, -4, top, -4, { arm: 1 }), g('kar2', b, -4, y0 + ARM.up, -4, { arm: 2 }), g('orso', t, -2, y0, -2, { arm: 3 }),
         g('ledFog', cube(2, 2, 1, C.green, 0), L - 1, y0 + ARM.up + 1, 4, { arm: 2, glow: C.green }), g('ledHiba', cube(1, 2, 4, C.red, 0), 5, Math.max(4, top - 12), -2, { glow: C.red })];
