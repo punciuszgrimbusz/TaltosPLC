@@ -3,8 +3,9 @@
 import { ELEMENTS } from '../elements.js';
 import { THICK } from '../fal/rope.js';
 import { boardOf, itemOf, leaves, portOf, portPos, plugNo, sideOf } from '../fal/model.js';
+import { isPlate } from './mount.js';
 import { code, normalOf, onPlate, upright, vertical } from './tray.js';
-import { BASE, INNER, UNDER, cabinetOf, fromPanel, isCabinet, spin, toPanel } from './place.js';
+import { BASE, cabinetOf, fromPanel, isCabinet, spin, toPanel } from './place.js';
 
 const G = 0.25, N = 161, HALF = 20, FLOOR = -BASE * 1000, LANE = 0.026, FOOT = 470;      // rács (cella), sávköz, a szekrény előtti sáv (mm)
 const cell = (v) => Math.max(0, Math.min(N - 1, Math.round((v + HALF) / G))), pos = (i) => i * G - HALF;
@@ -18,30 +19,37 @@ const wideOf = (kind) => HOLE[kind] || 24;
 function glands(s) {
   const doc = s.panel, out = new Map(), rows = new Map();
   for (const c of fieldCables(s)) for (const e of ['a', 'b']) {
-    const b = sideOf(doc, c[e]), p = b && portPos(doc, c[e], plugNo(doc, c, e)); if (!p) continue; const g = c['g' + e], side = g ? g[0] : 'alul', key = b.k + side; if (!rows.has(key)) rows.set(key, { b, side, l: [] });
-    rows.get(key).l.push({ id: c.id + e, at: g ? g[1] : p.x - b.x0 + (p.dir[0] || 0) * 25, fix: !!g, w: wideOf((portOf(doc, c[e]) || {}).kind) });
+    const b = sideOf(doc, c[e]), p = b && portPos(doc, c[e], plugNo(doc, c, e)); if (!p) continue; const g = c['g' + e], side = g && (g[0] !== 'felul' || b.open) ? g[0] : b.open && upward(s, c, e) ? 'felul' : 'alul', key = b.k + side; if (!rows.has(key)) rows.set(key, { b, side, l: [] });
+    rows.get(key).l.push({ id: c.id + e, at: g && g[0] === side ? g[1] : p.x - b.x0 + (p.dir[0] || 0) * 25, fix: !!g && g[0] === side, w: wideOf((portOf(doc, c[e]) || {}).kind) });
   }
   for (const { b, side, l } of rows.values()) {
-    const lo = side === 'alul' ? -b.w / 2 + 20 : INNER + 40, hi = side === 'alul' ? b.w / 2 - 20 : b.h - 20, done = [], fits = (x, w) => x - w / 2 >= lo && x + w / 2 <= hi && done.every((q) => Math.abs(q.at - x) >= (q.w + w) / 2);
+    const flat = side === 'alul' || side === 'felul', lo = flat ? -b.w / 2 + 20 : b.inner + (b.open ? 10 : 40), hi = flat ? b.w / 2 - 20 : b.h - 20, done = [], fits = (x, w) => x - w / 2 >= lo && x + w / 2 <= hi && done.every((q) => Math.abs(q.at - x) >= (q.w + w) / 2);
     l.sort((p, q) => q.fix - p.fix || p.at - q.at || (p.id < q.id ? -1 : 1));
     for (const q of l) { const x = Math.round(Math.max(lo + q.w / 2, Math.min(hi - q.w / 2, q.at))); let at = x; for (let k = 0; k < 800 && !fits(at, q.w); k++) at = x + (k & 1 ? -1 : 1) * ((k >> 1) + 1) * 4; done.push({ at, w: q.w }); out.set(q.id, { b, side, at, w: q.w }); }
   }
   return out;
 }
+// Kis szerelőlap és a mellette lévő gépelem (vagy másik lap) közt a kábel nem megy le a padlóra: közvetlenül lóg át
+const NEAR = 1600, endPos = (doc, c, e) => { const b = sideOf(doc, c[e]), p = portPos(doc, c[e], plugNo(doc, c, e)); return p && (b && b.out ? b.out([p.x, p.y, p.z]) : [p.x, p.y, p.z]); };
+export function direct(s, c) {
+  const doc = s.panel, A = sideOf(doc, c.a), B = sideOf(doc, c.b); if (!(A && A.open || B && B.open) || A && !A.open || B && !B.open) return false;
+  const a = endPos(doc, c, 'a'), b = endPos(doc, c, 'b'); return !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < NEAR;
+}
+const upward = (s, c, e) => { if (!direct(s, c)) return false; const b = sideOf(s.panel, c[e]), q = endPos(s.panel, c, e === 'a' ? 'b' : 'a'); return q[1] / 1000 + BASE > b.base + b.h / 1000 - 0.05; };
 const memo = new WeakMap();      // jelenetenként a legutóbbi kiosztás
 export function glandMap(s) {
-  const doc = s.panel, key = doc.items.map((i) => [i.id, i.x, i.y, i.rot, JSON.stringify(i.p)].join()).join(';') + doc.cables.map((c) => [c.id, c.a, c.b, c.ga, c.gb].join()).join(';') + (doc.boards || []).map((b) => [b.k, b.w, b.h].join()).join(';') + (doc.field || []).length; let m = memo.get(s); if (!m || m.key !== key) memo.set(s, m = { key, map: glands(s) }); return m.map;
+  const doc = s.panel, key = doc.items.map((i) => [i.id, i.x, i.y, i.rot, JSON.stringify(i.p)].join()).join(';') + doc.cables.map((c) => [c.id, c.a, c.b, c.ga, c.gb].join()).join(';') + (doc.boards || []).map((b) => [b.k, b.w, b.h, ...(b.open ? [b.base, b.e.x, b.e.z, b.e.rot] : [])].join()).join(';') + (doc.field || []).length + ((doc.boards || []).some((b) => b.open) ? s.elems.map((e) => [e.x, e.z, e.rot, e.p.h, e.p.stroke, e.p.len].join()).join(';') : ''); let m = memo.get(s); if (!m || m.key !== key) memo.set(s, m = { key, map: glands(s) }); return m.map;
 }
 // a furat a saját lapja rendszerében; dir: befelé mutat
 export function gland(s, c, end) {
-  const g = glandMap(s).get(c.id + end); if (!g) return null; const { b, side, at } = g, k = side === 'bal' ? -1 : side === 'jobb' ? 1 : 0;
-  return { x: b.x0 + (k ? k * (b.w / 2 + 20) : at), y: k ? at : INNER + 10, z: 75, dir: k ? [-k, 0, 0] : [0, 1, 0], kind: portOf(s.panel, c[end]).kind, side: null, gland: true, wall: side, at };
+  const g = glandMap(s).get(c.id + end); if (!g) return null; const { b, side, at } = g, k = side === 'bal' ? -1 : side === 'jobb' ? 1 : 0, up = side === 'felul';
+  return { x: b.x0 + (k ? k * (b.w / 2 + 20) : at), y: k ? at : up ? b.h - 10 : b.inner + 10, z: 75, dir: k ? [-k, 0, 0] : [0, up ? -1 : 1, 0], kind: portOf(s.panel, c[end]).kind, side: null, gland: true, wall: side, at };
 }
 
 // ---- nyomvonal a padló rácsán ----
 function grid(s) {
   const cost = new Float32Array(N * N).fill(1), put = (e, w, m) => { const [a, b] = footprint(e), x0 = cell(e.x - a / 2 - m + G / 2 - 0.01), x1 = cell(e.x + a / 2 + m - G / 2 + 0.01), z0 = cell(e.z - b / 2 - m + G / 2 - 0.01), z1 = cell(e.z + b / 2 + m - G / 2 + 0.01); for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) cost[z * N + x] = w; };
-  for (const e of s.elems) if (!ELEMENTS[e.type].tray) put(e, isCabinet(e) ? 12 : 4, isCabinet(e) ? 0 : 0.05);
+  for (const e of s.elems) if (isPlate(e)) { if (!e.on) put(e, 2, 0); } else if (!ELEMENTS[e.type].tray) put(e, isCabinet(e) ? 12 : 4, isCabinet(e) ? 0 : 0.05);
   // csatorna: a padlón lévő a padló olcsó sávja, a magasabban lévő külön réteg a saját magasságával; a függőleges elem köti össze őket
   const high = new Map(), mark = (x, z, h, e) => { const q = cell(z) * N + cell(x); if (h > 0) { const o = high.get(q) || { h: 0 }; o.h = Math.max(h, o.h); if (upright(e) && (!o.e || !vertical(e))) o.e = e; high.set(q, o); } else cost[q] = 0.25; };
   // a csatorna a teljes hosszán járható; a fél méteres idomok (sarok, elágazás, függőleges) mindkét irányban, hogy a szomszédhoz csatlakozzanak
@@ -96,26 +104,33 @@ function smooth(P, r) {
 }
 // egy kábel két vége a szekrényeken kívül: { pts: a csatlakozótól / furattól a padlóig (mm), foot: a padlópont a világban, p }
 function ends(s, cab, c, n) {
-  const doc = s.panel, kind = (portOf(doc, c.a) || {}).kind, r = 1.5 * (kind === 'air' ? 5 : THICK[kind] || 4), lane = n % 12, y = FLOOR + r + 1 + (Math.floor(n / 12) % 3) * 9, foot = (q) => { const w = fromPanel(cab, q); return [w[0], w[2]]; };
+  const near = direct(s, c), doc = s.panel, kind = (portOf(doc, c.a) || {}).kind, r = 1.5 * (kind === 'air' ? 5 : THICK[kind] || 4), lane = n % 12, y = FLOOR + r + 1 + (Math.floor(n / 12) % 3) * 9, foot = (q) => { const w = fromPanel(cab, q); return [w[0], w[2]]; };
   const one = (e) => {
     const b = sideOf(doc, c[e]);
     if (b) {
-      const g = gland(s, c, e), z = FOOT + lane * 9; if (!g) return null; const out = b.out || ((q) => q), low = FLOOR - (b.base - BASE) * 1000 + (y - FLOOR), k = g.wall === 'bal' ? -1 : 1, X = g.x + k * (215 + lane * 7);
-      const pts = (g.wall === 'alul' ? [[g.x, g.y, g.z], [g.x, UNDER - 40, g.z], [g.x, low, g.z + 30], [g.x, low, z]] : [[g.x, g.y, g.z], [X, g.y, g.z], [X, low, g.z]]).map(out); return { pts, foot: foot(pts[pts.length - 1]), dir: b.dir ? b.dir(g.dir) : g.dir };
+      const g = gland(s, c, e), z = (b && b.open ? 130 : FOOT) + lane * 9; if (!g) return null; const out = b.out || ((q) => q), low = FLOOR - (b.base - BASE) * 1000 + (y - FLOOR), k = g.wall === 'bal' ? -1 : 1, X = g.x + k * ((b.open ? 90 : 215) + lane * 7);
+      if (near) { const o = [g.x - g.dir[0] * 85, g.y - g.dir[1] * 85, g.z]; return { pts: [[g.x, g.y, g.z], o].map(out), foot: null, dir: b.dir ? b.dir(g.dir) : g.dir }; }
+      const pts = (g.wall === 'alul' ? [[g.x, g.y, g.z], [g.x, b.under - 40, g.z], [g.x, low, g.z + 30], [g.x, low, z]] : g.wall === 'felul' ? [[g.x, g.y, g.z], [g.x, b.h + 100 + lane * 6, g.z], [g.x, b.h + 100 + lane * 6, z], [g.x, low, z]] : [[g.x, g.y, g.z], [X, g.y, g.z], [X, low, g.z]]).map(out); return { pts, foot: foot(pts[pts.length - 1]), dir: b.dir ? b.dir(g.dir) : g.dir };
     }
-    const p = portPos(doc, c[e]); if (!p) return null; const d = p.dir, f = d[1] ? p.fall || [0, 1] : [d[0], d[2]], k = (d[1] ? 230 : 60) + lane * 7, x = p.x + f[0] * k, z = p.z + f[1] * k, up = p.y + d[1] * 45; return { p, dir: d, pts: [[p.x, p.y, p.z], ...(d[1] ? [[p.x, up, p.z]] : []), [x, d[1] ? up : p.y, z], [x, y, z]], foot: foot([x, y, z]) };
+    const p = portPos(doc, c[e]); if (!p) return null; const d = p.dir; if (near) return { p, dir: d, pts: [[p.x, p.y, p.z], [p.x + d[0] * 50, p.y + d[1] * 50, p.z + d[2] * 50]], foot: null };
+    const f = d[1] ? p.fall || [0, 1] : [d[0], d[2]], k = (d[1] ? 230 : 60) + lane * 7, x = p.x + f[0] * k, z = p.z + f[1] * k, up = p.y + d[1] * 45; return { p, dir: d, pts: [[p.x, p.y, p.z], ...(d[1] ? [[p.x, up, p.z]] : []), [x, d[1] ? up : p.y, z], [x, y, z]], foot: foot([x, y, z]) };
   };
-  const A = one('a'), B = one('b'); return A && B ? { A, B, r, y, lane, kind } : null;
+  const A = one('a'), B = one('b'); return A && B ? { A, B, r, y, lane, kind, near } : null;
 }
 // Elrendezés: a megadott (vagy minden) kábel derékszögű nyomvonala a padlón és a csatornákban
 export function neatWay(s, ids) {
   const cab = cabinetOf(s), map = grid(s), { cost } = map, bundle = new Set(); let done = 0; if (!cab) return 0;
   fieldCables(s).forEach((c, n) => {
-    if (ids && !ids.includes(c.id)) return; const q = ends(s, cab, c, n); if (!q) return; const { A, B } = q, path = search(map, [cell(A.foot[0]), cell(A.foot[1])], [cell(B.foot[0]), cell(B.foot[1])]) || [];
+    if (ids && !ids.includes(c.id)) return; const q = ends(s, cab, c, n); if (!q) return; if (q.near) { c.way = []; done++; return; } const { A, B } = q, path = search(map, [cell(A.foot[0]), cell(A.foot[1])], [cell(B.foot[0]), cell(B.foot[1])]) || [];
     c.way = path.length > 1 ? plates(corners(path, (q.lane - 5.5) * LANE, A.foot, B.foot), map.high, (q.lane - 5.5) * LANE) : []; if (!c.way.length) c.way = [[(A.foot[0] + B.foot[0]) / 2, (A.foot[1] + B.foot[1]) / 2]]; done++;
     for (const [x, z, h] of path) { const v = z * N + x; if (!h && cost[v] > 0.3 && cost[v] <= 1 && !bundle.has(v)) { bundle.add(v); cost[v] = 0.6; } }
   });
   return done;
+}
+// két közeli csatlakozó közt lógó kábel: a kilépő irányokba induló ív, belógással
+function hang(P, Q, slack, floor) {
+  const a = P[1], b = Q[1], u = [0, 1, 2].map((k) => P[1][k] - P[0][k]), v = [0, 1, 2].map((k) => Q[1][k] - Q[0][k]), L = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), d = L * 0.4 + 40, n = (w) => { const l = Math.hypot(...w) || 1; return w.map((q) => q / l * d); }, U = n(u), W = n(v), m = Math.max(6, Math.min(24, Math.round(L / 50)));
+  return Array.from({ length: m }, (_, i) => { const t = (i + 1) / (m + 1), s = 1 - t, q = [0, 1, 2].map((k) => s * s * s * a[k] + 3 * s * s * t * (a[k] + U[k]) + 3 * s * t * t * (b[k] + W[k]) + t * t * t * b[k]); q[1] = Math.max(floor, q[1] - 4 * s * t * (20 + slack * 2)); return q; });
 }
 const top = (h) => (h > 0 ? h * 1000 + 62 : 0);      // a csatorna fenéklemezének teteje
 // → Map: '<kábel>~' → álló kábelszakasz (a rope.js alakjában); way: a töréspontok, at: a sorszámuk a pontok közt (a képhez és a megfogáshoz)
@@ -124,10 +139,11 @@ export function routes(s, only) {
   const doc = s.panel, cab = cabinetOf(s), out = new Map(), old = doc.routes; if (!cab) return out;
   fieldCables(s).forEach((c, n) => {
     if (only && old && !only.includes(c.id)) { const w = old.get(c.id + '~'); if (w) { out.set(w.id, w); return; } }
-    const q = ends(s, cab, c, n); if (!q) return; const { A, B, r, y, lane, kind } = q, way = c.way || [], a = A.pts[A.pts.length - 1], b = B.pts[B.pts.length - 1]; let W = way.map(([x, z, h, k]) => { const p = toPanel(cab, [x, k ? h : 0, z]); return Object.assign([p[0], k ? p[1] : y + top(h), p[2]], { run: k > 10 }); }), mid = W;
+    const q = ends(s, cab, c, n); if (!q) return; const { A, B, r, y, lane, kind, near } = q, way = c.way || [], a = A.pts[A.pts.length - 1], b = B.pts[B.pts.length - 1]; let W = way.map(([x, z, h, k]) => { const p = toPanel(cab, [x, k ? h : 0, z]); return Object.assign([p[0], k ? p[1] : y + top(h), p[2]], { run: k > 10 }); }), mid = W;
     if (W.length) { mid = []; let l = a; for (const p of [...W, b]) { if (Math.abs(p[1] - l[1]) > 20 && Math.hypot(p[0] - l[0], p[2] - l[2]) > 2) mid.push(l.run ? [l[0], p[1], l[2]] : p.run || p[1] > l[1] ? [p[0], l[1], p[2]] : [l[0], p[1], l[2]]); if (p !== b) mid.push(p); l = p; } }
+    else if (near) mid = hang(A.pts, B.pts, c.slack, y);
     else { const dx = b[0] - a[0], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1, k = Math.max(3, Math.min(24, Math.round(L / 300))), amp = Math.min(L * 0.25, (60 + c.slack * 9) * (lane & 1 ? -1 : 1) * (1 + (lane % 5) * 0.18)); mid = Array.from({ length: k }, (_, i) => { const t = (i + 1) / (k + 1), w = amp * Math.sin(t * Math.PI) * Math.sin(t * Math.PI * (1 + Math.min(3, L / 2500)) + lane); return [a[0] + dx * t - dz / L * w, y, a[2] + dz * t + dx / L * w]; }); }
-    const P = smooth([...A.pts, ...mid, ...B.pts.slice().reverse()], way.length ? 45 : 200), nor = way.map((w) => { if (!w[3]) return null; const n = normalOf(w[3]), [x, z] = spin(-cab.rot, n[0], n[2]); return [x, 0, z]; }), key = JSON.stringify([P.map((p) => p.map(Math.round)), r]), was = old && old.get(c.id + '~'); if (was && was.key === key) { was.way = way; was.nor = nor; was.own = way.length > 0; out.set(was.id, was); return; }
+    const P = smooth([...A.pts, ...mid, ...B.pts.slice().reverse()], way.length ? 45 : near ? 30 : 200), nor = way.map((w) => { if (!w[3]) return null; const n = normalOf(w[3]), [x, z] = spin(-cab.rot, n[0], n[2]); return [x, 0, z]; }), key = JSON.stringify([P.map((p) => p.map(Math.round)), r]), was = old && old.get(c.id + '~'); if (was && was.key === key) { was.way = way; was.nor = nor; was.own = way.length > 0; out.set(was.id, was); return; }
     const pos = new Float64Array(P.length * 3), rest = new Float64Array(P.length - 1), pin = new Uint8Array(P.length), at = W.map((w) => { let m = 0, bd = 1e9; P.forEach((p, i) => { const d = Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]); if (d < bd) { bd = d; m = i; } }); return m; });
     P.forEach((p, i) => { pos.set(p, i * 3); if (i) rest[i - 1] = Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1], p[2] - P[i - 1][2]); });
     const fa = !!A.p, fb = !!B.p;

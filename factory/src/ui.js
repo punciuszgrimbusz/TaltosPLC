@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.19.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.20.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -72,7 +72,7 @@ const assign = (list) => { if (!A.mester) Sc.assignFree(A.scene, list, pinList()
 function touched() { A.dirty = true; view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); autosave(); }
 // módosítás ütközésvizsgálattal: ha új ütközés jönne létre, visszaáll. A már meglévő átfedés (régi jelenet) nem akadály.
 function tryChange(ids, fn, check) {
-  const s = snap(), had = pairs(A.scene.elems, ids); fn();
+  const s = snap(), own = ids; if (A.mester) ids = ids.concat(M.riders(ids)); const had = pairs(A.scene.elems, ids); fn(); if (A.mester) M.settle(own);
   const bad = [...pairs(A.scene.elems, ids)].find(([k]) => !had.has(k));
   if (bad) { restore(s); view.sync(A.scene.elems); render(); const [a, b] = bad[1]; toast(`Nem fér el: ${a.name} és ${b.name} egymásba lógna.`, 'warn'); return false; }
   const why = check && check(); if (why) { restore(s); view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); toast(why, 'warn'); return false; }
@@ -233,7 +233,7 @@ function startPlace(type, src) {
   A.place = src ? { type: src.type, ...(src.fit ? { fit: src.fit } : {}), p: structuredClone(src.p), rot: src.rot, io: {}, x: 0, z: 0, visible: false } : { type, p: defaultParams(type), rot: 0, x: 0, z: 0, visible: false };
   // új elem a kijelölt (vagy utoljára lerakott) elem munkamagasságán
   // (járószintnél a legutóbbi járószintén, így a lépcső, a híd és a pódium magától egy szintbe kerül)
-  for (const k of ['h', 'top']) if (!src && k in A.place.p) { const d = ELEMENTS[type], ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && k in e.p && !ELEMENTS[e.type].tray === !d.tray && (k === 'h' || ELEMENTS[e.type].cat === d.cat)); if (ref) A.place.p = Sc.normalizeParams(type, Object.assign({}, A.place.p, { [k]: ref.p[k] })); }
+  for (const k of ['h', 'top']) if (!src && k in A.place.p) { const d = ELEMENTS[type], ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && k in e.p && !ELEMENTS[e.type].tray === !d.tray && !ELEMENTS[e.type].plate === !d.plate && (k === 'h' || ELEMENTS[e.type].cat === d.cat)); if (ref) A.place.p = Sc.normalizeParams(type, Object.assign({}, A.place.p, { [k]: ref.p[k] })); }
   A.sel = []; view.select([]); render();
 }
 function cancelPlace() { if (!A.place) return; A.place = null; view.setBad(false); view.setGhost(null); render(); }
@@ -249,7 +249,7 @@ function checkPlace() { A.place.hit = hits(A.place, A.scene.elems)[0] || null; v
 function putPlace(keep) {
   const g = A.place; if (!g || !g.visible) return;
   if (g.hit) { toast(`Itt nem fér el: ütközik ezzel: ${g.hit.name}.`, 'warn'); return; }
-  change(() => { const e = Sc.createElem(A.scene, g.type, g.x, g.z, g.rot, g.p); if (A.mester) e.fit = Object.assign({}, g.fit); A.scene.elems.push(e); assign([e]); A.sel = [e.id]; });
+  change(() => { const e = Sc.createElem(A.scene, g.type, g.x, g.z, g.rot, g.p); if (A.mester) { e.fit = Object.assign({}, g.fit); if (g.on) e.on = Object.assign({}, g.on); } A.scene.elems.push(e); assign([e]); A.sel = [e.id]; });
   A.tab = 'elem'; if (!keep) { A.place = null; view.setGhost(null); } else checkPlace(); view.select(A.sel); render();
 }
 function select(ids) { A.teach = null; if (A.mester) M.F.sel = null; A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
@@ -259,7 +259,7 @@ function rotate() {
   const es = A.sel.map(elem), cx = grid(es.reduce((s, e) => s + e.x, 0) / es.length, SNAP), cz = grid(es.reduce((s, e) => s + e.z, 0) / es.length, SNAP);
   tryChange(A.sel, () => es.forEach((e) => { const dx = e.x - cx, dz = e.z - cz; if (es.length > 1) { e.x = lim(cx - dz); e.z = lim(cz + dx); } e.rot = (e.rot + 3) % 4; }));
 }
-function remove() { if (A.sim || !A.sel.length) return; if (A.mester && A.sel.some(M.isCab)) { toast('A gépszekrény nem törölhető: ebbe fut be a gép összes kábele.', 'warn'); A.sel = A.sel.filter((i) => !M.isCab(i)); if (!A.sel.length) { view.select([]); render(); return; } } change(() => { A.scene.elems = A.scene.elems.filter((e) => !A.sel.includes(e.id)); A.sel = []; }); view.select([]); render(); }
+function remove() { if (A.sim || !A.sel.length) return; if (A.mester && A.sel.some(M.isCab)) { toast('A gépszekrény nem törölhető: ebbe fut be a gép összes kábele.', 'warn'); A.sel = A.sel.filter((i) => !M.isCab(i)); if (!A.sel.length) { view.select([]); render(); return; } } change(() => { A.scene.elems = A.scene.elems.filter((e) => !A.sel.includes(e.id)); A.sel = []; if (A.mester) M.settle([]); }); view.select([]); render(); }
 function paste(list) {
   if (A.mester && list) list = list.filter((e) => !ELEMENTS[e.type].max);
   if (A.sim || !list || !list.length) return;
@@ -270,7 +270,7 @@ function paste(list) {
     if (list.every((s) => Math.abs(s.x + dx) <= Sc.LIMIT && Math.abs(s.z + dz) <= Sc.LIMIT && !hits({ type: s.type, p: s.p, rot: s.rot, x: s.x + dx, z: s.z + dz }, A.scene.elems).length)) { off = [dx, dz]; break; }
   }
   if (!off) { toast('Nincs elég szabad hely a másolatnak.', 'warn'); return; }
-  change(() => { A.sel = list.map((s) => { const e = Sc.createElem(A.scene, s.type, s.x + off[0], s.z + off[1], s.rot, structuredClone(s.p)); if (A.mester) e.fit = Object.assign({}, s.fit); A.scene.elems.push(e); assign([e]); return e.id; }); });
+  change(() => { A.sel = list.map((s) => { const e = Sc.createElem(A.scene, s.type, s.x + off[0], s.z + off[1], s.rot, structuredClone(s.p)); if (A.mester) e.fit = Object.assign({}, s.fit); A.scene.elems.push(e); assign([e]); return e.id; }); if (A.mester) M.copied(list, A.sel); });
   view.select(A.sel); render();
 }
 function nudge(dx, dz) { tryChange(A.sel, () => A.sel.map(elem).forEach((e) => { e.x = lim(e.x + dx); e.z = lim(e.z + dz); })); }
@@ -428,7 +428,7 @@ function setParam(e, key, v) {
 function paneElem(p) {
   const e = A.sel.length === 1 && elem(A.sel[0]), run = !!A.sim;
   if (A.sel.length > 1) { p.append(h('h2', {}, `${A.sel.length} elem kijelölve`), h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste(A.sel.map(elem)) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
-    const lv = A.sel.map(elem).filter((x) => 'h' in x.p && !ELEMENTS[x.type].tray);
+    const lv = A.sel.map(elem).filter((x) => 'h' in x.p && !ELEMENTS[x.type].tray && !ELEMENTS[x.type].plate);
     if (lv.length) p.append(h('label', { class: 'f' }, 'Munkamagasság', h('span', { class: 'u' }, h('input', { type: 'number', id: 'sel-h', min: 6, max: MAX_LEVEL, step: 1, disabled: run, value: lv.every((x) => x.p.h === lv[0].p.h) ? lv[0].p.h : '', placeholder: 'eltérő', onchange: (ev) => { const v = ev.target.value; if (v !== '') tryChange(A.sel, () => lv.forEach((x) => { x.p = Sc.normalizeParams(x.type, Object.assign({}, x.p, { h: v })); })); } }), h('span', {}, 'voxel'))));
     return;
   }
@@ -623,7 +623,7 @@ function render() {
   if (W.on) { view.grid.visible = !A.sim; renderSide(); return; }      // séta közben a panelek rejtve vannak, kilépéskor frissülnek
   renderTop(); renderCat(); renderSide(); renderIo();
   view.grid.visible = !A.sim; $('#stage').className = A.place ? 'place' : '';
-  $('#hint').textContent = A.place ? `${ELEMENTS[A.place.type].name}: kattints a helyére. R: forgatás, Shift + kattintás: több egymás után, Esc: mégse` : '';
+  $('#hint').textContent = A.place ? ELEMENTS[A.place.type].tip || `${ELEMENTS[A.place.type].name}: kattints a helyére. R: forgatás, Shift + kattintás: több egymás után, Esc: mégse` : '';
   document.title = (A.dirty ? '* ' : '') + A.scene.name + (A.mester ? ' – Mester mód' : '') + ' – Táltos Gyár';
 }
 
@@ -680,11 +680,11 @@ async function main() {
   await RAPIER.init();
   view.hmi = A.hmi; view.startControls();
   const falEnv = { h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioHint, openStudio, growHint, paneHmi, logo, worlds, snd };
-  const menv = { A, view, h, $, toast, snd, cancelPlace, dragging: () => false, walk: () => W, grab: () => G, fal: falEnv, hall: { touched, push, autosave, render, renderSide, renderCat, select, change, paint } };
+  const menv = { A, view, h, $, toast, snd, cancelPlace, dragging: () => false, walk: () => W, grab: () => G, fal: falEnv, hall: { touched, push, autosave, render, renderSide, renderCat, select, change, paint, free: (id, fn) => tryChange([id], fn) } };
   M = createMesterUi(menv); M.env = menv; M.problems = () => M.F.problemList();
   // húzás közben a tulajdonságlap számai is követik a pontot
   const moved = (e, q) => { for (const k of ['x', 'z', 'rot']) { const i = $(`#side [data-point="${q.n}"] [data-k=${k}]`); if (i && A.sel.includes(e.id)) i.value = q[k]; } };
-  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
+  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();

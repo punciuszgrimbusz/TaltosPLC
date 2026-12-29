@@ -1,4 +1,4 @@
-# Mester mód, szerelés: hengerérzékelő a löket mentén, kábelbilincs a kábelcsatornában, oldalára szerelt csatorna a falon, törlés séta közben, kiégett táp.
+# Mester mód, szerelés: hengerérzékelő a löket mentén, kábelbilincs a kábelcsatornában, oldalára szerelt csatorna a falon, kis szerelőlap más elemeken, törlés séta közben, kiégett táp.
 # Futtatás: (cd factory && npm ci && npm run build) && python3 tests/ui_mester_szereles.py [kimeneti_mappa]
 import sys, os, json
 from playwright.sync_api import sync_playwright
@@ -66,6 +66,31 @@ with sync_playwright() as p:
     # kiégett tápegység: sehol nincs áram, a táp jelölve, cserével helyreáll
     load('m-valogato'); r = ev('''() => { const F = G.mester.F, t = F.doc.items.find((i) => i.type === "tap"); t.sw.be = true; const go = () => { for (let i = 0; i < 5; i++) F.sim.step(); return F.sim.volt(t.id + '.L1'); }, a = go(); F.sim.burnt.add(t.id); const b = go(); G.draw(0.02); F.sel = { k: 'elem', id: t.id }; F.render(); return [a, b, F.view.items.get(t.id).soot.visible]; }'''); check(r[0] == 1 and r[1] != 1 and r[2], 'kiégett táp: nincs 24 V, és látszik rajta: ' + json.dumps(r))
     check('kiégett' in pg.inner_text('#io'), 'az Ellenőrzés megmondja az okát'); pg.click('#tap-new'); r = ev('''() => { const F = G.mester.F, t = F.doc.items.find((i) => i.type === "tap"); for (let i = 0; i < 5; i++) F.sim.step(); G.draw(0.02); return [F.sim.volt(t.id + '.L1'), F.view.items.get(t.id).soot.visible]; }'''); check(r == [1, False], 'csere után van áram: ' + json.dumps(r))
+
+    # kis szerelőlap: egy szalag lábára célozva odasimul, vele együtt mozog, és közvetlenül kábelezhető a mellette lévő gépelemhez
+    ev('(() => { const s = G.A.scene; s.elems = s.elems.filter((e) => e.type === "kapcsoloszekreny"); G.touched(); })()'); pg.click('[data-pal=gep]')
+    ev('cam([0.4, 2.2, 7], [0, 0.6, 3])'); e = place('henger', 0, 3); hid = e['id']; got = lambda i: ev('(i) => G.A.scene.elems.find((e) => e.id === i)', i)
+    face = '''(i) => { const e = G.A.scene.elems.find((q) => q.id === i), V3 = G.view.cam.position.constructor, r = G.view.r.domElement.getBoundingClientRect(), v = []; for (let y = 0.4; y < 0.9; y += 0.04) for (let x = -0.9; x < 0.9; x += 0.04) { const w = new V3(e.x + x, y, e.z + 0.2).project(G.view.cam), ev = { clientX: r.left + (w.x + 1) / 2 * r.width, clientY: r.top + (1 - w.y) / 2 * r.height }, a = G.view.pick(ev); if (a && a.id === i && a.n && a.n.z > 0.98) v.push([ev.clientX, ev.clientY]); } return v[v.length >> 1]; }'''
+    P = ev(face, hid); pg.click('#cat [data-type=szerelolap]'); go(P); check('henger állványára' in hint(), 'súgó lerakáskor: ' + hint()); shot('szer_9_lap'); click(P); q = ev(last); pg.keyboard.press('Escape'); pid = q['id']
+    check(q['type'] == 'szerelolap' and (q.get('on') or {}).get('id') == hid and q['p']['tarto'] == 'fal', 'a lap a henger állványára került: ' + json.dumps([q['x'], q['z'], q['rot'], q['p'], q.get('on')])); draw(); shot('szer_9_lap_fenn')
+    ev('(i) => G.select([i])', pid); draw(); check(pg.is_visible('#plate-off'), 'a tulajdonságoknál látszik, mire van szerelve')
+    # szelep rá, két cső a hengerhez
+    r = ev('''([p, h]) => { const F = G.mester.F, Mo = F.model, e = G.A.scene.elems.find((q) => q.id === p), v = Object.assign(Mo.createItem(F.doc, 'sz32tek', e.slot * Mo.STRIDE, 190, 0), { name: 'V1' }); F.doc.items.push(v); Mo.connect(F.doc, [v.id, '2'], [h, 'A']); G.touched(); return [...F.doc.routes.values()].map((r) => { let m = 1e9; for (let i = 0; i < r.n; i++) m = Math.min(m, r.pos[i * 3 + 1]); return Math.round(m) + 600; }); }''', [pid, hid])
+    check(len(r) == 1 and min(r) > 150, 'a cső a lapról közvetlenül a hengerre lóg, nem a padlón fut: ' + json.dumps(r)); draw(); ev('cam([1.4, 1.7, 5.4], [-0.1, 0.7, 3])'); shot('szer_9_csovek')
+    # a hordozóval együtt mozog és fordul, visszavonható
+    a = got(pid); ev('(i) => { G.select([i]); }', hid); pg.keyboard.press('ArrowRight'); draw(); h1, a1 = got(hid), got(pid); check(h1['x'] != e['x'] and abs((a1['x'] - a['x']) - (h1['x'] - e['x'])) < 1e-6, 'a henger tolásakor a lap vele megy')
+    pg.keyboard.press('r'); draw(); a2 = got(pid); check(a2['rot'] == (a1['rot'] + 3) % 4 and a2.get('on'), 'elforgatáskor is rajta marad: ' + json.dumps([a2['x'], a2['z'], a2['rot']])); shot('szer_9_forgatva')
+    pg.keyboard.press('Control+z'); pg.keyboard.press('Control+z'); draw(); check(got(pid)['x'] == a['x'] and got(pid)['rot'] == a['rot'], 'visszavonás: a lap is visszaáll')
+    # húzás a síkban, majd el a hengertől: állványra kerül
+    ev('cam([0.4, 2.2, 7], [0, 0.6, 3])'); mid = lambda: ev('(i) => { const q = G.A.scene.elems.find((e) => e.id === i); return at(q.x - q.p.w / 2 + 0.03, q.p.h + 0.06, q.z); }', pid); m = mid(); drag(m, [m[0] + 25, m[1]]); q1 = got(pid); check(q1.get('on') and q1['x'] > a['x'] and q1['z'] == a['z'], 'a síkjában tolható: ' + json.dumps([q1['x'], q1['p']['h']]))
+    m = mid(); drag(m, ev('at(2.5, 0, 4)')); q2 = got(pid); check(not q2.get('on') and q2['p']['tarto'] == 'allvany', 'elhúzva a saját állványán áll: ' + json.dumps([q2['x'], q2['z'], q2['p']])); ev('cam([1.4, 2.2, 8], [1, 0.6, 3])'); shot('szer_9_allvany')
+    pg.keyboard.press('Control+z'); draw(); check(bool(got(pid).get('on')), 'visszavonva újra a hengeren')
+    n = ev('G.mester.F.doc.items.length'); ev('(i) => { G.select([i]); }', hid); pg.keyboard.press('Delete'); draw(); q3 = got(pid); check(q3 and not q3.get('on') and q3['p']['tarto'] == 'allvany' and ev('G.mester.F.doc.items.length') == n, 'a henger törlése után a lap a rajta lévő szeleppel állványon marad')
+    # mentés és visszatöltés
+    pg.keyboard.press('Control+z'); draw(); o = ev('(i) => { const s = G.mester.F.model; const j = JSON.parse(JSON.stringify(G.A.scene.elems.find((e) => e.id === i).on)); return j; }', pid); check(o['id'] == hid, 'a rögzítés megvan')
+
+    # szalag lába: a lap a pálya alá fér
+    ev('G.A.scene.elems = G.A.scene.elems.filter((e) => e.type === "kapcsoloszekreny"); G.touched()'); ev('cam([0.4, 2.2, 7], [0, 0.6, 3])'); e = place('szalag', 0, 3); P = ev(face.replace('0.2)', '0.45)'), e['id']); pg.click('#cat [data-type=szerelolap]'); click(P); q = ev(last); pg.keyboard.press('Escape'); check((q.get('on') or {}).get('id') == e['id'], 'a lap a szalagra került: ' + json.dumps([q['x'], q['z'], q['p']])); shot('szer_9_szalag')
 
     # bekötött elem törlése séta közben: a kép nem áll meg
     ev('G.A.dirty = false'); pg.click('#walk'); pg.wait_for_function('G.walk.on && !!document.pointerLockElement', timeout=8000)

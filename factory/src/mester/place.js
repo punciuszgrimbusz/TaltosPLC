@@ -1,10 +1,10 @@
 // Mester mód – a szekrények szerelőlapjainak helye és a koordináták átszámítása
-export const CABINET = 'kapcsoloszekreny', SMALL = 'kisszekreny', BASE = 0.6, PLATE = -2 / 16;      // a nagy szekrény szerelőlapjának alsó éle és minden lap mélysége a szekrény közepéhez (cella)
-export const isCabinet = (e) => e.type === CABINET || e.type === SMALL;
+export const CABINET = 'kapcsoloszekreny', SMALL = 'kisszekreny', OPEN = 'szerelolap', BASE = 0.6, PLATE = -2 / 16;      // a nagy szekrény szerelőlapjának alsó éle és minden lap mélysége a szekrény közepéhez (cella)
+export const isCabinet = (e) => e.type === CABINET || e.type === SMALL || e.type === OPEN;
 export const cabinetOf = (s) => s.elems.find((e) => e.type === CABINET) || null;
-// a szerelőlap mérete (mm) és alsó éle (cella); a fenéklemez minden szekrényben ugyanannyival van a lap alatt
-export const plateOf = (e) => (e.type === CABINET ? { w: 3200, h: 1700, base: BASE } : { w: e.p.w * 1000 - 300, h: e.p.hh * 1000, base: e.p.lab + 0.35 });
-export const INNER = -225, UNDER = -350;      // a fenéklemez belső és külső síkja a lap alsó éléhez (mm)
+// a szerelőlap mérete (mm) és alsó éle (cella); inner / under: a fenéklemez belső és külső síkja a lap alsó éléhez, side: az oldalfal külső síkja a lap szélétől.
+// Minden szekrényben ugyanannyi; a kis szerelőlapnak (open) csak egy keskeny, felhajtott pereme van, ott felül is kivezethető a kábel
+export const plateOf = (e) => (e.type === OPEN ? { w: e.p.w * 1000 - 125, h: e.p.hh * 1000 - 125, base: e.p.h + 1 / 16, inner: 0, under: -62.5, side: 62.5, open: true } : Object.assign(e.type === CABINET ? { w: 3200, h: 1700, base: BASE } : { w: e.p.w * 1000 - 300, h: e.p.hh * 1000, base: e.p.lab + 0.35 }, { inner: -225, under: -350, side: 150 }));
 // ---- helyek: elem (voxel) → világ (cella) → a nagy szekrény előlapja (mm) ----
 const CS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 export const spin = (r, x, z) => { const [c, s] = CS[((r % 4) + 4) % 4]; return [x * c + z * s, -x * s + z * c]; };
@@ -14,7 +14,7 @@ export const toPanel = (c, [x, y, z], base = BASE) => { const [a, b] = spin(-c.r
 export const fromPanel = (c, [x, y, z], base = BASE) => { const [a, b] = spin(c.rot, x / 1000, z / 1000 + PLATE); return [c.x + a, y / 1000 + base, c.z + b]; };
 // Szerelőlap a dokumentum közös számegyenesén (fal/model.js, STRIDE): out / dir a nagy szekrény mm-rendszerébe, in / und onnan vissza. A nagy szekrényé maga az alap.
 export function boardFor(cab, e, stride) {
-  const q = plateOf(e), k = e.slot || 0, b = { k, x0: k * stride, w: q.w, h: q.h, base: q.base, id: e.id, name: e.name, e }; if (e === cab) return b; const x0 = b.x0;
+  const q = plateOf(e), k = e.slot || 0, b = Object.assign({}, q, { k, x0: k * stride, id: e.id, name: e.name, e }); if (e === cab) return b; const x0 = b.x0;
   b.out = ([x, y, z]) => toPanel(cab, fromPanel(e, [x - x0, y, z], q.base)); b.in = (p) => { const r = toPanel(e, fromPanel(cab, p), q.base); r[0] += x0; return r; };
   b.dir = (d) => { const w = worldDir(e, d), [x, z] = spin(-cab.rot, w[0], w[2]); return [x + 0, w[1], z + 0]; }; b.und = (d) => { const [x, z] = spin(cab.rot, d[0], d[2]), [u, v] = spin(-e.rot, x, z); return [u + 0, d[1], v + 0]; };
   return b;
