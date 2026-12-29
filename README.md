@@ -52,7 +52,7 @@ Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztik�
 
 ## Gyors indulás (Windows)
 
-1. Töltsd le a legújabb építést: **Actions → Építés és tesztek → TaltosPLC-Windows** (vagy a Releases oldalról).
+1. Töltsd le a legutóbbi Windows-kiadást a **Releases** oldalról (a webes változat ennél frissebb lehet).
    - `TaltosPLC-Studio-…-telepito.exe` – telepíthető asztali alkalmazás
    - `TaltosPLC-Studio-…-hordozhato.exe` – telepítés nélkül futtatható
    - `TaltosGyar-telepito.exe` / `TaltosGyar-hordozhato.exe` – a Táltos Gyár (folyamatszimulátor) önálló alkalmazásként

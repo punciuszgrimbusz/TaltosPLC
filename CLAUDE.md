@@ -1131,10 +1131,11 @@ Firmware-szintaxis gyorsan: `g++ -fsyntax-only -std=gnu++17 -I tests/mock_arduin
 A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 
 ## Kiadás és terjesztés
-- Push a `main` ágra → Actions-építés (tesztek, firmware 4 lapra, Windows exe artifact), majd **GitHub Pages**
+- Push a `main` ágra → Actions-építés (tesztek, firmware 4 lapra), majd **GitHub Pages**
   (webes változat + `firmware/` csomag; a felhasználó ezen tesztel). Egyetlen workflow: `build.yml`.
 - `v*` címke → GitHub Release az exe-kkel és a firmware-rel.
-- Minden main-push után a `windows` job GitHub Release-t is ad (`v<desktop/package.json verzió>`, „Latest”; azonos verziónál a fájlok
+- **Windows-telepítő csak külön indításra** (a felhasználó kérésére, 2026-12-29: szól, ha mehet): Actions → „Építés és tesztek” → Run workflow a `main` ágon
+  (`workflow_dispatch`); a PR-eken és a main-pushnál a `windows` job kimarad, így a Windowsos próbák is csak ilyenkor futnak. Ez GitHub Release-t is ad (`v<desktop/package.json verzió>`, „Latest”; azonos verziónál a fájlok
   cserélődnek) – állandó link: `releases/latest/download/TaltosPLC-Studio-telepito.exe` (verziószám nélküli másolat; hordozható: `…-hordozhato.exe`).
 - Verziószám: Studio = `core.js` `VERSION` + `desktop/package.json`; firmware = `TPLC_FW_VERSION` (külön emelendő, ha a firmware változik).
 - Hibajelentések: GitHub Issues (`hiba` / `ötlet` sablon); a Studio Súgó → Hibajelentés… diagnosztikát másol.
