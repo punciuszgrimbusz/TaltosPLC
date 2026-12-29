@@ -3,7 +3,7 @@
 import { ELEMENTS, PARTS, STEP, partMass, rails, legXs, curve, rayOf, colorDiff, signalsOf, stairLen, partSolids, canClose, closedBox } from './elements.js';
 import { bitAddr } from './scene.js';
 import { boxTop, solidsOf } from './collide.js';
-import { ARM, elbow, home, solve, tip, turnTo } from './scara.js';
+import { ARM, elbow, home, level, solve, tip, topOf, turnTo } from './scara.js';
 
 export const DT = 0.01, STEP_MS = 10;
 const V = 1 / 16, GRAV = 16, MAX_PARTS = 150, PART_MU = 0.45;
@@ -283,11 +283,13 @@ export class Sim {
   // ---- SCARA robot ----
   // i.j = [alsó kar, felső kar, szerszám állása, leeresztés]; i.held = a megfogott darab. A pontok menet közben is átírhatók (betanítás).
   scara(i, set, out) {
-    const e = i.e, col = (e.p.h + e.p.lift + ARM.low) * V; this.fixed(e, 0, col / 2, 0, 0.35, col / 2, 0.35);
-    i.j = i.pj = home(e.p); i.w = 0; i.touch = false; i.held = null; i.err = '';
+    const e = i.e, col = (topOf(e.p) + ARM.low) * V; this.fixed(e, 0, col / 2, 0, 0.35, col / 2, 0.35);
+    i.j = i.pj = home(e.p); i.w = 0; i.touch = false; i.held = null; i.err = ''; i.top = topOf(e.p); i.low = e.p.h;      // low: a legutóbbi célpont magassága, eddig süllyed
     const same = (a, b) => [0, 1, 2].every((k) => Math.abs((k < 2 ? b[k] : turnTo(a[k], b[k])) - a[k]) < 1e-6);
     i.pre = () => {
-      const p = e.p, on = p.points.filter((q) => out('P' + q.n)), goal = on.length === 1 ? solve(p, on[0]) : null, le = !!out('Le'), lift = p.lift * V, j = i.j.slice(); let there = !on.length;
+      const p = e.p, on = p.points.filter((q) => out('P' + q.n)), goal = on.length === 1 ? solve(p, on[0]) : null, le = !!out('Le'), top = topOf(p), j = i.j.slice(); let there = !on.length;
+      if (top !== i.top) { j[3] = Math.max(0, j[3] + (top - i.top) * V); i.top = top; }      // menet közben átírt magasság: a szerszám a helyén marad
+      if (goal) i.low = level(p, on[0]); const lift = (top - i.low) * V;
       i.err = on.length > 1 ? 'Egyszerre több célpont kap jelet.' : on.length && !goal ? `A(z) ${on[0].n}. pontot nem éri el.` : '';
       if (goal) {
         there = same(j, goal);
@@ -300,6 +302,7 @@ export class Sim {
       } else i.w = 0;
       const dz = p.zspeed * DT, down = le && there && !(on.length && !goal);
       if (!down) { j[3] = Math.max(0, j[3] - dz); i.touch = false; }
+      else if (j[3] > lift + 1e-6) { j[3] = Math.max(lift, j[3] - dz); i.touch = false; }
       else { const want = Math.min(dz, lift - j[3]), free = want > 1e-9 ? this.room(i, want) : 0; i.touch = free < want - 1e-9; j[3] += free; if (lift - j[3] < 1e-6) j[3] = lift; }
       i.j = j; i.on = !!out('Fog');
       if (i.held && !i.on) this.release(i); if (i.on && !i.held) this.take(i);
@@ -307,14 +310,14 @@ export class Sim {
     };
     i.sense = () => {
       const p = e.p; for (const q of p.points) { const g = solve(p, q); set('Ott' + q.n, g && !i.w && same(i.j, g)); }
-      set('Fent', i.j[3] <= 0); set('Lent', i.j[3] > 0 && (i.touch || i.j[3] >= p.lift * V)); set('Fogva', !!i.held); set('Hiba', !!i.err);
+      set('Fent', i.j[3] <= 0); set('Lent', i.j[3] > 0 && (i.touch || i.j[3] >= (i.top - i.low) * V - 1e-6)); set('Fogva', !!i.held); set('Hiba', !!i.err);
     };
   }
   // a szerszám alja a világban
-  tool(i) { const e = i.e, t = tip(e.p, i.j), y = (e.p.h + e.p.lift) * V - i.j[3]; return Object.assign(this.toWorld(e, t.x, y, t.z), { yaw: e.rot * Math.PI / 2 + i.j[2] }); }
+  tool(i) { const e = i.e, t = tip(e.p, i.j), y = topOf(e.p) * V - i.j[3]; return Object.assign(this.toWorld(e, t.x, y, t.z), { yaw: e.rot * Math.PI / 2 + i.j[2] }); }
   // melyik elembe érne a kar ebben a helyzetben (a látható voxelek szerint); a darabokat nem nézi
   armHit(i, j) {
-    const e = i.e, p = e.p, y0 = (p.h + p.lift) * V, a = elbow(p, j), t = tip(p, j); i.solids = i.solids || solidsOf(this.scene.elems.filter((x) => x !== e));
+    const e = i.e, p = e.p, y0 = topOf(p) * V, a = elbow(p, j), t = tip(p, j); i.solids = i.solids || solidsOf(this.scene.elems.filter((x) => x !== e));
     const at = (x, z, lo, hi, r) => { const w = this.toWorld(e, x, 0, z), b = boxTop(i.solids, w.x - r, lo, w.z - r, w.x + r, hi, w.z + r); return b && b.e; }, n = Math.ceil(p.reach * 2);
     for (let k = 1; k <= n; k++) { const s = k / n, h = at(a.x * s, a.z * s, y0 + ARM.low * V, y0 + (ARM.low + ARM.lowH) * V, 0.16) || at(a.x + (t.x - a.x) * s, a.z + (t.z - a.z) * s, y0 + ARM.up * V, y0 + (ARM.up + ARM.upH) * V, 0.16); if (h) return h; }
     const s = i.held && i.held.spec; return at(t.x, t.z, y0 + 0.01, y0 + ARM.up * V, V) || (s ? at(t.x, t.z, y0 - s.h * V + 0.01, y0 - 0.01, Math.min(s.w, s.d) * V / 2 - 0.03) : null);

@@ -28,14 +28,16 @@ kimenete van, mindegyikhez saját szín és tűrés tartozik. A **felső érzék
 
 **SCARA robot**: két karral és vákuumos megfogóval visz át darabokat. Legfeljebb nyolc betanított pontja lehet, mindegyiknek saját jele van
 (*Menj ide*), ezen kívül egy süllyesztés- és egy megfogójelet kap. Pontot a *Betanítás a képen* gombbal, majd a helyre vagy futó gépnél a megállt darabra
-kattintva adsz meg. Magasság nem kell: a robot addig ereszkedik, amíg fel nem fekszik. Vízszintesen csak felhúzott Z-tengellyel indul.
+kattintva adsz meg. A pontok számát a képen az egérrel a helyére húzhatod, futó gépnél is.
+Minden pontnak lehet saját magassága (a szalag vagy asztal munkamagassága), így a robot alacsonyabb szalagról magasabbra is átrak. A robot addig ereszkedik, amíg fel nem fekszik, legkésőbb a pont magasságáig. Vízszintesen csak felhúzott Z-tengellyel indul.
 Az adagoló darabja lehet **doboz alja** vagy **doboz fedele** is: az aljba tárgyak tehetők, a rátett fedél bepattan, és onnantól egy kész doboz.
-A darabokat a pálya végén **ütköző** állítja meg. Kész minták: *Doboz összerakása robottal*, *Dobozoló sor robottal*.
+A darabokat a pálya végén **ütköző** állítja meg. Kész minták: *Doboz összerakása robottal*, *Dobozoló sor robottal*, *Átrakás magasabb szalagra*.
 
 A **jelzőoszlopnak** egy–öt lámpája lehet, mindegyik színe választható, és minden lámpának saját jele van. A falon ugyanez kézzel kötendő be.
 
 **Séta (Tab)**: a csarnok belső nézetben is bejárható. W A S D: járás, Shift: futás, Szóköz: ugrás, C: guggolás, Q: ráközelítés, Tab: vissza.
-Álló gépnél kattintásra az elem beállításai nyílnak meg, futó gépnél a gombokat megnyomod, a darabokat megfogod. Sétapályához
+Séta közben építhetsz is: E: elempaletta, kattintás: az elem beállításai, nyomva tartva: áthelyezés, R vagy görgő: forgatás, Ctrl+C / Ctrl+V: másolás, Delete: törlés.
+A megnézett robot pontjai is húzhatók. F5: indítás és szünet, Shift + F5: leállítás. Futó gépnél a gombokat megnyomod, a darabokat megfogod. Sétapályához
 **lépcső**, **híd** és **pódium** van (Járószintek), korláttal; kész minta a *Sétapálya* példa.
 
 Az elemek nem csúszhatnak egymásba: ütköző helyen a keret piros, elengedéskor az elem az utolsó szabad helyre ugrik vissza.
