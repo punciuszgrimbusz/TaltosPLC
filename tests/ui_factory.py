@@ -113,7 +113,7 @@ with sync_playwright() as p:
     # 6/b2 döntött pálya és színérzékelő: a kimenetek beállítása a tulajdonságlapon, élő látott szín
     sc = {'format': 'taltos-gyar', 'version': 1, 'name': 'Lejtős', 'mode': 'kezi', 'elems': [dict(id=i, type=t, name=i, x=x, z=z, rot=r, p=p, io={}) for i, t, x, z, r, p in [
         ('Ad', 'adagolo', -3.5, 0, 0, {'mode': 'auto', 'order': 'sor', 'ival': 2}), ('Be', 'szalag', -3, 0, 0, {'len': 2}), ('Fel', 'lejto', 0, 0, 0, {'len': 4, 'rise': 22, 'rail': 'ket'}), ('Teto', 'gorgos', 3, 0, 0, {'len': 2, 'h': 38, 'legs': 'bak'}),
-        ('Le', 'lejto', 6, 0, 0, {'kind': 'gorgos', 'h': 38, 'rise': -12, 'legs': 'bak'}), ('Szin_A', 'szin', 3, 0.75, 1, {'h': 38}), ('Szin_B', 'szin', -2.25, 0, 0, {'view': 'felul', 'top': 24})]]}
+        ('Le', 'lejto', 6, 0, 0, {'kind': 'gorgos', 'h': 38, 'rise': -12, 'legs': 'bak'}), ('Szin_A', 'szin', 3, 0.75, 1, {'h': 38}), ('Szin_B', 'szin', -2.25, 0.75, 0, {'view': 'felul', 'top': 24})]]}
     ev("(s) => { const G = TaltosGyar; G.A.dirty = false; G.loadScene(s); G.view.setCam({ pos: [2.5, 6, 12], target: [1, 1, 0] }); G.select(['Fel']); G.draw(); }", sc)
     check('19°' in pg.inner_text('#el-info') and '38 voxel' in pg.inner_text('#el-info'), 'döntött pálya: dőlésszög és a csatlakozó szint')
     f1 = pg.locator('#side input[data-p=rise]'); f1.fill('70'); f1.press('Tab'); check(el('Fel')['p']['rise'] == 22, 'túl meredek pálya nem állítható be')

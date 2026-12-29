@@ -141,7 +141,7 @@ export class View {
     }
     if (def.ray) {
       const r = rayOf(e), mat = new THREE.MeshBasicMaterial({ color: r.color, transparent: true, opacity: 0.4, depthWrite: false }), geo = new THREE.BoxGeometry(1, 0.025, 0.025); geo.translate(0.5, 0, 0);
-      const m = new THREE.Mesh(geo, mat); m.position.set(r.x * V, r.y * V, 0); if (r.down) m.rotation.z = -Math.PI / 2; m.scale.x = o.range = r.len; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
+      const m = new THREE.Mesh(geo, mat); m.position.set(r.x * V, r.y * V, r.z * V); if (r.down) m.rotation.z = -Math.PI / 2; m.scale.x = o.range = r.len; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
     }
     if (e.fitKey !== undefined && this.decorate && !ghost) this.decorate(this, o, e);      // Mester mód: felszerelt egységek, csatlakozók
     this.place(o, e);
@@ -214,10 +214,10 @@ export class View {
   // a modell és a jelenet összehangolása; csak a megváltozott elem épül újra
   sync(elems) {
     this.rev = (this.rev || 0) + 1;      // a séta ebből tudja, hogy változott a csarnok
-    const seen = new Set();
+    const seen = new Set(), all = this.dressAll && this.dressAll(elems);
     for (const e of elems) {
       seen.add(e.id);
-      let o = this.elems.get(e.id); const d = this.dress ? this.dress(e) : e;
+      let o = this.elems.get(e.id); const d = this.dress ? this.dress(e, all) : e;
       if (o && o.key !== keyOf(d)) { this.drop(o); o = null; }
       if (!o) { o = this.makeElem(d); o.group.userData.id = e.id; this.elems.set(e.id, o); this.root.add(o.group); }
       this.place(o, e);

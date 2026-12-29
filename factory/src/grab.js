@@ -23,7 +23,7 @@ export function createGrab(env) {
   const { A, view } = env, G = { on: null };
   const elem = (id) => A.scene.elems.find((e) => e.id === id);
   const all = (ids) => (env.riders ? ids.concat(env.riders(ids)) : ids), settle = (ids) => env.settle && env.settle(ids);      // a rászerelt lapok vele mozognak
-  G.elems = (ids, from) => { G.on = { k: 'elem', ids, from, org: ids.map((id) => { const e = elem(id); return { e, x: e.x, z: e.z, rot: e.rot, p: e.p, on: e.on }; }), before: env.snap(), had: pairs(A.scene.elems, all(ids)), ok: null, bad: null, dx: 0, dz: 0 }; };
+  G.elems = (ids, from) => { if (env.hold) env.hold(ids); G.on = { k: 'elem', ids, from, org: ids.map((id) => { const e = elem(id); return { e, x: e.x, z: e.z, rot: e.rot, p: e.p, on: e.on }; }), before: env.snap(), had: pairs(A.scene.elems, all(ids)), ok: null, bad: null, dx: 0, dz: 0 }; };
   G.mark = (id, n, from) => { const e = elem(id), q = e.p.points.find((o) => o.n === n); G.on = { k: 'mark', id, n, from, e, p0: e.p, at: toWorld(e, q), before: env.snap() }; view.setHot(G.on); aim(q); };
   G.point = () => { const g = G.on; return g && g.k === 'mark' ? g.e.p.points.find((o) => o.n === g.n) : null; };
   G.why = () => { const q = G.point(); return q ? why(G.on.e.p, q) : ''; };

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { canvasTex, speckle } from '../view.js';
 import { Vox, meshVox } from '../voxel.js';
 import { demoCanvas } from '../hmi.js';
-import { PARTS, CATS, modelOf, sizeOf, defaults, txt, VX, M, BUS_AB, BUS_A, BUS_B } from './parts.js';
+import { PARTS, CATS, modelOf, scaleOf, sizeOf, defaults, txt, VX, M, BUS_AB, BUS_A, BUS_B } from './parts.js';
 import { W, H, BUS_COLOR, NET_COLOR, PLUG_COLOR, baseId, boardOf, cableColor, isBus, toWall, turn } from './model.js';
 
 // elempaletta a fal jobb oldalán, a néző felé fordítva (mm; x0: a fal felőli éle)
@@ -13,7 +13,7 @@ const S = 16 * VX;                              // voxelmodell → mm
 const BLK = 0x20262b;
 const keyOf = (it) => it.type + JSON.stringify(it.p) + it.name + (it.note || '') + (it.tags ? JSON.stringify(it.tags) : ''), cut = (g, e) => g === 3 || g === e + 1;      // cut: a kábelszakasz e. vége kábelkivezetés, nincs rajta dugó
 const INK = '#1c2226', PAPER = '#f1efe6', PX = 6, DASH = 44;
-const ONE = new THREE.Matrix4();
+const ONE = new THREE.Matrix4(), NOAIR = { p: () => 0 };
 const NY = new THREE.Vector3(0, 1, 0), NZ = new THREE.Vector3(0, 0, 1);
 const RING = Object.fromEntries([6, 8].map((n) => [n, Array.from({ length: 2 * n }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / n * Math.PI * 2))]));
 
@@ -43,12 +43,24 @@ const unmix = (sh) => {
     diffuseColor *= vec4(mix(pow(tc * 0.9478672986 + 0.0521327014, vec3(2.4)), tc * 0.0773993808, vec3(lessThanEqual(tc, vec3(0.04045)))), ta);`);
 };
 
+// Mester mód: a faltól átvett elemek a csarnok anyagait kapják. Kockás, 3 voxeles foltok, mint a gépeken, tompább és melegebb színek, sötétebb él a szerelőlapnál.
+const STAIN = 3, WARM = [1.0, 0.965, 0.9];
+const hallLook = (v) => {
+  const n = (x, y, z) => { let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  for (let z = 0; z < v.d; z++) for (let y = 0; y < v.h; y++) for (let x = 0; x < v.w; x++) {
+    const i = v.idx(x, y, z), c = v.c[i]; if (!c) continue; const rgb = [(c >> 16) & 255, (c >> 8) & 255, c & 255], g = (rgb[0] + rgb[1] + rgb[2]) / 3, k = (1 + (n(Math.floor(x / STAIN), Math.floor(y / STAIN), Math.floor(z / STAIN)) - 0.5) * 0.2) * (v.d > 3 && z < 2 ? 0.8 : 1) * 0.93;
+    v.c[i] = rgb.reduce((o, q, j) => (o << 8) | Math.max(0, Math.min(255, Math.round((q * 0.9 + g * 0.1) * k * WARM[j]))), 1);
+  }
+  return v;
+};
+const shade = () => canvasTex(32, 32, (g) => { g.clearRect(0, 0, 32, 32); for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(12,14,16,.08)'; g.fillRect(i, i, 32 - 2 * i, 32 - 2 * i); } });
+
 export class FalView {
   // into: { group, cam } – Mester módban a szerelőlap a csarnok gépszekrényében van: a csarnok kamerája és fényei élnek, itt csak az elemek és a kábelek készülnek
   constructor(renderer, host, into) {
     this.r = renderer; this.host = host; this.into = into || null; this.scene = into ? into.group : new THREE.Scene(); if (!into) this.scene.background = new THREE.Color(0xaab6bd);
     this.cam = into ? into.cam : new THREE.PerspectiveCamera(58, 1, 0.03, 30); if (!into) this.cam.rotation.order = 'YXZ';
-    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 });
+    this.mat = new THREE.MeshStandardMaterial(into ? { vertexColors: true, roughness: 0.82, metalness: 0.02 } : { vertexColors: true, roughness: 0.7, metalness: 0.05 });
     this.ghostMat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.6, emissive: 0xf0a30a, emissiveIntensity: 0.18 });
     this.tmpV = new THREE.Vector3(); this.tmpQ = new THREE.Quaternion();
     this.geo = new Map(); this.items = new Map(); this.cables = new Map(); this.plates = new Map();
@@ -163,7 +175,7 @@ export class FalView {
   }
   buf(key, make) {
     let g = this.geo.get(key); if (g) return g;
-    const d = meshVox(make()); g = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'color']) g.setAttribute(k, new THREE.BufferAttribute(d[k], 3)); g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere(); this.geo.set(key, g); return g;
+    const d = meshVox(this.into ? hallLook(make()) : make()); g = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'color']) g.setAttribute(k, new THREE.BufferAttribute(d[k], 3)); g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere(); this.geo.set(key, g); return g;
   }
   // előlap: név, rajzjel, csatlakozószámok
   plate(it) {
@@ -192,9 +204,12 @@ export class FalView {
     return c;
   }
   make(it, ghost) {
+    // nagyobb kivitel (Mester mód): ugyanaz a modell nagyítva
+    const k = scaleOf(it.p); if (k !== 1) { const o = this.make(Object.assign({}, it, { p: Object.assign({}, it.p, { nagy: undefined }) }), ghost), g = new THREE.Group(); o.g.scale.setScalar(k); g.add(o.g); return Object.assign(o, { key: keyOf(it), g, s: sizeOf(it.type, it.p) }); }
     const d = PARTS[it.type], s = sizeOf(it.type, it.p), o = { key: keyOf(it), g: new THREE.Group(), own: [], parts: [], s }, vm = ghost ? this.ghostMat : this.mat;
     const m = new THREE.Mesh(this.buf(it.type + JSON.stringify(it.p), () => modelOf(it.type, it.p)), vm); m.scale.setScalar(S); m.position.set(-s.w / 2 - M * VX, -s.h / 2 - M * VX, 0); m.castShadow = m.receiveShadow = !ghost; o.g.add(m);
-    const pm = plateMat(this.plate(it)), pg = new THREE.PlaneGeometry(s.w, s.h), pl = new THREE.Mesh(pg, pm); pl.position.z = s.d + 0.4; if (ghost) pm.opacity = 0.7; o.own.push(pm, pg); o.g.add(pl); pl.renderOrder = 1;
+    const pm = plateMat(this.plate(it)), pg = new THREE.PlaneGeometry(s.w, s.h), pl = new THREE.Mesh(pg, pm); pl.position.z = s.d + 0.4; if (ghost) pm.opacity = 0.7; o.own.push(pm, pg); o.g.add(pl);
+    if (this.into) { pm.color.setHex(0xe2dccd); if (!ghost) { this.shade = this.shade || new THREE.MeshBasicMaterial({ map: shade(), transparent: true, depthWrite: false }); const q = new THREE.PlaneGeometry(s.w + 26, s.h + 26), w = new THREE.Mesh(q, this.shade); w.position.set(3, -4, 0.8); w.renderOrder = -1; w.raycast = () => {}; o.own.push(q); o.g.add(w); } }      // árnyék a szerelőlapon pl.renderOrder = 1;
     if (d.screen) {      // HMI-panel kijelzője: élőben a panel vászna (update), a palettán és a kézben minta
       const q = d.screen(it.p), t = this.screenTex(demoCanvas()), mt = new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), geo = new THREE.PlaneGeometry(q.w, q.h), n = new THREE.Mesh(geo, mt); if (ghost) { mt.transparent = true; mt.opacity = 0.7; } n.position.set(q.x, q.y, s.d + 1); n.renderOrder = 2; o.screen = { mt, src: null, ver: -1 }; o.own.push(mt, geo, { dispose: () => mt.map.dispose() }); o.g.add(n);
     }
@@ -219,7 +234,7 @@ export class FalView {
     for (const b of doc.boards || []) { if (!b.out) continue; seen.add(b.k); let q = this.grp.get(b.k); if (!q) { q = { g: new THREE.Group(), m: new THREE.Matrix4() }; q.g.matrixAutoUpdate = false; this.root.add(q.g); this.grp.set(b.k, q); } const v = (a) => new THREE.Vector3(...b.dir(a)); q.m.makeBasis(v([1, 0, 0]), v([0, 1, 0]), v([0, 0, 1])).setPosition(...b.out([b.x0, 0, 0])).multiply(new THREE.Matrix4().makeTranslation(-b.x0, 0, 0)); if (!q.g.matrix.equals(q.m)) { q.g.matrix.copy(q.m); q.g.matrixWorldNeedsUpdate = true; this.dirty = true; } }
     for (const [k, q] of this.grp) if (!seen.has(k)) { this.root.remove(q.g); this.grp.delete(k); }
     // névtábla a kis szekrények tetején
-    const names = this.names = this.names || new Map(), on = new Set(); for (const b of doc.boards || []) if (b.out) { const key = b.k + '|' + b.name; on.add(key); let m = names.get(key); if (!m) names.set(key, m = this.strip(b.name, 70)); this.into2(m, b.x0); m.position.set(b.x0, b.h + 62, 382); }
+    const names = this.names = this.names || new Map(), on = new Set(); for (const b of doc.boards || []) if (b.out) { const key = b.k + '|' + b.name; on.add(key); let m = names.get(key); if (!m) names.set(key, m = this.strip(b.name, 70)); this.into2(m, b.x0); if (b.open) m.position.set(b.x0, b.h + 30, 14); else m.position.set(b.x0, b.h + 62, 382); }
     for (const [k, m] of names) if (!on.has(k)) { m.removeFromParent(); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); names.delete(k); }
   }
   group(x) { const b = this.bd && boardOf(this.bd, x), q = b && this.grp.get(b.k); return q ? q.g : this.root; }
@@ -245,15 +260,15 @@ export class FalView {
     if (!it) return; if (!this.ghost) { this.ghost = this.make(it, true); }
     this.place(this.ghost, it); this.ghostMat.emissive.setHex(bad ? 0xff2a1a : 0xf0a30a); this.ghostMat.emissiveIntensity = bad ? 0.8 : 0.18;
   }
-  // élő állapotok: gombok, lámpák, mutatók, rudak
-  update(sim) {
+  // élő állapotok: gombok, lámpák, mutatók, rudak; off: a gép áll, semmi nem világít, a nyomásmérők nullán
+  update(sim, off) {
     for (const [id, o] of this.items) {
       const st = sim.st.get(id); if (!st) continue; const c = o.screen && this.hmi && this.hmi.get(id), q = o.screen; if (c && q.src !== c) { q.mt.map.dispose(); q.mt.map = this.screenTex(c.canvas); q.src = c; q.ver = c.ver; } if (c && q.ver !== c.ver) { q.ver = c.ver; q.mt.map.needsUpdate = true; }
       if (st.burnt || o.soot) this.soot(o, !!st.burnt);
       for (const [p, m, x, y, z] of o.parts) {
         const a = m.position.x, b = m.position.y, c = m.position.z, r = m.rotation.z;
-        if (p.glow) { const on = !!p.on(st); m.material.emissiveIntensity = on ? 1.4 : p.dim || 0; m.material.color.setScalar(on ? 1 : p.dim ? 0.45 : 0.3); }
-        if (p.show) m.visible = !!p.show(st); if (p.push) m.position.z = z - (p.push(st) ? Math.min(8, p.len * 0.5) : 0); if (p.turn) m.rotation.z = p.turn(st, st.io); if (p.slide) m.position.x = x + st.x; if (p.slideY) m.position.y = y + p.slideY(st); if (p.down) m.position.y = y - (p.down(st) ? 5 : 0); if (p.slotTurn !== undefined) m.rotation.z = p.slotTurn / 100 * 3;
+        if (p.glow) { const on = !off && !!p.on(st); m.material.emissiveIntensity = on ? 1.4 : p.dim || 0; m.material.color.setScalar(on ? 1 : p.dim ? 0.45 : 0.3); }
+        if (p.show) m.visible = !!p.show(st); if (p.push) m.position.z = z - (p.push(st) ? Math.min(8, p.len * 0.5) : 0); if (p.turn) m.rotation.z = p.turn(st, off && p.needle ? NOAIR : st.io); if (p.slide) m.position.x = x + st.x; if (p.slideY) m.position.y = y + p.slideY(st); if (p.down) m.position.y = y - (p.down(st) ? 5 : 0); if (p.slotTurn !== undefined) m.rotation.z = p.slotTurn / 100 * 3;
         if (m.castShadow && (a !== m.position.x || b !== m.position.y || c !== m.position.z || r !== m.rotation.z)) this.dirty = true;
       }
     }

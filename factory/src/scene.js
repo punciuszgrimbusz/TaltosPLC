@@ -1,13 +1,13 @@
 // A jelenet adatmodellje (.tgyar): elemek, I/O-címek, csatolt PLC-projekt
 import T from '../../app/src/core.js';
-import { ELEMENTS, defaultParams, normalizeColors, normalizeParts, signalsOf } from './elements.js';
+import { ELEMENTS, defaultParams, normalizeColors, normalizeParts, rayOf, signalsOf } from './elements.js';
 import { normalizePoints } from './scara.js';
 
 export const FORMAT = 'taltos-gyar';
 let seq = 0;
 export const newId = () => 'e' + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
 
-export const createScene = (name) => ({ format: FORMAT, version: 1, name: name || 'Új jelenet', elems: [], cpu: 'auto', plc: null, studio: null, mode: 'kezi', cam: null });
+export const createScene = (name) => ({ format: FORMAT, version: 2, name: name || 'Új jelenet', elems: [], cpu: 'auto', plc: null, studio: null, mode: 'kezi', cam: null });
 
 export function uniqueName(scene, prefix) {
   const used = new Set(scene.elems.map((e) => e.name.toLowerCase()));
@@ -34,9 +34,11 @@ export function normalizeParams(type, p) {
   return out;
 }
 export const LIMIT = 19;          // a csarnok fele, cella
+// 1-es változat: a felülről néző érzékelő helye a feje volt, most a talpa; a fej ott marad, ahol volt.
+const footed = (e) => { const r = ELEMENTS[e.type].ray && rayOf(e); if (!r || !r.down) return; const a = e.rot * Math.PI / 2, d = -r.z / 16; e.x += Math.round(Math.sin(a)) * d; e.z += Math.round(Math.cos(a)) * d; };
 export function normalizeScene(s, mester) {
   if (!s || s.format !== FORMAT || !Array.isArray(s.elems)) throw new Error('Ez nem Táltos Gyár jelenetfájl (.tgyar).');
-  if (+s.version > 1) throw new Error('Ezt a jelenetet a Táltos Gyár újabb változata mentette – frissítsd a programot.');
+  if (+s.version > 2) throw new Error('Ezt a jelenetet a Táltos Gyár újabb változata mentette – frissítsd a programot.');
   const out = createScene(String(s.name || 'Jelenet'));
   const ids = new Set();
   for (const e of s.elems) {
@@ -47,6 +49,7 @@ export function normalizeScene(s, mester) {
     const io = {};
     for (const [k, v] of Object.entries(e.io || {})) if (typeof v === 'string' && v) io[k] = v;
     out.elems.push({ id, type: e.type, name: String(e.name || ELEMENTS[e.type].prefix), x: pos(e.x), z: pos(e.z), rot: ((Math.round(+e.rot) || 0) % 4 + 4) % 4, p: normalizeParams(e.type, e.p), io });
+    if (!(+s.version > 1)) footed(out.elems[out.elems.length - 1]);
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
   if (CPUS.some(([k]) => k === s.cpu)) out.cpu = s.cpu;

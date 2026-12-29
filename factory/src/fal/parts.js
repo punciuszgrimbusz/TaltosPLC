@@ -571,5 +571,12 @@ const LOOK = {
 };
 for (const [k, d] of Object.entries(PARTS)) d.look = LOOK[k] || { name: [/^sz5/.test(k) ? 0 : -25, 28, 9], sym: d.fit };
 for (const d of Object.values(PARTS)) { d.ops = d.ops || (() => []); d.parts = d.parts || (() => []); d.params = d.params || []; }
+// Mester mód: a csarnok gépeihez képest a szelepek kicsik lennének, ezért ott nagyobbak (p.nagy). A leírás marad, csak a mérete nő; a nézet is ezt nagyítja.
+export const BIG = 1.5, scaleOf = (p) => (p && p.nagy ? BIG : 1);
+for (const d of Object.values(PARTS)) if (d.cat === CATS[2] || d.cat === CATS[3]) {
+  const s0 = d.size, p0 = d.ports, o0 = d.ops, seen = new WeakMap(), up = (l, keys) => { let r = seen.get(l); if (!r) seen.set(l, r = l.map((q) => Object.assign({}, q, Object.fromEntries(keys.filter((k) => q[k] !== undefined).map((k) => [k, q[k] * BIG]))))); return r; };
+  d.big = true; d.size = (p) => { const s = typeof s0 === 'function' ? s0(p) : { w: s0[0], h: s0[1], d: s0[2] }, k = scaleOf(p); return { w: s.w * k, h: s.h * k, d: s.d * k }; };
+  d.ports = (p) => (p && p.nagy ? up(p0(p), ['x', 'y', 'z']) : p0(p)); d.ops = (p) => (p && p.nagy ? up(o0(p), ['x', 'y', 'w', 'h']) : o0(p));
+}
 export const defaults = (type) => Object.fromEntries(PARTS[type].params.map((d) => [d.key, d.def]));
 export { CYL_H };

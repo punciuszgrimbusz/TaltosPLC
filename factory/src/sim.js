@@ -248,8 +248,8 @@ export class Sim {
       case 'utkozo': this.fixed(e, V, (p.h + p.hgt) * V / 2, 0, V, (p.h + p.hgt) * V / 2, 0.5, 0.1); break;
       case 'optikai': case 'induktiv': case 'felso': case 'szin': {
         const r = rayOf(e), y = r.y * V, metal = r.metal; i.range = r.len;
-        if (r.down) { this.fixed(e, 0, y / 2 + 2 * V, (p.arm + 1) * V, V, y / 2 + 2 * V, V); this.fixed(e, 0, y + 2 * V, 0, 2 * V, 2 * V, 2 * V); } else this.fixed(e, 0, y / 2 + V, 0, 2 * V, y / 2 + V, 2 * V);
-        const o = this.toWorld(e, r.x * V, y, 0), f = this.toWorld({ x: 0, z: 0, rot: e.rot }, 1, 0, 0), ray = new this.R.Ray(o, r.down ? { x: 0, y: -1, z: 0 } : { x: f.x, y: 0, z: f.z });
+        if (r.down) { this.fixed(e, 0, y / 2 + 2 * V, 0, V, y / 2 + 2 * V, V); this.fixed(e, 0, y + 2 * V, r.z * V, 2 * V, 2 * V, 2 * V); } else this.fixed(e, 0, y / 2 + V, 0, 2 * V, y / 2 + V, 2 * V);
+        const o = this.toWorld(e, r.x * V, y, r.z * V), f = this.toWorld({ x: 0, z: 0, rot: e.rot }, 1, 0, 0), ray = new this.R.Ray(o, r.down ? { x: 0, y: -1, z: 0 } : { x: f.x, y: 0, z: f.z });
         i.sense = () => {
           const hit = this.world.castRay(ray, r.len, true, undefined, groups(0xFFFF, G_PART | G_MOVE), undefined, undefined,
             metal ? (c) => { const q = this.partOf.get(c.parent() && c.parent().handle); return !!q && q.spec.metal; } : undefined);

@@ -3,7 +3,6 @@
 import { ELEMENTS, curve, legXs, rayOf, signalsOf } from '../elements.js';
 import { PLUG_SIG } from '../fal/parts.js';
 import { ARM, home, tip } from '../scara.js';
-import { V } from '../voxel.js';
 
 export const UNITS = {
   motor: { name: 'Hajtómotor', short: 'Motor', desc: 'Beépített hajtásvezérlővel: 24 V-ot és indítójelet kér.' },
@@ -46,8 +45,8 @@ export function rigOf(type, p, fit) {
     }
     case 'kapu': out.slots.push(slot('veg', 'erzekelo', 'Véghelyzet-érzékelő', [0, h + 18, 12.2], PZ)); out.sockets.push(sock('X1', 'Zárt állás', S('Zarva'), [0, h + 18, 14.7], PZ, 'veg')); out.air.push(pipe('A', 'A (zárás)', [0, h + 24, 12.2], PZ)); break;
     case 'optikai': case 'induktiv': case 'felso': case 'szin': {
-      const r = rayOf({ type, p }), y = Math.max(4, Math.min(r.y - 5, 12)), z = r.down ? (p.arm + 1) * 16 * V : 0;
-      out.slots.push(slot('fej', 'erzekelo', 'Érzékelőfej', r.down ? [0, r.y + 2, 0] : [0, r.y, 0], r.down ? UPY : NX)); out.sockets.push(sock('X1', 'Érzékelő', all, r.down ? [0, y, z + 1.2] : [-1.2, y, 0], r.down ? PZ : NX, 'fej')); break;
+      const r = rayOf({ type, p }), y = Math.max(4, Math.min(r.y - 5, 12));
+      out.slots.push(slot('fej', 'erzekelo', 'Érzékelőfej', r.down ? [0, r.y + 2, r.z] : [0, r.y, 0], r.down ? UPY : NX)); out.sockets.push(sock('X1', 'Érzékelő', all, r.down ? [0, y, 1.2] : [-1.2, y, 0], r.down ? PZ : NX, 'fej')); break;
     }
     case 'gomb': case 'kapcsolo': case 'vesz': out.sockets.push(sock('X1', 'Kezelőszerv', all, [-1.2, 10, 0], NX)); break;
     case 'oszlop': out.sockets.push(sock('X1', 'Lámpák', all, [-1.5, 3, 0], NX)); break;

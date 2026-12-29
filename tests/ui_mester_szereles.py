@@ -82,7 +82,7 @@ with sync_playwright() as p:
     pg.keyboard.press('r'); draw(); a2 = got(pid); check(a2['rot'] == (a1['rot'] + 3) % 4 and a2.get('on'), 'elforgatáskor is rajta marad: ' + json.dumps([a2['x'], a2['z'], a2['rot']])); shot('szer_9_forgatva')
     pg.keyboard.press('Control+z'); pg.keyboard.press('Control+z'); draw(); check(got(pid)['x'] == a['x'] and got(pid)['rot'] == a['rot'], 'visszavonás: a lap is visszaáll')
     # húzás a síkban, majd el a hengertől: állványra kerül
-    ev('cam([0.4, 2.2, 7], [0, 0.6, 3])'); mid = lambda: ev('(i) => { const q = G.A.scene.elems.find((e) => e.id === i); return at(q.x - q.p.w / 2 + 0.03, q.p.h + 0.06, q.z); }', pid); m = mid(); drag(m, [m[0] + 25, m[1]]); q1 = got(pid); check(q1.get('on') and q1['x'] > a['x'] and q1['z'] == a['z'], 'a síkjában tolható: ' + json.dumps([q1['x'], q1['p']['h']]))
+    ev('cam([0.4, 2.2, 7], [0, 0.6, 3])'); mid = lambda: ev('(i) => { const q = G.A.scene.elems.find((e) => e.id === i); return at(q.x - q.p.w / 2 + 0.1, q.p.h + 0.12, q.z); }', pid); m = mid(); drag(m, [m[0] + 25, m[1]]); q1 = got(pid); check(q1.get('on') and q1['x'] > a['x'] and q1['z'] == a['z'], 'a síkjában tolható: ' + json.dumps([q1['x'], q1['p']['h']]))
     m = mid(); drag(m, ev('at(2.5, 0, 4)')); q2 = got(pid); check(not q2.get('on') and q2['p']['tarto'] == 'allvany', 'elhúzva a saját állványán áll: ' + json.dumps([q2['x'], q2['z'], q2['p']])); ev('cam([1.4, 2.2, 8], [1, 0.6, 3])'); shot('szer_9_allvany')
     pg.keyboard.press('Control+z'); draw(); check(bool(got(pid).get('on')), 'visszavonva újra a hengeren')
     n = ev('G.mester.F.doc.items.length'); ev('(i) => { G.select([i]); }', hid); pg.keyboard.press('Delete'); draw(); q3 = got(pid); check(q3 and not q3.get('on') and q3['p']['tarto'] == 'allvany' and ev('G.mester.F.doc.items.length') == n, 'a henger törlése után a lap a rajta lévő szeleppel állványon marad')
@@ -106,6 +106,16 @@ with sync_playwright() as p:
         try: frame(3); gone = ev('(i) => !G.mester.F.doc.items.some((q) => q.id === i)', q[0]); why = ''
         except Exception as x: gone, why = False, str(x)[:200]
         check(gone and ev('G.walk.on'), f'{typ} törölve a kábeleivel együtt, a séta megy tovább {why}')
+    # álló gép: a faltól átvett elemek is állnak, a szelep kézzel sem kapcsol; a paletta nem kínál fali hengert
+    pg.keyboard.press('Tab'); draw(); load('m-valogato'); pg.click('[data-pal=panel]'); draw(); vid = ev('G.mester.F.doc.items.find((i) => /^sz/.test(i.type)).id'); r = ev('''(id) => { const F = G.mester.F, it = F.doc.items.find((i) => i.id === id), t0 = F.sim.ms; for (let i = 0; i < 20; i++) G.mester.idle(); return [F.sim.ms - t0, it.p.nagy, [...document.querySelectorAll('#cat [data-type]')].map((q) => q.dataset.type)]; }''', vid)
+    check(r[0] == 0 and r[1] is True, 'leállítva nem telik a gépszekrény ideje, a szelep nagyobb: ' + json.dumps(r[:2])); check('sz52tek' in r[2] and not any(t in r[2] for t in ['henger1', 'henger2', 'vegallas']), 'a szekrény palettáján nincs fali henger'); pg.click('[data-pal=gep]')
+    # kábel bilincse a henger állványán: vele megy, visszavonható
+    cid = ev('(() => { const e = G.A.scene.elems.find((q) => q.name === "Henger"), c = link(e.id, "X1")[0]; delete c.way; G.touched(); return c.id; })()'); hx, hz = ev('(() => { const e = G.A.scene.elems.find((q) => q.name === "Henger"); return [e.x, e.z]; })()'); ev('([a, t]) => cam(a, t)', [[hx + 3.2, 2.6, hz - 3], [hx + 0.2, 0.3, hz]]); draw()
+    leg = ev('''() => { const e = G.A.scene.elems.find((q) => q.name === "Henger"), b = G.view.r.domElement.getBoundingClientRect(); for (let y = b.top + 10; y < b.bottom - 10; y += 4) for (let x = b.left + 10; x < b.right - 10; x += 4) { const q = G.view.pick({ clientX: x, clientY: y }); if (q && q.id === e.id && q.n && Math.abs(q.n.y) < 0.1 && q.point.y > 0.3 && q.point.y < 0.6) return [x, y]; } }''')
+    mid = ev('''(id) => { const r = G.mester.F.doc.routes.get(id + "~"), b = G.view.r.domElement.getBoundingClientRect(); for (let k = Math.round(r.n * 0.15); k < r.n; k++) { const p = pmm(r.pos[k * 3], r.pos[k * 3 + 1], r.pos[k * 3 + 2]); if (p[0] > b.left + 60 && p[0] < b.right - 60 && p[1] > b.top + 60 && p[1] < b.bottom - 60) return p; } }''', cid)
+    way = lambda: [w for w in ev('(id) => G.mester.F.doc.cables.find((c) => c.id === id).way || []', cid) if len(w) == 4]
+    drag(mid, leg); w0 = way(); check(len(w0) == 1 and 0.2 < w0[0][2] < 0.7, 'a bilincs a henger állványára került: ' + json.dumps(w0)); shot('szer_10_allvany')
+    ev('(() => { const g = G.A.grab, e = G.A.scene.elems.find((q) => q.name === "Henger"); g.elems([e.id], { x: 0, z: 0 }); g.to({ x: 0, z: 1 }); g.end(true); })()'); draw(); w1, dz = way(), ev('G.A.scene.elems.find((q) => q.name === "Henger").z') - hz; check(len(w1) == 1 and dz and abs(w1[0][1] - w0[0][1] - dz) < 1e-6, f'a hengerrel együtt mozog ({dz}): ' + json.dumps(w1)); pg.keyboard.press('Control+z'); draw(); check(way() == w0, 'visszavonva a régi helyén')
     b.close()
 print('\nHibák: ' + str(len(errors)) if errors else '\nMinden rendben.')
 for e in errors: print(' - ' + e)

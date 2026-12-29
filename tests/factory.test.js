@@ -56,8 +56,9 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     ok(f({ rise: 60 }) === 22 && f({ rise: 60, kind: 'gorgos' }) === 12 && f({ rise: -60 }) === -10 && f({ rise: 22, h: 70 }) === 10, 'az emelkedés a dőlésszöghöz és a szintekhez igazodik');
   }
   // színérzékelő: kimenetenként egy szín, tűréssel; oldalról és felülről
+  const FOOT = [[0, 1], [1, 0], [0, -1], [-1, 0]];      // felülről néző érzékelő: a talpa merre áll a fejétől
   for (const view of ['oldal', 'felul']) for (let rot = 0; rot < 4; rot++) {
-    const s = S.createScene(), z = view === 'oldal' ? 0.75 : 0, w = [[-1, 0], [0, 1], [1, 0], [0, -1]][rot];      // rot 1: −z felé néz
+    const s = S.createScene(), z = 0.75, w = (view === 'oldal' ? [[-1, 0], [0, 1], [1, 0], [0, -1]] : FOOT)[rot];      // rot 1: −z felé néz
     const belt = S.createElem(s, 'szalag', 0, 0, view === 'oldal' ? (rot + 1) % 4 : rot, { len: 2 });
     const e = S.createElem(s, 'szin', w[0] * z, w[1] * z, rot, { view, colors: [{ n: 1, color: '#2f74d6' }, { n: 4, color: '#e5761c', tol: 5 }, { n: 2, color: '#3a80e0', tol: 10 }] });
     e.p = S.normalizeParams('szin', e.p); s.elems.push(belt, e); ok(!C.overlaps(belt, e), 'színérzékelő elfér a pálya mellett');
@@ -160,8 +161,10 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   // lefelé néző érzékelő: magasság, fém, NC; a pályát magát nem látja, és szalagra, ívre is elfér
   for (const rot of [0, 1, 2, 3]) {
     const s = S.createScene(); s.elems.push(S.createElem(s, 'szalag', 0, 0, rot, {}));
-    const any = S.createElem(s, 'felso', 0, 0, rot, {}), hi = S.createElem(s, 'felso', 0, 0, rot, { min: 10 }), nc = S.createElem(s, 'felso', 0, 0, rot, { min: 10, contact: 'NC' }), fe = S.createElem(s, 'felso', 0, 0, rot, { kind: 'ind' }), es = [any, hi, nc, fe]; s.elems.push(...es);
-    ok(!C.overlaps(s.elems[0], any), 'elfér a szalag fölött'); ok(!C.overlaps(S.createElem(s, 'fordito', 0, 0, 0, {}), S.createElem(s, 'felso', 0, 0, 0, { arm: 14 })), 'a fordítóasztal fölött hosszabb karral');
+    const [fx, fz] = FOOT[rot].map((v) => v * 0.75), F = (p) => S.createElem(s, 'felso', fx, fz, rot, p), any = F({}), hi = F({ min: 10 }), nc = F({ min: 10, contact: 'NC' }), fe = F({ kind: 'ind' }), es = [any, hi, nc, fe]; s.elems.push(...es);
+    ok(!C.overlaps(s.elems[0], any), 'elfér a szalag fölött'); ok(!C.overlaps(S.createElem(s, 'fordito', 0, 0, 0, {}), S.createElem(s, 'felso', 0, 0.9375, 0, { arm: 14 })), 'a fordítóasztal fölött hosszabb karral');
+    // a kinyúlás a fejet viszi, a talp a helyén marad; a régi fájl feje is ott marad, ahol volt
+    { const g = (arm) => C.gridOf(Object.assign({}, any, { p: Object.assign({}, any.p, { arm }) })), a = g(11), b = g(40), side = [['z', -1], ['x', -1], ['z', 1], ['x', 1]][rot], lo = (q) => (side[1] < 0 ? q[side[0]] + q[side[0] === 'x' ? 'w' : 'd'] : q[side[0]]); ok(lo(a) === lo(b), 'a talp nem mozdul'); const old = S.normalizeScene({ format: 'taltos-gyar', version: 1, elems: [{ type: 'felso', x: 2, z: 3, rot, p: { arm: 20 } }] }).elems[0], q = E2.rayOf(old), w = [old.x + FOOT[rot][0] * q.z / 16, old.z + FOOT[rot][1] * q.z / 16]; ok(Math.hypot(w[0] - 2, w[1] - 3) < 1e-9, 'régi fájl: a fej a helyén ' + w); }
     for (const [kind, want] of [[null, [0, 0, 1, 0]], ['kicsi', [1, 0, 1, 0]], ['magas', [1, 1, 0, 0]], ['fem', [1, 0, 1, 1]]]) { const sim = new Sim(RAPIER, s, null); if (kind) sim.addPart(kind, 0, 1 + PARTS[kind].h / 32 + 0.01, 0); run(sim, 0.3); assert.deepStrictEqual(es.map((e) => sim.value(e.id + '.Jel')), want, 'felső ' + kind); n++; sim.free(); }
   }
   // henger: egy- és kétoldali működés, véghelyzetek

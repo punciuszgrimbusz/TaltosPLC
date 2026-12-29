@@ -17,14 +17,14 @@ export const createDoc = (name) => ({ format: FORMAT, version: 1, name: name || 
 export const itemsOf = (doc) => (doc.field ? doc.items.concat(doc.field) : doc.items);
 export const itemOf = (doc, id) => doc.items.find((i) => i.id === id) || (doc.field && doc.field.find((i) => i.id === id)) || undefined;
 export function uniqueName(doc, prefix) { const used = new Set(doc.items.map((i) => i.name.toLowerCase())); if (prefix === 'PLC' && !used.has('plc')) return 'PLC'; for (let i = 1; ; i++) if (!used.has((prefix + i).toLowerCase())) return prefix + i; }
-export function createItem(doc, type, x, y, rot, p) { return { id: newId('i'), type, name: uniqueName(doc, PARTS[type].prefix), x: x || 0, y: y || 0, rot: rot || 0, p: normParams(type, p), sw: {} }; }
+export function createItem(doc, type, x, y, rot, p) { return { id: newId('i'), type, name: uniqueName(doc, PARTS[type].prefix), x: x || 0, y: y || 0, rot: rot || 0, p: normParams(type, doc.field ? Object.assign({}, p, { nagy: true }) : p), sw: {} }; }
 export function normParams(type, p) {
   const out = defaults(type);
   for (const d of PARTS[type].params) {
     const v = p && p[d.key]; if (v === undefined || v === '' || v === null) continue;
     if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'ip') { if (T.IPV4_RE.test(String(v).trim())) out[d.key] = String(v).trim(); } else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (d.kind === 'text') out[d.key] = String(v).replace(/\s+/g, ' ').trim().slice(0, d.max) || d.def; else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
   }
-  return out;
+  if (p && p.nagy && PARTS[type].big) out.nagy = true; return out;
 }
 // saját feliratok: note = az elem fölötti címke, tags = az aljzatok felirata
 export function cleanLabels(i) { const t = (v, n) => String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n), o = {}; if (t(i.note, 40)) o.note = t(i.note, 40); const l = i.tags && typeof i.tags === 'object' ? Object.entries(i.tags).map(([k, v]) => [String(k), t(v, 18)]).filter(([k, v]) => v && /^[XP]\d*$/.test(k)) : []; if (l.length) o.tags = Object.fromEntries(l); return o; }
@@ -47,7 +47,7 @@ export function normalizeDoc(s, field, boards) {
     const i = j && j.type === 'idorele' && j.p && j.p.mode === 'ki' ? Object.assign({}, j, { type: 'idoreleki' }) : j;   // 0.6.0-ig egy elem volt, választható működéssel
     if (!i || !Object.keys(PARTS).includes(i.type) || (PARTS[i.type].mester && !field) || (PARTS[i.type].max && !(field && PARTS[i.type].many) && out.items.filter((x) => x.type === i.type).length >= PARTS[i.type].max)) continue;
     if (!boardOf(out, num(i.x, 0))) continue; const id = i.id && !ids.has(String(i.id)) ? String(i.id) : newId('i'); ids.add(id);
-    const it = { id, type: i.type, name: String(i.name || uniqueName(out, PARTS[i.type].prefix)).slice(0, 24), x: num(i.x, 0), y: num(i.y, H / 2), rot: ((Math.round(num(i.rot, 0)) % 4) + 4) % 4, p: normParams(i.type, i.p), sw: {} };
+    const it = { id, type: i.type, name: String(i.name || uniqueName(out, PARTS[i.type].prefix)).slice(0, 24), x: num(i.x, 0), y: num(i.y, H / 2), rot: ((Math.round(num(i.rot, 0)) % 4) + 4) % 4, p: normParams(i.type, field ? Object.assign({}, i.p, { nagy: true }) : i.p), sw: {} };
     for (const o of PARTS[i.type].ops(it.p)) if (o.latch && i.sw && i.sw[o.k]) it.sw[o.k] = true;
     if (PARTS[i.type].host) { it.host = String(i.host || ''); it.u = num(i.u, 0); }
     Object.assign(it, cleanLabels(i)); out.items.push(it);
@@ -56,6 +56,8 @@ export function normalizeDoc(s, field, boards) {
   settle(out);
   // a négyérintkezős relé és a késve kikapcsoló időrelé szélesebb a réginél: ha emiatt a szomszédjába lógna, a legközelebbi szabad helyre kerül
   for (const i of out.items) if (/^(rele|idoreleki)$/.test(i.type) && clash(out, i)) { const { x, y } = i; let ok = false; for (let r = 1; r <= 30 && !ok; r++) for (const [a, b] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { i.x = x + a * SNAP; i.y = y + b * SNAP; if (!clash(out, i)) { ok = true; break; } } if (!ok) { i.x = x; i.y = y; } }
+  // a 0.21 előtti Mester-gépben a szelepek kisebbek voltak: ha a nagyobb nem fér el, a legközelebbi szabad helyre kerül, vagy marad a régi méreténél
+  for (const i of out.items) if (i.p.nagy && clash(out, i)) { const { x, y } = i; let at = null; for (let r = 1; r <= 30 && !at; r++) for (let k = -r; k <= r && !at; k++) for (const [a, b] of [[r, k], [-r, k], [k, r], [k, -r]]) { i.x = x + a * SNAP; i.y = y + b * SNAP; if (!clash(out, i)) { at = [i.x, i.y]; break; } } if (!at) { delete i.p.nagy; [i.x, i.y] = [x, y]; } }
   for (const c of pairWires(out, Array.isArray(s.cables) ? s.cables : [])) {
     if (!c || !Array.isArray(c.a) || !Array.isArray(c.b)) continue;
     const e = canPlug(out, c.a, c.b); if (e) continue;
