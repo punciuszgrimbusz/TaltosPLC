@@ -15,6 +15,7 @@ export function uniqueName(scene, prefix) {
 }
 export function createElem(scene, type, x, z, rot, p) {
   const e = { id: newId(), type, name: uniqueName(scene, ELEMENTS[type].prefix), x: x || 0, z: z || 0, rot: rot || 0, p: Object.assign(defaultParams(type), p || {}), io: {} };
+  if (scene.mester && 'karcsu' in e.p) e.p.karcsu = 'igen';      // a Mester módban a kezelőszervek vékony oszlopon állnak
   return e;
 }
 

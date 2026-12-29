@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.31.1';
+  const VERSION = '0.31.2';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2504,7 +2504,7 @@
   }
   function simIoTdd(id, k) {
     return {
-      format: TDD_FORMAT, version: 1, id, vendor: 'Táltos szimuláció', model: k.model, name: `${k.model} távoli I/O-állomás`, category: SIM_DEV_CAT, builtin: true, sim: k.kind,
+      format: TDD_FORMAT, version: 1, id, vendor: 'Táltos szimuláció', model: k.model, name: `${k.model} távoli I/O-állomás`, category: 'Relé- és I/O-modulok', builtin: true, sim: k.kind,
       desc: `${k.what} A Studio szimulátorában önmagában is válaszol, a Táltos Gyárban pedig a Gyakorlófalra vagy a Mester mód szekrényeibe szerelheted. Saját 24 V-os tápot kér, a kimenetei pedig külön terhelési tápot (2L+).`,
       specs: [['Digitális bemenetek', '16 × 24 V (DI0…DI15)'], ['Digitális kimenetek', '16 × 24 V (DQ0…DQ15), a 2L+-ról kapcsolnak, zárlatra letiltanak'], ['M12-es kivitel', '4 aljzat bemenetnek (DI0…DI7), 4 aljzat kimenetnek (DQ0…DQ7), a táp egy tápkábelen'], ['Kommunikáció', 'RS485 (Modbus RTU) vagy Ethernet (Modbus TCP, 502-es port)'], ['Felügyeleti idő', `${SIM_DEV_WD} s írás nélkül minden kimenet 0`], ['Gyári beállítás', `cím ${k.slave}, 9600 baud, 8N1; IP ${k.ip}`]],
       iface: { type: 'modbus-rtu', slave: k.slave, baud: 9600, format: '8N1', bauds: [9600, 19200, 38400], responseMs: 20, pollMs: 50, tcp: true, ip: k.ip },

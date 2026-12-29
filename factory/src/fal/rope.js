@@ -1,6 +1,6 @@
 // Csövek és vezetékek lógása: pontsor távolság- és hajlításkényszerrel (Verlet), a fal és az elemek előtt. Egység: mm.
 import { PARTS, sizeOf } from './parts.js';
-import { bodyRect, parts, portPos, sideOf, isAir } from './model.js';
+import { bodyRect, nextPlug, parts, portPos, sideOf, isAir } from './model.js';
 
 export const THICK = { m12: 4, m23: 7, hc: 9, pwr: 4.5 };      // többeres kábel sugara
 const STEP = 1 / 90, GRAV = 9000;
@@ -88,7 +88,9 @@ export class Ropes {
     if (drag && this.drag(doc, drag)) seen.add('*');
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
   }
-  drag(doc, d) { const a = portPos(doc, d.ref, doc.cables.filter((c) => c.a.join() === d.ref.join() || c.b.join() === d.ref.join()).length); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); const b = sideOf(doc, d.ref); if (b && b.out) { [a.x, a.y, a.z] = b.out([a.x, a.y, a.z]); a.dir = b.dir(a.dir); a.side = null; } r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : THICK[a.kind] || 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
-  run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; for (const r of this.map.values()) r.step(this.boxes); } }
+  drag(doc, d) { const a = portPos(doc, d.ref, nextPlug(doc, d.ref, d.o && d.o.ch)); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); const b = sideOf(doc, d.ref); if (b && b.out) { [a.x, a.y, a.z] = b.out([a.x, a.y, a.z]); a.dir = b.dir(a.dir); a.side = null; } r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : THICK[a.kind] || 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
+  run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; const t0 = performance.now(), late = []; for (const r of this.map.values()) if (r.around) late.push(r); else r.step(this.boxes);
+      // a szekrényeken kívüli kábelek (mester/loose.js) soronként kapnak időt: sok egyszerre mozgó kábel sem akasztja meg a képet
+      for (let i = 0, n = late.length; i < n && performance.now() - t0 < 5; i++) { this.turn = ((this.turn || 0) + 1) % n; late[this.turn].step(); } } }
   settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
 }

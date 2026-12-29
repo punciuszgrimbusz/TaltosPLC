@@ -51,7 +51,7 @@ export function createGrab(env) {
   };
   G.turn = (k = 1) => {
     const g = G.on; if (!g) return;
-    if (g.k === 'mark') { let r = G.point().rot + k * TURN; if (r > 180) r -= 360; else if (r <= -180) r += 360; setPoint({ rot: r }); } else if (g.org.length === 1) { const e = g.org[0].e; e.rot = (e.rot + 4 - k) % 4; check(); }
+    if (g.k === 'mark') { let r = G.point().rot + k * TURN; if (r > 180) r -= 360; else if (r <= -180) r += 360; setPoint({ rot: r }); } else if (g.org.length === 1) { const e = g.org[0].e; if (env.turn && env.turn(e, k)) { g.org[0].d = null; check(); return; } e.rot = (e.rot + 4 - k) % 4; check(); }
   };
   // keep = false: minden vissza az eredeti helyére
   G.end = (keep = true) => {
