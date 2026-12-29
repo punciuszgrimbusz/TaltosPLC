@@ -27,7 +27,7 @@ with sync_playwright() as p:
     pg.evaluate("() => { const T = TPLC, sol = T.createSolution('Klíma'); sol.devices.push(T.createPlc(T.SIM_CPU, 'PLC_1')); TaltosStudio.loadProject(sol, ''); }"); pg.wait_for_timeout(300)
     pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(300)
     ok(pg.locator('.nv-port.eth[data-port^="plceth:"]:not(.none)').count() == 1, 'a szimulált PLC-nek van élő ETH-portja')
-    ok(pg.locator('.nv-cat-it[data-tdd^="taltos-sim-"]').count() == 3 and 'Szimulációs eszközök' in pg.inner_text('.nv-side'), 'három szimulációs eszköz a katalógusban')
+    ok(pg.locator('.nv-cat-it[data-tdd^="taltos-sim-"]').count() == 4 and 'Szimulációs eszközök' in pg.inner_text('.nv-side'), 'négy szimulációs eszköz a katalógusban')
     cv = pg.locator('#nv-canvas').bounding_box()
     cat = lambda q: (pg.locator(q).scroll_into_view_if_needed(), pg.locator(q))[1]
     drag(pg, cat('.nv-cat-it[data-swmodel="sw8"]'), (cv['x'] + 500, cv['y'] + 60))
@@ -77,6 +77,14 @@ with sync_playwright() as p:
     # az „Új eszköz hozzáadása” ablakban is
     pg.click('#editor .edbar .btn.pri'); pg.wait_for_timeout(300); pg.click('.cat-it[data-cat="tdd:taltos-sim-futes"]'); pg.wait_for_timeout(200); pg.select_option('#cat-fconn', 'eth'); pg.screenshot(path=f'{out}/simdev_uj.png')
     pg.click('.modal .mf .btn.pri'); pg.wait_for_timeout(400); f = F(); ok(len(f) == 4 and f[3][1] == 'eth' and f[3][2] not in ('192.168.0.12', '192.168.0.13'), 'párbeszédből Ethernetre kötve ' + json.dumps(f[-1]))
+    # távoli I/O-állomás: a bemenetei a tulajdonságoknál kapcsolhatók, a kimenetei látszanak
+    pg.evaluate('''() => { const st = TaltosStudio, T = TPLC, sol = T.createSolution('RIO'), plc = T.createPlc(T.SIM_CPU, 'PLC_1'); sol.space = 'sim'; sol.devices.push(plc); const d = T.createFieldDevice(sol, T.findTdd(sol, 'taltos-sim-io'), 'SIM_IO_1'); d.conn = 'eth'; d.ip = '192.168.0.21'; d.master = plc.id; sol.devices.push(d); T.assignFieldAddrs(sol, plc, d); plc.tags.push(...T.fieldDeviceTags(sol, d)); plc.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: '"SIM_IO_1_DI3"' }, { t: 'O', k: '=', op: '"SIM_IO_1_DQ9"' }])]; st.S.dirty = false; st.loadProject(sol, ''); }'''); pg.wait_for_timeout(400)
+    pg.keyboard.press('Control+l'); pg.wait_for_timeout(400)
+    if pg.locator('.modal .btn.pri').count(): pg.locator('.modal .btn.pri').click(); pg.wait_for_timeout(300)
+    if S('return S.sims[S.project.id].state') != 'RUN': pg.evaluate('() => { TaltosStudio.S.sims[TaltosStudio.S.project.id].state = "RUN"; }')
+    pg.click('#tree .ti:has-text("SIM_IO_1")'); pg.wait_for_timeout(400); ok(pg.locator('[data-simdi]').count() == 16 and 'egy sem' in pg.inner_text('[data-simdev]'), 'SIM-IO: 16 kapcsolható bemenet')
+    pg.check('[data-simdi="3"]'); pg.wait_for_timeout(900); ok('DQ9' in pg.inner_text('[data-simdev]'), 'DI3 → program → DQ9: ' + pg.inner_text('[data-simdev]')); pg.screenshot(path=f'{out}/simdev_io.png')
+    pg.uncheck('[data-simin="en"]'); pg.wait_for_timeout(500); ok('nincs terhelési táp' in pg.inner_text('[data-simdev]'), 'terhelési táp nélkül nincs kimenet')
     b.close()
 if errors: print('Lapfutási hibák:', errors)
 print('HIBA' if fails or errors else 'UI szimulációs eszközök rendben.')

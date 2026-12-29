@@ -78,12 +78,14 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
 4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es, a nagyobb gépeké M23-as. A szekrények **I/O
    szigeteit** M12-es, M23-as vagy 26 pólusú kábel köti össze; külön tápot nem kérnek, a 24 V a kábelükön érkezik. A **24 V-os elosztóról** tápkábel mehet másik
    szekrénybe vagy közvetlenül a HMI-re. Két tápegység +24 V-ját ne kösd össze: indításkor az egyik lefüstölhet.
-5. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A véghelyzet-érzékelőket külön kell rátenni és a helyükre csúsztatni; a sebességét a
+5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Saját 24 V-ot kér, a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban
+   ez a SIM-IO eszköz. Ha elveszíti a PLC-t, 3 másodperc múlva minden kimenetét lekapcsolja.
+6. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A véghelyzet-érzékelőket külön kell rátenni és a helyükre csúsztatni; a sebességét a
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
-6. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
+7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
    a padlóra, állítható magasságú állványra vagy falra kerülhet; a szintek között a függőleges eleme visz fel. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
-7. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
-8. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
+8. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
+9. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
 
 Séta közben (Tab) minden ugyanígy megy; az E palettáján a *Gép* és a *Szekrény* elemei között válthatsz. A gép `.tmester` fájlba menthető.
 

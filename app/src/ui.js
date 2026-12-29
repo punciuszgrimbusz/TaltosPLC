@@ -5374,7 +5374,7 @@
   let simDevAt = 0;
   function simDevOf(d) {
     if (!T.SIM_DEVS[d.tdd]) return null;
-    let x = simDevs.get(d.id); if (!x || x.d.id !== d.tdd) simDevs.set(d.id, x = { d: T.simDevice(d.tdd), power: true, en: true });
+    let x = simDevs.get(d.id); if (!x || x.d.id !== d.tdd) simDevs.set(d.id, x = { d: T.simDevice(d.tdd), power: true, en: true, di: 0 });
     return x;
   }
   // a Gyár felel-e az eszköz helyett (az állapotbájtját ő írja)
@@ -7730,8 +7730,8 @@
     });
     $$('[data-simdev]').forEach((el) => {
       const d = fieldById(el.dataset.simdev), x = d && simDevOf(d); if (!x) return;
-      const u = x.d.unit, num = (v) => Math.round(v).toLocaleString('hu-HU');
-      el.textContent = gyarDrives(d) ? 'A Táltos Gyár játssza el: a tápot és az engedélyező jelet a fal vezetékei adják.' : !x.power ? 'Nincs táp, nem válaszol.' : `Alapjel ${num(x.d.set)} ${u} · teljesítmény ${num(x.d.out)} ${u}` + (x.d.late ? ' · nem érkezik alapjel' : '');
+      const u = x.d.unit, on = Array.from({ length: 16 }, (_, k) => k).filter((k) => x.d.out >> k & 1), num = (v) => Math.round(v).toLocaleString('hu-HU');
+      el.textContent = gyarDrives(d) ? 'A Táltos Gyár játssza el: a tápot és az engedélyező jelet a fal vezetékei adják.' : !x.power ? 'Nincs táp, nem válaszol.' : x.d.kind === 'io' ? 'Bekapcsolt kimenetek: ' + (on.length ? on.map((k) => 'DQ' + k).join(', ') : 'egy sem') + (!x.power || x.en ? '' : ' · nincs terhelési táp') + (x.d.late ? ' · nem érkezik kimeneti adat' : '') : `Alapjel ${num(x.d.set)} ${u} · teljesítmény ${num(x.d.out)} ${u}` + (x.d.late ? ' · nem érkezik alapjel' : '');
     });
     $$('[data-fdv]').forEach((el) => {
       const [addr, type, scale, unit, offs] = el.dataset.fdv.split('|');
@@ -7897,7 +7897,8 @@
             }))) : null,
           simx ? h('div', { class: 'nv-sim', id: 'nv-sim' }, h('b', {}, 'Szimuláció: '),
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'power', checked: simx.power, onchange: (e) => { simx.power = e.target.checked; } }), ' 24 V táp'),
-            h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'en', checked: simx.en, onchange: (e) => { simx.en = e.target.checked; } }), ' Engedélyező jel (EN)'),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'en', checked: simx.en, onchange: (e) => { simx.en = e.target.checked; } }), simx.d.kind === 'io' ? ' Terhelési táp (2L+)' : ' Engedélyező jel (EN)'),
+            simx.d.kind === 'io' ? h('div', { class: 'nv-di' }, h('span', {}, 'Bemenetek:'), Array.from({ length: 16 }, (_, k) => h('label', { class: 'chk', title: 'DI' + k }, h('input', { type: 'checkbox', 'data-simdi': k, checked: !!(simx.di >> k & 1), onchange: (e) => { simx.di = e.target.checked ? simx.di | 1 << k : simx.di & ~(1 << k); } }), ' ' + k))) : null,
             h('span', { 'data-simdev': d.id }, '')) : null,
           (tdd.blocks || []).length ? h('p', { class: 'hint', id: 'nv-blocks' }, h('b', {}, 'Funkcióblokk: '), tdd.blocks.map((b) => b.name).join(', '), ' – az Utasítások kártya „Eszközök funkcióblokkjai” csoportjából húzhatod a programba.') : null,
           h('div', { class: 'nv-frames' }, h('b', {}, 'A PLC így kérdezi le: '), T.tddRequests(tdd).map((r) => eth ? h('code', { title: 'Modbus TCP: 2 bájt sorszám, 2 bájt protokoll (0), 2 bájt hossz, egységazonosító, utána ugyanaz a kérés, mint RS485-ön, CRC nélkül' }, '00 01 00 00 00 06 ' + T.modbusFrameHex(1, r.fc, r.reg, r.write ? 0 : r.qty).slice(0, -6)) : h('code', { title: `${d.slave} = slave-cím · ${String(r.fc).padStart(2, '0')} = funkció · ${r.reg} = kezdőregiszter · ${r.write ? 'érték' : r.qty + ' regiszter'} · utolsó két bájt = CRC` }, T.modbusFrameHex(d.slave, r.fc, r.reg, r.write ? 0 : r.qty)))),

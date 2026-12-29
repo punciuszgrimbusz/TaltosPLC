@@ -1,6 +1,6 @@
 # Hálózati eszközök kommunikációs leírása – regiszterek, állapotszó, hibakódok, saját FB
 
-*A SIM-F, SIM-P, SIM-V klímavezérlőkhöz és az XY-MD02 érzékelőhöz (Studio 0.25.0-tól; valódi PLC-n firmware 0.15.0-tól)*
+*A SIM-F, SIM-P, SIM-V klímavezérlőkhöz, az XY-MD02 érzékelőhöz és a SIM-IO távoli I/O-hoz (Studio 0.25.0-tól, a SIM-IO 0.31.0-tól; valódi PLC-n firmware 0.15.0-tól)*
 
 Az iparban minden buszos eszközhöz jár egy **kommunikációs leírás**: melyik regiszterben mi van, mit jelentenek az állapotszó
 bitjei, mit kell írni, hogy elinduljon, és mit válaszol, ha baj van. Aki ezt el tudja olvasni, bármelyik eszközhöz
@@ -21,13 +21,14 @@ a végén pedig lépésről lépésre megírod belőle a **saját FB-det**.
 4. [XY-MD02 hőmérséklet- és páratartalom-távadó](#4-xy-md02-hőmérséklet--és-páratartalom-távadó)
 5. [Saját FB a SIM-F-hez, lépésről lépésre](#5-saját-fb-a-sim-f-hez-lépésről-lépésre)
 6. [Saját FB az XY-MD02-höz](#6-saját-fb-az-xy-md02-höz)
-7. [Hibakeresés](#7-hibakeresés)
+7. [SIM-IO távoli I/O-állomás](#7-sim-io-távoli-io-állomás)
+8. [Hibakeresés](#8-hibakeresés)
 
 ---
 
 ## 1. Hogyan jut el az adat a programig?
 
-Mind a négy eszköz **Modbus** protokollon beszél. A PLC a master (kérdez), az eszköz a slave (válaszol). Az adatok 16 bites
+Mindegyik eszköz **Modbus** protokollon beszél. A PLC a master (kérdez), az eszköz a slave (válaszol). Az adatok 16 bites
 **regiszterekben** vannak, és a kérés elején álló **funkciókód** mondja meg, mit szeretnél velük:
 
 | Funkciókód | Művelet | Mire használjuk itt? |
@@ -358,7 +359,83 @@ szólaljon meg: a néma érzékelő is veszélyes.
 A Gyár nélküli szimulátorban az XY-MD02 nem mér, az értékét a bemenetek között kézzel állíthatod. A Gyakorlófalon a szoba
 valódi, változó levegőjét méri.
 
-## 7. Hibakeresés
+## 7. SIM-IO távoli I/O-állomás
+
+Szimulált **távoli I/O**: 16 digitális bemenet és 16 digitális kimenet a gép mellett, amelyet a PLC egyetlen buszkábelen vagy
+hálózati kábelen ér el. A Táltos Gyárban kétféle kivitele van: kapcsos (DI0…DI15, DQ0…DQ15) és M12-es aljzatos (DI0…DI7, DQ0…DQ7).
+A kommunikációjuk azonos.
+
+A passzív I/O sziget csak vezetékeket gyűjt egy kábelbe, ezért nem kell neki táp. A távoli I/O viszont elektronika: **saját
+24 V-ot kér**, címe van, és ha elveszíti a PLC-t, magának kell biztonságos állapotba állnia.
+
+**Kommunikációs adatok:** gyári slave-cím 21, 9600 baud, 8N1 (19200 és 38400 is lehet); Etherneten `192.168.0.21`, 502-es port.
+A Studio 50 ms-onként kérdezi le. Kész blokk: `SIMIO_Allomas`.
+
+### Regisztertábla
+
+| Regiszter | Funkció | Név | Típus | Hova kerül? |
+|---|---|---|---|---|
+| 0 | 04 | Állapotszó | Word | bemenet, 0. bájttól |
+| 1 | 04 | Digitális bemenetek DI0…DI15 | Word | bemenet, 2. bájttól |
+| 0 | 06, 16 (írás), 03 (olvasás) | Digitális kimenetek DQ0…DQ15 | Word | kimenet, 0. bájttól |
+
+Összesen **4 bájt bemenet és 2 bájt kimenet**. A csatornák a szóban bájtonként következnek, a magas bájt jön elöl, így a programban
+természetes sorrendben látod őket: ha a kimenet címe `%QW10`, akkor DQ0 = `%Q10.0`, DQ7 = `%Q10.7`, DQ8 = `%Q11.0`.
+
+Az állapotszó bitjei az első bemeneti bájtban:
+
+| Bit | Név | 1, ha… |
+|---|---|---|
+| %In.0 | Kesz | van tápfeszültség, és nincs hiba |
+| %In.1 | Uzem | legalább egy kimenet be van kapcsolva |
+| %In.2 | Terheles_tap | a kimenetek terhelési tápja (2L+) megvan |
+| %In.3 | Zarlat | egy bekapcsolt kimenet zárlatos |
+| %In.4 | Idotullepes | 3 másodperce nem kapott kimeneti adatot |
+
+### Használat a programban
+
+A legegyszerűbb út, hogy a **PLC-változókat** használod: a Studio bekötéskor minden csatornához felvesz egyet (`SIM_IO_1_DI0`,
+`SIM_IO_1_DQ0`…), és a program ugyanúgy írja és olvassa őket, mint a PLC saját lábait. A blokk akkor hasznos, ha a hibát is
+kezelni szeretnéd: kapcsolat nélkül a `Bemenetek` 0 lesz, így egy régi 1-es érték nem tart mozgásban semmit. A kettőt ne keverd:
+ha a blokk írja a kimeneteket, a `%Q` címüket ne írd máshol.
+
+> A bemenetek a hálózaton **kis késéssel** érkeznek, 50 ms-os lekérdezéssel legfeljebb ennyivel. Egy gyors szalagon ez néhány
+> centiméter, ezért az időre érzékeny jelet inkább a PLC saját bemenetére kösd.
+
+### Mi történik hiba esetén?
+
+| Helyzet | Az állomás viselkedése | Amit a program lát |
+|---|---|---|
+| PLC STOP vagy kábelhiba | 3 másodperc után minden kimenet 0 | az állapotbájt nem 0; helyreállás után Idotullepes, amíg nem jön írás |
+| Megszűnik a terhelési táp (2L+) | a kimenetek feszültségmentesek, a bemenetek élnek | Terheles_tap = 0 |
+| Megszűnik az elektronika tápja (L+) | nem válaszol, a kimenetek 0-k | RET_VAL `16#80A0`, állapotbájt `16#01` |
+| Zárlatos kimenet | az állomás letiltja a kimeneteit | Zarlat = 1, Kesz = 0 |
+
+A két külön táp miatt a kimenetek egy vészleállító érintkezőjén át lekapcsolhatók úgy, hogy közben a kommunikáció él, és a program
+látja, mi történt. Az M12-es kivitelnél a tápkábel mindkettőt adja.
+
+### Mintakeretek
+
+21-es (`16#15`) slave-címmel, RS485-ön. DI0 és DI9 jelez, a PLC a DQ0-t és a DQ2-t kapcsolja be:
+
+| Művelet | Kérés | Válasz |
+|---|---|---|
+| Kimenetek írása: DQ0, DQ2 | `15 06 00 00 05 00 89 8E` | `15 06 00 00 05 00 89 8E` |
+| Állapotszó és bemenetek olvasása | `15 04 00 00 00 02 72 DF` | `15 04 04 07 00 01 02 2E A0` |
+| Kimenetek visszaolvasása | `15 03 00 00 00 01 87 1E` | `15 03 02 05 00 8B 17` |
+
+### Bekötés
+
+| Csatlakozó | Mit köss rá? |
+|---|---|
+| L+, M | az elektronika 24 V-os tápja |
+| 2L+ | a kimenetek terhelési tápja; köthető az L+-ra is |
+| DI0…DI15 | érzékelők, nyomógombok kimenete (24 V = 1) |
+| DQ0…DQ15 | motorindítás, szeleptekercs, lámpa; a másik végük az M-re megy |
+| RS vagy NET | RS485-busz, illetve hálózati kábel a PLC-hez vagy egy switchhez |
+| X0…X8 (M12-es kivitel) | X0: tápkábel; X1–X4: bemenetek; X5–X8: kimenetek, aljzatonként két csatorna |
+
+## 8. Hibakeresés
 
 | Amit látsz | Ok és teendő |
 |---|---|

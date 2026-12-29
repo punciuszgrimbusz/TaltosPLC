@@ -131,9 +131,9 @@ export class WallSim {
     for (const [a, b, c] of this.links) both(a, b, c);
     for (const s of this.st.values()) {
       if (s.d.contacts) for (const [a, b] of s.d.contacts(s.it.p, s)) both(id(s, a), id(s, b), null);
-      if (s.d.drivers) { if (!s.ovl) for (const [a, b] of s.d.drivers(s.it.p, s)) if (s.v(a) === 1) adj[id(s, a)].push([id(s, b), null, 1]); const [a, b] = s.it.type === 'plc' ? ['L+', 'M'] : ['BN', 'BU']; if (!s.d.field && s.v(a) === 1 && s.v(b) === 0) { use[0].push(id(s, a)); use[1].push(id(s, b)); } }
+      if (s.d.drivers) { if (!s.ovl) for (const [a, b] of s.d.drivers(s.it.p, s)) if (s.v(a) === 1) adj[id(s, a)].push([id(s, b), null, 1]); const [a, b] = s.it.type === 'plc' ? ['L+', 'M'] : ['BN', 'BU']; if (!s.d.field && !s.d.ios && s.v(a) === 1 && s.v(b) === 0) { use[0].push(id(s, a)); use[1].push(id(s, b)); } }
       if (s.d.loads) for (const [k, a, b] of s.d.loads(s.it.p, s)) if (s.el[k]) { const p = s.v(a) === 1; use[0].push(id(s, p ? a : b)); use[1].push(id(s, p ? b : a)); }
-      if (s.it.type === 'plc') for (const k in s.i) if (s.i[k] && s.v(k) === 1) use[0].push(id(s, k));
+      if (s.it.type === 'plc' || s.d.ios) for (const k in s.i) if (s.i[k] && s.v(k) === 1) use[0].push(id(s, k));
     }
     // a tápegység kapcsától szélességi bejárás, majd a fogyasztóktól visszafelé a legrövidebb utakon
     [0, 1].forEach((m) => {
@@ -186,6 +186,7 @@ export class WallSim {
     for (const s of this.st.values()) {
       const q = s.it.p; if (s.d.room === 'heat') rated += q.w; if (s.d.sim === 'heat') rated += q.max;
       if (s.d.room && s.el.K) sum[s.d.room] += { heat: q.w, mist: q.g, vent: q.q }[s.d.room];
+      if (s.d.sim === 'io') { let di = 0; s.d.ios.I.forEach((k, n) => { const v = s.el.P && s.v(k) === 1 && this.same(s.it.id + '.' + k, s.it.id + '.' + s.d.zero); s.i[k] = v; if (v) di |= 1 << n; }); T.simDevStep(s.dev, DT, { power: s.el.P, en: s.el.E, di, short: !!s.ovl }); continue; }
       if (s.d.sim) { s.dev.rated = q.max; const heat = s.d.sim === 'heat'; T.simDevStep(s.dev, DT, { power: s.el.P, en: s.el.E, local: q.vez === 'helyi', hot: heat && R.oil >= HOT, cool: !heat || R.oil < COOL }); sum[s.d.sim] += s.dev.out; }
     }
     Object.assign(this, sum); R.step(DT, p, sum.heat, sum.mist, sum.vent, rated); const k = Math.min(1, DT * p.speed / 20);
@@ -270,7 +271,7 @@ export class WallSim {
       if (it.type === 'plc') { if (!has(it.id, 'L+') || !has(it.id, 'M')) add(it.id, `${it.name}: az L+ vagy az M nincs bekötve.`, true); else if (sup && sup.sw.be && !this.short && !s.power) add(it.id, `${it.name}: nem kap 24 V-ot.`, true); continue; }
       // közös kapcsú elem: a használaton kívüli lámpa nem hiba
       if (d.common) { const n = d.loads(it.p).filter(([, a]) => has(it.id, a)).length, c = has(it.id, d.common); if (n && !c) add(it.id, `${it.name}: a közös M kapocs nincs bekötve, így egyik lámpa sem világít.`); else if (c && !n) add(it.id, `${it.name}: egyik lámpa kapcsa sincs bekötve.`); }
-      else if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (k === 'E') continue; if (n === 1) add(it.id, `${it.name}: ${k === 'T' || k === 'P' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'P' ? 'L+ és M (tápfeszültség)' : k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
+      else if (it.type === 'taviom12') { if (!has(it.id, 'X0')) miss.push('X0 (tápkábel)'); } else if (d.loads) for (const [k, a, b] of d.loads(it.p)) { const n = has(it.id, a) + has(it.id, b); if (k === 'E') continue; if (n === 1) add(it.id, `${it.name}: ${k === 'T' || k === 'P' ? 'a tápfeszültség (L+, M)' : 'a(z) ' + k} csak az egyik kapcsán van bekötve.`); else if (!n && !(k === 'X' || k === 'K') && !(d.coils === 2 && it.type === 'sz53tek')) miss.push(k === 'P' ? 'L+ és M (tápfeszültség)' : k === 'T' ? 'L+ és M (állandó tápfeszültség, a késleltetéshez kell)' : k + ' tekercs'); }
       if (it.type === 'hmi') { const net = has(it.id, 'NET'), rs = has(it.id, 'RS'), w = s.el.P && this.hmiConn && this.hmiWhy(it, this.hmiConn.get(it.id)); if (!net && !rs) miss.push('hálózati kábel (NET) vagy RS485-kábel a PLC-hez'); else if (w) add(it.id, `${it.name}: ${w[0].toLowerCase() + w.slice(1).replace('plc', 'PLC')}.`, true); }
       if (d.regs) {
         const plc = [...this.st.values()].find((x) => x.it.type === 'plc'), m = this.plc && this.plc.modbus, w = plc && s.el.P && this.busWhy(s, plc, m), two = doc.items.find((x) => x !== it && PARTS[x.type].regs && x.p.slave === it.p.slave);
@@ -280,8 +281,8 @@ export class WallSim {
       }
       if (d.sim) {
         const plc = [...this.st.values()].find((x) => x.it.type === 'plc'), m = this.plc && this.plc.modbus, rs = has(it.id, 'RS'), nt = has(it.id, 'NET'), p = it.p, low = (w) => w[0].toLowerCase() + w.slice(1);
-        if (!has(it.id, 'EN')) miss.push('EN (engedélyező jel, 24 V)'); if (s.dev.trip) add(it.id, `${it.name}: túlmelegedett, ezért letiltott. ${COOL} °C alatti olajnál magától újra indulhat.`, true);
-        if (p.vez === 'busz') {
+        if (d.ios) { if (it.type === 'taviom12' ? !s.el.P && has(it.id, 'X0') && !this.short : false) add(it.id, `${it.name}: a tápkábelen (X0) nem jön 24 V.`, true); if (!d.joins && d.ios.Q.some((k) => has(it.id, k)) && !s.el.E) add(it.id, `${it.name}: a kimeneteknek nincs terhelési tápja (2L+).`, true); } else if (!has(it.id, 'EN')) miss.push('EN (engedélyező jel, 24 V)'); if (s.dev.trip && !d.ios) add(it.id, `${it.name}: túlmelegedett, ezért letiltott. ${COOL} °C alatti olajnál magától újra indulhat.`, true);
+        if (p.vez !== 'helyi') {
           const wr = rs && plc && s.el.P ? this.busWhy(s, plc, m) : '', wn = nt && plc && s.el.P ? this.ethWhy(s, plc) : '', okR = rs && !wr, okN = nt && !wn, two = (f) => doc.items.find((x) => x !== it && f(x) && (PARTS[x.type].regs || PARTS[x.type].sim)), a = okR && two((x) => x.p.slave === p.slave && has(x.id, 'RS')), b = okN && two((x) => x.p.ip === p.ip && has(x.id, 'NET'));
           if (!rs && !nt) miss.push('RS485- vagy hálózati kábel a PLC-hez'); else if (!okR && !okN) add(it.id, `${it.name}: ${low(wn || wr)}.`, true);
           else if (a) add(it.id, `${it.name} és ${a.name}: ugyanaz a slave-címük (${p.slave}). Egy buszon minden eszköznek saját cím kell.`, true); else if (b) add(it.id, `${it.name} és ${b.name}: ugyanaz az IP-címük (${p.ip}). Minden eszköznek saját cím kell.`, true);
@@ -290,7 +291,7 @@ export class WallSim {
       }
       if (it.type === 'm12sziget' && !has(it.id, 'X0')) add(it.id, `${it.name}: nincs kábel a gyűjtő aljzatban (X0).`); else if (d.feed && sup && sup.sw.be && !this.short && !this.burnt.has(sup.id)) { const [l, m] = d.feed(it.p); if (s.v(l) !== 1 || s.v(m) !== 0) add(it.id, `${it.name}: nem kap 24 V-ot${s.v(m) === 0 ? ' (az L+ hiányzik)' : s.v(l) === 1 ? ' (az M hiányzik)' : ''}.`, true); }
       if (it.type === 'tapeloszto' && ['P1', 'P2', 'P3', 'P4'].some((k) => has(it.id, k)) && sup && sup.sw.be && !this.short && !s.fault && !(s.v('L+') === 1 && s.v('M') === 0)) add(it.id, `${it.name}: nem kap 24 V-ot.`, true);
-      if (d.drivers) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
+      if (d.drivers && !d.ios) { const w = ['BN', 'BU', 'BK'].filter((k) => !has(it.id, k)); if (w.length) miss.push(w.join(', ')); }
       if (d.cat === 'Szelepek' && !has(it.id, '1') && !(/^sz32(gomb|kar|gorgo)$/.test(it.type) && has(it.id, '3'))) miss.push('1-es (táplevegő)');
       if (d.cyl) { if (!has(it.id, 'A')) miss.push('A'); if (d.dbl && !has(it.id, 'B')) miss.push('B'); }
       if (miss.length) add(it.id, `${it.name}: nincs bekötve: ${miss.join('; ')}.`);
@@ -304,7 +305,7 @@ export class WallSim {
     const N = this.nEl, adj = Array.from({ length: N }, () => []), id = (s, k) => this.node.get(s.it.id + '.' + k), used = new Set(this.doc.cables.flatMap((c) => [c.a.join('.'), c.b.join('.')]));
     for (const s of this.st.values()) {
       if (s.d.contacts) for (const on of [false, true]) for (const [a, b] of s.d.contacts(s.it.p, { on, sw: { be: on }, press: {} })) { const x = id(s, a), y = id(s, b); adj[x].push(y); adj[y].push(x); }
-      const out1 = s.it.type === 'plc' ? s.d.ports(s.it.p).filter((p) => p.k[0] === 'Q').map((p) => ['L+', p.k]) : s.d.field ? s.d.allDrivers(s.it.p) : s.d.drivers ? [['BN', 'BK']] : []; for (const [a, b] of out1) adj[id(s, a)].push(id(s, b));
+      const out1 = s.it.type === 'plc' ? s.d.ports(s.it.p).filter((p) => p.k[0] === 'Q').map((p) => ['L+', p.k]) : s.d.ios ? s.d.ios.Q.map((q) => [s.d.joins ? 'X0.1' : '2L+', q]) : s.d.field ? s.d.allDrivers(s.it.p) : s.d.drivers ? [['BN', 'BK']] : []; for (const [a, b] of out1) adj[id(s, a)].push(id(s, b));
     }
     const flood = (from) => { const seen = new Uint8Array(N), q = [from]; seen[from] = 1; while (q.length) for (const n of adj[q.pop()]) if (!seen[n]) { seen[n] = 1; q.push(n); } return seen; };
     const any = (k) => { const l = sup.map((s) => flood(id(s, k))); return l.length === 1 ? l[0] : l[0].map((_, i) => (l.some((q) => q[i]) ? 1 : 0)); }, L = any('L1'), M = any('M1');
