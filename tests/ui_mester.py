@@ -39,7 +39,7 @@ with sync_playwright() as p:
     ev('cam([0, 2.2, -0.6], [0, 1.5, -5])'); pg.click('[data-pal=panel]'); check(pg.locator('#cat [data-type=m12blokk]').count() == 1 and pg.locator('#cat [data-type=radiator]').count() == 0, 'a Szekrény lapon a beépíthető elemek vannak')
     pg.click('#cat [data-type=m12blokk]'); click(ev('pmm(0, 500, 0)')); check(ev('G.mester.F.doc.items.length') == 4, 'az elosztó a szerelőlapon'); shot('mester_3_szekreny')
     sid = ev('el("Szalag").id'); blk = ev('G.mester.F.doc.items[3].id'); k = ev('TaltosGyar.mester.ports(G.mester.F.doc.items[3])')
-    pk = next(q['k'] for q in k if q['kind'] == 'm12'); click(ev('([a, b]) => port(a, b)', [blk, pk])); check(pg.locator('#chsel button').count() == 2, 'csatornaválasztó csúszka'); pg.keyboard.press('ArrowLeft'); draw(); check(ev('!!G.mester.F.wire'), 'kábel a kézben: ' + pk)
+    pk = next(q['k'] for q in k if q['kind'] == 'm12'); click(ev('([a, b]) => port(a, b)', [blk, pk])); check(ev('!!G.mester.F.wire'), 'kábel a kézben: ' + pk)
     ev('cam([1.5, 3, 6], [1, 0.4, 1])'); go([700, 400]); shot('mester_4_kabel'); click(ev('(a) => port(a, "X1")', sid)); check(ev('(a) => link(a, "X1").length', sid) == 1, 'a kábel a motor M12-es aljzatába dugva'); shot('mester_5_bekotve')
     # a padlón futó szakasz áthelyezése
     ev('cam([0, 9, 1.5], [0, 0, -1.5])'); r = ev('(() => { const F = G.mester.F, r = F.doc.routes.get(link(el("Szalag").id, "X1")[0].id + "~"); const n = Math.round(r.n * 0.5) * 3; return pmm(r.pos[n], r.pos[n + 1], r.pos[n + 2]); })()')

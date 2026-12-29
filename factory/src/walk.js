@@ -124,7 +124,7 @@ export function createWalk(env) {
     else if (d && A.sim && a.uv) { t = el.name; s = 'Kattintás: a képernyő kezelése'; hit = true; }
     else if (d && A.sim) { const sg = signalsOf(el).filter((q) => q.dir === 'I' || d.byPlace); t = el.name; s = d.press ? (d.press === 'hold' ? 'Tartsd nyomva' : 'Kattintás: átváltás') : sg.map((q) => `${q.label}: ${A.sim.value(el.id + '.' + q.key)}`).join(', ') || 'Kattintás: beállítások'; hit = !!d.press; }
     else if (d) { t = `${el.name}: ${d.name}`; s = 'Kattintás: beállítások, nyomva tartva: áthelyezés'; hit = true; }
-    const cls = 'hud walk' + (hit ? ' hit' : ''), q = t + '\n' + s; if (e.className !== cls) e.className = cls; if (e.dataset.t !== q) { e.dataset.t = q; e.querySelector('.t').textContent = t; e.querySelector('.s').textContent = s; }
+    const cls = 'hud walk' + (hit ? ' hit' : ''), q = t + '\n' + s; if (e.className !== cls) e.className = cls; if (e.dataset.t !== q) { e.dataset.t = q; e.querySelector('.t').textContent = t; e.querySelector('.s').textContent = s; } if (P()) P().F.chips(e, !W.pop && !A.place && !held && P().focus);
   }
   function down(shift) {
     if (A.place) { env.movePlace(null); env.putPlace(shift); return; }

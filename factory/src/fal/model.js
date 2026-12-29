@@ -1,6 +1,6 @@
 // Gyakorlófal – adatmodell (.tfal): elemek a falon, csövek és vezetékek, elrendezés, PLC-jelek
 import T from '../../../app/src/core.js';
-import { COMB, PARTS, PINS, PLC_CPU, defaults, pinPorts, half, sizeOf, CYL_H, VX } from './parts.js';
+import { COMB, PARTS, PINS, PLC_CPU, defaults, pinPorts, sizeOf, CYL_H, VX } from './parts.js';
 import { bitAddr, buildProject } from '../scene.js';
 import { roomParams } from './room.js';
 
@@ -104,12 +104,14 @@ export const clashAll = (doc, ids) => { for (const i of doc.items) if (ids.inclu
 export const portOf = (doc, ref) => { const it = itemOf(doc, ref[0]); return it ? PARTS[it.type].ports(it.p).find((p) => p.k === ref[1]) || null : null; };
 export const sameRef = (a, b) => a[0] === b[0] && a[1] === b[1];
 export const cablesAt = (doc, ref) => doc.cables.filter((c) => sameRef(c.a, ref) || sameRef(c.b, ref));
-// a cső / vezeték végpontja a falon (mm) és a kilépés iránya; n = hányadik dugó ugyanabban a hüvelyben, kétcsatornás aljzatnál { ch }
+// a cső / vezeték végpontja a falon (mm) és a kilépés iránya; n = hányadik dugó ugyanabban a hüvelyben
+export const PLUG = 18;      // a dugó hossza (mm)
 export function portPos(doc, ref, n) {
   const it = itemOf(doc, ref[0]), p = it && portOf(doc, ref); if (!p) return null;
   if (it.at) return it.at(p);
   if (p.kind === 'air') { const [x, y] = toWall(it, p.x + p.dir[0] * TIP, p.y + p.dir[1] * TIP), d = turn(it.rot, p.dir[0], p.dir[1]); return { x, y, z: p.z, dir: [d[0], d[1], 0], kind: 'air' }; }
-  const two = n && typeof n === 'object', [x, y] = toWall(it, p.x + (two ? [-1, 1, 0][n.ch] * half(p) : 0), p.y); return { x, y, z: p.z + 18 + (two ? 0 : n || 0) * 12, dir: [0, 0, 1], kind: p.kind, side: p.kind === 'bus' ? turn(it.rot, 1, 0) : null };
+  const [x, y] = toWall(it, p.x, p.y); if (p.pair && !n && cablesAt(doc, ref).length > 1) return { x, y: y - PLUG / 2, z: p.z + PLUG / 2, dir: [0, -1, 0], kind: p.kind, side: null };      // rajta ül a másik dugó: a kábele oldalt, lefelé jön ki
+  return { x, y, z: p.z + PLUG + (n || 0) * (p.pair ? PLUG + 1 : 12), dir: [0, 0, 1], kind: p.kind, side: p.kind === 'bus' ? turn(it.rot, 1, 0) : null };
 }
 const onField = (doc, ref) => { const i = doc.field && itemOf(doc, ref[0]); return !!(i && i.at); };
 export const sideOf = (doc, ref) => { const i = itemOf(doc, ref[0]); return !i || i.at ? null : boardOf(doc, i.x); };      // melyik lapon van a csatlakozó; gépelemnél null
@@ -149,9 +151,9 @@ const oneEnd = (doc, c) => ['a', 'b'].find((e) => { const k = chanOf(doc, c, e);
 function setCh(doc, c, want) { delete c.ch; const e = oneEnd(doc, c); if (!e) return; const u = usedCh(doc, c[e], c); want = want ? 1 : 0; if (u.has(want) ? !u.has(1 - want) && !want : want) c.ch = 1; }
 // többpólusú kábel: melyik ere melyik érintkezőt köti össze; az egyjeles kábel jele a választott csatornára megy
 export function pinPairs(doc, c) { const e = plugOf(doc, c) === 'm12' && oneEnd(doc, c); if (!e) return PINS[plugOf(doc, c)].map((n) => [n, n]); const k = c.ch ? '2' : '4'; return [['1', '1'], ['3', '3'], e === 'a' ? [k, '4'] : ['4', k]]; }
-export const plugNo = (doc, c, end) => { const ch = chanOf(doc, c, end); const l = cablesAt(doc, c[end]); return ch === null ? l.indexOf(c) : { ch: l.length < 2 && portOf(doc, c[end]).one ? 2 : ch }; };
+export const plugNo = (doc, c, end) => cablesAt(doc, c[end]).indexOf(c);
 // a kézben lévő kábel helye az aljzatban, mielőtt bedugnád
-export const nextPlug = (doc, ref, ch, from) => (isPair(doc, ref) ? { ch: from && sigCount(doc, from) > 1 || portOf(doc, ref).one && !cablesAt(doc, ref).length ? 2 : ch ? 1 : 0 } : cablesAt(doc, ref).length);
+export const nextPlug = (doc, ref) => cablesAt(doc, ref).length;
 export function canPlug(doc, a, b, skip) {
   const p = portOf(doc, a), q = portOf(doc, b);
   if (!p || !q) return 'Nincs ilyen csatlakozó.';

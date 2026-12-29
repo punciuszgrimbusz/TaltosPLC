@@ -6,6 +6,7 @@ import { boardOf, itemOf, leaves, portOf, portPos, plugNo, sideOf } from '../fal
 import { toLocal, toWorld } from '../grab.js';
 import { hostOf, isPlate } from './mount.js';
 import { code, normalOf, onPlate, upright, vertical } from './tray.js';
+import { ownerOf } from './merge.js';
 import { buildNet, threader, trayAt, trayOf } from './net.js';
 import { gridOf } from '../collide.js';
 import { Loose } from './loose.js';
@@ -176,7 +177,7 @@ function thread(net, cab, A, B, way, r, y, lane) {
 }
 // Mozgatás előtt: melyik bilincs melyik elemen van (ids); utána a bilincsek az elemükkel együtt mozognak
 export function holdClips(s, ids) {
-  const net = netOf(s), out = []; for (const c of fieldCables(s)) (c.way || []).forEach((w, i) => { const t = trayAt(net, w), e = t ? t.e : w[3] ? hostOf(s.elems, w) : null; if (e && ids.includes(e.id)) out.push({ c: c.id, i, w: w.slice(), e: e.id, q: toLocal(e, { x: w[0], z: w[1] }), x: e.x, z: e.z, rot: e.rot, h: t ? e.p.h : 0, tray: !!t }); }); return out;
+  const net = netOf(s), out = []; for (const c of fieldCables(s)) (c.way || []).forEach((w, i) => { const t = trayAt(net, w), e = t ? ownerOf(t, [w[0], w[2] || 0, w[1]]) : w[3] ? hostOf(s.elems, w) : null; if (e && ids.includes(e.id)) out.push({ c: c.id, i, w: w.slice(), e: e.id, q: toLocal(e, { x: w[0], z: w[1] }), x: e.x, z: e.z, rot: e.rot, h: t ? e.p.h : 0, tray: !!t }); }); return out;
 }
 export function moveClips(s, held) {
   for (const o of held) { const c = s.panel.cables.find((x) => x.id === o.c), e = s.elems.find((x) => x.id === o.e); if (!c || !c.way || !c.way[o.i] || !e) continue; const dh = o.tray ? e.p.h - o.h : 0; if (e.x === o.x && e.z === o.z && e.rot === o.rot && !dh) { c.way[o.i] = o.w.slice(); continue; }
