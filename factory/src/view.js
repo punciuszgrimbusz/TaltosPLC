@@ -303,7 +303,7 @@ export class View {
     const h = this.ray.intersectObjects(this.root.children, true)[0]; if (g) this.root.add(g); if (own) this.root.add(own);
     if (!h) return null;
     let o = h.object; while (o && !o.userData.id && !o.userData.part) o = o.parent;
-    return o ? { id: o.userData.id, part: o.userData.part, fit: h.object.userData.fit, point: h.point, dist: h.distance, uv: h.object.userData.screen && h.uv ? [h.uv.x, 1 - h.uv.y] : null } : null;
+    return o ? { id: o.userData.id, part: o.userData.part, fit: h.object.userData.fit, point: h.point, n: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : null, dist: h.distance, uv: h.object.userData.screen && h.uv ? [h.uv.x, 1 - h.uv.y] : null } : null;
   }
   // a robot betanított pontja az egér vagy a célkereszt alatt: { id, n, point, dist }
   pickMark(ev) { if (!this.marks) return null; this.setRay(ev); const m = this.ray.intersectObject(this.marks, true).find((x) => x.object.userData.mark); return m ? { ...m.object.userData.mark, point: m.point.clone(), dist: m.distance } : null; }

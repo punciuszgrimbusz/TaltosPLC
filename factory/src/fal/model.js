@@ -62,7 +62,7 @@ export function normalizeDoc(s, field, boards) {
     out.cables.push({ id: newId('c'), a: [String(c.a[0]), String(c.a[1])], b: [String(c.b[0]), String(c.b[1])], slack: clamp(num(c.slack, 20), 0, 100), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '', clips: (Array.isArray(c.clips) ? c.clips : []).filter((q) => Array.isArray(q)).slice(0, 60).map((q) => onBoard(out, num(q[0], 0), num(q[1], 0))).filter(Boolean) });
     const last = out.cables[out.cables.length - 1]; if (c.swap && isBus(out, last)) last.swap = true;
     if (field && Array.isArray(c.way)) { const w = c.way.filter((q) => Array.isArray(q) && q.length >= 2 && q.length <= 4 && q.every(Number.isFinite)).slice(0, 60); if (w.length) last.way = w; }
-    if (field) for (const k of ['ga', 'gb']) if (Array.isArray(c[k]) && ['alul', 'bal', 'jobb'].includes(c[k][0]) && Number.isFinite(c[k][1])) last[k] = [c[k][0], Math.round(c[k][1])];
+    if (field) for (const k of ['ga', 'gb']) if (Array.isArray(c[k]) && ['alul', 'bal', 'jobb', 'felul'].includes(c[k][0]) && Number.isFinite(c[k][1])) last[k] = [c[k][0], Math.round(c[k][1])];
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
   if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };

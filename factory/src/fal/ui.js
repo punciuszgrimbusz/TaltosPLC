@@ -127,7 +127,7 @@ export function createFal(env) {
   }
   // kábelkivezetés áthelyezése: a szekrény alján vagy valamelyik oldalán, amelyikhez a célkereszt a legközelebb van
   function dragHole(g, a, w) {
-    const c = cable(g.id), b = c && Mo.sideOf(F.doc, c[g.end]); if (!b || !w || Mo.boardOf(F.doc, w.x) !== b) return; const x = w.x - b.x0, d = { alul: Math.abs(w.y + 215), bal: Math.abs(x + b.w / 2), jobb: Math.abs(x - b.w / 2) }, side = Object.keys(d).sort((p, q) => d[p] - d[q])[0], q = [side, Math.round((side === 'alul' ? x : w.y) / 10) * 10], was = c['g' + g.end];
+    const c = cable(g.id), b = c && Mo.sideOf(F.doc, c[g.end]); if (!b || !w || Mo.boardOf(F.doc, w.x) !== b) return; const x = w.x - b.x0, d = Object.assign({ alul: Math.abs(w.y - b.inner), bal: Math.abs(x + b.w / 2), jobb: Math.abs(x - b.w / 2) }, b.open ? { felul: Math.abs(w.y - b.h) } : {}), side = Object.keys(d).sort((p, q) => d[p] - d[q])[0], q = [side, Math.round((side === 'alul' || side === 'felul' ? x : w.y) / 10) * 10], was = c['g' + g.end];
     if (!g.moved) { if (g.at0 === undefined) g.at0 = String(q); if (g.at0 === String(q)) return; g.moved = true; g.before = snap(); F.sel = { k: 'kabel', id: g.id }; } if (was && was[0] === q[0] && was[1] === q[1]) return; c['g' + g.end] = q; if (H) H.routes([g.id]); syncRopes();
   }
   // a padlón futó kábel: a megfogott pontnál bilincs kerül rá, és oda megy, ahová húzod (cella)
@@ -367,11 +367,11 @@ export function createFal(env) {
     p.append(h('div', { class: 'row' }, d.host ? null : btn('it-rot', 'Forgatás', rotate), only(d) ? null : btn('it-dup', 'Kettőzés', dup), btn('it-del', 'Törlés', () => del({ k: 'elem', id: it.id }))), h('h4', {}, 'Csatlakozók'));
     const st = h('div', { class: 'stat' }); p.append(st); for (const q of d.ports(it.p)) { const v = h('span', {}), cs = Mo.cablesAt(F.doc, [it.id, q.k]), to = cs.map((c) => { const r = Mo.sameRef(c.a, [it.id, q.k]) ? c.b : c.a, o = Mo.portOf(F.doc, r); return `${item(r[0]).name} ${o.label}`.trim(); }).join(', '); st.append(h('span', { title: contactKind(it.type, q.k) || null }, (q.label || 'csatlakozó') + ({ 'nyitó (NC)': ' NC', 'záró (NO)': ' NO' }[contactKind(it.type, q.k)] || '')), h('span', {}, v, to ? ' → ' + to : h('i', { class: 'dim' }, q.exh ? ' (kipufogó)' : ' szabad'))); const f = () => { const k = it.id + '.' + q.k, x = q.kind === 'air' ? fmt(Math.max(0, F.sim.press(k))) + ' bar' : q.kind === 'net' || q.kind === 'bus' ? '' : { 1: '24 V', 0: '0 V' }[F.sim.volt(k)] || '–'; if (v.textContent !== x) v.textContent = x; }; f(); live.push(f); }
   }
-  const NAMES = Mo.PLUG_NAME, SIDES = { '': 'Automatikus', alul: 'Alul', bal: 'Bal oldalt', jobb: 'Jobb oldalt' };
+  const NAMES = Mo.PLUG_NAME, SIDES = { '': 'Automatikus', alul: 'Alul', bal: 'Bal oldalt', jobb: 'Jobb oldalt', felul: 'Felül' };
   // melyik szekrényfalon lép ki a kábel; a pontos hely a képen a tömszelencét húzva állítható
   function paneHoles(p, c) {
     for (const e of ['a', 'b']) { const b = Mo.sideOf(F.doc, c[e]), g = b && F.doc.gland(c, e); if (!g || !Mo.leaves(F.doc, c)) continue;
-      p.append(h('label', { class: 'f wide' }, 'Kivezetés: ' + (b.name || 'Szekrény'), h('select', { 'data-hole': e, onchange: (v) => { const w = v.target.value; change(() => { if (!w) delete c['g' + e]; else c['g' + e] = [w, w === 'alul' ? Math.round(g.wall === 'alul' ? g.at : 0) : Math.round(b.h * 0.3)]; }); } }, Object.entries(SIDES).map(([k, l]) => h('option', { value: k, selected: ((c['g' + e] || [''])[0]) === k }, l))))); }
+      p.append(h('label', { class: 'f wide' }, 'Kivezetés: ' + (b.name || 'Szekrény'), h('select', { 'data-hole': e, onchange: (v) => { const w = v.target.value; change(() => { if (!w) delete c['g' + e]; else c['g' + e] = [w, w === 'alul' || w === 'felul' ? Math.round(g.wall === 'alul' || g.wall === 'felul' ? g.at : 0) : Math.round(b.h * 0.3)]; }); } }, Object.entries(SIDES).filter(([k]) => k !== 'felul' || b.open).map(([k, l]) => h('option', { value: k, selected: ((c['g' + e] || [''])[0]) === k }, l))))); }
   }
   function paneCable(p, c) {
     const air = Mo.isAir(F.doc, c), net = Mo.isNet(F.doc, c), bus = Mo.isBus(F.doc, c), n = h('span', {}); p.append(h('h2', {}, air ? 'Levegőcső' : net ? 'Hálózati kábel' : bus ? 'RS485-kábel (csavart érpár)' : NAMES[(Mo.portOf(F.doc, c.a) || {}).kind] || 'Vezeték'), h('p', {}, ends(c)));

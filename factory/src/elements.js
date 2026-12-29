@@ -485,6 +485,18 @@ export const ELEMENTS = {
     params: [num('w', 'Szélesség', 1.25, 0.75, 3, 0.25, 'm'), num('hh', 'Szerelőlap magassága', 0.75, 0.5, 1.75, 0.25, 'm'), num('lab', 'Láb magassága', 0.5, 0.25, 1.5, 0.125, 'm')], signals: () => [], size: (p) => [p.w, 0.5],
     build: (p) => [g('fix', cabinet(p.w * 16, p.lab * 16, Math.round((p.lab + 0.35 + p.hh) * 16)), -p.w * 8, 0, -4)],
   },
+  // nyitott szerelőlap; felszerelve a hátlapja egy másik elem síkjára fekszik (mester/mount.js)
+  szerelolap: {
+    name: 'Kis szerelő\u00ADlap', cat: 'Szekrények és kábelek', prefix: 'SZL', desc: 'Kis nyitott szerelőfal-darab szelepnek, I/O szigetnek, elosztónak, kábelcsatornának. Célozz lerakáskor egy szalag lábára, egy henger állványára vagy egy falra: a lap odasimul, és utána vele együtt mozog. Ha nem célzol semmire, a saját állványán áll. A kábelek alul, oldalt vagy felül lépnek ki.', mester: true, plate: true, tip: 'Célozz egy szalag lábára, henger állványára vagy falra: a lap felszerelődik rá. Máshol állványon áll. Jobb gomb: mégse',
+    params: [num('w', 'Szélesség', 0.75, 0.5, 2, 0.125, 'm'), num('hh', 'Magasság', 0.5, 0.375, 1.5, 0.125, 'm'), num('h', 'Alsó éle a padlótól', 0.5, 0.25, 2.5, 0.0625, 'm'), Object.assign(sel('tarto', 'Rögzítés', 'allvany', { allvany: 'Állványon', fal: 'Felszerelve' }), { show: () => false })],
+    signals: () => [], size: (p) => [p.w, 0.5],
+    build: (p) => {
+      const L = Math.round(p.w * 16), H = Math.round(p.hh * 16), y = Math.round(p.h * 16), m = new Vox(L, y + H, 3);
+      m.box(0, y, 0, L, H, 1, C.light, 0.02).box(0, y, 1, L, 1, 2, C.steel).box(0, y + H - 1, 1, L, 1, 2, C.steel).box(0, y, 1, 1, H, 2, C.steel).box(L - 1, y, 1, 1, H, 2, C.steel);
+      const out = [g('fix', m, -L / 2, 0, -3)]; if (p.tarto === 'allvany') for (const x of [1, L - 3]) { const f = new Vox(2, y + H - 1, 8); f.box(0, 0, 0, 2, 1, 8, C.dark).box(0, 1, 2, 2, y + H - 2, 1, C.dark); out.push(g('lab' + x, f, x - L / 2, 0, -6)); }
+      return out;
+    },
+  },
   // kábelcsatorna a gép kábeleinek (Mester mód): a kábelek rendezett nyomvonala ezt keresi (mester/route.js)
   kabelcsatorna: {
     name: 'Kábel\u00ADcsatorna', cat: 'Szekrények és kábelek', prefix: 'KCS', desc: 'Fém csatorna a gép kábeleinek: a padlóra, állítható magasságú állványra vagy falra. A függőleges elem köti össze a különböző magasságokat. Az Elrendezés a kábeleket ezekbe vezeti.', mester: true, tray: true,

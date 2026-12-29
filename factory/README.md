@@ -86,7 +86,8 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
 7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
    a padlóra, állítható magasságú állványra vagy falra kerülhet; a szintek között a függőleges eleme visz fel. Az **oldalára szerelt** kivitel a fal vagy egy állvány
-   síkjában áll: falszakaszra célozva magától ráigazodik. A kábel bilincse mindegyikbe és a falra is letehető. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
+   síkjában áll: falszakaszra célozva magától ráigazodik. A kábel bilincse mindegyikbe és a falra is letehető. A **kis szerelőlap** nyitott szerelőfal-darab: egy szalag lábára, egy henger állványára vagy falra
+   célozva odasimul, és vele együtt mozog (máshol a saját állványán áll). Szelepnek a henger mellé ideális: a csövek a lapról közvetlenül a hengerre lógnak át. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
 8. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
 9. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
 

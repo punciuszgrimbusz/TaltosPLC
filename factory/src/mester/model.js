@@ -5,6 +5,7 @@ import { FORMAT as WALL, STRIDE, boardOf, canPlug, clash, connect, createDoc, cr
 import { fieldItem } from './field.js';
 import { CABINET, SMALL, boardFor, cabinetOf, isCabinet, spin, toPanel, worldDir, worldOf } from './place.js';
 import { gland, neatWay } from './route.js';
+import { isPlate, settle } from './mount.js';
 import { airOf, hasRig, rig, socketsOf } from './rig.js';
 
 export * from './place.js';
@@ -23,7 +24,7 @@ export function createMester(name) {
 export function syncBoards(s) {
   const cab = cabinetOf(s), used = new Set([0]), late = []; for (const e of s.elems) if (isCabinet(e)) { if (e === cab) e.slot = 0; else if (Number.isInteger(e.slot) && e.slot > 0 && e.slot < 1000 && !used.has(e.slot)) used.add(e.slot); else late.push(e); }
   for (const e of late) { e.slot = Math.max(...used) + 1; used.add(e.slot); }
-  const l = cab ? [boardFor(cab, cab, STRIDE), ...s.elems.filter((e) => e.type === SMALL).map((e) => boardFor(cab, e, STRIDE))] : []; Object.defineProperty(s.panel, 'boards', { enumerable: false, writable: true, configurable: true, value: l }); return l;
+  const l = cab ? [boardFor(cab, cab, STRIDE), ...s.elems.filter((e) => isCabinet(e) && e.type !== CABINET).map((e) => boardFor(cab, e, STRIDE))] : []; Object.defineProperty(s.panel, 'boards', { enumerable: false, writable: true, configurable: true, value: l }); return l;
 }
 // a felszerelt egységek: igen / nem, állítható egységnél (érzékelő helye, fojtás nyitása) szám
 export const cleanFit = (e, fit) => { const out = {}; for (const q of rig(e).slots) { const v = fit && fit[q.k]; if (v === undefined || v === null || v === false) continue; if (!q.num) out[q.k] = true; else out[q.k] = Number.isFinite(v) && v !== true ? Math.max(q.num[0], Math.min(q.num[1], v)) : q.num[2]; } return out; };
@@ -50,7 +51,8 @@ export function normalizeMester(j) {
   const v1 = !(+j.version > 1); j = upgrade(j); const s = Object.assign(normalizeScene(Object.assign({}, j, { format: HALL, version: 1 }), true), { format: FORMAT, mester: true }), from = new Map(j.elems.filter((e) => e && e.id).map((e) => [String(e.id), e]));
   let cab = false; s.elems = s.elems.filter((e) => e.type !== CABINET || (cab ? false : (cab = true)));
   if (!cab) s.elems.unshift(createElem(s, CABINET, 0, -5, 0));
-  for (const e of s.elems) { const o = from.get(e.id) || {}; e.fit = cleanFit(e, o.fit); e.io = {}; if (e.type === SMALL) e.slot = o.slot; }
+  for (const e of s.elems) { const o = from.get(e.id) || {}; e.fit = cleanFit(e, o.fit); e.io = {}; if (isCabinet(e) && e.type !== CABINET) e.slot = o.slot; if (isPlate(e) && o.on && ['x', 'z', 'rot'].every((k) => Number.isFinite(o.on[k]))) e.on = { id: String(o.on.id), x: o.on.x, z: o.on.z, rot: ((Math.round(o.on.rot) % 4) + 4) % 4 }; }
+  settle(s.elems, []);
   s.panel = createDoc('Kapcsolószekrény'); syncField(s);
   s.panel = normalizeDoc(Object.assign({}, j.panel, { format: WALL, version: 1, name: 'Kapcsolószekrény', items: Array.isArray(j.panel && j.panel.items) ? j.panel.items : [] }), s.panel.field, s.panel.boards);
   splitPower(s.panel, j.panel);
@@ -61,7 +63,7 @@ export function normalizeMester(j) {
 // a PLC-kapcsolat egy helyen él: a jelenetben; a szekrény dokumentuma ugyanazt látja
 export function shareDoc(s) { for (const k of ['plc', 'studio', 'mode', 'name']) Object.defineProperty(s.panel, k, { configurable: true, enumerable: false, get: () => s[k], set: (v) => { s[k] = v; } }); }
 export const panelData = (s) => ({ items: s.panel.items, cables: s.panel.cables });
-export function fileData(s) { return JSON.stringify({ format: FORMAT, version: 2, name: s.name, elems: s.elems.map(({ id, type, name, x, z, rot, p, fit, slot }) => ({ id, type, name, x, z, rot, p, fit, slot: slot || undefined })), panel: panelData(s), plc: s.plc, studio: s.studio, mode: s.mode, cam: s.cam }); }
+export function fileData(s) { return JSON.stringify({ format: FORMAT, version: 2, name: s.name, elems: s.elems.map(({ id, type, name, x, z, rot, p, fit, slot, on }) => ({ id, type, name, x, z, rot, p, fit, slot: slot || undefined, on })), panel: panelData(s), plc: s.plc, studio: s.studio, mode: s.mode, cam: s.cam }); }
 
 const allPorts = (e) => [...socketsOf(e), ...airOf(e).map((a) => Object.assign({ kind: 'air' }, a)), ...rig(e).ports];
 export function portAt(s, e, k) {
