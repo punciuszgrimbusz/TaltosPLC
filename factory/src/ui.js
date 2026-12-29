@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.23.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.24.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -307,7 +307,7 @@ function bindMouse() {
     } else act = { k: 'click', hit: null, x: ev.clientX, y: ev.clientY };
   });
   c.addEventListener('pointermove', (ev) => {
-    if (A.world !== 'gyar' || W.on) return; if (A.mester) { M.ptr(ev); if (act && (act.k === 'panel' || act.k === 'pclick') || !act && (M.focus || A.unit)) return; }
+    if (A.world !== 'gyar' || W.on) return; if (A.mester) { M.ptr(ev); if (act && (act.k === 'panel' || act.k === 'pclick') || !act && !A.place && (M.focus || A.unit)) return; }
     if (A.place) { movePlace(ev); return; }
     if (!act && !ev.buttons && view.marks) { const mk = view.pickMark(ev); view.setHot(mk); if (mk) { $('#stage').className = 'hand'; return; } if (!A.sim) $('#stage').className = ''; }
     if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && (hit.uv || ELEMENTS[elem(hit.id).type].press) ? 'press' : ''; } return; }
@@ -685,7 +685,7 @@ async function main() {
   M = createMesterUi(menv); M.env = menv; M.problems = () => M.F.problemList();
   // húzás közben a tulajdonságlap számai is követik a pontot
   const moved = (e, q) => { for (const k of ['x', 'z', 'rot']) { const i = $(`#side [data-point="${q.n}"] [data-k=${k}]`); if (i && A.sel.includes(e.id)) i.value = q[k]; } };
-  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, hold: (ids) => { if (A.mester) M.hold(ids); }, turn: (e, k) => !!A.mester && M.turnMount(e, k), snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
+  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, hold: (ids) => { if (A.mester) M.hold(ids); }, turn: (e, k) => !!A.mester && M.turnMount(e, k), lift: (e, o) => (A.mester ? M.lift(e, o) : null), snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();

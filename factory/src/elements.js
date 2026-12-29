@@ -161,6 +161,15 @@ const cabinet = (w, L, top) => {
 const carve = (m, p, ox, oz) => { for (const [x, y, z, w, h, d] of p.nyit || []) m.box(x + ox, y, z + oz, w, h, d, null); };
 // a csatlakozásnál hozzátett átmenet (told: [x, y, z] voxelek az elem saját rendszerében): meghosszabbított vályú és ferde sarok
 const joinPart = (p) => { const l = p.told || []; if (!l.length) return []; const lo = [0, 1, 2].map((k) => Math.min(...l.map((q) => q[k]))), hi = [0, 1, 2].map((k) => Math.max(...l.map((q) => q[k]))), m = new Vox(...lo.map((v, k) => hi[k] - v + 1)); for (const q of l) m.box(q[0] - lo[0], q[1] - lo[1], q[2] - lo[2], 1, 1, 1, C.steel); return [g('atmenet', m, ...lo)]; };
+// a kábelcsatorna alátámasztása: dobozok [x, y, z, w, h, d] az elem saját rendszerében. trayLegs: a szokásos helyek (a láb bal széle), trayLeg: egy láb vagy konzol ott.
+// A Mester módban a mester/legs.js dönt: p.labak a tényleges dobozok, hogy a lábak ne lógjanak másik csatornába
+export const trayLegs = (p) => { const y = Math.round(p.h * 16), up = p.mod === 'sik', L = p.alak === 'egyenes' && !(up && p.irany === 'fugg') ? p.len * 16 : 8; if (y < (up ? 1 : 2) || up && p.tarto === 'fal') return []; return (L > 40 ? [3, (L >> 1) - (up ? 1 : 0), L - 5] : L > 8 ? [2, L - 4] : [3]).map((x) => x - L / 2); };
+export function trayLeg(p, x) {
+  const y = Math.round(p.h * 16), k = +p.konz; if (p.mod === 'sik') return [[x, 0, -4, 2, 1, 8], ...(y > 1 ? [[x, 1, -2, 2, y - 1, 2]] : [])]; if (p.tarto !== 'fal') return [[x, 1, -1, 2, y - 1, 2], [x, 0, -3, 2, 1, 6]];
+  // konzol: a tartó oldalán talplemez, a csatorna alatt kar, köztük merevítő
+  const b = Math.max(0, y - 4), put = (a, yy, n, h) => (k & 1 ? [k === 1 ? a - 4 : 4 - a - n, yy, -1, n, h, 2] : [x, yy, k === 0 ? a - 4 : 4 - a - n, 2, h, n]); return [put(0, b, 1, y - b), put(0, y - 1, 7, 1), ...(y > 3 ? [put(1, y - 2, 2, 1)] : [])];
+}
+const legPart = (p) => { const l = p.labak || trayLegs(p).flatMap((x) => trayLeg(p, x)); if (!l.length) return []; const lo = [0, 1, 2].map((k) => Math.min(...l.map((q) => q[k]))), hi = [0, 1, 2].map((k) => Math.max(...l.map((q) => q[k] + q[k + 3]))), m = new Vox(...lo.map((v, k) => hi[k] - v)); for (const q of l) m.box(q[0] - lo[0], q[1] - lo[1], q[2] - lo[2], q[3], q[4], q[5], C.dark); return [g('labak', m, ...lo)]; };
 // a munkahenger forgáspontja (a henger eleje) és a ferde henger vízszintes kiterjedése voxelben, a kitolt lappal együtt
 export const CYL_X = 5;
 const cylBox = (p) => { const S = p.stroke * 16, l = [[-S, 0], [-S, 10], [5, 0], [5, 10], [S + 8, 1], [S + 8, 9]].map(([x, y]) => ELEMENTS.henger.turn(p, [x, p.h + y, 0])[0]); return [Math.min(...l, l[0]), Math.max(...l)]; };
@@ -506,8 +515,8 @@ export const ELEMENTS = {
   // fekvo: vízszintesen, felülről nyitott – a padlón, állványon vagy a falból kiálló konzolon (konz: a tartó oldala, 0: hátul, 1: balra, 2: elöl, 3: jobbra);
   // sik: a hátlapjával egy fal vagy állvány síkjában, elölről nyitott, vízszintes vagy függőleges
   kabelcsatorna: {
-    name: 'Kábel\u00ADcsatorna', cat: 'Szekrények és kábelek', prefix: 'KCS', desc: 'Fém csatorna a gép kábeleinek. A padlóra fektetheted, állványra emelheted, vagy falra, keretre célozva odateheted: laposan rátapad vízszintesen vagy függőlegesen, vagy konzolon áll ki belőle. Az R billentyű váltja, hogyan. Az összeérő csatornák egymásba nyílnak, és egymásba is csúsztathatod őket: keresztbe, végével a másik oldalába vagy hosszában, az Elrendezés ezekbe vezeti a kábeleket.', mester: true, tray: true,
-    tip: 'Falra vagy keretre célozva rákerül, R: laposan vízszintesen, függőlegesen vagy konzolon. Máshol a padlón fekszik. Jobb gomb: mégse',
+    name: 'Kábel\u00ADcsatorna', cat: 'Szekrények és kábelek', prefix: 'KCS', desc: 'Fém csatorna a gép kábeleinek. A padlóra fektetheted, állványra emelheted, vagy falra, keretre célozva odateheted: laposan rátapad vízszintesen vagy függőlegesen, vagy konzolon áll ki belőle. Az R billentyű váltja, hogyan. Az összeérő csatornák egymásba nyílnak, és egymásba is csúsztathatod őket: keresztbe, végével a másik oldalába vagy hosszában. Több szintben is mehetnek egymás fölött: a felsőt áthidalók kötik az alsóhoz. Az Elrendezés ezekbe vezeti a kábeleket.', mester: true, tray: true,
+    tip: 'Falra vagy keretre célozva rákerül, R: laposan vízszintesen, függőlegesen vagy konzolon. Másik csatornára célozva fölé, keresztbe vagy alá kerül. Máshol a padlón fekszik. Jobb gomb: mégse',
     params: [sel('alak', 'Alak', 'egyenes', { egyenes: 'Egyenes', sarok: 'Sarok', te: 'T-elágazás', kereszt: 'Kereszteződés' }), sel('mod', 'Elhelyezés', 'fekvo', { fekvo: 'Fekve', sik: 'Laposan, falon' }),
       Object.assign(sel('irany', 'Iránya', 'vizsz', { vizsz: 'Vízszintes', fugg: 'Függőleges' }), { show: (p) => p.mod === 'sik' && p.alak === 'egyenes' }), Object.assign(sel('allas', 'Állása', 'a', { a: '0°', b: '90°', c: '180°', d: '270°' }), { show: (p) => p.mod === 'sik' && (p.alak === 'sarok' || p.alak === 'te') }),
       Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.5, 'm'), { show: (p) => p.alak === 'egyenes' }), num('h', 'Alsó éle a padlótól', 0, 0, 2.5, 0.125, 'm'),
@@ -515,7 +524,7 @@ export const ELEMENTS = {
     signals: () => [], size: (p) => [p.alak === 'egyenes' && p.irany !== 'fugg' ? p.len : 0.5, p.mod === 'sik' ? 0.25 : 0.5],
     fix: (p) => { if (p.mod !== 'sik' || p.alak !== 'egyenes') p.irany = 'vizsz'; if (p.irany === 'fugg') p.len = Math.min(p.len, 3); if (p.mod === 'sik' || p.alak === 'egyenes' && +p.konz & 1) p.konz = '0'; return p; },
     build: (p) => {
-      const y = Math.round(p.h * 16), wall = p.tarto === 'fal';
+      const y = Math.round(p.h * 16);
       if (p.mod === 'sik') {
         const v = p.irany === 'fugg', L = p.alak === 'egyenes' && !v ? p.len * 16 : 8, H = v ? p.len * 16 : 8, m = new Vox(L, y + H, 4), k = 'abcd'.indexOf(p.allas);
         m.box(0, y, 0, L, H, 1, C.steel);
@@ -525,22 +534,15 @@ export const ELEMENTS = {
         if (L === 8 && H === 8) for (const a of [0, 7]) for (const b of [0, 7]) m.box(a, y + b, 1, 1, 1, 2, C.steel);
         carve(m, p, L / 2, 2);
         if (p.fedel === 'zart') m.box(0, y, 3, L, H, 1, C.frame, 0.03);
-        const out = [g('fix', m, -L / 2, 0, -2), ...joinPart(p)];
-        if (!wall && y) for (const x of L > 40 ? [3, (L >> 1) - 1, L - 5] : L > 8 ? [2, L - 4] : [3]) { const f = new Vox(2, y, 8); f.box(0, 0, 0, 2, 1, 8, C.dark); if (y > 1) f.box(0, 1, 2, 2, y - 1, 2, C.dark); out.push(g('lab' + x, f, x - L / 2, 0, -4)); }
-        return out;
+        return [g('fix', m, -L / 2, 0, -2), ...joinPart(p), ...legPart(p)];
       }
-      const L = p.alak === 'egyenes' ? p.len * 16 : 8, m = new Vox(L, y + 3, 8), k = +p.konz;
+      const L = p.alak === 'egyenes' ? p.len * 16 : 8, m = new Vox(L, y + 3, 8);
       if (y) m.box(0, y, 0, L, 1, 8, C.steel);
       if (p.alak === 'egyenes' || p.alak === 'te') m.box(0, y, 0, L, 2, 1, C.steel); if (p.alak === 'egyenes') m.box(0, y, 7, L, 2, 1, C.steel);
       if (p.alak === 'sarok') m.box(0, y, 0, L, 2, 1, C.steel).box(0, y, 0, 1, 2, 8, C.steel); if (p.alak !== 'egyenes') for (const x of [0, 7]) for (const z of [0, 7]) m.box(x, y, z, 1, 2, 1, C.steel);
       carve(m, p, L / 2, 4);
       if (p.fedel === 'zart') m.box(0, y + 2, 0, L, 1, 8, C.frame, 0.03);
-      if (y > 1) for (const x of L > 40 ? [3, L >> 1, L - 5] : L > 8 ? [2, L - 4] : [3]) {
-        if (!wall) { m.box(x, 1, 3, 2, y - 1, 2, C.dark).box(x, 0, 1, 2, 1, 6, C.dark); continue; }
-        // konzol: a tartó oldalán talplemez, a csatorna alatt kar, köztük merevítő
-        const b = Math.max(0, y - 4), put = (a, yy, n, h) => (k & 1 ? m.box(k === 1 ? a : 8 - a - n, yy, 3, n, h, 2, C.dark) : m.box(x, yy, k === 0 ? a : 8 - a - n, 2, h, n, C.dark)); put(0, y - 1, 7, 1); put(0, b, 1, y - b); if (y > 3) put(1, y - 2, 2, 1);
-      }
-      return [g('fix', m, -L / 2, 0, -4), ...joinPart(p)];
+      return [g('fix', m, -L / 2, 0, -4), ...joinPart(p), ...legPart(p)];
     },
   },
   falszakasz: {

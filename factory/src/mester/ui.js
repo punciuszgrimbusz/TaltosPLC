@@ -6,11 +6,12 @@ import { normalizeParams } from '../scene.js';
 import { PARTS } from '../fal/parts.js';
 import { BASE, CABINET, PLATE, cabinetOf, isCabinet, cleanFit, createMester, fileData, fromPanel, normalizeMester, plcItem, syncField } from './model.js';
 import { UNITS, airOf, fitAll, groove, missing, mounted, rig, sensorSpot, socketsOf } from './rig.js';
-import { clipOn, isPlate, mountSpot, mountable, planeOf, release, reseat, riders, settle, takeOff, slideSpot } from './mount.js';
+import { clipOn, isPlate, liftOver, mountSpot, mountable, planeOf, raise, release, reseat, riders, settle, stackSpots, takeOff, slideSpot } from './mount.js';
 import { MODE_NAME, clipAt, isSide, isTray, modeOf, wallModes } from './tray.js';
-import { openings } from './net.js';
+import { fittings, legsOf, withLegs } from './legs.js';
 import { dropClips, grabWay, holdClips, moveClips, neatWay, routes } from './route.js';
 import { ELEMENTS } from '../elements.js';
+import { toLocal } from '../grab.js';
 import { clash, sideOf } from '../fal/model.js';
 import { MSim, fieldProblems } from './sim.js';
 import { MESTER_EXAMPLES } from './examples.js';
@@ -63,9 +64,9 @@ export function createMesterUi(env) {
   // minden változás után újra; idő közben nem telik.
   let stale = true, seen = ''; const still = () => { stale = false; for (const q of F.sim.st.values()) q.sig = null; F.sim.reset(); F.sim.pairs = null; F.sim.plc = F.ctl(); prime(); F.sim.sounds.length = 0; if (F.plc) F.plc.power(false, 0); };
   M.idle = () => { if (A.sim || !F.sim) return; const c = F.ctl(), k = c ? `${c.online}|${c === F.plc || c.state === 'FOGLALT' ? '' : c.state}|${JSON.stringify(c.modbus || 0)}` : ''; if (k !== seen) { seen = k; stale = true; } if (stale) still(); };
-  M.refresh = () => refresh();
+  M.refresh = () => refresh(); M.solid = withLegs;
   M.attach = () => { const s = S(), c = cabinetOf(s); if (!F.view) { F.initView(); F.view.root.position.z = PLATE; } group.position.set(c.x, 0, c.z); group.rotation.y = c.rot * Math.PI / 2; group.updateMatrixWorld(true); syncField(s, true); s.panel.routes = routes(s); F.attach(s.panel); still(); rev = view.rev; };
-  M.enter = () => { F.on = true; group.visible = true; view.dress = dress; view.dressAll = openings; view.decorate = decorate; $('#app').classList.add('mester'); };
+  M.enter = () => { F.on = true; group.visible = true; view.dress = (e, open) => { const d = dress(e, open); if (!open && isTray(e) && e.p.h > 0) d.p.labak = legsOf([...S().elems, Object.assign({ id: '#' }, e)]).get(e.id || '#'); return d; }; view.dressAll = fittings; view.decorate = decorate; $('#app').classList.add('mester'); };
   M.leave = () => { F.closePop(true); F.cancel(); setUnit(null); F.on = false; F.sel = null; group.visible = false; view.dress = view.dressAll = view.decorate = null; M.focus = false; $('#app').classList.remove('mester'); $('#hint').textContent = ''; };
   M.play = (R, seed) => { F.sim.reset(); F.sim.powerUp(); F.sim.plc = F.ctl(); prime(); return new MSim(R, S(), F.sim, seed); };
   M.stopped = () => { if (F.sim) still(); };
@@ -96,11 +97,21 @@ export function createMesterUi(env) {
   const lastMode = {}; const styled = (e, p, k) => { const l = wallModes(p.alak); return Object.assign({}, e, { p: normalizeParams(e.type, Object.assign({}, p, l[k % l.length])) }); };
   const trayOn = (ev, e, p, skip) => {
     const a = view.pick(ev, skip); let o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id); if (!o || !a.n) return null; let at = a.point;
-    if (isTray(o)) { const h = o.on && elem(o.on.id); if (!h) return null; const f = planeOf(o), d = (at.x - f.at[0]) * f.n[0] + (at.z - f.at[2]) * f.n[2]; at = { x: at.x - f.n[0] * d, y: at.y, z: at.z - f.n[2] * d }; return mountSpot(h, at, { x: f.n[0], y: 0, z: f.n[2] }, styled(e, p, lastMode[p.alak] || 0)); }
+    if (isTray(o)) { const h = o.on && elem(o.on.id); if (!h) return null; const f = planeOf(o), d = (at.x - f.at[0]) * f.n[0] + (at.z - f.at[2]) * f.n[2]; at = { x: at.x - f.n[0] * d, y: at.y, z: at.z - f.n[2] * d }; const w = styled(e, p, lastMode[p.alak] || 0); return raise(S().elems, h, w, mountSpot(h, at, { x: f.n[0], y: 0, z: f.n[2] }, w)); }
     return mountSpot(o, at, a.n, styled(e, p, lastMode[p.alak] || 0));
   };
-  // R: a falra kerülő csatorna következő módja; true, ha volt mit váltani
+  // Lerakáskor egy álló csatornára célozva: fölé, keresztbe vagy alá kerül (R váltja, a legutóbbi választás megmarad)
+  let stack = null, lastStack = 'fel';
+  const stackOn = (ev, g) => { stack = null; let a = view.pick(ev);
+    // a padlón fekvő csatornának nincs feneke: a két oldala közt a padló látszik
+    if (!a) { const q = view.onPlane(ev, 0), t = q && S().elems.find((e) => { if (!isTray(e) || isSide(e) || e.p.h) return false; const [w, d] = ELEMENTS[e.type].size(e.p), c = toLocal(e, q); return Math.abs(c.x) < w * 8 && Math.abs(c.z) < d * 8; }); if (t) a = { id: t.id, point: q, n: { y: 1 }, dist: q.distanceTo(view.cam.position) }; }
+    const o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id); if (!o || !isTray(o) || o.on || !a.n) return null; const l = stackSpots(S().elems, o, a.point, Object.assign({}, g, { p: g.free || g.p }), a.n.y < -0.5); if (!l.length) return null; const i = Math.max(0, l.findIndex((q) => q.key === lastStack)); stack = { o, l, i: a.n.y < -0.5 && lastStack === 'fel' ? 0 : i, g }; return l[stack.i]; };
+  const seat = (g, q) => { delete g.on; Object.assign(g, { x: q.x, z: q.z, rot: q.rot, p: q.p }); };
+  M.placeTip = (g) => (stack && stack.g === g ? `${stack.o.name} csatornához: ${stack.l[stack.i].name}. ${stack.l.length > 1 ? 'R: másképp, ' : ''}kattintás: lerakod, jobb gomb: mégse` : '');
+  M.lift = (e, o) => liftOver(S().elems, e, o);
+  // R: a falra vagy csatornára kerülő csatorna következő módja; true, ha volt mit váltani
   M.turnMount = (e, k = 1) => {
+    if (stack && stack.g === e && A.place === e) { const n = stack.l.length; stack.i = (stack.i + (k > 0 ? 1 : n - 1)) % n; lastStack = stack.l[stack.i].key; seat(e, stack.l[stack.i]); return true; }
     if (!isTray(e) || !e.on) return false; const host = elem(e.on.id), l = wallModes(e.p.alak), m0 = modeOf(e.p); if (!host) return false;
     for (let i = 1; i < l.length; i++) { const m = (m0 + (k > 0 ? i : l.length - i)) % l.length, q = reseat(host, e, l[m]); if (q) { lastMode[e.p.alak] = m; Object.assign(e, q); return true; } } return true;
   };
@@ -112,7 +123,7 @@ export function createMesterUi(env) {
   M.copied = (from, ids) => { from.forEach((s, i) => { const k = s.on ? from.findIndex((q) => q.id === s.on.id) : -1; const c = elem(ids[i]); if (k >= 0) c.on = Object.assign({}, s.on, { id: ids[k] }); else if (isTray(c) && c.p.tarto === 'fal') release(c); }); M.settle([]); };
   M.onWall = (ev, g) => {
     if (isPlate(g)) { const q = mountOn(ev, g); if (q) { Object.assign(g, q); return true; } if (g.on || g.p.tarto !== 'allvany') release(g); return false; }
-    if (!isTray(g)) return false; const q = trayOn(ev, g, g.free || g.p);
+    if (!isTray(g)) return false; const st = stackOn(ev, g); if (st) { if (!g.free) g.free = g.p; seat(g, st); return true; } const q = trayOn(ev, g, g.free || g.p);
     if (!q) { if (g.free) { g.p = g.free; g.free = null; delete g.on; } return false; } if (!g.free) g.free = g.p; Object.assign(g, q); return true;
   };
   // o: { e, x, z, rot, p, d: a fogás pontjától mért eltérés }; → a felszerelt elem új helye, vagy null, ha nem falon marad
@@ -141,7 +152,7 @@ export function createMesterUi(env) {
   M.draw = (dt) => {
     if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), ids = g.ids.concat(M.riders(g.ids)), on = (r) => ids.includes(r[0]) || ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b) || held.some((q) => q.c === x.id)).map((x) => x.id)); } }
     if (A.unit) aimUnit(); if (slide) slideTo(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return; const hd = $('#hud'), pair = !A.unit && !over && !A.place && !!(F.aim && F.aim.port && F.aim.port.pair); F.chips(hd, pair); if (hd.className !== (pair ? 'hud pick' : 'hud')) hd.className = pair ? 'hud pick' : 'hud';
-    const a = F.aim, st = $('#stage'), txt = A.place ? null : A.unit ? M.hud().join('. ') : over ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
+    const a = F.aim, st = $('#stage'), txt = A.place ? (isTray(A.place) ? M.placeTip(A.place) || ELEMENTS[A.place.type].tip : null) : A.unit ? M.hud().join('. ') : over ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
     const c = over ? (slide && slide.moved ? 'grab' : 'hand') : M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;
   };
   const overHud = () => { const { e, k } = over; return [`${e.name}: ${rig(e).slots.find((s) => s.k === k).label.toLowerCase()}, a löket ${e.fit[k]} %-ánál`, slide ? 'Engedd el a helyén. Jobb gomb: mégse' : 'Húzás: csúsztatás a hengeren, X: leszerelés']; };
