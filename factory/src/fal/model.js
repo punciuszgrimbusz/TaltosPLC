@@ -1,6 +1,6 @@
 // Gyakorlófal – adatmodell (.tfal): elemek a falon, csövek és vezetékek, elrendezés, PLC-jelek
 import T from '../../../app/src/core.js';
-import { PARTS, PLC_CPU, defaults, sizeOf, CYL_H, VX } from './parts.js';
+import { COMB, PARTS, PINS, PLC_CPU, defaults, pinPorts, sizeOf, CYL_H, VX } from './parts.js';
 import { bitAddr, buildProject } from '../scene.js';
 import { roomParams } from './room.js';
 
@@ -8,7 +8,9 @@ export const FORMAT = 'taltos-fal', W = 3200, H = 1700, SNAP = 10, MAX_WIRES = 4
 let seq = 0;
 const newId = (c) => c + Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 5);
 export const createDoc = (name) => ({ format: FORMAT, version: 1, name: name || 'Új gyakorlófal', items: [], cables: [], plc: null, studio: null, mode: 'studio', cam: null, room: roomParams() });
-export const itemOf = (doc, id) => doc.items.find((i) => i.id === id);
+// doc.field: a csarnok gépelemei mint bekötendő eszközök (Mester mód); nem a falon vannak, és nem kerülnek a fájlba
+export const itemsOf = (doc) => (doc.field ? doc.items.concat(doc.field) : doc.items);
+export const itemOf = (doc, id) => doc.items.find((i) => i.id === id) || (doc.field && doc.field.find((i) => i.id === id)) || undefined;
 export function uniqueName(doc, prefix) { const used = new Set(doc.items.map((i) => i.name.toLowerCase())); if (prefix === 'PLC' && !used.has('plc')) return 'PLC'; for (let i = 1; ; i++) if (!used.has((prefix + i).toLowerCase())) return prefix + i; }
 export function createItem(doc, type, x, y, rot, p) { return { id: newId('i'), type, name: uniqueName(doc, PARTS[type].prefix), x: x || 0, y: y || 0, rot: rot || 0, p: normParams(type, p), sw: {} }; }
 export function normParams(type, p) {
@@ -30,13 +32,13 @@ function pairWires(doc, list) {
   }
   return rest;
 }
-export function normalizeDoc(s) {
+export function normalizeDoc(s, field) {
   if (!s || s.format !== FORMAT || !Array.isArray(s.items)) throw new Error('Ez nem gyakorlófal-fájl (.tfal).');
   if (+s.version > 1) throw new Error('Ezt a gyakorlófalat a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
-  const out = createDoc(String(s.name || 'Gyakorlófal')), ids = new Set();
+  const out = createDoc(String(s.name || 'Gyakorlófal')), ids = new Set(); if (field) out.field = field;
   for (const j of s.items) {
     const i = j && j.type === 'idorele' && j.p && j.p.mode === 'ki' ? Object.assign({}, j, { type: 'idoreleki' }) : j;   // 0.6.0-ig egy elem volt, választható működéssel
-    if (!i || !Object.hasOwn(PARTS, i.type) || (PARTS[i.type].max && out.items.filter((x) => x.type === i.type).length >= PARTS[i.type].max)) continue;
+    if (!i || !Object.keys(PARTS).includes(i.type) || (PARTS[i.type].mester && !field) || (PARTS[i.type].max && out.items.filter((x) => x.type === i.type).length >= PARTS[i.type].max)) continue;
     const id = i.id && !ids.has(String(i.id)) ? String(i.id) : newId('i'); ids.add(id);
     const it = { id, type: i.type, name: String(i.name || uniqueName(out, PARTS[i.type].prefix)).slice(0, 24), x: num(i.x, 0), y: num(i.y, H / 2), rot: ((Math.round(num(i.rot, 0)) % 4) + 4) % 4, p: normParams(i.type, i.p), sw: {} };
     for (const o of PARTS[i.type].ops(it.p)) if (o.latch && i.sw && i.sw[o.k]) it.sw[o.k] = true;
@@ -52,6 +54,7 @@ export function normalizeDoc(s) {
     const e = canPlug(out, c.a, c.b); if (e) continue;
     out.cables.push({ id: newId('c'), a: [String(c.a[0]), String(c.a[1])], b: [String(c.b[0]), String(c.b[1])], slack: clamp(num(c.slack, 20), 0, 100), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '', clips: (Array.isArray(c.clips) ? c.clips : []).filter((q) => Array.isArray(q)).slice(0, 60).map((q) => [clamp(num(q[0], 0), -W / 2, W / 2), clamp(num(q[1], 0), 0, H)]) });
     const last = out.cables[out.cables.length - 1]; if (c.swap && isBus(out, last)) last.swap = true;
+    if (field && Array.isArray(c.way)) { const w = c.way.filter((q) => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite)).slice(0, 40); if (w.length) last.way = w; }
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
   if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };
@@ -91,16 +94,30 @@ export const cablesAt = (doc, ref) => doc.cables.filter((c) => sameRef(c.a, ref)
 // a cső / vezeték végpontja a falon (mm) és a kilépés iránya; n = hányadik dugó ugyanabban a hüvelyben
 export function portPos(doc, ref, n) {
   const it = itemOf(doc, ref[0]), p = it && portOf(doc, ref); if (!p) return null;
+  if (it.at) return it.at(p);
   if (p.kind === 'air') { const [x, y] = toWall(it, p.x + p.dir[0] * TIP, p.y + p.dir[1] * TIP), d = turn(it.rot, p.dir[0], p.dir[1]); return { x, y, z: p.z, dir: [d[0], d[1], 0], kind: 'air' }; }
   const [x, y] = toWall(it, p.x, p.y); return { x, y, z: p.z + 18 + (n || 0) * 12, dir: [0, 0, 1], kind: p.kind, side: p.kind === 'bus' ? turn(it.rot, 1, 0) : null };
+}
+// egy kábel vége a szerelőlapon: gép felőli végnél a szekrény alján lévő bevezetés (doc.gland: mester/route.js), két gépelem közti kábelnek nincs itt vége
+export const endPos = (doc, c, end) => { const i = doc.field && itemOf(doc, c[end][0]); return i && i.at ? (doc.gland ? doc.gland(c) : null) : portPos(doc, c[end], plugNo(doc, c, end)); };
+// a megfogott bilincs a vezetékcsatornában középvonalba, a fésűben a legközelebbi szabad fogba ugrik
+export function snapClip(doc, x, y, c, n) {
+  for (const i of doc.items) {
+    const d = PARTS[i.type]; if (!d.comb && !d.duct) continue; const s = sizeOf(i.type, i.p), [u, v] = toItem(i, x, y); if (Math.abs(u) > s.w / 2 || Math.abs(v) > s.h / 2 + (d.comb ? 12 : 0)) continue;
+    if (d.duct) return toWall(i, u, Math.max(-20, Math.min(20, Math.round(v / 10) * 10))).map(Math.round);
+    const used = new Set(); for (const o of doc.cables) o.clips.forEach((q, k) => { if (o === c && k === n) return; const [a, b] = toItem(i, q[0], q[1]); if (Math.abs(b) < 3) used.add(Math.round((a + s.w / 2 - 20) / COMB)); });
+    const at = (u + s.w / 2 - 20) / COMB, free = Array.from({ length: i.p.n }, (_, k) => k).filter((k) => !used.has(k)).sort((a, b) => Math.abs(a - at) - Math.abs(b - at)); if (free.length) return toWall(i, 20 + free[0] * COMB - s.w / 2, 0).map(Math.round);
+  }
+  return [x, y];
 }
 export const plugNo = (doc, c, end) => cablesAt(doc, c[end]).indexOf(c);
 export function canPlug(doc, a, b, skip) {
   const p = portOf(doc, a), q = portOf(doc, b);
   if (!p || !q) return 'Nincs ilyen csatlakozó.';
   if (sameRef(a, b)) return 'A két vége nem mehet ugyanabba a csatlakozóba.';
+  if (p.kind !== q.kind && (PINS[p.kind] || PINS[q.kind])) return `${[p, q].some((x) => x.kind === 'm23') ? 'M23' : 'M12'}-es kábel csak ugyanolyan aljzatba dugható. A szekrényben ehhez ${[p, q].some((x) => x.kind === 'm23') ? 'M23-as sorkapocs' : 'M12-es sorkapocs vagy M12-elosztó'} kell.`;
   if (p.kind !== q.kind) return p.kind === 'bus' || q.kind === 'bus' ? 'Az RS485-kábel csak RS485-csatlakozóba (lila keret) dugható.' : p.kind === 'net' || q.kind === 'net' ? 'Hálózati kábel csak hálózati aljzatba (NET) dugható.' : 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
-  for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'el' ? MAX_WIRES : p.kind === 'bus' ? MAX_BUS : 1)) return p.kind === 'bus' ? 'Ebben az RS485-csatlakozóban már két kábel van. A buszt eszközről eszközre fűzd tovább.' : p.kind === 'net' ? 'Ebben az aljzatban már van hálózati kábel. Elágazáshoz hálózati kapcsoló kell.' : p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
+  for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'el' ? MAX_WIRES : p.kind === 'bus' ? MAX_BUS : 1)) return p.kind === 'bus' ? 'Ebben az RS485-csatlakozóban már két kábel van. A buszt eszközről eszközre fűzd tovább.' : PINS[p.kind] ? 'Ebben az aljzatban már van kábel.' : p.kind === 'net' ? 'Ebben az aljzatban már van hálózati kábel. Elágazáshoz hálózati kapcsoló kell.' : p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
   if (doc.cables.some((c) => c !== skip && ((sameRef(c.a, a) && sameRef(c.b, b)) || (sameRef(c.a, b) && sameRef(c.b, a))))) return 'Ez a két pont már össze van kötve.';
   return null;
 }
@@ -111,10 +128,14 @@ export const pruneCables = (doc) => { doc.cables = doc.cables.filter((c) => port
 export const isAir = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'air'; };
 export const isNet = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'net'; };
 export const isBus = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'bus'; };
+export const plugOf = (doc, c) => { const p = portOf(doc, c.a); return p && PINS[p.kind] ? p.kind : ''; };      // többpólusú kábel fajtája
+export const isField = (doc, c) => !!doc.field && [c.a, c.b].some((r) => { const i = itemOf(doc, r[0]); return !!i && !!i.at; });
+export const PLUG_COLOR = { m12: '#d9a21f', m23: '#d8681c' };
 export const BUS_COLOR = '#7b3fa6', NET_COLOR = '#1d6b40';      // az RS485-kábel lila köpenye, a hálózati kábel sötétzöldje
 export function cableColor(doc, c) {
   if (isBus(doc, c)) return BUS_COLOR;
   if (c.color) return c.color;
+  if (plugOf(doc, c)) return PLUG_COLOR[plugOf(doc, c)];
   if (isAir(doc, c)) return '#3f86d8'; if (isNet(doc, c)) return NET_COLOR;
   const k = [portOf(doc, c.a), portOf(doc, c.b)].map((p) => p && p.color);
   return k.includes('red') ? '#d23a30' : k.includes('blue') ? '#2f62c8' : '#22272b';
@@ -123,18 +144,21 @@ export function cableColor(doc, c) {
 // ---- rendezés: derékszögű nyomvonal az elemek között, bilincsekkel ----
 const G = 20, NX = W / G + 1, NY = H / G + 1;
 export function tidy(doc, ids) {
-  const list = doc.cables.filter((c) => !ids || ids.includes(c.id)), block = new Uint8Array(NX * NY), used = new Float32Array(NX * NY * 2);
+  const list = doc.cables.filter((c) => (!ids || ids.includes(c.id)) && endPos(doc, c, 'a') && endPos(doc, c, 'b')), block = new Uint8Array(NX * NY), duct = new Uint8Array(NX * NY), used = new Float32Array(NX * NY * 2);
   const at = (x, y) => [clamp(Math.round((x + W / 2) / G), 0, NX - 1), clamp(Math.round(y / G), 0, NY - 1)];
-  for (const i of doc.items) for (const r of rects(i)) for (let y = Math.ceil((r[1] - 6) / G); y <= (r[3] + 6) / G; y++) for (let x = Math.ceil((r[0] + W / 2 - 6) / G); x <= (r[2] + W / 2 + 6) / G; x++) if (x >= 0 && y >= 0 && x < NX && y < NY) block[y * NX + x] = 1;
+  let low = 1;      // a legolcsóbb lépés: a csatornában haladó
+  for (const i of doc.items) if (PARTS[i.type].duct) { low = 0.4; const r = bodyRect(i), [x0, y0] = at(r[0] + 20, r[1] + 20), [x1, y1] = at(r[2] - 20, r[3] - 20); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) duct[y * NX + x] = 1; }
+  for (const i of doc.items) if (!PARTS[i.type].duct && !PARTS[i.type].comb) for (const r of rects(i)) for (let y = Math.ceil((r[1] - 6) / G); y <= (r[3] + 6) / G; y++) for (let x = Math.ceil((r[0] + W / 2 - 6) / G); x <= (r[2] + W / 2 + 6) / G; x++) if (x >= 0 && y >= 0 && x < NX && y < NY) block[y * NX + x] = 1;
   // a már rendezett kábelek sávjai foglaltak
   const mark = (pts) => { for (let i = 1; i < pts.length; i++) { let [x, y] = at(...pts[i - 1]); const [X, Y] = at(...pts[i]), hor = Math.abs(X - x) >= Math.abs(Y - y) ? 0 : 1; for (let k = 0; k < 400 && (x !== X || y !== Y); k++) { used[(y * NX + x) * 2 + hor]++; x += Math.sign(X - x); y += Math.sign(Y - y); } used[(y * NX + x) * 2 + hor]++; } };
   for (const c of doc.cables) if (!list.includes(c) && c.clips.length > 1) mark(c.clips);
-  const D = [[1, 0], [0, 1], [-1, 0], [0, -1]], len = (c) => { const a = portPos(doc, c.a), b = portPos(doc, c.b); return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); };
+  const D = [[1, 0], [0, 1], [-1, 0], [0, -1]], len = (c) => { const a = endPos(doc, c, 'a'), b = endPos(doc, c, 'b'); return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); };
   let done = 0;
   for (const c of list.slice().sort((a, b) => len(a) - len(b))) {
-    const a = portPos(doc, c.a), b = portPos(doc, c.b);
+    const a = endPos(doc, c, 'a'), b = endPos(doc, c, 'b');
     // kilépés: a cső a csatlakozó irányába, a vezeték az elem legközelebbi széléig
     const out = (p, ref) => {
+      if (p.gland) return at(p.x, 0);
       if (p.kind === 'air') { let [x, y] = at(p.x + p.dir[0] * 25, p.y + p.dir[1] * 25); for (let k = 0; k < 4 && block[y * NX + x]; k++) { x = clamp(x + p.dir[0], 0, NX - 1); y = clamp(y + p.dir[1], 0, NY - 1); } return [x, y]; }
       const r = bodyRect(itemOf(doc, ref[0])), o = [[r[1] - 24, 0, -1], [r[3] + 24, 0, 1]].map(([y, , d]) => ({ y, d, c: Math.abs(p.y - y) })).sort((u, v) => u.c - v.c);
       for (const q of o) { let [x, y] = at(p.x, q.y); for (let k = 0; k < 3 && block[y * NX + x]; k++) y = clamp(y + q.d, 0, NY - 1); if (!block[y * NX + x]) return [x, y]; }
@@ -168,8 +192,8 @@ export function tidy(doc, ids) {
       for (let n = 0; n < 4; n++) {
         if (((n + 2) & 3) === d && g > 0) continue;
         const X = x + D[n][0], Y = y + D[n][1]; if (X < 0 || Y < 0 || X >= NX || Y >= NY) continue;
-        const w = Y * NX + X, end = X === e[0] && Y === e[1], hor = n & 1, c = g + 1 + (n !== d ? 3 : 0) + (block[w] && !end ? 40 : 0) + used[w * 2 + hor] * 6 + used[w * 2 + (hor ^ 1)] * 0.7;
-        const m = w * 4 + n; if (c < cost[m] - 1e-9) { cost[m] = c; from[m] = k; push(c + Math.abs(X - e[0]) + Math.abs(Y - e[1]), m); }
+        const w = Y * NX + X, end = X === e[0] && Y === e[1], hor = n & 1, in1 = duct[w], c = g + (in1 ? low : 1) + (n !== d ? 3 : 0) + (block[w] && !end ? 40 : 0) + used[w * 2 + hor] * (in1 ? 0.05 : 6) + used[w * 2 + (hor ^ 1)] * (in1 ? 0 : 0.7);
+        const m = w * 4 + n; if (c < cost[m] - 1e-9) { cost[m] = c; from[m] = k; push(c + low * (Math.abs(X - e[0]) + Math.abs(Y - e[1])), m); }
       }
     }
     return null;
@@ -182,10 +206,10 @@ export function wallIo(doc) {
   const plc = plcItem(doc); if (!plc) return [];
   // hálózatok a vezetékek és a sínek mentén
   const up = new Map(), key = (r) => r[0] + '.' + r[1], find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
-  for (const c of doc.cables) if (!isAir(doc, c)) join(key(c.a), key(c.b));
-  for (const i of doc.items) if (PARTS[i.type].joins) for (const g of PARTS[i.type].joins(i.p)) for (const k of g) join(i.id + '.' + g[0], i.id + '.' + k);
+  for (const c of doc.cables) if (plugOf(doc, c)) for (const n of PINS[plugOf(doc, c)]) join(key(c.a) + '.' + n, key(c.b) + '.' + n); else if (!isAir(doc, c)) join(key(c.a), key(c.b));
+  for (const i of itemsOf(doc)) if (PARTS[i.type].joins) for (const g of PARTS[i.type].joins(i.p)) for (const k of g) join(i.id + '.' + g[0], i.id + '.' + k);
   const out = [], used = new Set(), nets = new Map();
-  for (const i of doc.items) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p)) if (t.kind === 'el') { const n = find(i.id + '.' + t.k); if (nets.has(n)) nets.get(n).push([i, t]); else nets.set(n, [[i, t]]); }
+  for (const i of itemsOf(doc)) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p).flatMap(PARTS[i.type].pins || pinPorts)) if (t.kind === 'el') { const n = find(i.id + '.' + t.k); if (nets.has(n)) nets.get(n).push([i, t]); else nets.set(n, [[i, t]]); }
   for (const p of PARTS.plc.ports(plc.p)) {
     if (!/^[IQ]\d/.test(p.k)) continue;
     const ends = nets.get(find(plc.id + '.' + p.k)) || [];

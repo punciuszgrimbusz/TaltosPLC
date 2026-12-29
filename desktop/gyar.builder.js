@@ -11,6 +11,7 @@ module.exports = {
   fileAssociations: [
     { ext: 'tgyar', name: 'Taltos Gyar jelenet', description: 'Táltos Gyár jelenet', role: 'Editor' },
     { ext: 'tfal', name: 'Taltos Gyar gyakorlofal', description: 'Táltos Gyár gyakorlófal', role: 'Editor' },
+    { ext: 'tmester', name: 'Taltos Gyar mester', description: 'Táltos Gyár Mester-gép', role: 'Editor' },
   ],
   nsis: { oneClick: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, shortcutName: 'Táltos Gyár', artifactName: 'TaltosGyar-${version}-telepito.${ext}' },
   portable: { artifactName: 'TaltosGyar-${version}-hordozhato.${ext}' },

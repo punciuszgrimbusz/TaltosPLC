@@ -14,8 +14,9 @@ import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
+import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.15.1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.16.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -23,17 +24,19 @@ function h(tag, a, ...ch) {
   for (const c of ch.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
   return e;
 }
-const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0, world: 'gyar' };
+const A = { scene: Sc.createScene(), sim: null, playing: false, speed: 1, plc: null, sel: [], place: null, undo: [], redo: [], clip: null, dirty: false, tab: 'elem', labels: true, ioOpen: true, file: null, plcFile: null, acc: 0, world: 'gyar', mester: null, unit: null };
 let F = null;      // a Gyakorlófal
 let W = null;      // séta a csarnokban
 let G = null;      // megfogott elem vagy robotpont
+let M = null;      // Mester mód: a csarnok elemei gépszekrénnyel és valódi bekötéssel (A.mester: épp ez a világ látszik)
+const stash = {};  // a Csarnok és a Mester mód jelenete külön él: ide kerül, amelyik épp nem látszik
 const snd = createSound(), ear = new HallEar();
 let view, thumbs = {};
-const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
+const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (A.mester) render(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
 // a vezérlő: a Studio (élő kapcsolat) vagy a beépített PLC
 const ctl = () => (A.scene.mode === 'studio' ? link : A.plc);
 // a jelenet HMI-elemei; amíg a gép áll, a beépített PLC-nek nincs mit mutatnia
-A.hmi = new HmiSet();
+const hallHmi = A.hmi = new HmiSet();
 function hmiWhy() {
   const m = A.scene.mode; if (m === 'kezi') return 'Kézi vezérlés: nincs PLC'; if (m === 'plc') return !A.plc ? NO_PLC.none : !A.sim || !A.playing ? NO_PLC.stop : '';
   return !link.cur ? NO_PLC.studio : link.state === 'FOGLALT' ? NO_PLC.busy : link.online ? '' : 'Nincs kapcsolat a Studióval';
@@ -60,33 +63,39 @@ function modal(title, body, buttons) {
 
 // ---------------- Jelenet, visszavonás ----------------
 const elem = (id) => A.scene.elems.find((e) => e.id === id);
-const snap = () => JSON.stringify({ name: A.scene.name, elems: A.scene.elems });
-function change(fn) { const s = snap(); fn(); if (snap() === s) return; A.undo.push(s); if (A.undo.length > 100) A.undo.shift(); A.redo = []; touched(); }
-function touched() { A.dirty = true; view.sync(A.scene.elems); render(); autosave(); }
+const snap = () => (A.mester ? M.F.snap() : JSON.stringify({ name: A.scene.name, elems: A.scene.elems }));
+const restore = (s) => { if (A.mester) M.F.restore(s); else Object.assign(A.scene, JSON.parse(s)); };
+function push(s) { if (snap() === s) return false; A.undo.push(s); if (A.undo.length > 100) A.undo.shift(); A.redo = []; return true; }
+function change(fn) { const s = snap(); fn(); if (push(s)) touched(); }
+// új vagy megváltozott jelek szabad címe; Mester módban a címet a bekötés adja
+const assign = (list) => { if (!A.mester) Sc.assignFree(A.scene, list, pinList()); };
+function touched() { A.dirty = true; view.sync(A.scene.elems); if (A.mester) M.refresh(); render(); autosave(); }
 // módosítás ütközésvizsgálattal: ha új ütközés jönne létre, visszaáll. A már meglévő átfedés (régi jelenet) nem akadály.
 function tryChange(ids, fn) {
   const s = snap(), had = pairs(A.scene.elems, ids); fn();
   const bad = [...pairs(A.scene.elems, ids)].find(([k]) => !had.has(k));
-  if (bad) { Object.assign(A.scene, JSON.parse(s)); view.sync(A.scene.elems); render(); const [a, b] = bad[1]; toast(`Nem fér el: ${a.name} és ${b.name} egymásba lógna.`, 'warn'); return false; }
-  if (snap() !== s) { A.undo.push(s); if (A.undo.length > 100) A.undo.shift(); A.redo = []; touched(); }
+  if (bad) { restore(s); view.sync(A.scene.elems); render(); const [a, b] = bad[1]; toast(`Nem fér el: ${a.name} és ${b.name} egymásba lógna.`, 'warn'); return false; }
+  if (push(s)) touched();
   return true;
 }
-function step(from, to) { if (A.sim || !from.length) return; to.push(snap()); Object.assign(A.scene, JSON.parse(from.pop())); A.sel = A.sel.filter(elem); touched(); view.select(A.sel); }
+function step(from, to) {
+  if (A.mester && M.held()) M.F.cancel(); if (!from.length) return; if (A.sim && (!A.mester || M.elemsChanged(from[from.length - 1]))) { if (A.mester) toast('A következő lépés a gép elemeit érinti: ehhez előbb állítsd le a gépet.', 'warn'); return; }
+  to.push(snap()); restore(from.pop()); A.sel = A.sel.filter(elem); touched(); view.select(A.sel); }
 let saveT = 0;
-function autosave() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(AUTOSAVE, JSON.stringify(fileData())); } catch (e) { void e; } }, 400); }
+function autosave() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(A.mester ? AUTOSAVE_M : AUTOSAVE, fileText()); } catch (e) { void e; } }, 400); }
 function fileData() { return Object.assign({}, A.scene, { cam: view.getCam(), saved: new Date().toISOString() }); }
+const fileText = (nice) => { if (!A.mester) return JSON.stringify(fileData(), null, nice ? 1 : 0); A.scene.cam = view.getCam(); const t = mesterFile(A.scene); return nice ? JSON.stringify(JSON.parse(t), null, 1) : t; };
 function loadScene(s, file) {
-  stopSim();
-  A.scene = Sc.normalizeScene(s); A.undo = []; A.redo = []; A.sel = []; A.place = null; view.setGhost(null); A.dirty = false; A.file = file || null; A.plc = null; A.plcFile = null;
-  if (A.scene.plc) loadPlc(A.scene.plc.sol, A.scene.plc.plcId, A.scene.plc.file, true);
-  if (A.world === 'gyar') wireLink();
-  view.sync(A.scene.elems); view.select([]);
+  const n = A.mester ? normalizeMester(s) : Sc.normalizeScene(s); stopSim(); if (A.mester) { M.drop0(); M.F.closePop(true); }
+  A.scene = n; A.undo = []; A.redo = []; A.sel = []; A.place = null; view.setGhost(null); A.dirty = false; A.file = file || null; A.plc = null; A.plcFile = null;
+  if (A.scene.plc && !A.mester) loadPlc(A.scene.plc.sol, A.scene.plc.plcId, A.scene.plc.file, true);
+  view.sync(A.scene.elems); if (A.mester) M.attach(); view.select([]); if (A.world === 'gyar') wireLink();
   if (A.scene.cam) view.setCam(A.scene.cam); else view.home();
   if (A.scene.elems.length && !A.scene.cam) view.fit();
   if (W) W.forget();
   render(); autosave();
 }
-function wireLink() { link.end(); link.want = A.scene.studio; link.scene = A.scene.name; if (A.scene.mode === 'studio') { A.speed = 1; link.start(); } }
+function wireLink() { if (A.mester) { A.speed = A.scene.mode === 'studio' ? 1 : A.speed; M.F.startLink(); return; } link.end(); link.want = A.scene.studio; link.scene = A.scene.name; if (A.scene.mode === 'studio') { A.speed = 1; link.start(); } }
 async function confirmLose() { return !A.dirty || await modal('Nem mentett változások', h('p', {}, 'A jelenet módosításai elvesznek. Folytatod?'), [{ label: 'Eldobom a változásokat', value: true }, { label: 'Mégse', value: false, cls: 'pri' }]); }
 
 // ---------------- Fájlok ----------------
@@ -106,18 +115,18 @@ const safe = (s) => s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'jelenet';
 const parse = (t) => { try { return JSON.parse(t); } catch (e) { throw new Error('A fájl sérült vagy nem a várt formátumú.'); } };
 async function openScene() {
   if (!await confirmLose()) return;
-  const f = await openFile('.tgyar', 'Táltos Gyár jelenet'); if (!f) return;
+  const f = await (A.mester ? openFile('.tmester', 'Mester mód gép') : openFile('.tgyar', 'Táltos Gyár jelenet')); if (!f) return;
   try { loadScene(parse(f.text), f.handle); toast('Megnyitva: ' + f.name); } catch (e) { toast(e.message, 'err', 6000); }
 }
 // az asztali alkalmazásban a fájlkezelőből megnyitott jelenet vagy gyakorlófal
 async function openDesktopFile({ name, text }) {
-  const fal = /\.tfal$/i.test(name); setWorld(fal ? 'fal' : 'gyar');
+  const fal = /\.tfal$/i.test(name); setWorld(fal ? 'fal' : /\.tmester$/i.test(name) ? 'mester' : 'gyar');
   if (!await (fal ? F : { confirmLose }).confirmLose()) return;
   try { if (fal) F.load(parse(text)); else loadScene(parse(text)); toast('Megnyitva: ' + name); } catch (e) { toast(e.message, 'err', 6000); }
 }
 async function saveScene(as) {
-  const r = await saveFile(safe(A.scene.name) + '.tgyar', JSON.stringify(fileData(), null, 1), '.tgyar', 'Táltos Gyár jelenet', as ? null : A.file);
-  if (r) { if (r !== true) A.file = r; A.dirty = false; renderTop(); toast('A jelenet elmentve.'); }
+  const ext = A.mester ? '.tmester' : '.tgyar', r = await saveFile(safe(A.scene.name) + ext, fileText(true), ext, A.mester ? 'Mester mód gép' : 'Táltos Gyár jelenet', as ? null : A.file);
+  if (r) { if (r !== true) A.file = r; A.dirty = false; renderTop(); toast(A.mester ? 'A gép elmentve.' : 'A jelenet elmentve.'); }
 }
 
 // ---------------- PLC ----------------
@@ -142,7 +151,7 @@ async function openPlc() {
 // a megnyitott .taltos fájl figyelése: a Studióban mentett program magától frissül
 let watching = false;
 async function watchPlc() {
-  const w = A.world === 'gyar' && A.plcFile; if (!w || watching) return; watching = true;
+  const w = A.world === 'gyar' && !A.mester && A.plcFile; if (!w || watching) return; watching = true;
   try {
     const f = await w.h.getFile();
     if (f.lastModified !== w.at) {
@@ -162,6 +171,7 @@ async function exportPlc() {
   toast(`PLC-projekt elmentve (${x.added} új változó). Nyisd meg a TaltosPLC Studióban, és írd meg hozzá a programot.`, '', 7000); touched();
 }
 function setMode(m) {
+  if (A.mester) { if (m === 'studio') A.speed = 1; M.setMode(m); return; }
   if (m === 'plc' && !A.plc) { A.tab = 'plc'; render(); toast('Előbb nyiss meg egy PLC-projektet (.taltos), vagy tölts be egy kész példát.', 'warn'); return; }
   A.scene.mode = m;
   if (m === 'studio') { A.tab = 'plc'; A.speed = 1; link.start(); } else link.end();
@@ -170,20 +180,34 @@ function setMode(m) {
 }
 
 // ---------------- Csarnok / Gyakorlófal ----------------
+const worldOf = () => (A.world === 'fal' ? 'fal' : A.mester ? 'mester' : 'gyar');
 function setWorld(w) {
-  if (A.world === w) return; W.set(false); snd.quiet();
+  const was = worldOf(); if (was === w) return; W.set(false); snd.quiet();
+  if (was !== 'fal' && w !== 'fal') { swap(was, w); keepWorld(w); return; }
+  if (w !== 'fal' && (w === 'mester') !== !!A.mester) { F.leave(); A.world = 'gyar'; view.ctl.enabled = true; $('#stage').className = ''; swap(A.mester ? 'mester' : 'gyar', w); keepWorld(w); return; }
+  if (w === 'fal' && A.mester) M.leave(); if (w === 'mester') M.enter();
   if (w === 'fal') { stopSim(); cancelPlace(); A.world = w; view.ctl.enabled = false; $('#labels').replaceChildren(); labelEls.clear(); F.enter(); } else { F.leave(); A.world = w; view.ctl.enabled = true; $('#stage').className = ''; wireLink(); render(); view.resize(); }
-  try { localStorage.setItem(WORLD, w); } catch (e) { void e; }
+  keepWorld(w);
 }
-const worlds = (on) => h('span', { class: 'seg', role: 'group', 'aria-label': 'Nézet' }, [['gyar', 'Csarnok', 'Gépek építése a gyárcsarnokban'], ['fal', 'Gyakorlófal', 'Pneumatika és villamos bekötés a tanműhely falán']].map(([k, l, t]) => h('button', { id: 'w-' + k, class: on === k ? 'on' : '', title: t, onclick: () => setWorld(k) }, l)));
+const keepWorld = (w) => { try { localStorage.setItem(WORLD, w); } catch (e) { void e; } };
+// Csarnok ↔ Mester mód: a két jelenet a saját visszavonásával, fájljával és PLC-jével együtt cserél helyet
+function swap(from, to) {
+  stopSim(); cancelPlace(); A.teach = null; link.end(); A.scene.cam = view.getCam(); stash[from] = { scene: A.scene, undo: A.undo, redo: A.redo, file: A.file, dirty: A.dirty, plc: A.plc, plcFile: A.plcFile };
+  if (from === 'mester' && M.F.on) M.leave(); A.mester = to === 'mester' ? M : null; if (A.mester) M.enter(); A.hmi = view.hmi = A.mester ? M.F.hmi : hallHmi; const s = stash[to];
+  if (s) { delete stash[to]; Object.assign(A, s, { sel: [], place: null, clip: null }); view.sync(A.scene.elems); if (A.mester) M.refresh(); view.select([]); if (A.scene.cam) view.setCam(A.scene.cam); W.forget(); wireLink(); render(); }
+  else { let j = null; try { j = JSON.parse(localStorage.getItem(A.mester ? AUTOSAVE_M : AUTOSAVE) || 'null'); } catch (e) { void e; } try { loadScene(j || firstMester()); } catch (e) { loadScene(firstMester()); } }
+}
+const firstMester = () => JSON.parse(mesterFile(MESTER_EXAMPLES[0].make()));
+const worlds = (on) => h('span', { class: 'seg', role: 'group', 'aria-label': 'Nézet' }, [['gyar', 'Csarnok', 'Gépek építése a gyárcsarnokban'], ['fal', 'Gyakorlófal', 'Pneumatika és villamos bekötés a tanműhely falán'], ['mester', 'Mester mód', 'Gépek építése teljes összeszereléssel: motorok, érzékelők, csövek és kábelek a gépszekrényig']].map(([k, l, t]) => h('button', { id: 'w-' + k, class: on === k ? 'on' : '', title: t, onclick: () => setWorld(k) }, l)));
 const logo = () => { const e = h('span', { class: 'logo' }); e.innerHTML = LOGO; e.append(h('span', { class: 'wide-only' }, 'Táltos Gyár')); return e; };
 
 // ---------------- Futtatás ----------------
 function play() {
   snd.unlock();
   if (!A.sim) {
-    cancelPlace(); A.sim = new Sim(RAPIER, A.scene, ctl(), (Math.random() * 1e9) | 0); A.acc = 0;
-    if (A.scene.mode === 'plc') { if (!A.plc || !A.plc.run(0)) toast('A PLC-program hibás, ezért a gép PLC nélkül indul. Részletek a PLC lapon.', 'err', 6000); }
+    cancelPlace(); if (A.mester) M.drop0(); const seed = (Math.random() * 1e9) | 0; A.sim = A.mester ? M.play(RAPIER, seed) : new Sim(RAPIER, A.scene, ctl(), seed); A.acc = 0;
+    if (A.mester) { const n = M.problems().length; if (n) toast(`Az Ellenőrzés ${n} hiányzó vagy hibás bekötést talált: ami nincs bekötve, az nem fog működni.`, 'warn', 5000); }
+    else if (A.scene.mode === 'plc') { if (!A.plc || !A.plc.run(0)) toast('A PLC-program hibás, ezért a gép PLC nélkül indul. Részletek a PLC lapon.', 'err', 6000); }
   }
   A.playing = true; render();
 }
@@ -198,13 +222,14 @@ function sendProject(sid) {
   link.send({ t: 'project', sid, sol: x.sol }); toast('A projekt átadva: a Studio ablakában erősítsd meg a megnyitást.', '', 6000);
 }
 function pause() { A.playing = false; render(); }
-function stopSim() { if (A.sim) { A.sim.free(); A.sim = null; } if (A.plc) A.plc.stop(); A.playing = false; if (view) { view.update(null, 1); render(); } }
-function advance(sec) { if (!A.sim) return; const st = A.plc && A.plc.state; for (let i = Math.round(sec / DT); i > 0; i--) A.sim.step(); if (A.plc && A.plc.state !== st) { if (A.plc.state === 'HIBA') toast('A PLC HIBA állapotba lépett: ' + A.plc.fault, 'err', 7000); render(); } }
+function stopSim() { if (A.sim) { A.sim.free(); A.sim = null; if (A.mester) M.stopped(); } if (A.plc) A.plc.stop(); A.playing = false; if (view) { view.update(null, 1); render(); } }
+function advance(sec) { if (!A.sim) return; const plc = A.mester ? M.F.plc : A.plc, st = plc && plc.state; for (let i = Math.round(sec / DT); i > 0; i--) A.sim.step(); if (plc && plc.state !== st) { if (plc.state === 'HIBA') toast('A PLC HIBA állapotba lépett: ' + plc.fault, 'err', 7000); render(); } }
 
 // ---------------- Építés ----------------
 function startPlace(type, src) {
   if (A.sim) { toast('Építeni álló gépnél lehet: előbb nyomd meg a Leállítás gombot.', 'warn'); return; }
-  A.place = src ? { type: src.type, p: structuredClone(src.p), rot: src.rot, io: {}, x: 0, z: 0, visible: false } : { type, p: defaultParams(type), rot: 0, x: 0, z: 0, visible: false };
+  if (A.mester) { if (ELEMENTS[type || src.type].mester && ELEMENTS[type || src.type].max) return; M.drop0(); M.F.sel = null; }
+  A.place = src ? { type: src.type, ...(src.fit ? { fit: src.fit } : {}), p: structuredClone(src.p), rot: src.rot, io: {}, x: 0, z: 0, visible: false } : { type, p: defaultParams(type), rot: 0, x: 0, z: 0, visible: false };
   // új elem a kijelölt (vagy utoljára lerakott) elem munkamagasságán
   // (járószintnél a legutóbbi járószintén, így a lépcső, a híd és a pódium magától egy szintbe kerül)
   for (const k of ['h', 'top']) if (!src && k in A.place.p) { const d = ELEMENTS[type], ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && k in e.p && (k === 'h' || ELEMENTS[e.type].cat === d.cat)); if (ref) A.place.p = Sc.normalizeParams(type, Object.assign({}, A.place.p, { [k]: ref.p[k] })); }
@@ -222,18 +247,19 @@ function checkPlace() { A.place.hit = hits(A.place, A.scene.elems)[0] || null; v
 function putPlace(keep) {
   const g = A.place; if (!g || !g.visible) return;
   if (g.hit) { toast(`Itt nem fér el: ütközik ezzel: ${g.hit.name}.`, 'warn'); return; }
-  change(() => { const e = Sc.createElem(A.scene, g.type, g.x, g.z, g.rot, g.p); A.scene.elems.push(e); Sc.assignFree(A.scene, [e], pinList()); A.sel = [e.id]; });
+  change(() => { const e = Sc.createElem(A.scene, g.type, g.x, g.z, g.rot, g.p); if (A.mester) e.fit = Object.assign({}, g.fit); A.scene.elems.push(e); assign([e]); A.sel = [e.id]; });
   A.tab = 'elem'; if (!keep) { A.place = null; view.setGhost(null); } else checkPlace(); view.select(A.sel); render();
 }
-function select(ids) { A.teach = null; A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
+function select(ids) { A.teach = null; if (A.mester) M.F.sel = null; A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
 function rotate() {
   if (A.place) { A.place.rot = (A.place.rot + 3) % 4; view.setGhost(A.place); if (A.place.visible) checkPlace(); return; }
   if (A.sim || !A.sel.length) return;
   const es = A.sel.map(elem), cx = grid(es.reduce((s, e) => s + e.x, 0) / es.length, SNAP), cz = grid(es.reduce((s, e) => s + e.z, 0) / es.length, SNAP);
   tryChange(A.sel, () => es.forEach((e) => { const dx = e.x - cx, dz = e.z - cz; if (es.length > 1) { e.x = lim(cx - dz); e.z = lim(cz + dx); } e.rot = (e.rot + 3) % 4; }));
 }
-function remove() { if (A.sim || !A.sel.length) return; change(() => { A.scene.elems = A.scene.elems.filter((e) => !A.sel.includes(e.id)); A.sel = []; }); view.select([]); render(); }
+function remove() { if (A.sim || !A.sel.length) return; if (A.mester && A.sel.some(M.isCab)) { toast('A gépszekrény nem törölhető: ebbe fut be a gép összes kábele.', 'warn'); A.sel = A.sel.filter((i) => !M.isCab(i)); if (!A.sel.length) { view.select([]); render(); return; } } change(() => { A.scene.elems = A.scene.elems.filter((e) => !A.sel.includes(e.id)); A.sel = []; }); view.select([]); render(); }
 function paste(list) {
+  if (A.mester && list) list = list.filter((e) => !ELEMENTS[e.type].max);
   if (A.sim || !list || !list.length) return;
   // a másolat az első szabad helyre kerül az eredeti mellett
   let off = null;
@@ -242,20 +268,25 @@ function paste(list) {
     if (list.every((s) => Math.abs(s.x + dx) <= Sc.LIMIT && Math.abs(s.z + dz) <= Sc.LIMIT && !hits({ type: s.type, p: s.p, rot: s.rot, x: s.x + dx, z: s.z + dz }, A.scene.elems).length)) { off = [dx, dz]; break; }
   }
   if (!off) { toast('Nincs elég szabad hely a másolatnak.', 'warn'); return; }
-  change(() => { A.sel = list.map((s) => { const e = Sc.createElem(A.scene, s.type, s.x + off[0], s.z + off[1], s.rot, structuredClone(s.p)); A.scene.elems.push(e); Sc.assignFree(A.scene, [e], pinList()); return e.id; }); });
+  change(() => { A.sel = list.map((s) => { const e = Sc.createElem(A.scene, s.type, s.x + off[0], s.z + off[1], s.rot, structuredClone(s.p)); if (A.mester) e.fit = Object.assign({}, s.fit); A.scene.elems.push(e); assign([e]); return e.id; }); });
   view.select(A.sel); render();
 }
 function nudge(dx, dz) { tryChange(A.sel, () => A.sel.map(elem).forEach((e) => { e.x = lim(e.x + dx); e.z = lim(e.z + dz); })); }
 
 // ---------------- Egér ----------------
 function bindMouse() {
-  const c = view.r.domElement; let act = null;
+  const c = view.r.domElement; let act = null, right = null; M.env.dragging = () => !!act && act.k !== 'panel';
   c.addEventListener('pointerdown', (ev) => {
     if (A.world !== 'gyar' || W.on) return; snd.unlock();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-    if (ev.button !== 0 || act) return;
+    if (ev.button === 2) right = { x: ev.clientX, y: ev.clientY }; if (ev.button !== 0 || act) return;
     const take = () => { view.ctl.enabled = false; c.setPointerCapture(ev.pointerId); };
     if (A.place) { movePlace(ev); act = { k: 'place', x: ev.clientX, y: ev.clientY }; return; }
+    // Mester mód: a gépszekrény, a csatlakozók és a kábelek; kézben lévő kábelnél az üres helyen húzva a kamera fordul
+    if (A.mester) {
+      M.aim(ev); if (A.unit || M.F.place || M.F.wire && !(M.F.aim && M.F.aim.k === 'port')) { act = { k: 'pclick', x: ev.clientX, y: ev.clientY, shift: ev.shiftKey }; return; }
+      if (M.focus && M.F.aim.k !== 'fal') { take(); act = { k: 'panel' }; M.down(ev.shiftKey); return; } if (M.focus) { act = { k: 'pclick', x: ev.clientX, y: ev.clientY }; return; }
+    }
     // a kijelölt robot pontja futó gépnél is húzható
     const mk = !A.teach && view.pickMark(ev); if (mk) { take(); G.mark(mk.id, mk.n, mk.point); act = { k: 'mark', y0: mk.point.y, x: ev.clientX, y: ev.clientY }; $('#stage').className = 'grab'; return; }
     const hit = view.pick(ev);
@@ -273,7 +304,7 @@ function bindMouse() {
     } else act = { k: 'click', hit: null, x: ev.clientX, y: ev.clientY };
   });
   c.addEventListener('pointermove', (ev) => {
-    if (A.world !== 'gyar' || W.on) return;
+    if (A.world !== 'gyar' || W.on) return; if (A.mester) { M.ptr(ev); if (act && (act.k === 'panel' || act.k === 'pclick') || !act && (M.focus || A.unit)) return; }
     if (A.place) { movePlace(ev); return; }
     if (!act && !ev.buttons && view.marks) { const mk = view.pickMark(ev); view.setHot(mk); if (mk) { $('#stage').className = 'hand'; return; } if (!A.sim) $('#stage').className = ''; }
     if (!act) { if (A.sim && !ev.buttons) { const hit = view.pick(ev); $('#stage').className = hit && hit.part ? 'hand' : hit && (hit.uv || ELEMENTS[elem(hit.id).type].press) ? 'press' : ''; } return; }
@@ -287,15 +318,18 @@ function bindMouse() {
     }
   });
   const end = (ev) => {
+    if (right && ev.button === 2) { const q = right; right = null; if (A.mester && !W.on && ev.type === 'pointerup' && Math.hypot(ev.clientX - q.x, ev.clientY - q.y) < 5) { M.ptr(ev); M.drop(); } }
     if (!act) return; const a = act; act = null; view.ctl.enabled = true;
     const still = Math.hypot(ev.clientX - (a.x || 0), ev.clientY - (a.y || 0)) < 5;
     if (a.k === 'place' && still && ev.type === 'pointerup') putPlace(ev.shiftKey);
+    if (a.k === 'panel') M.up(true); if (a.k === 'pclick' && still && ev.type === 'pointerup') { M.ptr(ev); M.down(a.shift); }
     if (a.k === 'touch') a.c.release();
     if (a.k === 'grab' && A.sim) A.sim.grab = null;
     if (a.k === 'press' && A.sim) A.sim.press(a.id, false);
     if (a.k === 'click' && still) select(a.hit ? [a.hit.id] : []);
     if (a.k === 'drag' || a.k === 'mark') { $('#stage').className = ''; G.end(); }
   };
+  c.addEventListener('wheel', (e) => { if (!A.mester || W.on || A.world !== 'gyar' || !e.deltaY) return; if (M.wheel(Math.sign(e.deltaY))) { e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
   c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (A.place && !W.on) cancelPlace(); });
 }
@@ -317,11 +351,11 @@ function bindKeys() {
     // húzás közben csak a forgatás és a visszalépés él
     if (G.on) { if (k === 'r' || k === 'escape') { e.preventDefault(); if (k === 'r') G.turn(); else G.end(false); } if (!typing) return; }
     if (ctrl && k === 's') { e.preventDefault(); saveScene(e.shiftKey); return; }
-    if (typing) return;
+    if (typing) return; if (A.mester && !W.on && M.key(e)) return;
     const go = (fn) => { e.preventDefault(); fn(); };
-    if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
+    if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (A.mester) { M.F.clip = null; A.clip = A.clip.filter((x) => !ELEMENTS[x.type].max); if (!A.clip.length) { A.clip = null; return; } } if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (A.mester && M.paste() ? null : W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
     if (k === 'tab' && (W.on || document.activeElement === document.body)) { go(() => (W.on ? W.set(false) : W.lock())); return; }
-    if (k === 'escape') { if (A.teach) { A.teach = null; renderSide(); } else if (A.place) cancelPlace(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
+    if (k === 'escape') { if (A.teach) { A.teach = null; renderSide(); } else if (A.place) cancelPlace(); else if (A.unit) M.drop(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
     else if (k === 'f5' && e.shiftKey) go(stopSim); else if (k === 'f5') go(() => (A.playing ? pause() : play()));
     else if (k.startsWith('arrow') && A.sel.length && !A.sim) go(() => { const s = e.shiftKey ? 1 / 16 : SNAP; nudge(k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0); });
   });
@@ -331,18 +365,19 @@ function bindKeys() {
 const LOGO = '<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#f2a81d" d="M1 5h2V4h1V3h1v2h1V4h1V3h1v2h1V1h2v10H1z"/><path fill="#1b1f23" d="M3 7h2v2H3zM7 7h2v2H7z"/></svg>';
 function renderTop() {
   const t = $('#top'), run = !!A.sim;
+  const MST = A.mester, EX = MST ? MESTER_EXAMPLES.map((x) => ({ id: x.key, name: x.name, desc: x.desc, make: () => JSON.parse(mesterFile(x.make())) })) : EXAMPLES;
   const ex = h('div', { class: 'menu' }, h('button', { id: 'ex-btn', 'aria-haspopup': 'true', onclick: (e) => { e.stopPropagation(); const o = ex.querySelector('div'); if (o) { o.remove(); return; }
-    ex.append(h('div', {}, EXAMPLES.map((x) => h('button', { 'data-ex': x.id, onclick: async () => { ex.querySelector('div').remove(); if (await confirmLose()) loadScene(x.make()); } }, x.name, h('small', {}, x.desc))))); } }, 'Példák ▾'));
-  t.replaceChildren(...[logo(), worlds('gyar'),
-    h('button', { onclick: async () => { if (await confirmLose()) loadScene(Sc.createScene()); } }, 'Új'), h('button', { onclick: openScene }, 'Megnyitás'), h('button', { id: 'save', onclick: () => saveScene(), title: 'Ctrl+S' }, 'Mentés' + (A.dirty ? ' *' : '')), ex,
-    h('span', { class: 'sep' }), h('button', { title: 'Visszavonás (Ctrl+Z)', 'aria-label': 'Visszavonás', disabled: run || !A.undo.length, onclick: () => step(A.undo, A.redo) }, '↶'), h('button', { title: 'Újra (Ctrl+Y)', 'aria-label': 'Újra', disabled: run || !A.redo.length, onclick: () => step(A.redo, A.undo) }, '↷'),
-    h('span', { class: 'sp' }), h('button', { id: 'walk', class: 'go', title: 'Bejárod a csarnokot, mint egy látogató (Tab)', onclick: (e) => { e.target.blur(); snd.unlock(); W.lock(); } }, 'Séta (Tab)'),
+    ex.append(h('div', {}, EX.map((x) => h('button', { 'data-ex': x.id, onclick: async () => { ex.querySelector('div').remove(); if (await confirmLose()) loadScene(x.make()); } }, x.name, h('small', {}, x.desc))))); } }, 'Példák ▾'));
+  t.replaceChildren(...[logo(), worlds(MST ? 'mester' : 'gyar'),
+    h('button', { onclick: async () => { if (await confirmLose()) loadScene(MST ? JSON.parse(mesterFile(createMester())) : Sc.createScene()); } }, 'Új'), h('button', { onclick: openScene }, 'Megnyitás'), h('button', { id: 'save', onclick: () => saveScene(), title: 'Ctrl+S' }, 'Mentés' + (A.dirty ? ' *' : '')), ex,
+    h('span', { class: 'sep' }), h('button', { title: 'Visszavonás (Ctrl+Z)', 'aria-label': 'Visszavonás', disabled: run && !MST || !A.undo.length, onclick: () => step(A.undo, A.redo) }, '↶'), h('button', { title: 'Újra (Ctrl+Y)', 'aria-label': 'Újra', disabled: run && !MST || !A.redo.length, onclick: () => step(A.redo, A.undo) }, '↷'),
+    h('span', { class: 'sp' }), h('button', { id: 'walk', class: 'go', title: 'Bejárod a csarnokot, mint egy látogató (Tab)', onclick: (e) => { e.target.blur(); snd.unlock(); W.lock(); } }, 'Séta', h('span', { class: 'wide-only' }, '\u00a0(Tab)')),
     !A.playing ? h('button', { id: 'play', class: 'go', title: 'F5', onclick: play }, run ? '▶ Folytatás' : '▶ Indítás') : h('button', { id: 'pause', title: 'F5', onclick: pause }, '❚❚ Szünet'),
-    h('button', { id: 'stop', disabled: !run, onclick: stopSim }, '■ Leállítás'),
-    h('select', { disabled: A.scene.mode === 'studio', title: A.scene.mode === 'studio' ? 'Élő kapcsolatnál a gép valós időben fut, mint a PLC' : 'Szimuláció sebessége', 'aria-label': 'Szimuláció sebessége', onchange: (e) => { A.speed = +e.target.value; } }, [0.25, 0.5, 1, 2, 4].map((v) => h('option', { value: v, selected: v === A.speed }, String(v).replace('.', ',') + '×'))),
+    h('button', { id: 'stop', disabled: !run, title: 'Leállítás (Shift+F5)', 'aria-label': 'Leállítás', onclick: stopSim }, '■', h('span', { class: 'wide-only' }, '\u00a0Leállítás')),
+    h('select', { class: A.scene.mode === 'studio' ? 'wide-only' : '', disabled: A.scene.mode === 'studio', title: A.scene.mode === 'studio' ? 'Élő kapcsolatnál a gép valós időben fut, mint a PLC' : 'Szimuláció sebessége', 'aria-label': 'Szimuláció sebessége', onchange: (e) => { A.speed = +e.target.value; } }, [0.25, 0.5, 1, 2, 4].map((v) => h('option', { value: v, selected: v === A.speed }, String(v).replace('.', ',') + '×'))),
     h('span', { class: 'sep' }),
-    h('span', { class: 'seg', role: 'group', 'aria-label': 'Vezérlés' }, h('button', { id: 'm-kezi', class: A.scene.mode === 'kezi' ? 'on' : '', title: 'A kimeneteket te kapcsolod az I/O-táblában', onclick: () => setMode('kezi') }, 'Kézi'), h('button', { id: 'm-studio', class: A.scene.mode === 'studio' ? 'on' : '', title: 'Élő kapcsolat: a PLC-t a TaltosPLC Studio szimulátora futtatja', onclick: () => setMode('studio') }, 'Studio (élő)'), h('button', { id: 'm-plc', class: A.scene.mode === 'plc' ? 'on' : '', title: 'A jelenetbe mentett programot a Gyár saját szimulált PLC-je futtatja, Studio nélkül', onclick: () => setMode('plc') }, 'Beépített PLC')),
-    A.scene.mode === 'studio' ? h('span', { class: 'st ' + (link.online ? link.state : ''), id: 'plc-st' }, link.online || link.state === 'FOGLALT' ? link.state : 'NINCS KAPCSOLAT') : A.scene.mode === 'plc' && A.plc ? h('span', { class: 'st ' + A.plc.state, id: 'plc-st' }, A.plc.state) : null,
+    h('span', { class: 'seg', role: 'group', 'aria-label': 'Vezérlés' }, MST ? null : h('button', { id: 'm-kezi', class: A.scene.mode === 'kezi' ? 'on' : '', title: 'A kimeneteket te kapcsolod az I/O-táblában', onclick: () => setMode('kezi') }, 'Kézi'), h('button', { id: 'm-studio', class: A.scene.mode === 'studio' ? 'on' : '', title: 'Élő kapcsolat: a PLC-t a TaltosPLC Studio szimulátora futtatja', onclick: () => setMode('studio') }, 'Studio (élő)'), h('button', { id: 'm-plc', class: A.scene.mode === 'plc' ? 'on' : '', title: 'A jelenetbe mentett programot a Gyár saját szimulált PLC-je futtatja, Studio nélkül', onclick: () => setMode('plc') }, 'Beépített PLC')),
+    MST ? h('span', { class: 'st ' + M.F.state(), id: 'plc-st' }, M.F.state()) : A.scene.mode === 'studio' ? h('span', { class: 'st ' + (link.online ? link.state : ''), id: 'plc-st' }, link.online || link.state === 'FOGLALT' ? link.state : 'NINCS KAPCSOLAT') : A.scene.mode === 'plc' && A.plc ? h('span', { class: 'st ' + A.plc.state, id: 'plc-st' }, A.plc.state) : null,
     h('span', { class: 'sp' }),
     h('button', { class: A.labels ? 'on' : '', 'aria-pressed': String(A.labels), onclick: () => { A.labels = !A.labels; renderTop(); } }, 'Feliratok'), h('button', { class: 'wide-only', title: 'F', onclick: () => view.fit() }, 'Teljes nézet'), h('button', { onclick: help }, 'Súgó')].filter(Boolean));
 }
@@ -356,13 +391,17 @@ function help() {
     r('Építés séta közben', 'E: elempaletta. Egy elemre kattintva a beállításai jelennek meg, nyomva tartva viheted máshová, közben R vagy görgő: forgatás. Ctrl+C és Ctrl+V: másolás, Delete: törlés, Ctrl+Z: visszavonás.'), r('Gép indítása séta közben', 'F5: indítás és szünet, Shift + F5: leállítás. Futó gépnél a gombokat nyomod, a darabokat megfogod.'),
     r('Robot pontjai', 'A kijelölt (séta közben a megnézett) robot számozott pontjait az egérrel húzhatod a helyükre, futó gépnél is. Húzás közben R: forgatás 15 fokkal.'),
     r('Sétapálya', 'A Járószintek csoport lépcsőiből, hídjaiból és pódiumaiból. Az azonos magasságúak pontosan egymáshoz illeszkednek. Egy lépcsőfoknyi szintre magától fellép a látogató, a magasabbra ugrani kell.'),
+    A.mester && r('Összeszerelés', 'A bal oldali „Felszerelhető egységek” közül vedd kézbe a hajtómotort, az érzékelőfejet vagy a megfogót, és kattints egy zöld helyre. Felszerelés és bekötés nélkül az elem nem működik.'),
+    A.mester && r('Bekötés', 'Kattints egy csatlakozóra, majd a másikra. Jobb gomb: mégse, illetve kihúzás. A gép érzékelőinek és motorjainak kábele M12-es, a kötőszekrényé és a roboté M23-as: a gépszekrényben sorkapocs vagy elosztó fogadja őket.'),
+    A.mester && r('Kábelek rendezése', 'Fogd meg a kábelt a szekrényben vagy a padlón, és húzd a helyére. „Elrendezés” (séta közben T): magától rendbe teszi, ha van vezetékcsatorna, abban vezeti. Görgő húzás közben: hossz.'),
+    A.mester && r('Ellenőrzés', 'Az alsó sávban sorolja fel, mi nincs felszerelve, bekötve vagy hol hiányzik a feszültség.'),
     r('Futás közben', 'A gombokat kattintva kezeled, a darabokat az egérrel megfoghatod és áthelyezheted.'), r('Studio (élő)', 'A PLC-t a másik ablakban nyitott Studio szimulátora futtatja, közben ott megy a megfigyelés.'), r('Kényszer', 'Az I/O-táblában egy jel 0-ra vagy 1-re rögzíthető: így próbálható ki egy beragadt érzékelő.'))),
     h('p', {}, `Táltos Gyár ${VERSION}. Felhasznált nyílt forráskódú könyvtárak: three.js (MIT), Rapier (Apache 2.0).`)), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
 }
 // az elemkatalógus kártyái: a bal oldali sávban és séta közben a palettán
-const cards = (attr) => CATEGORIES.map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(ELEMENTS).filter(([, d]) => d.cat === c).map(([t, d]) =>
+const cards = (attr) => CATEGORIES.filter((c) => Object.entries(ELEMENTS).some(([t, d]) => d.cat === c && M.catalog(t, d))).map((c) => h('div', {}, h('h3', {}, c), h('div', { class: 'cards' }, Object.entries(ELEMENTS).filter(([t, d]) => d.cat === c && M.catalog(t, d)).map(([t, d]) =>
     h('button', { class: 'card' + (A.place && A.place.type === t ? ' on' : ''), 'data-type': t, title: d.desc, ...attr(t) }, h('img', { src: thumbs[t] || '', alt: '' }), d.name.replace(/(Szállító|Darab|Munka|Gyűjtő|Nyomó|Vész|Jelző|Védő|Fordító)(?=[a-zé])/, '$1\u00AD'))))));
-function renderCat() { $('#cat').replaceChildren(...cards((t) => ({ disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } }))); }
+function renderCat() { const own = () => cards((t) => ({ disabled: !!A.sim, onpointerdown: (e) => catDown(e, t), onclick: () => { if (!suppress) startPlace(t); } })), o = $('#cat'), keep = o.scrollTop; o.replaceChildren(...(A.mester ? M.cat(own) : own())); o.scrollTop = keep; }
 
 // ---------------- Rajzolás: jobb oldal ----------------
 let live = [];           // futás közben frissülő mezők: fn()
@@ -370,15 +409,15 @@ function renderSide() {
   if (W.on) { live = []; W.fill(); return; }
   const tab = (k, l) => h('button', { class: A.tab === k ? 'on' : '', 'data-tab': k, onclick: () => { A.tab = k; renderSide(); } }, l);
   const keep = $('#side .pane') ? $('#side .pane').scrollTop : 0;
-  live = [];
-  const p = h('div', { class: 'pane' }); (A.tab === 'plc' ? panePlc : paneElem)(p);
+  live = []; if (A.mester) M.F.setLive([]);
+  const p = h('div', { class: 'pane' }); (A.tab === 'plc' ? (A.mester ? M.F.panePlc : panePlc) : A.mester && M.F.sel ? M.F.paneSel : paneElem)(p);
   $('#side').replaceChildren(h('div', { class: 'tabs' }, tab('elem', 'Tulajdonságok'), tab('plc', 'PLC')), p); p.scrollTop = keep;
 }
 // egy paraméter módosítása; a jelzőoszlop lámpái a helyük szerint tartják meg a címüket, ha a színük vagy a számuk változik
 function setParam(e, key, v) {
   tryChange([e.id], () => {
     const was = ELEMENTS[e.type].byPlace && signalsOf(e).map((s) => e.io[s.key]); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [key]: v })); if (!was) return;
-    const now = signalsOf(e); e.io = {}; now.forEach((s, i) => { if (was[i]) e.io[s.key] = was[i]; }); if (now.length > was.length) Sc.assignFree(A.scene, [e], pinList());
+    const now = signalsOf(e); e.io = {}; now.forEach((s, i) => { if (was[i]) e.io[s.key] = was[i]; }); if (now.length > was.length) assign([e]);
   });
 }
 function paneElem(p) {
@@ -389,10 +428,10 @@ function paneElem(p) {
     return;
   }
   if (!e) {
-    p.append(h('h2', {}, 'Jelenet'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'sc-name', value: A.scene.name, disabled: run, onchange: (ev) => change(() => { A.scene.name = link.scene = ev.target.value.trim() || 'Jelenet'; }) })));
+    p.append(h('h2', {}, A.mester ? 'Mester-gép' : 'Jelenet'), h('label', { class: 'f wide' }, 'Név', h('input', { id: 'sc-name', value: A.scene.name, disabled: run, onchange: (ev) => change(() => { A.scene.name = link.scene = ev.target.value.trim() || 'Jelenet'; }) })));
     const st = h('div', { class: 'stat' }); p.append(st);
     const f = () => { const s = A.sim, rows = [['Elemek', A.scene.elems.length]]; if (s) rows.push(['Idő', (s.ms / 1000).toFixed(1).replace('.', ',') + ' s'], ['Kiadott darab', s.spawned], ['Darab a pályán', s.parts.length]); st.replaceChildren(...rows.flatMap(([a, b]) => [h('span', {}, a), h('span', {}, String(b))])); };
-    f(); live.push(f); p.append(h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'sc-sound', checked: snd.on, onchange: (ev) => snd.set(ev.target.checked) }), 'Hang'));
+    f(); live.push(f); p.append(h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'sc-sound', checked: snd.on, onchange: (ev) => snd.set(ev.target.checked) }), 'Hang')); if (A.mester) M.scenePane(p);
     if (!A.scene.elems.length) p.append(h('p', {}, 'Válassz elemet a bal oldali katalógusból, és tedd le a csarnokban. Kész gépet a Példák menüben találsz.'));
     return;
   }
@@ -413,8 +452,8 @@ function paneElem(p) {
   p.append(h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste([e]) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
   const over = run ? [] : hits(e, A.scene.elems);
   if (over.length) p.append(h('ul', { class: 'errs' }, h('li', { class: 'w' }, 'Egymásba lóg ezzel: ' + over.map((o) => o.name).join(', ') + '. Húzd arrébb.')));
-  const sg = signalsOf(e);
-  if (sg.length) {
+  const sg = signalsOf(e); if (A.mester) M.pane(p, e, run, live);
+  if (sg.length && !A.mester) {
     p.append(h('h4', {}, 'Jelek'));
     const st = h('div', { class: 'stat' }); p.append(st);
     for (const s of sg) { const v = h('span', { class: 'val' }); st.append(h('span', {}, s.label), h('span', {}, v, ' ', e.io[s.key] || 'nincs címe')); const f = () => paint(v, e.id + '.' + s.key); f(); live.push(f); }
@@ -448,7 +487,7 @@ function paneParts(p, e, run) {
 }
 // a színérzékelő kimenetei: betanított szín és tűrés
 function paneColors(p, e, run) {
-  const L = COLOR_LIMITS, set = (fn, added) => { tryChange([e.id], () => { const l = structuredClone(e.p.colors); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { colors: l })); const has = new Set(signalsOf(e).map((s) => s.key)); for (const k of Object.keys(e.io)) if (!has.has(k)) delete e.io[k]; if (added) Sc.assignFree(A.scene, [e], pinList()); }); renderSide(); };
+  const L = COLOR_LIMITS, set = (fn, added) => { tryChange([e.id], () => { const l = structuredClone(e.p.colors); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { colors: l })); const has = new Set(signalsOf(e).map((s) => s.key)); for (const k of Object.keys(e.io)) if (!has.has(k)) delete e.io[k]; if (added) assign([e]); }); renderSide(); };
   // a névnek a színt kell követnie, amíg a felhasználó nem írta át
   const recolor = (c, v) => { if (c.name === colorName(c.color)) c.name = ''; c.color = v; };
   const known = [...new Map(A.scene.elems.flatMap((x) => (x.type === 'adagolo' ? x.p.items : [])).map((q) => [q.color, q.name]))];
@@ -468,7 +507,7 @@ function paneColors(p, e, run) {
 }
 // a robot betanított pontjai. Futó gépnél is átírhatók: a legpontosabb a megállt darabra kattintva betanítani.
 function setPoints(e, fn, added) {
-  tryChange([e.id], () => { const l = structuredClone(e.p.points); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { points: l })); const has = new Set(signalsOf(e).map((s) => s.key)); for (const k of Object.keys(e.io)) if (!has.has(k)) delete e.io[k]; if (added) Sc.assignFree(A.scene, [e], pinList()); }); renderSide();
+  tryChange([e.id], () => { const l = structuredClone(e.p.points); fn(l); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { points: l })); const has = new Set(signalsOf(e).map((s) => s.key)); for (const k of Object.keys(e.io)) if (!has.has(k)) delete e.io[k]; if (added) assign([e]); }); renderSide();
 }
 function panePoints(p, e, run, live) {
   const L = POINT_LIMITS, set = (fn, added) => setPoints(e, fn, added); p.append(h('h4', {}, 'Betanított pontok'));
@@ -551,6 +590,7 @@ function panePlc(p) {
 let ioRefs = [];
 function paint(el, key) { const v = A.sim ? A.sim.value(key) : 0; el.className = 'val' + (v ? ' v1' : '') + (A.sim && A.sim.force.has(key) ? ' force' : ''); if (el.textContent !== String(v)) el.textContent = String(v); }
 function renderIo() {
+  if (A.mester) { ioRefs = []; M.F.renderIo(); return; }
   const S = src(), list = Sc.ioList(A.scene), bad = Sc.ioProblems(A.scene, S && S.pins), keep = $('#io .tbl') ? $('#io .tbl').scrollTop : 0, run = !!A.sim, kezi = A.scene.mode === 'kezi';
   ioRefs = [];
   const rows = list.map((r) => {
@@ -574,12 +614,12 @@ function renderIo() {
   const t = $('#io .tbl'); if (t) t.scrollTop = keep;
 }
 function render() {
-  if (!view || A.world !== 'gyar') return;
+  if (!view || A.world !== 'gyar' || A.mester && !A.scene.panel) return;
   if (W.on) { view.grid.visible = !A.sim; renderSide(); return; }      // séta közben a panelek rejtve vannak, kilépéskor frissülnek
   renderTop(); renderCat(); renderSide(); renderIo();
   view.grid.visible = !A.sim; $('#stage').className = A.place ? 'place' : '';
   $('#hint').textContent = A.place ? `${ELEMENTS[A.place.type].name}: kattints a helyére. R: forgatás, Shift + kattintás: több egymás után, Esc: mégse` : '';
-  document.title = (A.dirty ? '* ' : '') + A.scene.name + ' – Táltos Gyár';
+  document.title = (A.dirty ? '* ' : '') + A.scene.name + (A.mester ? ' – Mester mód' : '') + ' – Táltos Gyár';
 }
 
 // ---------------- Feliratok ----------------
@@ -609,14 +649,15 @@ function draw(dt) {
   if (A.world === 'fal') { F.draw(dt); return; }
   if (W.on) W.step(dt || 0);
   view.update(A.sim, A.playing ? Math.min(1, A.acc / DT) : 1, A.scene.mode === 'studio' ? (link.online ? link.state : '') : A.plc && A.scene.mode === 'plc' ? A.plc.state : '');
+  if (A.mester && A.scene.panel && M.F.view) M.draw(dt || 0);
   view.render(); updateLabels(); ear.play(snd, A.sim, A.playing && !document.hidden, view.hears);
 }
-function refreshLive() { if (A.world === 'fal') { F.refresh(); return; } for (const [el, k] of ioRefs) paint(el, k); for (const f of live) f(); const s = $('#plc-st'); if (s && A.scene.mode === 'plc' && A.plc && s.textContent !== A.plc.state) render(); }
+function refreshLive() { if (A.world === 'fal') { F.refresh(); return; } for (const [el, k] of ioRefs) paint(el, k); for (const f of live) f(); if (A.mester) { M.F.refresh(); return; } const s = $('#plc-st'); if (s && A.scene.mode === 'plc' && A.plc && s.textContent !== A.plc.state) render(); }
 // a gép valós időben halad: látható lapon a képkocka, élő kapcsolatnál és a háttérben a külön szálon futó óra hajtja
 function pump(t) {
   const dt = Math.min(0.1, (t - last) / 1000); last = t;
   if (A.world === 'fal') { F.pump(dt, t); return; }
-  pumpHmi(t);
+  if (!A.mester) pumpHmi(t); else if (A.sim) M.F.pumpHmi(t); else M.F.pump(dt, t);
   if (A.sim && A.playing) { A.acc += dt * A.speed; const n = Math.floor(A.acc / DT + 1e-9); if (n > 0) { const t0 = performance.now(); let k = 0; for (; k < n; k++) { advance(DT); if (performance.now() - t0 > 40) break; } A.acc = k < n ? 0 : A.acc - n * DT; } }
 }
 let lastT = 0;
@@ -633,26 +674,29 @@ async function main() {
   try { view = new View($('#stage')); } catch (e) { $('#stage').append(h('p', { style: 'padding:24px' }, 'A 3D-megjelenítés (WebGL) nem indult el. Kapcsold be a böngésző hardveres gyorsítását, vagy próbáld Chrome-ban vagy Edge-ben.')); console.error(e); return; }
   await RAPIER.init();
   view.hmi = A.hmi; view.startControls();
+  const falEnv = { h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioHint, openStudio, growHint, paneHmi, logo, worlds, snd };
+  const menv = { A, view, h, $, toast, snd, cancelPlace, dragging: () => false, walk: () => W, grab: () => G, fal: falEnv, hall: { touched, push, autosave, render, renderSide, renderCat, select, change, paint } };
+  M = createMesterUi(menv); M.env = menv; M.problems = () => M.F.problemList();
   // húzás közben a tulajdonságlap számai is követik a pontot
   const moved = (e, q) => { for (const k of ['x', 'z', 'rot']) { const i = $(`#side [data-point="${q.n}"] [data-k=${k}]`); if (i && A.sel.includes(e.id)) i.value = q[k]; } };
   G = A.grab = createGrab({ A, view, snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
   W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
-  F = A.fal = createFal({ h, toast, modal, link, $, renderer: view.r, openFile, saveFile, safe, parse, studioHint, openStudio, growHint, paneHmi, logo, worlds, snd, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });
+  F = A.fal = createFal({ ...falEnv, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });
   const seen = new ResizeObserver((e) => { const b = e[0].devicePixelContentBoxSize; view.box = b ? [b[0].inlineSize, b[0].blockSize] : null; view.resize(); F.resize(); draw(); });
   try { seen.observe($('#stage'), { box: 'device-pixel-content-box' }); } catch (e) { seen.observe($('#stage')); }
   let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; }
   try { loadScene(s && s.elems && s.elems.length ? s : EXAMPLES[0].make()); } catch (e) { loadScene(EXAMPLES[0].make()); }
-  let w = ''; try { w = localStorage.getItem(WORLD); } catch (e) { void e; } if (w === 'fal' || location.hash === '#gyakorlofal') setWorld('fal');
+  let w = ''; try { w = localStorage.getItem(WORLD); } catch (e) { void e; } if (w === 'fal' && !location.hash || location.hash === '#gyakorlofal') setWorld('fal'); else if (w === 'mester' && !location.hash || location.hash === '#mester') setWorld('mester');
   document.addEventListener('click', () => { const m = $('.menu > div'); if (m) m.remove(); });
-  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => { if (A.dirty || F.dirty || Object.values(stash).some((s) => s.dirty)) e.preventDefault(); });
   // a böngésző a háttérlapok időzítőit lelassítja, a munkaszálét nem
-  const tick = () => { if (manualClock) return; const fal = A.world === 'fal'; if (document.hidden || (fal ? F.doc : A.scene).mode === 'studio') pump(performance.now()); link.beat(fal ? F.live() : !!A.sim); };
+  const tick = () => { if (manualClock) return; const fal = A.world === 'fal'; if (document.hidden || (fal ? F.doc : A.scene).mode === 'studio') pump(performance.now()); link.beat(fal ? F.live() : A.mester ? M.live() : !!A.sim); };
   try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 10)'], { type: 'text/javascript' }))); w.onmessage = tick; } catch (e) { setInterval(tick, 10); }
   window.addEventListener('pagehide', () => link.send({ t: 'bye' }));
   setInterval(watchPlc, 1500);
-  window.TaltosGyar = { A, walk: W, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, pumpHmi, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
+  window.TaltosGyar = { A, mester: M, walk: W, snd, ear, view, fal: F, setWorld, setMode, overlaps, loadScene, loadPlc, play, pause, stopSim, advance, draw, refreshLive, select, exportProject: () => Sc.exportProject(A.scene), touched, pumpHmi, freeze: (v) => { manualClock = v; if (!v) requestAnimationFrame(frame); } };
   if (DESK) DESK.onOpenFile(openDesktopFile);
   requestAnimationFrame((t) => { last = performance.now(); frame(t); });
 }

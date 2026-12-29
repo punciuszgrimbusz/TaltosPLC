@@ -34,13 +34,13 @@ export function normalizeParams(type, p) {
   return out;
 }
 export const LIMIT = 19;          // a csarnok fele, cella
-export function normalizeScene(s) {
+export function normalizeScene(s, mester) {
   if (!s || s.format !== FORMAT || !Array.isArray(s.elems)) throw new Error('Ez nem Táltos Gyár jelenetfájl (.tgyar).');
   if (+s.version > 1) throw new Error('Ezt a jelenetet a Táltos Gyár újabb változata mentette – frissítsd a programot.');
   const out = createScene(String(s.name || 'Jelenet'));
   const ids = new Set();
   for (const e of s.elems) {
-    if (!e || !Object.hasOwn(ELEMENTS, e.type)) continue;
+    if (!e || !Object.hasOwn(ELEMENTS, e.type) || (ELEMENTS[e.type].mester && !mester)) continue;
     const id = e.id && !ids.has(e.id) ? String(e.id) : newId();
     ids.add(id);
     const pos = (v) => Math.max(-LIMIT, Math.min(LIMIT, +v || 0));

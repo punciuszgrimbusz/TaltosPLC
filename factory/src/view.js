@@ -17,7 +17,7 @@ export const speckle = (g, w, h, base, amp) => { for (let y = 0; y < h; y++) for
 const DIGITS = [[7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7]];   // 3 × 5-ös képpontos számjegyek
 
 // a modell kulcsa: a robot betanított pontjai közül csak a magasságuk változtat a formáján
-const keyOf = (e) => e.type + JSON.stringify(e.p, (k, v) => (k === 'points' ? v.map((q) => q.h).join() : v));
+const keyOf = (e) => e.type + JSON.stringify(e.p, (k, v) => (k === 'points' ? v.map((q) => q.h).join() : v)) + (e.fitKey || '');
 
 export class View {
   constructor(host) {
@@ -143,6 +143,7 @@ export class View {
       const r = rayOf(e), mat = new THREE.MeshBasicMaterial({ color: r.color, transparent: true, opacity: 0.4, depthWrite: false }), geo = new THREE.BoxGeometry(1, 0.025, 0.025); geo.translate(0.5, 0, 0);
       const m = new THREE.Mesh(geo, mat); m.position.set(r.x * V, r.y * V, 0); if (r.down) m.rotation.z = -Math.PI / 2; m.scale.x = o.range = r.len; m.raycast = () => {}; o.beam = m; o.own.push(mat, geo); o.group.add(m);
     }
+    if (e.fitKey !== undefined && this.decorate && !ghost) this.decorate(this, o, e);      // Mester mód: felszerelt egységek, csatlakozók
     this.place(o, e);
     return o;
   }
@@ -216,9 +217,9 @@ export class View {
     const seen = new Set();
     for (const e of elems) {
       seen.add(e.id);
-      let o = this.elems.get(e.id);
-      if (o && o.key !== keyOf(e)) { this.drop(o); o = null; }
-      if (!o) { o = this.makeElem(e); o.group.userData.id = e.id; this.elems.set(e.id, o); this.root.add(o.group); }
+      let o = this.elems.get(e.id); const d = this.dress ? this.dress(e) : e;
+      if (o && o.key !== keyOf(d)) { this.drop(o); o = null; }
+      if (!o) { o = this.makeElem(d); o.group.userData.id = e.id; this.elems.set(e.id, o); this.root.add(o.group); }
       this.place(o, e);
     }
     for (const [id, o] of this.elems) if (!seen.has(id)) { this.drop(o); this.elems.delete(id); }
@@ -243,6 +244,7 @@ export class View {
     }
   }
   setGhost(e) {
+    if (e && this.dress) e = this.dress(e);
     if (this.ghost && (!e || this.ghost.key !== keyOf(e))) { this.drop(this.ghost); this.ghost = null; }
     if (!e) return;
     if (!this.ghost) { this.ghost = this.makeElem(e, true); this.root.add(this.ghost.group); }

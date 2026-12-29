@@ -166,7 +166,7 @@ export const ELEMENTS = {
       for (const x of [2, L - 3]) for (const z of [0, 15]) m.set(x, h - 3, z, C.steel);
       // iránynyilak a kereten
       for (let x = 9; x < L - 8; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
-      m.box(L - 12, h - 7, 13, 7, 5, 3, C.blue); straightRails(m, p);
+      if (!p.bare) m.box(L - 12, h - 7, 13, 7, 5, 3, C.blue); straightRails(m, p);
       return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 5));
     },
     belt: (p) => ({ len: p.len, y: p.h }),
@@ -181,7 +181,7 @@ export const ELEMENTS = {
       m.box(0, h - 6, 1, L, 1, 14, C.dark);
       for (const z of [0, 15]) { m.box(0, h - 5, z, L, 4, 1, C.frame); for (let x = 1; x < L; x += 4) m.box(x, h - 3, z, 2, 1, 1, C.steel); }
       for (let x = 9; x < L - 4; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
-      m.box(L - 10, h - 6, 4, 6, 1, 8, C.blue); straightRails(m, p);
+      if (!p.bare) m.box(L - 10, h - 6, 4, 6, 1, 8, C.blue); straightRails(m, p);
       return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 6));
     },
     rollers: (p) => ROLL(p.len),
@@ -243,7 +243,7 @@ export const ELEMENTS = {
     build: (p) => {
       const h = p.h, m = new Vox(24, h, 24), r = new Vox(24, h, 24);
       for (const x of [1, 21]) for (const z of [1, 21]) leg(m, x, z, h - 3);
-      if (h > 9) { m.cyl('y', 12, 12, 5, 0, h - 7, C.frame).cyl('y', 12, 12, 7, 0, 1, C.dark).box(17, 1, 9, 4, Math.min(5, h - 8), 6, C.blue); }
+      if (h > 9) { m.cyl('y', 12, 12, 5, 0, h - 7, C.frame).cyl('y', 12, 12, 7, 0, 1, C.dark); if (!p.bare) m.box(17, 1, 9, 4, Math.min(5, h - 8), 6, C.blue); }
       for (let x = 0; x < 24; x++) for (let z = 0; z < 24; z++) if (Math.hypot(x + 0.5 - 12, z + 0.5 - 12) > 12.4) m.box(x, h - 3, z, 1, 1, 1, C.yellow);
       r.cyl('y', 12, 12, 12, h - 6, 1, C.dark);
       for (const z of [4, 19]) r.box(3, h - 5, z, 18, 4, 1, C.frame);
@@ -265,7 +265,7 @@ export const ELEMENTS = {
     build: (p) => {
       const L = p.len * 16, h = p.h, H = h + p.up + 14, m = new Vox(8, H + 4, 24), k = new Vox(L, 9, 16);
       for (const z of [0, 21]) { m.box(1, 0, z, 6, H, 1, C.frame).box(1, 0, z + 2, 6, H, 1, C.frame).box(2, 0, z + 1, 4, H, 1, C.dark).box(0, 0, z, 8, 1, 3, C.dark); for (let y = 6; y < H; y += 8) m.box(1, y, z ? 23 : 0, 6, 1, 1, C.amber); }
-      m.box(1, H, 0, 6, 2, 24, C.frame).box(1, H, 8, 6, 4, 8, C.blue);
+      m.box(1, H, 0, 6, 2, 24, C.frame); if (!p.bare) m.box(1, H, 8, 6, 4, 8, C.blue);
       // szintjelölők az oszlopon
       for (const y of [h].concat(p.levels === '3' ? [h + p.mid] : [], [h + p.up])) for (const z of [0, 23]) m.box(1, y - 1, z, 6, 2, 1, C.yellow, 0);
       k.box(0, 0, 1, L, 1, 14, C.dark);
@@ -349,12 +349,12 @@ export const ELEMENTS = {
       m.box(0, h + 1, 1, 2, 7, 6, C.dark).box(L - 2, h + 1, 1, 2, 7, 6, C.dark);
       m.box(0, h, 1, L, 1, 6, C.frame);
       for (const x of [1, L - 3]) m.box(x, 0, 3, 2, h, 2, C.leg).box(x - 1, 0, 1, 4, 1, 6, C.dark);
-      m.box(Math.floor(L / 2) - 2, h + 7, 2, 5, 3, 4, C.blue);
+      if (!p.bare) m.box(Math.floor(L / 2) - 2, h + 7, 2, 5, 3, 4, C.blue);
       const rod = new Vox(S + 3, 2, 2).box(0, 0, 0, S + 3, 2, 2, 0xc9d2d8, 0.03);
       const plate = new Vox(3, 8, 8).box(0, 0, 0, 1, 8, 8, C.dark).box(1, 0, 0, 2, 8, 8, C.amber);
       return [g('fix', m, -S, 0, -4), g('rud', rod, 5 - S - 3, h + 4, -1, { move: 'x' }), g('lap', plate, 5, h + 1, -4, { move: 'x' }),
         g('ledHatul', cube(1, 1, 1, C.yellow, 0), 1 - S, h + 8, 3, { glow: C.yellow }), g('ledElol', cube(1, 1, 1, C.yellow, 0), 3, h + 8, 3, { glow: C.yellow }),
-        g('ledSzelep', cube(1, 1, 1, C.green, 0), Math.floor(L / 2) - S, h + 10, 0, { glow: C.green })];
+        g('ledSzelep', cube(1, 1, 1, C.green, 0), Math.floor(L / 2) - S, h + 10, 0, { glow: C.green })].filter((q) => !p.bare || q.name !== 'ledSzelep');
     },
   },
   kapu: {
@@ -364,7 +364,7 @@ export const ELEMENTS = {
     build: (p) => {
       const h = p.h, m = new Vox(6, h + 32, 24);
       for (const z of [0, 22]) m.box(2, 0, z, 2, h + 30, 2, C.leg).box(1, 0, z, 4, 1, 2, C.dark);
-      m.box(1, h + 28, 0, 4, 3, 24, C.frame).box(1, h + 28, 9, 4, 4, 6, C.blue);
+      m.box(1, h + 28, 0, 4, 3, 24, C.frame); if (!p.bare) m.box(1, h + 28, 9, 4, 4, 6, C.blue);
       const b = new Vox(2, 12, 16);
       for (let z = 0; z < 16; z++) for (let y = 0; y < 12; y++) for (let x = 0; x < 2; x++) b.set(x, y, z, ((z + y) >> 2) & 1 ? C.yellow : C.black);
       return [g('fix', m, -3, 0, -12), g('lap', b, -1, h + 16, -8, { move: 'y' }), g('led', cube(1, 1, 3, C.yellow, 0), 2, h + 29, -1, { glow: C.yellow })];
@@ -384,7 +384,7 @@ export const ELEMENTS = {
       for (const x of [1, 14]) for (const z of [1, 14]) m.set(x, 2, z, C.steel);
       a.cyl('y', 4, 4, 4, 0, ARM.lowH, C.orange, 0.04).cyl('y', L + 4, 4, 4, 0, ARM.lowH, C.orange, 0.04).box(4, 0, 1, L, ARM.lowH, 6, C.orange, 0.04).box(8, ARM.lowH - 1, 3, L - 8, 1, 2, C.dark);
       b.cyl('y', 4, 4, 4, 0, ARM.upH, C.light, 0.03).cyl('y', L + 4, 4, 4, 0, ARM.upH, C.light, 0.03).box(4, 0, 1, L, ARM.upH, 6, C.light, 0.03).box(2, ARM.upH, 1, Math.max(4, L - 4), 5, 6, C.light, 0.03).box(2, ARM.upH + 5, 2, Math.max(4, L - 4), 1, 4, C.orange, 0.03);
-      t.box(1, 3, 1, 2, S + 17, 2, C.steel, 0.04).box(0, 2, 0, 4, 1, 4, C.blue).box(1, 1, 1, 2, 1, 2, C.dark).box(0, 0, 0, 4, 1, 4, C.black).box(1, S + 19, 1, 2, 1, 2, C.dark);
+      t.box(1, 3, 1, 2, S + 17, 2, C.steel, 0.04).box(1, S + 19, 1, 2, 1, 2, C.dark); if (!(p.bare && p.bare.fej)) t.box(0, 2, 0, 4, 1, 4, C.blue).box(1, 1, 1, 2, 1, 2, C.dark).box(0, 0, 0, 4, 1, 4, C.black);
       // arm: 1 = az oszlopon forduló alsó kar, 2 = a végén a felső, 3 = az orsó a megfogóval
       return [g('fix', m, -8, 0, -8), g('kar1', a, -4, top, -4, { arm: 1 }), g('kar2', b, -4, y0 + ARM.up, -4, { arm: 2 }), g('orso', t, -2, y0, -2, { arm: 3 }),
         g('ledFog', cube(2, 2, 1, C.green, 0), L - 1, y0 + ARM.up + 1, 4, { arm: 2, glow: C.green }), g('ledHiba', cube(1, 2, 4, C.red, 0), 5, Math.max(4, top - 12), -2, { glow: C.red })];
@@ -411,7 +411,7 @@ export const ELEMENTS = {
     build: (p) => {
       const y = p.h + p.off, m = new Vox(4, y + 6, p.arm + 5), ind = p.kind === 'ind';      // z = 2: a pálya közepe, az oszlop a +z oldalon
       m.box(1, 0, p.arm + 2, 2, y + 4, 2, C.leg).box(0, 0, p.arm + 1, 4, 1, 4, C.dark).box(1, y + 3, 1, 2, 2, p.arm + 3, C.frame);
-      m.box(0, y, 0, 4, 4, 4, ind ? C.steel : C.dark).box(1, y, 1, 2, 1, 2, ind ? C.blue : C.red);
+      if (!(p.bare && p.bare.fej)) m.box(0, y, 0, 4, 4, 4, ind ? C.steel : C.dark).box(1, y, 1, 2, 1, 2, ind ? C.blue : C.red);
       return [g('fix', m, -2, 0, -2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 5, -1, { glow: C.yellow })];
     },
   },
@@ -422,7 +422,7 @@ export const ELEMENTS = {
       num('top', 'Fej a munkamagasság fölött', 20, 8, 40, 1, 'voxel', (p) => p.view === 'felul'), num('arm', 'Kar hossza az oszlopig', 10, 10, 32, 1, 'voxel', (p) => p.view === 'felul'), LEVEL],
     signals: (p) => p.colors.map((c) => I('Szin' + c.n, `${c.n}. kimenet: ${c.name}`)).concat([I('Targy', 'Tárgy a sugárban', { opt: true, hint: 'Bármilyen színű tárgynál 1. Ezzel az ismeretlen szín is észrevehető.' })]),
     size: () => [0.25, 0.25], ray: { color: 0xf4f6f0 },
-    build: (p) => (p.view === 'felul' ? ELEMENTS.felso.build({ h: p.h, off: p.top, arm: p.arm, kind: 'opt' }) : sensor(p, C.light, C.black)).map((q) => (q.name === 'led' ? Object.assign(q, { vox: cube(2, 1, 2, C.white, 0) }) : q)),
+    build: (p) => (p.view === 'felul' ? ELEMENTS.felso.build({ h: p.h, off: p.top, arm: p.arm, kind: 'opt', bare: p.bare }) : sensor(p, C.light, C.black)).map((q) => (q.name === 'led' ? Object.assign(q, { vox: cube(2, 1, 2, C.white, 0) }) : q)),
   },
   gomb: {
     name: 'Nyomógomb', cat: 'Kezelés és jelzés', prefix: 'Gomb', desc: 'Addig jelez, amíg nyomva tartod. A leállító gomb az iparban nyitó (NC) érintkezős.',
@@ -453,8 +453,41 @@ export const ELEMENTS = {
       return [g('fix', m, -3, 0, -3)].concat(L.map((l, i) => g(l.key, new Vox(6, 4, 6).cyl('y', 3, 3, 2.9, 0, 4, C[l.color], 0.02), -3, H + 1 + 5 * i, -3, { glow: C[l.color], lamp: true })));
     },
   },
+  // a Mester mód kapcsolószekrénye: a szerelőlapja a Gyakorlófal, a jobb ajtaján az elempaletta (src/mester)
+  kapcsoloszekreny: {
+    name: 'Kapcsoló\u00ADszekrény', cat: 'Kezelés és jelzés', prefix: 'Szekreny', desc: 'A gép villamos és pneumatikus szekrénye. A szerelőlapjára tápegység, PLC, relék és szelepek kerülnek, a gépről jövő kábelek a sorkapcsaira.', mester: true, max: 1,
+    params: [], signals: () => [], size: () => [3.5, 0.5],
+    build: () => {
+      const m = new Vox(76, 39, 16); m.box(0, 0, 0, 56, 4, 8, C.dark).box(0, 4, 0, 56, 35, 2, C.light, 0.02);
+      for (const x of [0, 54]) m.box(x, 4, 2, 2, 35, 6, C.light, 0.02); m.box(0, 37, 2, 56, 2, 6, C.light, 0.02).box(2, 4, 2, 52, 5, 1, C.frame);
+      for (let i = 0; i < 20; i++) { const z = 3 + Math.round(i * 0.546); m.box(55 + i, 4, z, 1, 35, 1, C.light, 0.02); }
+      return [g('fix', m, -28, 0, -4)];
+    },
+  },
+  // padlócsatorna a gép kábeleinek (Mester mód): a kábelek nyomvonala ezt keresi (mester/route.js)
+  kabelcsatorna: {
+    name: 'Kábel\u00ADcsatorna', cat: 'Kezelés és jelzés', prefix: 'KCS', desc: 'Fém csatorna a padlón. A gép kábelei magától ezen futnak, ha útba esik. Egyenes, sarok- és elágazó elemből tetszőleges nyomvonal rakható ki.', mester: true, tray: true,
+    params: [sel('alak', 'Alak', 'egyenes', { egyenes: 'Egyenes', sarok: 'Sarok', te: 'T-elágazás', kereszt: 'Kereszteződés' }), Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.5, 'cella'), { show: (p) => p.alak === 'egyenes' }), sel('fedel', 'Fedél', 'nyitott', { nyitott: 'Levéve', zart: 'Feltéve' })],
+    signals: () => [], size: (p) => [p.alak === 'egyenes' ? p.len : 0.5, 0.5],
+    build: (p) => {
+      const L = p.alak === 'egyenes' ? p.len * 16 : 8, m = new Vox(L, 3, 8);
+      if (p.alak === 'egyenes' || p.alak === 'te') m.box(0, 0, 0, L, 2, 1, C.steel); if (p.alak === 'egyenes') m.box(0, 0, 7, L, 2, 1, C.steel);
+      if (p.alak === 'sarok') m.box(0, 0, 0, L, 2, 1, C.steel).box(0, 0, 0, 1, 2, 8, C.steel); if (p.alak !== 'egyenes') for (const x of [0, 7]) for (const z of [0, 7]) m.box(x, 0, z, 1, 2, 1, C.steel);
+      if (p.fedel === 'zart') m.box(0, 2, 0, L, 1, 8, C.frame, 0.03);
+      return [g('fix', m, -L / 2, 0, -4)];
+    },
+  },
+  // gép melletti kötőszekrény: hat M12-es kábel jelei egyetlen M23-as gyűjtőkábelen (Mester mód)
+  kotodoboz: {
+    name: 'Kötő\u00ADszekrény', cat: 'Kezelés és jelzés', prefix: 'KD', desc: 'Kis elosztó a gép mellé. Hat M12-es kábelt fogad, és egyetlen M23-as gyűjtőkábellel köti a gépszekrénybe. A 24 V-ot is onnan kapja, és továbbadja az aljzatainak.', mester: true,
+    params: [], signals: () => [], size: () => [1, 0.5],
+    build: () => {
+      const m = new Vox(16, 20, 8); m.box(1, 0, 1, 14, 1, 6, C.dark).box(7, 1, 3, 2, 6, 2, C.steel).box(0, 6, 1, 16, 14, 5, C.light, 0.02).box(1, 7, 6, 14, 12, 1, C.frame, 0.02);
+      return [g('fix', m, -8, 0, -4)];
+    },
+  },
   szekreny: {
-    name: 'PLC-szekrény', cat: 'Kezelés és jelzés', prefix: 'Szekreny', desc: 'Kapcsolószekrény: a lámpái a PLC állapotát mutatják (zöld: RUN, sárga: STOP, piros: hiba).', passive: true,
+    hall: true, name: 'PLC-szekrény', cat: 'Kezelés és jelzés', prefix: 'Szekreny', desc: 'Kapcsolószekrény: a lámpái a PLC állapotát mutatják (zöld: RUN, sárga: STOP, piros: hiba).', passive: true,
     params: [], signals: () => [], size: () => [0.5, 1],
     build: () => {
       const m = new Vox(8, 34, 16);
@@ -535,7 +568,7 @@ export function rayOf(e) {
 function sensor(p, body, accent) {
   const y = p.h + p.off, m = new Vox(4, y + 3, 4);
   m.box(1, 0, 1, 2, y - 1, 2, C.leg).box(0, 0, 0, 4, 1, 4, C.dark);
-  m.box(0, y - 2, 0, 4, 4, 4, body).box(3, y - 1, 1, 1, 2, 2, accent);
+  if (!(p.bare && p.bare.fej)) m.box(0, y - 2, 0, 4, 4, 4, body).box(3, y - 1, 1, 1, 2, 2, accent);
   return [g('fix', m, -2, 0, -2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 2, -1, { glow: C.yellow })];
 }
 function post(col) {
