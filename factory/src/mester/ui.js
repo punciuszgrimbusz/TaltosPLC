@@ -121,16 +121,18 @@ export function createMesterUi(env) {
   let held = []; M.hold = (ids) => { held = ids.length ? holdClips(S(), ids.concat(M.riders(ids))) : []; };      // a mozgatott elemekre tett bilincsek
   // másolat: ha a hordozó is a másolatok közt van, azon marad, különben állványra kerül
   M.copied = (from, ids) => { from.forEach((s, i) => { const k = s.on ? from.findIndex((q) => q.id === s.on.id) : -1; const c = elem(ids[i]); if (k >= 0) c.on = Object.assign({}, s.on, { id: ids[k] }); else if (isTray(c) && c.p.tarto === 'fal') release(c); }); M.settle([]); };
+  const hold = (g) => { if (!g.free) { g.free = g.p; g.freeRot = g.rot; } };      // falról, csatornáról elnézve ezt kapja vissza
   M.onWall = (ev, g) => {
     if (isPlate(g)) { const q = mountOn(ev, g); if (q) { Object.assign(g, q); return true; } if (g.on || g.p.tarto !== 'allvany') release(g); return false; }
-    if (!isTray(g)) return false; const st = stackOn(ev, g); if (st) { if (!g.free) g.free = g.p; seat(g, st); return true; } const q = trayOn(ev, g, g.free || g.p);
-    if (!q) { if (g.free) { g.p = g.free; g.free = null; delete g.on; } return false; } if (!g.free) g.free = g.p; Object.assign(g, q); return true;
+    if (!isTray(g)) return false; const st = stackOn(ev, g); if (st) { hold(g); seat(g, st); return true; } const q = trayOn(ev, g, g.free || g.p);
+    if (!q) { if (g.free) { g.p = g.free; g.rot = g.freeRot; g.free = null; delete g.on; } return false; } hold(g); Object.assign(g, q); return true;
   };
   // o: { e, x, z, rot, p, d: a fogás pontjától mért eltérés }; → a felszerelt elem új helye, vagy null, ha nem falon marad
+  const OFF = 0.4;      // ennyivel a fal széle mellé célozva még rajta marad, távolabb elengedi
   M.dragWall = (o) => {
     const { e } = o; if (!mountable(e)) return null; const ev = W().on ? null : M.ev || null, tray = isTray(e), host = e.on && elem(e.on.id);
     if (tray) { const a = view.pick(ev, e.id), h = a && a.id && elem(a.id); if (h && h !== host && !isTray(h)) { const w = trayOn(ev, e, e.p, e.id); if (w) { o.d = null; return w; } } }
-    if (host) { view.setRay(ev); const f = planeOf(e), q = view.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(vec3(f.n), vec3(f.at)), new THREE.Vector3()); if (q) { if (!o.d) o.d = [e.x - q.x, e.p.h - q.y, e.z - q.z]; const w = slideSpot(host, e, q.x + o.d[0], q.z + o.d[2], q.y + o.d[1]); if (w) return w; } }
+    if (host) { view.setRay(ev); const f = planeOf(e), q = view.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(vec3(f.n), vec3(f.at)), new THREE.Vector3()); if (q) { if (!o.d) o.d = [e.x - q.x, e.p.h - q.y, e.z - q.z]; const t = [q.x + o.d[0], q.y + o.d[1], q.z + o.d[2]], w = slideSpot(host, e, t[0], t[2], t[1]); if (w && Math.hypot(w.x - t[0], w.p.h - t[1], w.z - t[2]) < OFF) return w; } }
     const w = tray ? trayOn(ev, e, e.p, e.id) : mountOn(ev, e, e.id); if (w) o.d = null; return w;
   };
   M.aim = (ev) => { if (ev) M.ptr(ev); hitAt = -1e9; if (A.unit) { aimUnit(); return; } if (!busy()) F.track(); setFocus(); };

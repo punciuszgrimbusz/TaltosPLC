@@ -45,8 +45,11 @@ export function createGrab(env) {
   // env.wall: a falra szerelhető elem helye, ha épp falra mutatsz ({ x, z, rot, p })
   G.to = (p) => {
     const g = G.on; if (!g) return; const o1 = g.k === 'elem' && g.org.length === 1 && g.org[0], w1 = o1 && env.wall && env.wall(o1);
-    if (w1) { if (o1.e.x !== w1.x || o1.e.z !== w1.z || o1.e.rot !== w1.rot || JSON.stringify([o1.e.p, o1.e.on]) !== JSON.stringify([w1.p, w1.on])) { Object.assign(o1.e, w1); g.dx = null; check(); } return; }
-    if (!p) return; const dx = p.x - g.from.x, dz = p.z - g.from.z;
+    if (w1) { if (!g.wall) g.wall = { rot: o1.e.rot }; if (o1.e.x !== w1.x || o1.e.z !== w1.z || o1.e.rot !== w1.rot || JSON.stringify([o1.e.p, o1.e.on]) !== JSON.stringify([w1.p, w1.on])) { Object.assign(o1.e, w1); g.dx = null; check(); } return; }
+    if (!p) return;
+    // a falról elnézve az állványról vagy a padlóról hozott elem újra olyan, mint előtte volt
+    if (g.wall) { if (!o1.on) { delete o1.e.on; o1.e.p = o1.p; o1.e.rot = g.wall.rot; } g.wall = null; }
+    const dx = p.x - g.from.x, dz = p.z - g.from.z;
     if (g.k === 'elem') { const x = Math.round(dx / SNAP) * SNAP, z = Math.round(dz / SNAP) * SNAP; if (x === g.dx && z === g.dz) return; g.dx = x; g.dz = z; if (g.lifted) { g.org[0].e.p = g.org[0].p; g.lifted = false; } for (const o of g.org) { o.e.x = lim(o.x + x); o.e.z = lim(o.z + z); } check(); return; }
     let w = { x: g.at.x + dx, z: g.at.z + dz };
     if (A.sim) { let d = NEAR; for (const q of A.sim.parts) { const r = Math.hypot(q.pos.x - w.x, q.pos.z - w.z); if (r < d && Math.hypot(q.pos.x - q.pPos.x, q.pos.z - q.pPos.z) < 5e-4) { d = r; g.part = q; } } w = d < NEAR ? g.part.pos : w; }
