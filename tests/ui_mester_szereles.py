@@ -42,9 +42,13 @@ with sync_playwright() as p:
 
     # oldalára szerelt csatorna: a falszakaszhoz igazodik
     w = place('falszakasz', 0, -1); check(w['type'] == 'falszakasz', 'falszakasz lerakva: ' + json.dumps([w['x'], w['z'], w['rot']])); ev('([x, z]) => cam([x + 0.6, 1.6, z + 3.4], [x, 0.9, z])', [w['x'], w['z']])
-    on = lambda y: ev('([x, y, z]) => at(x, y, z)', [w['x'], y, w['z'] + 0.13]); pg.click('#cat [data-type=falcsatorna]'); go(on(1)); shot('szer_3_falra'); click(on(1)); t = ev(last); pg.keyboard.press('Escape')
-    check(t['type'] == 'falcsatorna' and t['p'].get('tarto') == 'fal' and abs(t['p']['h'] + 0.25 - 1) < 0.15 and 0.1 < t['z'] - w['z'] < 0.4, 'a csatorna a falra került: ' + json.dumps([t['x'], t['z'], t['p']])); draw(); shot('szer_4_falon')
-    drag(on(t['p']['h'] + 0.25), on(t['p']['h'] + 0.75)); t2 = ev(last); check(t2['p']['h'] > t['p']['h'] + 0.2 and abs(t2['z'] - t['z']) < 1e-6, 'a falon feljebb húzható: ' + json.dumps([t2['x'], t2['z'], t2['p']['h']]))
+    on = lambda y, x=0: ev('([x, y, z]) => at(x, y, z)', [w['x'] + x, y, w['z'] + 0.13]); aim = lambda y, x=0: (pg.click('#cat [data-type=kabelcsatorna]'), go(on(y, x))); check(pg.locator('#cat [data-type=falcsatorna]').count() == 0, 'egyetlen fajta kábelcsatorna van')
+    host = lambda t: (t.get('on') or {}).get('id') == w['id'] and t['p']['tarto'] == 'fal' and 0.1 < t['z'] - w['z'] < 0.5
+    aim(1); shot('szer_3_falra'); click(on(1)); t = ev(last); pg.keyboard.press('Escape'); check(t['type'] == 'kabelcsatorna' and host(t) and t['p']['mod'] == 'sik' and t['p']['irany'] == 'vizsz' and abs(t['p']['h'] + 0.25 - 1) < 0.15, 'falra célozva a csatorna laposan rátapad: ' + json.dumps([t['x'], t['z'], t['p']]))
+    aim(1, 1.25); pg.keyboard.press('r'); draw(); click(on(1, 1.25)); q = ev(last); pg.keyboard.press('Escape'); check(q['id'] != t['id'] and host(q) and q['p']['irany'] == 'fugg', 'R: ugyanott függőlegesen: ' + json.dumps([q['x'], q['p']]))
+    aim(2); pg.keyboard.press('r'); draw(); click(on(2)); k = ev(last); pg.keyboard.press('Escape'); check(host(k) and k['p']['mod'] == 'fekvo' and k['p']['h'] > 1, 'még egyszer R: vízszintesen, konzolon: ' + json.dumps([k['x'], k['p']])); draw(); shot('szer_4_falon')
+    ev('(i) => { G.A.scene.elems.splice(G.A.scene.elems.findIndex((e) => e.id === i), 1); G.touched(); }', q['id']); get = lambda i: ev('(i) => G.A.scene.elems.find((e) => e.id === i)', i); drag(on(t['p']['h'] + 0.25), on(t['p']['h'] + 0.625)); t2 = get(t['id']); check(t2['p']['h'] > t['p']['h'] + 0.2 and host(t2) and abs(t2['z'] - t['z']) < 1e-6, 'a falon feljebb húzható: ' + json.dumps([t2['x'], t2['z'], t2['p']['h']]))
+    click(on(t2['p']['h'] + 0.25)); draw(); pg.click('#plate-off'); draw(); check(not get(t['id']).get('on') and get(t['id'])['p']['tarto'] == 'allvany', 'leszerelve saját állványra áll')
 
     # kábel bilincse a fekvő és az oldalára szerelt csatornában
     load('m-valogato'); c = ev('link(el("Szalag").id, "X1")[0].id'); way = lambda: ev('(c) => (G.mester.F.doc.cables.find((q) => q.id === c) || {}).way || null', c)
@@ -53,7 +57,7 @@ with sync_playwright() as p:
         a = ev('(p) => at(...p)', P); go(a); print('   célpont:', hint(), P); shot(name + 'a'); drag(a, ev('(p) => at(...p)', target)); q = way(); print('   nyomvonal:', q); shot(name); return q
     def tray(t, p): ev('cam([3, 9, 11], [1, 0, 1])'); place(t, 2, 5); ev('(p) => { const e = G.A.scene.elems.at(-1); Object.assign(e.p, p); Object.assign(e, { x: 2, z: 5 }); G.touched(); }', p); draw(); return ev(last + '.type')
     check(tray('kabelcsatorna', { 'h': 0.75, 'len': 4 }) == 'kabelcsatorna', 'fekvő csatorna'); q = pull([2, 0.8, 5], 'szer_5_fekvo'); check(q and any(len(p) == 3 and abs(p[0] - 2) < 0.4 and abs(p[1] - 5) < 0.3 and abs(p[2] - 0.75) < 0.05 for p in q), 'a kábel bilincse a fekvő csatornában')
-    load('m-valogato'); c = ev('link(el("Szalag").id, "X1")[0].id'); check(tray('falcsatorna', { 'h': 1, 'len': 4, 'tarto': 'allvany' }) == 'falcsatorna', 'álló csatorna állványon'); q = pull([2, 1.25, 5], 'szer_6_allo'); check(q and any(len(p) == 4 and abs(p[0] - 2) < 0.4 and p[3] % 10 == 1 for p in q), 'a kábel bilincse az oldalára szerelt csatornában'); ev('cam([3, 2.4, 9], [2, 0.8, 5])'); shot('szer_7_allo_kozel')
+    load('m-valogato'); c = ev('link(el("Szalag").id, "X1")[0].id'); check(tray('kabelcsatorna', { 'mod': 'sik', 'h': 1, 'len': 4 }) == 'kabelcsatorna', 'álló csatorna állványon'); q = pull([2, 1.25, 5], 'szer_6_allo'); check(q and any(len(p) == 4 and abs(p[0] - 2) < 0.4 and p[3] % 10 == 1 for p in q), 'a kábel bilincse az oldalára szerelt csatornában'); ev('cam([3, 2.4, 9], [2, 0.8, 5])'); shot('szer_7_allo_kozel')
 
     # falszakasz: a kábel közvetlenül a falra is bilincselhető
     load('m-valogato'); c = ev('link(el("Szalag").id, "X1")[0].id'); check(tray('falszakasz', { 'len': 4, 'hgt': 1.5 }) == 'falszakasz', 'falszakasz a gép előtt'); q = pull([2, 1, 5.13], 'szer_8_fal'); check(q and any(len(p) == 4 and abs(p[2] - 1) < 0.2 and p[1] > 5.1 for p in q), 'a kábel bilincse a falszakaszon'); ev('cam([3, 2.4, 9], [2, 0.8, 5])'); shot('szer_8_fal_kozel')
@@ -116,6 +120,19 @@ with sync_playwright() as p:
     way = lambda: [w for w in ev('(id) => G.mester.F.doc.cables.find((c) => c.id === id).way || []', cid) if len(w) == 4]
     drag(mid, leg); w0 = way(); check(len(w0) == 1 and 0.2 < w0[0][2] < 0.7, 'a bilincs a henger állványára került: ' + json.dumps(w0)); shot('szer_10_allvany')
     ev('(() => { const g = G.A.grab, e = G.A.scene.elems.find((q) => q.name === "Henger"); g.elems([e.id], { x: 0, z: 0 }); g.to({ x: 0, z: 1 }); g.end(true); })()'); draw(); w1, dz = way(), ev('G.A.scene.elems.find((q) => q.name === "Henger").z') - hz; check(len(w1) == 1 and dz and abs(w1[0][1] - w0[0][1] - dz) < 1e-6, f'a hengerrel együtt mozog ({dz}): ' + json.dumps(w1)); pg.keyboard.press('Control+z'); draw(); check(way() == w0, 'visszavonva a régi helyén')
+    # M12-es aljzat két csatornája: ránézve választható, két gomb is mehet egy aljzatra
+    ev("""() => { const s = G.A.scene, F = G.mester.F, Mo = F.model; s.elems = s.elems.filter((e) => e.type === 'kapcsoloszekreny'); G.touched(); F.doc.cables.length = 0; const st = s.elems[0].slot || 0; F.doc.items = F.doc.items.filter((i) => ['tap', 'legellato'].includes(i.type));
+      for (const [t, n, x, y, q] of [['taviom12', 'RIO', -300, 700], ['m12sziget', 'IS', 200, 700, { mod: 'm23' }], ['m23kapocs', 'XR', -100, 450]]) F.doc.items.push(Object.assign(Mo.createItem(F.doc, t, st * Mo.STRIDE + x, y, 0, q), { name: n })); G.touched(); }""")
+    pg.click('[data-pal=gep]'); ev('cam([0, 7, 9], [0, 0, 0])'); ga = place('gomb', 2, 1)['id']; gb = place('gomb', 3, 1)['id']; look = lambda: ev('(() => { const i = it("RIO"), j = it("IS"), q = G.mester.F.view.root.localToWorld(new (G.view.cam.position.constructor)((i.x + j.x) / 2, i.y, 0)); cam([q.x, q.y + 0.05, q.z + 1.1], [q.x, q.y - 0.02, q.z]); })()')
+    half = lambda n, k, ch: ev('([n, k, ch]) => { const F = G.mester.F, q = F.model.portPos(F.doc, [it(n).id, k], { ch }); return pmm(q.x, q.y, q.z - 16); }', [n, k, ch]); ch = lambda i: ev('(i) => { const F = G.mester.F, c = link(i, "X1")[0]; return c ? F.model.chanOf(F.doc, c, c.a[0] === i ? "b" : "a") : null; }', i)
+    look(); shot('szer_10_aljzatok'); go(half('RIO', 'X1', 0)); a0 = hint(); go(half('RIO', 'X1', 1)); a1 = hint(); check('X1.0 (DI0)' in a0 and 'X1.1 (DI1)' in a1, 'ránézve látszik a csatorna: ' + a0 + ' | ' + a1)
+    click(half('RIO', 'X1', 1)); check(ev('!!G.mester.F.wire'), 'kábel a DI1-ről'); ev('cam([2.5, 3, 4], [2.5, 0.6, 1])'); click(ev('(i) => port(i, "X1")', ga)); check(ch(ga) == 1, 'az első gomb a DI1-en')
+    click(ev('(i) => port(i, "X1")', gb)); look(); go(half('RIO', 'X1', 0)); shot('szer_10_valaszt'); click(half('RIO', 'X1', 0)); check(ch(gb) == 0 and ch(ga) == 1, 'a második gomb ugyanazon az aljzaton a DI0-n'); shot('szer_10_ket_kabel')
+    go(half('RIO', 'X1', 1)); pg.keyboard.press('x'); draw(); check(ch(ga) is None and ch(gb) == 0, 'X: csak a célzott csatorna kábele törlődik'); pg.keyboard.press('Control+z'); draw(); check(ch(ga) == 1, 'visszavonás')
+    ev('(i) => { const F = G.mester.F; F.sel = { k: "kabel", id: link(i, "X1")[0].id }; F.render(); }', ga); draw(); pg.select_option('#c-chan', '0'); draw(); check(ch(ga) == 0 and ch(gb) == 1, 'a kábel lapján a két csatorna felcserélhető'); shot('szer_10_lap')
+    pg.keyboard.press('Escape'); ev('([a, b]) => { const F = G.mester.F, Mo = F.model; F.doc.cables.length = 0; Mo.connect(F.doc, [a, "X1"], [it("IS").id, "X1"]); G.touched(); }', [ga, gb]); look(); shot('szer_10_sziget_egy'); go(half('IS', 'X1', 1)); check('X1.1' in hint(), 'a sima szigeten is: ' + hint())
+    ev('([b]) => { const F = G.mester.F; F.model.connect(F.doc, [b, "X1"], [it("IS").id, "X1"]); G.touched(); }', [gb]); look(); check(ch(ga) == 0 and ch(gb) == 1, 'sima sziget: két gomb egy aljzaton'); shot('szer_10_sziget_ketto')
+
     b.close()
 print('\nHibák: ' + str(len(errors)) if errors else '\nMinden rendben.')
 for e in errors: print(' - ' + e)

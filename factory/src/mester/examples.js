@@ -30,13 +30,13 @@ function valogatoGep() {
   // a kezelőszervek, az érzékelők és a két motor a gép melletti kis szekrényen át, egyetlen gyűjtőkábellel jönnek
   m.box('KS1', -3, 2.75, 0, { w: 1, hh: 0.5, lab: 0.375 }, [['m12sziget', 'IS1', 0, 250, { mod: 'm23' }]]).tune('Henger', { fa: 60 });
   // állványos kábelcsatorna a kis szekrénytől a gépszekrényig, a két végén függőleges elemmel
-  const cs = (n, alak, x, z, rot, len, h) => m.add('kabelcsatorna', n, x, z, rot, { alak, len, h });
-  cs('KCS1', 'fuggo', -4.75, 2.75, 0, 1, 0); cs('KCS2', 'egyenes', -4.75, -0.75, 1, 6.5, 1); cs('KCS3', 'fuggo', -4.75, -4.25, 0, 1, 0);
+  const cs = (n, x, z, rot, p) => m.add('kabelcsatorna', n, x, z, rot, p), fugg = { mod: 'sik', irany: 'fugg', len: 1 };
+  cs('KCS1', -4.75, 2.75, 2, fugg); cs('KCS2', -4.75, -0.75, 1, { len: 6.5, h: 1 }); cs('KCS3', -4.75, -4.25, 0, fugg);
   m.tag('IS1', 'Gép felőli jelek', { X1: 'Start', X2: 'Stop', X3: 'Magas doboz', X4: 'Hengernél', X5: 'Szalag', X6: 'Adagoló' });
   m.put('plc', 'PLC', -500, 1050, { cpu: 'c6' }).put('sz32tek', 'V1', -1200, 760).put('m23kapocs', 'XR1', -720, 540).put('m12blokk', 'XD1', -340, 540);
   for (const [n, x, y, len, rot] of [['CS1', -500, 1260, 860], ['CS2', -500, 790, 860], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.tag('XR1', 'KS1 szekrény').tag('XD1', 'Henger, jelzőoszlop', { X1: 'Hátul', X2: 'Elöl', X3: 'Lámpák' }).tag('V1', 'Henger szelepe');
-  // az I/O szigeteknek és az M12-elosztónak nem kell külön táp: a szekrény 24 V-ját kapják
+  // az I/O szigeteknek és az átalakítónak nem kell külön táp: a szekrény 24 V-ját kapják
   return m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'IS1:X0 > XR1:X',
     'Start:X1 > IS1:X1', 'Stop:X1 > IS1:X2', 'Magas:X1 > IS1:X3', 'Hengernel:X1 > IS1:X4', 'Szalag:X1 > IS1:X5', 'Adagolo:X1 > IS1:X6', 'Henger:X1 > XD1:X1', 'Henger:X2 > XD1:X2', 'Jelzo:X1 > XD1:X3',
     'XR1:3 > PLC:I0.0', 'XR1:5 > PLC:I0.1', 'XR1:7 > PLC:I0.2', 'XR1:9 > PLC:I0.3', 'XR1:11 > PLC:Q0.0', 'XR1:13 > PLC:Q0.1', 'XD1:14 > PLC:I0.4', 'XD1:24 > PLC:I0.5', 'XD1:34 > PLC:Q0.3', 'XD1:32 > PLC:Q0.4',

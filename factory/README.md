@@ -74,9 +74,9 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
 2. **Szekrény**: minden gépnek egy közös gépszekrénye van, benne a 24 V-os tápegység a sorkapcsával és a levegő-előkészítő: az áramot és a levegőt innen
    vételezed. A szerelőlapra ugyanazok az elemek kerülhetnek, mint a Gyakorlófalra (PLC, szelepek, relék…).
 3. **Kis gépszekrények**: állítható méretben, bárhová leteheted őket, és a szerelőlapjukra is bármi kerülhet. A lábakon álló szekrényből a kábelek az alján
-   vagy az oldalán lévő furaton jönnek ki; a tömszelencét megfogva áthúzhatod máshová.
+   vagy az oldalán lévő kábelátvezetőn jönnek ki (megfogva áthúzhatod máshová), onnan pedig szabadon lógnak, ahogy a Gyakorlófalon.
 4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es, a nagyobb gépeké M23-as. A szekrények **I/O
-   szigeteit** M12-es, M23-as vagy 26 pólusú kábel köti össze; külön tápot nem kérnek, a 24 V a kábelükön érkezik. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
+   szigeteit** egyetlen M23-as kábel köti össze: a gép felől 8 db M12-es aljzat (X1–X8), a PLC felől aljzatonként egy kapocspár (X1.0 és X1.1), amelyen jelet, 0 V-ot vagy 24 V-ot is átvihetsz. Egy aljzaton két külön csatorna van: a bal felére célozva a .0-t, a jobb felére a .1-et választod, és két érzékelő is mehet rá; a távoli I/O aljzatain ugyanígy választasz például a DI0 és a DI1 között. Külön tápot nem kérnek, a 24 V a kábelükön érkezik, és bármelyik csatorna lehet be- vagy kimenet. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
    szekrénybe vagy közvetlenül a HMI-re; a kis **tápelosztó** ebből a kábelből ad külön +24 V-os és 0 V-os kapcsokat. Két tápegység +24 V-ját ne kösd össze: indításkor
    az egyik lefüstölhet. Ilyenkor sehol nincs áram, amíg a kormos, KIÉGETT cédulás tápot ki nem cseréled a Tulajdonságoknál.
 5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Rendes +24 V-ot és 0 V-ot kér a kapcsain (külön az elektronikának és a kimeneteknek), a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban
@@ -85,10 +85,10 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
    oda, ahol jeleznie kell. Később megfogva eltolhatod, X-szel leveszed; a sebességét a
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
 7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
-   a padlóra, állítható magasságú állványra vagy falra kerülhet; a szintek között a függőleges eleme visz fel. Az **oldalára szerelt** kivitel a fal vagy egy állvány
-   síkjában áll: falszakaszra célozva magától ráigazodik. A csatorna tömör: a kábel benne fut, a végén vagy a nyitott oldalán lép ki, és ahol két
+   a padlóra vagy állítható magasságú állványra kerülhet, falra vagy keretre célozva pedig felszerelődik: laposan vízszintesen, laposan függőlegesen vagy konzolon (R váltja).
+   A csatorna tömör: a kábel benne fut, a végén vagy a nyitott oldalán lép ki, és ahol két
    csatorna összeér, a közös oldaluk magától kinyílik. A kábel és a cső bilincse a csatornákba, a falra és a gépelemek állványára, keretére is letehető, utána az elemmel együtt mozog. A **kis szerelőlap** nyitott szerelőfal-darab: egy szalag lábára, egy henger állványára vagy falra
-   célozva odasimul, és vele együtt mozog (máshol a saját állványán áll). Szelepnek a henger mellé ideális: a csövek a lapról közvetlenül a hengerre lógnak át. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
+   célozva odasimul, és vele együtt mozog (máshol a saját állványán áll). Szelepnek a henger mellé ideális: a lapnak nincs átvezetője, a csövek szabadon lógnak át a hengerre. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
 8. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
 9. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
     Leállított gépnél a szekrény is áll: a szelepek és a relék nem kapcsolhatók, a tápkapcsolót viszont előre beállíthatod.

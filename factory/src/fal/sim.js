@@ -1,7 +1,7 @@
 // Gyakorlófal – működés: villamos hálózat, pneumatikus hálózat, hengerek. 10 ms-os lépés, megjelenítés nélkül (Node-ban is fut).
 import T from '../../../app/src/core.js';
-import { PARTS, ATM, CYL_H, PINS, PLUG_POWER, pinPorts, sizeOf } from './parts.js';
-import { boardOf, isBus, itemOf, itemsOf, plugOf, sideOf, toWall, turn, wallIo } from './model.js';
+import { PARTS, ATM, CYL_H, PLUG_POWER, pinPorts, sizeOf } from './parts.js';
+import { boardOf, isBus, itemOf, itemsOf, pinPairs, plugOf, sideOf, toWall, turn, wallIo } from './model.js';
 import { bitAddr } from '../scene.js';
 import { Room } from './room.js';
 
@@ -39,7 +39,7 @@ export class WallSim {
     const up = new Map(), find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
     const ports = [], plugged = new Set();
     for (const it of itemsOf(doc)) { const d = PARTS[it.type]; for (const p of d.ports(it.p).flatMap(pinPorts)) if (p.kind === 'bus') for (const w of 'AB') ports.push([it, Object.assign({}, p, { k: p.k + '.' + w })]); else ports.push([it, p]); if (d.joins) for (const g of d.joins(it.p)) g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); if (d.merge) { const g = d.merge(it.p); g.forEach((k) => join(it.id + '.' + g[0], it.id + '.' + k)); } }
-    const plugs = doc.cables.filter((c) => plugOf(doc, c)).flatMap((c) => PINS[plugOf(doc, c)].map((n) => [c.a.join('.') + '.' + n, c.b.join('.') + '.' + n]));
+    const plugs = doc.cables.filter((c) => plugOf(doc, c)).flatMap((c) => pinPairs(doc, c).map(([n, m]) => [c.a.join('.') + '.' + n, c.b.join('.') + '.' + m]));
     for (const [a, b] of plugs) join(a, b);
     for (const c of doc.cables) { if (isBus(doc, c)) for (const [x, y] of c.swap ? ['AB', 'BA'] : ['AA', 'BB']) join(c.a.join('.') + '.' + x, c.b.join('.') + '.' + y); else join(c.a.join('.'), c.b.join('.')); plugged.add(c.a.join('.')); plugged.add(c.b.join('.')); }
     // kézben lévő cső: a bedugott vége nyitva tartja a csatlakozót (az önzárót is), és a szabad végén fúj

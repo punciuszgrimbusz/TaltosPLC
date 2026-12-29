@@ -4,8 +4,9 @@ import { FORMAT as HALL, createElem, createScene, normalizeScene } from '../scen
 import { FORMAT as WALL, STRIDE, boardOf, canPlug, clash, connect, createDoc, createItem, leaves, removeItems, settleClips, tidy, exportWall, normalizeDoc, pruneCables, wallIo, plcItem } from '../fal/model.js';
 import { fieldItem } from './field.js';
 import { CABINET, SMALL, boardFor, cabinetOf, isCabinet, spin, toPanel, worldDir, worldOf } from './place.js';
-import { gland, neatWay } from './route.js';
-import { isPlate, settle } from './mount.js';
+import { feet, gland, neatWay } from './route.js';
+import { attach, hostFor, isPlate, mountable, settle } from './mount.js';
+import { isTray, normalOf } from './tray.js';
 import { airOf, hasRig, rig, socketsOf } from './rig.js';
 
 export * from './place.js';
@@ -45,18 +46,33 @@ function splitPower(doc, was) {
     if (!at) continue; [t.x, t.y] = at; doc.items.push(t); const far = c[f].map(String); if (!canPlug(doc, far, [t.id, 'X1'])) connect(doc, far, [t.id, 'X1']); for (const [k, q] of [['L1', 'L+'], ['M1', 'M'], ['L2', '2L+'], ['M2', '2M']]) connect(doc, [t.id, k], [i.id, q]);
   }
 }
+// 3-as változatig kétféle kábelcsatorna volt: az oldalára szerelt külön elem, a függőleges pedig a fekvő egyik alakja (fél méter mély, a hátlapja negyed méterrel hátrébb)
+function oneTray(e) {
+  if (!e || (e.type !== 'falcsatorna' && e.type !== 'kabelcsatorna')) return e; const p = Object.assign({}, e.p), fugg = p.alak === 'fuggo'; if (e.type === 'kabelcsatorna' && !fugg) return e; const o = Object.assign({}, e, { type: 'kabelcsatorna', p: Object.assign(p, { mod: 'sik' }, fugg ? { alak: 'egyenes', irany: 'fugg' } : {}) });
+  if (e.type === 'kabelcsatorna') { p.fedel = 'nyitott'; const [x, z] = spin(Math.round(+e.rot) || 0, 0, -0.125); o.x = +e.x + x; o.z = +e.z + z; } return o;
+}
+// 3-as változatig a szekrényen kívüli kábel mereven ment a padlóig, és a kis szerelőlapról átvezetőn lépett ki: a talppontjai most rendes töréspontok, a lap szabad szélén lévő bilincsek a lap síkjára kerülnek
+function loosen(s, was) {
+  const doc = s.panel; for (const c of doc.cables) {
+    if (!leaves(doc, c)) continue; const old = (Array.isArray(was && was.cables) ? was.cables : []).find((o) => o && o.a && o.b && String(o.a[0]) === c.a[0] && String(o.a[1]) === c.a[1] && String(o.b[0]) === c.b[0] && String(o.b[1]) === c.b[1]);
+    if (c.way && c.way.length) { const f = feet(s, c); if (f) { const l = c.way; c.way = [...(l[0][2] ? [] : [f[0]]), ...l, ...(l[l.length - 1][2] ? [] : [f[1]])]; } }
+    if (!old || !Array.isArray(old.clips)) continue; const at = old.clips.map((q) => { const b = Array.isArray(q) && q.every(Number.isFinite) && boardOf(doc, q[0]); if (!b || !b.open) return null; const k = b.e.rot + 1, n = normalOf(k), w = fromPanel(cabinetOf(s), b.out([q[0], q[1], 0])); return { b, w: [w[0] + n[0] * 0.02, w[2] + n[2] * 0.02, w[1], k] }; }).filter(Boolean); if (!at.length) continue;
+    const A = boardOf(doc, (doc.items.find((i) => i.id === c.a[0]) || {}).x), first = at.filter((q) => q.b === A).map((q) => q.w), rest = at.filter((q) => q.b !== A).map((q) => q.w); c.way = [...first, ...(c.way || []), ...rest];
+  }
+}
 export function normalizeMester(j) {
   if (!j || j.format !== FORMAT || !Array.isArray(j.elems)) throw new Error('Ez nem Mester mód-fájl (.tmester).');
-  if (+j.version > 3) throw new Error('Ezt a gépet a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
-  const v1 = !(+j.version > 1); j = upgrade(j); const s = Object.assign(normalizeScene(Object.assign({}, j, { format: HALL, version: +j.version > 2 ? 2 : 1 }), true), { format: FORMAT, mester: true }), from = new Map(j.elems.filter((e) => e && e.id).map((e) => [String(e.id), e]));
+  if (+j.version > 4) throw new Error('Ezt a gépet a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
+  const v1 = !(+j.version > 1), v3 = !(+j.version > 3); j = upgrade(j); if (v3) j = Object.assign({}, j, { elems: j.elems.map(oneTray) }); const s = Object.assign(normalizeScene(Object.assign({}, j, { format: HALL, version: +j.version > 2 ? 2 : 1 }), true), { format: FORMAT, mester: true }), from = new Map(j.elems.filter((e) => e && e.id).map((e) => [String(e.id), e]));
   let cab = false; s.elems = s.elems.filter((e) => e.type !== CABINET || (cab ? false : (cab = true)));
   if (!cab) s.elems.unshift(createElem(s, CABINET, 0, -5, 0));
-  for (const e of s.elems) { const o = from.get(e.id) || {}; e.fit = cleanFit(e, o.fit); e.io = {}; if (isCabinet(e) && e.type !== CABINET) e.slot = o.slot; if (isPlate(e) && o.on && ['x', 'z', 'rot'].every((k) => Number.isFinite(o.on[k]))) e.on = { id: String(o.on.id), x: o.on.x, z: o.on.z, rot: ((Math.round(o.on.rot) % 4) + 4) % 4 }; }
+  for (const e of s.elems) { const o = from.get(e.id) || {}; e.fit = cleanFit(e, o.fit); e.io = {}; if (isCabinet(e) && e.type !== CABINET) e.slot = o.slot; if ('karcsu' in e.p) e.p.karcsu = 'igen'; if (mountable(e) && o.on && ['x', 'z', 'rot'].every((k) => Number.isFinite(o.on[k]))) e.on = { id: String(o.on.id), x: o.on.x, z: o.on.z, rot: ((Math.round(o.on.rot) % 4) + 4) % 4 }; }
   if (!(+j.version > 2)) for (const e of s.elems) { const o = e.on && s.elems.find((q) => q.id === e.on.id), r = o && ELEMENTS[o.type].ray && rayOf(o); if (r && r.down) e.on.z += r.z; }      // az érzékelő oszlopán lévő lap: a hordozó helye a fejéről a talpára került
+  if (v3) for (const e of s.elems) if (isTray(e) && e.p.tarto === 'fal' && !e.on) { const h = hostFor(s.elems, e); if (h) attach(e, h); }
   settle(s.elems, []);
   s.panel = createDoc('Kapcsolószekrény'); syncField(s);
   s.panel = normalizeDoc(Object.assign({}, j.panel, { format: WALL, version: 1, name: 'Kapcsolószekrény', items: Array.isArray(j.panel && j.panel.items) ? j.panel.items : [] }), s.panel.field, s.panel.boards);
-  splitPower(s.panel, j.panel);
+  splitPower(s.panel, j.panel); if (v3 && !v1) loosen(s, j.panel);
   s.mode = j.mode === 'plc' && s.plc ? 'plc' : 'studio'; shareDoc(s); syncField(s);
   if (v1) neatWay(s, s.panel.cables.filter((c) => !c.way && leaves(s.panel, c)).map((c) => c.id));      // a régi fájlban a padlón futó kábelek maguktól rendeződtek
   return s;
@@ -64,7 +80,7 @@ export function normalizeMester(j) {
 // a PLC-kapcsolat egy helyen él: a jelenetben; a szekrény dokumentuma ugyanazt látja
 export function shareDoc(s) { for (const k of ['plc', 'studio', 'mode', 'name']) Object.defineProperty(s.panel, k, { configurable: true, enumerable: false, get: () => s[k], set: (v) => { s[k] = v; } }); }
 export const panelData = (s) => ({ items: s.panel.items, cables: s.panel.cables });
-export function fileData(s) { return JSON.stringify({ format: FORMAT, version: 3, name: s.name, elems: s.elems.map(({ id, type, name, x, z, rot, p, fit, slot, on }) => ({ id, type, name, x, z, rot, p, fit, slot: slot || undefined, on })), panel: panelData(s), plc: s.plc, studio: s.studio, mode: s.mode, cam: s.cam }); }
+export function fileData(s) { return JSON.stringify({ format: FORMAT, version: 4, name: s.name, elems: s.elems.map(({ id, type, name, x, z, rot, p, fit, slot, on }) => ({ id, type, name, x, z, rot, p, fit, slot: slot || undefined, on })), panel: panelData(s), plc: s.plc, studio: s.studio, mode: s.mode, cam: s.cam }); }
 
 const allPorts = (e) => [...socketsOf(e), ...airOf(e).map((a) => Object.assign({ kind: 'air' }, a)), ...rig(e).ports];
 export function portAt(s, e, k) {

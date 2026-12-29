@@ -1,5 +1,5 @@
 // Gyakorlófal – mire mutat a célkereszt (sugár mm-ben): csatlakozó, gomb, bilincs, kábel, elem vagy a fal
-import { PARTS, sizeOf } from './parts.js';
+import { PARTS, half, sizeOf } from './parts.js';
 import { WALL_BOARD, boardOf, toWall, toItem, bodyRect, isAir, cablesAt, portPos } from './model.js';
 
 const CLIP = 21;      // a bilincs megfogható sugara (mm): nagyobb a látottnál, hogy könnyű legyen eltalálni
@@ -19,6 +19,7 @@ function pickOn(doc, ropes, o, d, opt, bd) {
   let best = null, score = 1;
   for (const it of items) for (const p of PARTS[it.type].ports(it.p)) {
     if (opt.kind && p.kind !== opt.kind) continue;
+    if (p.pair) { for (const ch of [0, 1]) { const [x, y] = toWall(it, p.x + (ch ? 1 : -1) * half(p), p.y), q = near(x, y, p.z), s = q[1] / 13; if (q[0] > 0 && s < score) { score = s; best = { k: 'port', s, id: it.id, port: p, ref: [it.id, p.k], ch, t: q[0], x, y }; } } continue; }
     const air = p.kind === 'air', [x, y] = toWall(it, p.x + (air ? p.dir[0] * 8 : 0), p.y + (air ? p.dir[1] * 8 : 0)), n = air ? 0 : cablesAt(doc, [it.id, p.k]).length, q = near(x, y, air ? p.z : p.z + (n ? 6 + n * 12 : 0)), s = q[1] / (air ? 15 : p.kind === 'bus' ? 20 : 12.5);
     if (q[0] > 0 && s < score) { score = s; best = { k: 'port', s, id: it.id, port: p, ref: [it.id, p.k], t: q[0], x, y }; }
   }
@@ -39,7 +40,7 @@ function pickOn(doc, ropes, o, d, opt, bd) {
   let cab = null, cs = 1; const lim = body ? body.t + 4 : w && onPlate ? w[2] + 5 : Infinity;
   if (bd) for (const c of doc.cables) for (const key of [c.id, c.id + '^']) {
     const r = ropes.map.get(key); if (!r || r.board !== bd) continue; const rad = isAir(doc, c) ? 12 : 8;
-    if (r.gl) { const m = near(r.gl.x, r.gl.y, r.gl.z); if (m[0] > 0 && m[1] < 26 && m[1] / 80 < cs) { cs = m[1] / 80; cab = { k: 'furat', id: c.id, end: r.gland === 2 ? 'a' : 'b', t: m[0], wall, plate }; } }
+    if (r.gl) { const m = near(r.gl.x, r.gl.y, r.gl.z); if (m[0] > 0 && m[1] < Math.max(26, r.gl.w * 0.7) && m[1] / 200 < cs) { cs = m[1] / 200; cab = { k: 'furat', id: c.id, end: r.gland === 2 ? 'a' : 'b', t: m[0], wall, plate }; } }
     for (const i of r.ci) { const q = c.clips[i]; if (!q) continue; const m = near(q[0], q[1], r.r + 3); if (m[0] > 0 && m[1] < CLIP && m[1] / CLIP * 0.5 < cs && m[0] < lim + 30) { cs = m[1] / CLIP * 0.5; cab = { k: 'bilincs', id: c.id, clip: i, t: m[0], wall, plate }; } }
     for (let i = 0; i + 1 < r.n; i++) for (const f of [0, 0.5]) { const k = i * 3, m = near(...[0, 1, 2].map((j) => r.pos[k + j] * (1 - f) + r.pos[k + 3 + j] * f)); if (m[0] > 0 && m[0] < lim && m[1] / rad < cs) { cs = m[1] / rad; cab = { k: 'kabel', id: c.id, part: key, node: i, t: m[0], wall, plate }; } }
   }
