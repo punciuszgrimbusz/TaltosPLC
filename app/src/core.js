@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.30.1';
+  const VERSION = '0.31.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -2411,7 +2411,12 @@
     'taltos-sim-futes': { kind: 'heat', model: 'SIM-F', fb: 'SIMF_Futes', label: 'Fűtésvezérlő', unit: 'W', rated: 3000, min: 1000, max: 6000, step: 500, slave: 11, ip: '192.168.0.11', what: 'Olajradiátort táplál, 0-tól a névleges teljesítményig fokozatmentesen.' },
     'taltos-sim-para': { kind: 'mist', model: 'SIM-P', fb: 'SIMP_Parasitas', label: 'Párásításvezérlő', unit: 'g/h', rated: 2000, min: 500, max: 3000, step: 250, slave: 12, ip: '192.168.0.12', what: 'Ultrahangos párásítót táplál, a kiadott pára mennyisége állítható.' },
     'taltos-sim-szell': { kind: 'vent', model: 'SIM-V', fb: 'SIMV_Szellozes', label: 'Szellőztetésvezérlő', unit: 'm³/h', rated: 800, min: 200, max: 1500, step: 100, slave: 13, ip: '192.168.0.13', what: 'Fali ventilátor fordulatszámát állítja, a légáram az alapjellel arányos.' },
+    // távoli I/O-állomás (0.31.0): 16 be- és 16 kimenet; a kimeneteket külön terhelési táp (2L+) látja el
+    'taltos-sim-io': { kind: 'io', model: 'SIM-IO', fb: 'SIMIO_Allomas', label: 'Távoli I/O', unit: '', rated: 16, slave: 21, ip: '192.168.0.21', what: '16 digitális bemenetet és 16 digitális kimenetet ad a PLC-nek a gép mellett, egyetlen busz- vagy hálózati kábelen.' },
   };
+  const SIM_IO_BITS = ['Kesz', 'Uzem', 'Terheles_tap', 'Zarlat', 'Idotullepes'], count16 = (p) => Array.from({ length: 16 }, (_, k) => p + k);
+  // S7-bájtsorrend: a magas bájt k. bitje a k. csatorna, az alacsonyé a (8 + k).
+  const swap16 = (v) => (v & 0xFF) << 8 | v >> 8 & 0xFF;
   const SIM_DEV_CAT = 'Szimulációs eszközök';
   // ---- A leírókkal szállított funkcióblokkok (Studio 0.23.0): nyitott, létrában megírt, tanulmányozható FB-k ----
   // Mindegyik a hardverazonosítót (LADDR) kéri, és a DPRD_DAT / DPWR_DAT utasítással cserél adatot az eszközzel.
@@ -2468,6 +2473,50 @@
       ]),
     };
   }
+  function simIoBlock(k) {
+    return {
+      name: k.fb, type: 'FB', version: '1.0', lang: 'LAD', title: `${k.model} távoli I/O kezelése`,
+      comment: 'A SIM-IO állomás teljes be- és kimeneti képe egy-egy szóban, hibajelzéssel. LADDR: az eszköz hardverazonosítója (rendszerállandó). Minden ciklusban hívd meg, eszközönként saját példánnyal. Ha ezt használod, a kimeneteket ne írd közvetlenül is a %Q-címükön.',
+      iface: {
+        Input: [lV('LADDR', 'HW_IO', 'Az eszköz hardverazonosítója, pl. "SIM_IO_1~IO"'), lV('Enged', 'Bool', '1 = a kimenetek követik a Kimenetek szót, 0 = minden kimenet 0'), lV('Kimenetek', 'Word', 'A 16 kimenet kívánt állapota (S7-bájtsorrend: 16#0100 = DQ0)')],
+        Output: [lV('Bemenetek', 'Word', 'A 16 bemenet állapota (S7-bájtsorrend: 16#0100 = DI0); hibánál 0'), lV('Kesz', 'Bool', 'Az állomás üzemkész'), lV('Terheles_tap', 'Bool', 'A kimenetek terhelési tápja (2L+) megvan'),
+          lV('Hiba', 'Bool', 'Kommunikációs hiba vagy az állomás hibája'), lV('Allapot', 'Word', '16#7002 nincs hiba, 16#8401 zárlat egy kimeneten, 16#8402 nincs terhelési táp, 16#8600 olvasási, 16#8601 írási hiba'), lV('DiagId', 'Word', DP_DIAG)],
+        InOut: [],
+        Static: [lV('Be', 'Struct', 'Az állomás bemeneti adatai (állapotszó + bemenetek)', { members: SIM_IO_BITS.map((n) => lV(n, 'Bool', '')).concat([lV('DI', 'Word', '')]) }), lV('Ki', 'Struct', 'Az állomás kimeneti adata', { members: [lV('DQ', 'Word', '')] }),
+          lV('RetBe', 'Word', 'DPRD_DAT visszatérési értéke'), lV('RetKi', 'Word', 'DPWR_DAT visszatérési értéke'), lV('KommRendben', 'Bool', 'Az utolsó olvasás sikeres')],
+        Temp: [],
+      },
+      networks: [
+        lN('Bemeneti adatok olvasása', '', lB('DPRD_DAT', { LADDR: '#LADDR', RET_VAL: '#RetBe', RECORD: '#Be' })),
+        lN('Kommunikáció rendben', '', lB('CMP_EQ', { IN1: '#RetBe', IN2: '0' }, 'Word'), lO('#KommRendben')),
+        lN('Bemenetek hiba esetén', 'Kapcsolat nélkül a bemenetek 0-k: egy régi 1-es érték nem tarthat mozgásban semmit.', lB('MOVE', { IN: '16#0', OUT1: '#Bemenetek' }, 'Word')),
+        lN('Bemenetek', '', lC('#KommRendben'), lB('MOVE', { IN: '#Be.DI', OUT1: '#Bemenetek' }, 'Word')),
+        lN('Kimenetek alapállapota', '', lB('MOVE', { IN: '16#0', OUT1: '#Ki.DQ' }, 'Word')),
+        lN('Kimenetek', '', lC('#Enged'), lC('#KommRendben'), lB('MOVE', { IN: '#Kimenetek', OUT1: '#Ki.DQ' }, 'Word')),
+        lN('Kimeneti adatok írása', '', lB('DPWR_DAT', { LADDR: '#LADDR', RECORD: '#Ki', RET_VAL: '#RetKi' })),
+        lN('Üzemkész', '', lC('#KommRendben'), lC('#Be.Kesz'), lO('#Kesz')),
+        lN('Terhelési táp', '', lC('#KommRendben'), lC('#Be.Terheles_tap'), lO('#Terheles_tap')),
+      ].concat(dpStatusNets(true, [
+        lN('Nincs terhelési táp', 'A bemenetek ilyenkor is élnek, a kimenetek viszont nem adnak feszültséget.', lC('#KommRendben'), lC('#Be.Terheles_tap', 'NC'), lB('MOVE', { IN: '16#8402', OUT1: '#Allapot' }, 'Word')),
+        lN('Zárlat', '', lC('#KommRendben'), lC('#Be.Zarlat'), lB('MOVE', { IN: '16#8401', OUT1: '#Allapot' }, 'Word')),
+      ]), [lN('Hibajelzés', '', lB('CMP_NE', { IN1: '#Allapot', IN2: '16#7002' }, 'Word'), lO('#Hiba'))]),
+    };
+  }
+  function simIoTdd(id, k) {
+    return {
+      format: TDD_FORMAT, version: 1, id, vendor: 'Táltos szimuláció', model: k.model, name: `${k.model} távoli I/O-állomás`, category: SIM_DEV_CAT, builtin: true, sim: k.kind,
+      desc: `${k.what} A Studio szimulátorában önmagában is válaszol, a Táltos Gyárban pedig a Gyakorlófalra vagy a Mester mód szekrényeibe szerelheted. Saját 24 V-os tápot kér, a kimenetei pedig külön terhelési tápot (2L+).`,
+      specs: [['Digitális bemenetek', '16 × 24 V (DI0…DI15)'], ['Digitális kimenetek', '16 × 24 V (DQ0…DQ15), a 2L+-ról kapcsolnak, zárlatra letiltanak'], ['M12-es kivitel', '4 aljzat bemenetnek (DI0…DI7), 4 aljzat kimenetnek (DQ0…DQ7), a táp egy tápkábelen'], ['Kommunikáció', 'RS485 (Modbus RTU) vagy Ethernet (Modbus TCP, 502-es port)'], ['Felügyeleti idő', `${SIM_DEV_WD} s írás nélkül minden kimenet 0`], ['Gyári beállítás', `cím ${k.slave}, 9600 baud, 8N1; IP ${k.ip}`]],
+      iface: { type: 'modbus-rtu', slave: k.slave, baud: 9600, format: '8N1', bauds: [9600, 19200, 38400], responseMs: 20, pollMs: 50, tcp: true, ip: k.ip },
+      points: [
+        { name: 'Allapotszo', label: 'Állapotszó', fc: 4, reg: 0, type: 'Word', scale: 1, unit: '', bits: SIM_IO_BITS.slice(), comment: 'Kesz: van táp, nincs hiba; Uzem: van bekapcsolt kimenet; Terheles_tap: a 2L+ él; Zarlat: egy kimenet zárlatos; Idotullepes: nem jött időben kimeneti adat' },
+        { name: 'DI', label: 'Digitális bemenetek DI0…DI15', fc: 4, reg: 1, type: 'Word', scale: 1, unit: '', bits: count16('DI'), comment: 'S7-bájtsorrend: %In.0 = DI0 … %In+1.7 = DI15' },
+        { name: 'DQ', label: 'Digitális kimenetek DQ0…DQ15', fc: 6, reg: 0, type: 'Word', scale: 1, unit: '', bits: count16('DQ'), comment: 'S7-bájtsorrend: %Qn.0 = DQ0 … %Qn+1.7 = DQ15' },
+      ],
+      config: {},
+      blocks: [simIoBlock(k)],
+    };
+  }
   function xymdBlock() {
     const val = (n, u) => lN(n === 'Homerseklet' ? 'Hőmérséklet' : 'Páratartalom', `Tizedes pontosságú egész → ${u}. Hiba esetén az utolsó jó érték marad.`, lC('#Ervenyes'), lB('CONV', { IN: '#Be.' + n, OUT: '#' + n }, 'Int', 'Real'), lB('MUL', { IN1: '#' + n, IN2: '0.1', OUT: '#' + n }, 'Real'));
     return {
@@ -2487,7 +2536,7 @@
     };
   }
   function simTdds() {
-    return Object.entries(SIM_DEVS).map(([id, k]) => ({
+    return Object.entries(SIM_DEVS).map(([id, k]) => (k.kind === 'io' ? simIoTdd(id, k) : {
       format: TDD_FORMAT, version: 1, id, vendor: 'Táltos szimuláció', model: k.model, name: `${k.model} ${k.label.toLowerCase()}`, category: SIM_DEV_CAT, builtin: true, sim: k.kind,
       desc: `${k.what} A Studio szimulátorában önmagában is válaszol, a Táltos Gyár Gyakorlófalán pedig a szoba klímáját állítja. Külön 24 V-os tápot és engedélyező jelet kér.`,
       specs: [['Alapjel', `0…${k.rated} ${k.unit} (a névleges érték a falon ${k.min}…${k.max} ${k.unit} között állítható)`], ['Kommunikáció', 'RS485 (Modbus RTU) vagy Ethernet (Modbus TCP, 502-es port)'], ['Felügyeleti idő', `${SIM_DEV_WD} s írás nélkül a teljesítmény 0`], ['Bekötés a falon', 'L+, M: táp, EN: engedélyező jel (24 V)'], ['Gyári beállítás', `cím ${k.slave}, 9600 baud, 8N1; IP ${k.ip}`]],
@@ -2501,11 +2550,14 @@
       blocks: [simDevBlock(k)],
     }));
   }
-  function simDevice(id, rated) { const k = SIM_DEVS[id]; return k ? { id, kind: k.kind, unit: k.unit, rated: +rated || k.rated, set: 0, out: 0, age: Infinity, power: false, en: false, trip: false, late: false } : null; }
+  function simDevice(id, rated) { const k = SIM_DEVS[id]; return k ? { id, kind: k.kind, unit: k.unit, rated: +rated || k.rated, set: 0, out: 0, age: Infinity, power: false, en: false, trip: false, late: false, di: 0 } : null; }
   // inp: { power (van táp), en (engedélyező jel), local (helyi mód: névleges teljesítmény, busz nélkül), hot (túl meleg), cool (visszahűlt) }
   function simDevStep(d, dt, inp) {
     d.power = !!inp.power; d.en = d.power && !!inp.en;
-    if (!d.power) { d.set = 0; d.out = 0; d.age = Infinity; d.late = false; return d; }
+    if (!d.power) { d.set = 0; d.out = 0; d.age = Infinity; d.late = false; d.di = 0; return d; }
+    if (d.kind === 'io') {   // di / set / out: a k. bit a k. csatorna; en = terhelési táp, short = zárlatos kimenet
+      d.di = inp.di & 0xFFFF; d.trip = !!inp.short; d.age += dt; d.late = d.age > SIM_DEV_WD; if (d.late) d.set = 0; d.out = d.en ? d.set : 0; return d;
+    }
     if (inp.hot) d.trip = true; else if (inp.cool) d.trip = false;
     d.age += dt; d.late = !inp.local && d.age > SIM_DEV_WD; if (d.late) d.set = 0;
     const want = d.en && !d.trip ? (inp.local ? d.rated : Math.min(d.set, d.rated)) : 0, max = d.rated * dt / 2;
@@ -2517,15 +2569,15 @@
     if (!d || !d.power) return null;
     const fc = pdu[0], reg = pdu[1] << 8 | pdu[2], n = pdu[3] << 8 | pdu[4], ex = (c) => [fc | 0x80, c];
     if (fc === 3 || fc === 4) {
-      const bits = [!d.trip, d.out >= 0.5, d.en, d.trip, d.late].reduce((a, b, k) => a | (b ? 1 << k : 0), 0), regs = fc === 4 ? [bits << 8, Math.round(d.out)] : [d.set];
+      const bits = [!d.trip, d.out >= 0.5, d.en, d.trip, d.late].reduce((a, b, k) => a | (b ? 1 << k : 0), 0), io = d.kind === 'io', regs = fc === 4 ? [bits << 8, io ? swap16(d.di) : Math.round(d.out)] : [io ? swap16(d.set) : d.set];
       if (n < 1 || reg + n > regs.length) return ex(2);
       return [fc, n * 2].concat(regs.slice(reg, reg + n).flatMap((v) => [v >> 8 & 0xFF, v & 0xFF]));
     }
     if (fc !== 6 && fc !== 16) return ex(1);
     if (reg !== 0 || (fc === 16 && n !== 1)) return ex(2);
     const v = fc === 6 ? n : pdu[6] << 8 | pdu[7];
-    if (v > 0x7FFF) return ex(3);
-    d.set = v; d.age = 0; d.late = false;
+    if (d.kind !== 'io' && v > 0x7FFF) return ex(3);
+    d.set = d.kind === 'io' ? swap16(v) : v; d.age = 0; d.late = false;
     return pdu.slice(0, 5);
   }
 
@@ -7352,7 +7404,7 @@
     CMD, frame, FrameParser,
     MB_TCP_PORT, FC_GET, FC_PUT, PG_MAX_LEN, PG_USER_MAX, pgUserMax, PG_MAX_JOBS, PG_MAX_CONNS, MBS_MAX_AREAS, MBS_MAX_WORDS, COMM_KINDS, PG_STATUS, pgStatusText, PG_TIA_STATUS, pgTiaStatus, pgTiaStatusText, mbServerOf, mbLinkOf, normalizeComm, serverAreas, linkRequests, linkSlavesOf, plcById, commWdMs, linkTags, linkIoFree, assignLinkAddrs, serverTags, parsePtr, parseOperandRaw, PTR_UNITS, connIdText, connIdOf, nextConnId, PG_ID_BASE, mbServe, mbServerStatus, simComm,
     ensureHwIds, hwConstName, hwConstsOf, libBlockProblem, libBlockFrom, addLibBlock,
-    SWITCH_MODELS, switchesOf, createSwitch, switchProblem, wiredMembers, usesIp, fieldStatusCount, SIM_DEVS, SIM_DEV_BITS, SIM_DEV_CAT, simDevice, simDevStep, simDevPdu, mbtLimits,
+    SWITCH_MODELS, switchesOf, createSwitch, switchProblem, wiredMembers, usesIp, fieldStatusCount, SIM_DEVS, SIM_DEV_BITS, SIM_IO_BITS, SIM_DEV_CAT, simDevice, simDevStep, simDevPdu, mbtLimits,
     netIfOf, plcIpOf, checkNetIf, maskBits, sameSubnet, ipToInt, intToIp, subnetsOf, subnetById, addSubnet, subnetMembers, freePlcIp, netIfSolErrors, ipReach, IPV4_RE, HOST_RE,
     HMI_SIZES, HMI_FILE, newHmiScreen, normalizeHmi, hmiHasContent, compileHmi, busOf, hmisOf, compileHmiOf, hmiRead, hmiWrite, hmiServe, encodeUsers, encodeNetCfg, WIFI_MODES, netCfgFromMode, wifiModeOf,
   };

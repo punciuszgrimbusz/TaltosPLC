@@ -235,25 +235,26 @@ function tidyBoard(doc, b, list, res) {
 
 // ---- PLC-jelek: melyik lábra mi van kötve ----
 export const plcItem = (doc) => doc.items.find((i) => i.type === 'plc') || null;
-export function wallIo(doc) {
-  const plc = plcItem(doc); if (!plc) return [];
+// of: a PLC helyett egy távoli I/O-állomás csatornái (ilyenkor addr: DI0, DQ3…)
+export function wallIo(doc, of) {
+  const plc = of || plcItem(doc); if (!plc) return [];
   // hálózatok a vezetékek és a sínek mentén
   const up = new Map(), key = (r) => r[0] + '.' + r[1], find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
   for (const c of doc.cables) if (plugOf(doc, c)) for (const n of PINS[plugOf(doc, c)]) join(key(c.a) + '.' + n, key(c.b) + '.' + n); else if (!isAir(doc, c)) join(key(c.a), key(c.b));
   for (const i of itemsOf(doc)) if (PARTS[i.type].joins) for (const g of PARTS[i.type].joins(i.p)) for (const k of g) join(i.id + '.' + g[0], i.id + '.' + k);
   const out = [], used = new Set(), nets = new Map();
   for (const i of itemsOf(doc)) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p).flatMap(PARTS[i.type].pins || pinPorts)) if (t.kind === 'el') { const n = find(i.id + '.' + t.k); if (nets.has(n)) nets.get(n).push([i, t]); else nets.set(n, [[i, t]]); }
-  for (const p of PARTS.plc.ports(plc.p)) {
-    if (!/^[IQ]\d/.test(p.k)) continue;
+  const chans = of ? ['I', 'Q'].flatMap((d) => PARTS[of.type].ios[d].map((k, n) => ({ k, dir: d, addr: 'D' + d + n }))) : PARTS.plc.ports(plc.p).filter((p) => /^[IQ]\d/.test(p.k)).map((p) => ({ k: p.k, dir: p.k[0], addr: '%' + p.k }));
+  for (const p of chans) {
     const ends = nets.get(find(plc.id + '.' + p.k)) || [];
-    const wired = cablesAt(doc, [plc.id, p.k]).length > 0, e = ends[0];
+    const wired = cablesAt(doc, [plc.id, of ? p.k.split('.')[0] : p.k]).length > 0, e = ends[0];
     let name = '', comment = '';
     if (e) {
       const [i, t] = e, d = PARTS[i.type], multi = d.coils === 2 || (i.type === 'gomb' && ends.length > 1);
       name = i.name + (d.coils === 2 ? '_' + d.pilots[t.k.startsWith('Y1') ? 0 : 1] : d.tagOf && d.tagOf(i.p, t.k) ? '_' + d.tagOf(i.p, t.k) : ''); if (i.host) { const h = itemOf(doc, i.host); comment = `${d.name} a(z) ${h.name} hengeren, ${i.u < 0 ? 'behúzva' : 'kitolva'}`; } else comment = d.name + (multi || d.contacts || d.tagOf ? ' ' + t.label : '');
       const base = name; for (let n = 2; used.has(name.toLowerCase()); n++) name = base + '_' + n; used.add(name.toLowerCase());
     }
-    out.push({ k: p.k, dir: p.k[0], addr: '%' + p.k, wired, ends: ends.map(([i, t]) => ({ id: i.id, name: i.name, term: t.label })), name, comment });
+    out.push({ k: p.k, dir: p.dir, addr: p.addr, wired, ends: ends.map(([i, t]) => ({ id: i.id, name: i.name, term: t.label })), name, comment });
   }
   return out;
 }
@@ -279,7 +280,7 @@ export function exportWall(doc) {
   for (const [i, conn] of devs) {
     if (conn === 'rtu' ? !T.hasRs485(x.plc.device) : !(T.catalogOf(x.plc.device) || {}).eth) continue;
     if (T.fieldDevicesOf(x.sol, x.plc.id).some((d) => (conn === 'eth' ? d.conn === 'eth' && d.ip === i.p.ip : d.conn !== 'eth' && +d.slave === i.p.slave))) continue;
-    const d = bindField(x.sol, x.plc, i, conn), have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); for (const t of T.fieldDeviceTags(x.sol, d)) if (!have.has(t.name.toLowerCase())) { x.plc.tags.push(t); x.added++; }
+    const d = bindField(x.sol, x.plc, i, conn), have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); const chan = PARTS[i.type].ios ? wallIo(doc, i).filter((r) => r.wired && r.name) : []; for (const t of T.fieldDeviceTags(x.sol, d)) if (!have.has(t.name.toLowerCase())) { const r = chan.find((q) => t.name === d.name + '_' + q.addr); if (r) t.comment = `${r.name}: ${r.comment}`; x.plc.tags.push(t); x.added++; }
   }
   if (devs.some((d) => d[1] === 'eth')) bindSwitches(doc, x.sol, x.plc);
   return x;

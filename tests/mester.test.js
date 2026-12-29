@@ -2,6 +2,7 @@
 // Futtatás: cd factory && npm ci && cd .. && node tests/mester.test.js
 const path = require('path'), assert = require('assert'), { pathToFileURL } = require('url');
 const url = (...f) => pathToFileURL(path.join(__dirname, '..', 'factory', ...f)).href, src = (f) => import(url('src', f));
+const T = require('../app/src/core.js');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 (async () => {
   const R = (await import(url('node_modules', '@dimforge', 'rapier3d-compat', 'dist', 'rapier.mjs'))).default; await R.init();
@@ -82,6 +83,21 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
   // kábelcsatorna: a rendezett gyűjtőkábel a függőleges elemen fel, a magas csatornában végig, majd le
   { const s = make('m-valogato'), is = s.panel.items.find((i) => i.name === 'IS1').id, c = s.panel.cables.find((q) => (q.a[0] === is && q.a[1] === 'X0') || (q.b[0] === is && q.b[1] === 'X0')); ok(c.way.filter((w) => w[2] === 1).length === 2, 'a gyűjtőkábel a magas csatornában: ' + JSON.stringify(c.way)); s.panel.routes = routes(s); const r = s.panel.routes.get(c.id + '~'); let hi = -1e9; for (let i = 1; i < r.pos.length; i += 3) hi = Math.max(hi, r.pos[i]); const lo = Math.min(...Array.from({ length: r.n }, (_, i) => r.pos[i * 3 + 1])); ok(hi - lo > 950 && hi - lo < 1300, 'a padlótól a csatornáig ér'); }
+
+  // ---- távoli I/O: saját táp, hálózati kábel, felügyeleti idő ----
+  { const t = run(make('m-tavoli')).go(1); press(t, 'Start'); t.go(40); ok(count(t, 'Lada_magas') >= 2 && count(t, 'Lada_alacsony') >= 2 && !sim(t).lost, `távoli I/O-n át is válogat (${count(t, 'Lada_magas')}, ${count(t, 'Lada_alacsony')})`);
+    const it = t.s.panel.items.find((i) => i.name === 'RIO1'), st = () => t.ws.st.get(it.id), fut = () => sim(t).output(t.el('Szalag').id + '.Fut'), cs = t.s.panel.cables, pull = (k) => { const i = cs.findIndex((c) => [c.a, c.b].some((r) => r[0] === it.id && r[1] === k)), [c] = cs.splice(i, 1); t.ws.rebuild(); return () => { cs.push(c); t.ws.rebuild(); }; };
+    ok(st().dev.set & 1 && st().via === 'Ethernet', 'a PLC Etherneten írja'); let back = pull('NET'); t.go(2); ok(st().dev.set & 1, 'a felügyeleti idő alatt még tart'); t.go(1.5); ok(!st().dev.out && !fut() && t.ws.plc.state === 'RUN' && t.problems().some((p) => /RIO1/.test(p)), 'hálózati kábel nélkül 3 s után minden kimenet 0'); back();
+    t.go(1); ok(!st().dev.late, 'visszadugva újra él'); back = pull('X0'); t.go(0.3); ok(!st().dev.power && !fut() && t.problems().some((p) => /RIO1.*X0 \(tápkábel\)/.test(p)), 'táp nélkül nem él'); back(); }
+  // a kapcsos kivitel RS485-ön, külön terhelési táppal; zárlat a kimenetén; a Studio projektjébe terepi eszközként kerül
+  { const s = base(), rio = put(s, null, 'tavio', 'RIO1', -300, 600), plc = put(s, null, 'plc', 'PLC', -400, 1050, { cpu: 'sim32' }), g = put(s, null, 'kapcsolo', 'S1', 300, 600), x1 = s.panel.items.find((i) => i.type === 'sorkapocs').id, C = (a, k, b, q) => W.connect(s.panel, [a, k], [b, q]);
+    C(x1, 'L2', plc.id, 'L+'); C(x1, 'M2', plc.id, 'M'); C(x1, 'L3', rio.id, 'L+'); C(x1, 'M3', rio.id, 'M'); C(plc.id, 'RS', rio.id, 'RS'); C(x1, 'L4', g.id, '13'); C(g.id, '14', rio.id, 'DI9');
+    const x = M.exportMester(s.panel), d = x.sol.devices.find((q) => q.type === 'mbdev'); ok(d && d.tdd === 'taltos-sim-io' && d.conn !== 'eth' && d.slave === 21 && /^S1/.test(x.plc.tags.find((q) => q.name === 'RIO1_DI9').comment), 'átadás: SIM-IO az RS485-ön, a csatorna megjegyzésével');
+    const tag = (n) => `"RIO1_${n}"`; x.plc.blocks[0].networks = [T.newNetwork([{ t: 'C', k: 'NO', op: tag('DI9') }, { t: 'O', k: '=', op: tag('DQ10') }])]; s.panel.plc = { sol: x.sol, plcId: x.plc.id }; s.plc = s.panel.plc; s.mode = 'plc';
+    const t = run(s).go(0.5), st = () => t.ws.st.get(rio.id), S1 = t.ws.st.get(g.id); ok(st().dev.power && !st().dev.en && st().via === 'RS485', 'RS485-ön válaszol, terhelési táp nélkül is'); ok(!t.ws.problems().some((p) => /RIO1/.test(p.text)), 'bekötött kimenet nélkül a 2L+ hiánya nem hiba: ' + t.ws.problems().map((p) => p.text).join(' | '));
+    ok(S1.sw.be && st().dev.di === 1 << 9 && st().dev.set === 1 << 10 && !st().dev.out, 'DI9 beér, a DQ10 parancsa megvan, de terhelési táp nélkül nincs kimenet');
+    C(x1, 'L5', rio.id, '2L+'); t.ws.rebuild(); t.go(0.2); ok(st().v('DQ10') === 1 && !st().dev.trip, 'terhelési táppal 24 V a kimeneten');
+    C(rio.id, 'DQ10', x1, 'M6'); t.ws.rebuild(); t.go(0.5); ok(st().dev.trip && t.ws.problems().some((p) => /RIO1.*DQ10 kimenet zárlatos/.test(p.text)), 'zárlat jelezve'); s.panel.cables.pop(); t.ws.rebuild(); t.go(0.3); ok(!st().dev.trip && st().v('DQ10') === 1, 'a zárlat megszűntével újra él'); }
 
   // átadás a Studiónak: csak a bekötött lábak, a gép neveivel
   { const s = make('m-valogato'), io = W.wallIo(s.panel).filter((r) => r.wired); ok(io.length === 11 && io.some((r) => r.addr === '%I0.0'), 'bekötött jelek'); const x = M.exportMester(s.panel); ok(x.plc.tags.length >= 11 && x.sol.devices.length >= 1, 'projekt a Studiónak'); }
