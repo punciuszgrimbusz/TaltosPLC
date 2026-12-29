@@ -28,6 +28,9 @@ function valogatoGep() {
   const m = powered(new Machine('Válogatószalag, teljes bekötéssel', { x: 0, z: -6 }).from(hall, ['Kerites_1']));
   // a kezelőszervek, az érzékelők és a két motor a gép melletti kis szekrényen át, egyetlen gyűjtőkábellel jönnek
   m.box('KS1', -3, 2.75, 0, { w: 1, hh: 0.5, lab: 0.375 }, [['m12sziget', 'IS1', 0, 250, { mod: 'm23' }]]).tune('Henger', { fa: 60 });
+  // állványos kábelcsatorna a kis szekrénytől a gépszekrényig, a két végén függőleges elemmel
+  const cs = (n, alak, x, z, rot, len, h) => m.add('kabelcsatorna', n, x, z, rot, { alak, len, h });
+  cs('KCS1', 'fuggo', -4.75, 2.75, 0, 1, 0); cs('KCS2', 'egyenes', -4.75, -0.75, 1, 6.5, 1); cs('KCS3', 'fuggo', -4.75, -4.25, 0, 1, 0);
   m.tag('IS1', 'Gép felőli jelek', { X1: 'Start', X2: 'Stop', X3: 'Magas doboz', X4: 'Hengernél', X5: 'Szalag', X6: 'Adagoló' });
   m.put('plc', 'PLC', -500, 1050, { cpu: 'c6' }).put('sz32tek', 'V1', -1200, 760).put('m23kapocs', 'XR1', -720, 540).put('m12blokk', 'XD1', -340, 540);
   for (const [n, x, y, len, rot] of [['CS1', -500, 1260, 860], ['CS2', -500, 790, 860], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
@@ -59,7 +62,7 @@ function felkesz() {
   return m.done();
 }
 export const MESTER_EXAMPLES = [
-  { key: 'm-valogato', name: 'Válogatószalag, teljes bekötéssel', desc: 'Kész gép: szalag, adagoló, henger, érzékelők, jelzőoszlop, kis szekrény a gép mellett, minden kábel a gépszekrényben. Indítsd el, aztán húzz ki egy vezetéket, és nézd meg, mi történik.', make: valogatoGep },
+  { key: 'm-valogato', name: 'Válogatószalag, teljes bekötéssel', desc: 'Kész gép: szalag, adagoló, henger, érzékelők, jelzőoszlop, kis szekrény a gép mellett, kábelcsatorna a gépszekrényig. Indítsd el, aztán húzz ki egy vezetéket, és nézd meg, mi történik.', make: valogatoGep },
   { key: 'm-robot', name: 'Dobozoló robot, teljes bekötéssel', desc: 'SCARA robot M23-as kábelekkel, a megfogója a szekrényből kap levegőt.', make: robotGep },
   { key: 'm-felkesz', name: 'Félkész gép', desc: 'Szalag, érzékelő, két nyomógomb, egy kis szekrény I/O szigettel és a gépszekrény a PLC-vel, még bekötetlenül. Szereld fel a motort és az érzékelőfejet, aztán kösd be.', make: felkesz },
 ];

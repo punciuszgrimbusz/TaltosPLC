@@ -8,8 +8,8 @@ import { V } from '../voxel.js';
 export const UNITS = {
   motor: { name: 'Hajtómotor', short: 'Motor', desc: 'Beépített hajtásvezérlővel: 24 V-ot és indítójelet kér.' },
   erzekelo: { name: 'Érzékelőfej', short: 'Érzékelő', desc: '24 V-ot kér, és tárgynál vagy véghelyzetben jelet ad.' },
-  hengererz: { name: 'Hengerérzékelő', short: 'Érzékelő', desc: 'A munkahenger hornyába pattintható mágneses érzékelő. A helye a henger hosszában állítható, ott jelez, ahol a dugattyú elhalad alatta.' },
-  fojto: { name: 'Fojtó-visszacsapó szelep', short: 'Fojtó', desc: 'A munkahenger csatlakozójára csavarható. A távozó levegőt fojtja, így a henger sebessége állítható: az A oldalon a behúzásé, a B oldalon a kitolásé.' },
+  hengererz: { name: 'Henger\u00ADérzékelő', short: 'Érzékelő', desc: 'A munkahenger hornyába pattintható mágneses érzékelő. A helye a henger hosszában állítható, ott jelez, ahol a dugattyú elhalad alatta.' },
+  fojto: { name: 'Fojtó-vissza\u00ADcsapó szelep', short: 'Fojtó', desc: 'A munkahenger csatlakozójára csavarható. A távozó levegőt fojtja, így a henger sebessége állítható: az A oldalon a behúzásé, a B oldalon a kitolásé.' },
   megfogo: { name: 'Vákuumos megfogó', short: 'Megfogó', desc: 'A robot karjának a végére kerül. A vákuumot sűrített levegőből állítja elő, legalább 3 bar kell hozzá.' },
 };
 export const GATE_BAR = 2.5, GRIP_BAR = 3, STROKE = 150;      // a kapu és a megfogó nyomása (bar), a henger lökete cellánként (mm)
@@ -38,7 +38,7 @@ export function rigOf(type, p, fit) {
     case 'henger': {
       // az érzékelők a henger hornyában csúsztathatók (a löket %-ában), a fojtó-visszacsapó szelepek a csatlakozókra csavarhatók
       const s = p.stroke * 16, f = fit || {}, pos = (k, d) => (typeof f[k] === 'number' ? f[k] : d) / 100, x = (q) => 2 - s + (s + 1) * q, T = (a) => ELEMENTS.henger.turn(p, a), up = p.szog ? [-Math.sin(p.szog * Math.PI / 180), Math.cos(p.szog * Math.PI / 180), 0] : UPY;
-      const er = (k, label, d) => Object.assign(slot(k, 'hengererz', label, T([x(pos(k, d)), h + 9, 0]), up), { num: [0, 100, d], unitName: '% löket', step: 5, what: 'Helye' }), fo = (k, label, at) => Object.assign(slot(k, 'fojto', label, T(at), PZ), { num: [5, 100, 40], unitName: '% nyitás', step: 5, what: 'Fojtás', opt: true });
+      const er = (k, label, d) => Object.assign(slot(k, 'hengererz', label, T([x(pos(k, d)), h + 9, 0]), up), { num: [0, 100, d], unitName: '%', step: 5, what: 'Helye a löketen' }), fo = (k, label, at) => Object.assign(slot(k, 'fojto', label, T(at), PZ), { num: [5, 100, 40], unitName: '%', step: 5, what: 'Nyitása', opt: true });
       const so = (k, label, sg, fk, d) => { const q = sock(k, label, S(sg), T([x(pos(fk, d)), h + 11.5, 0]), up, fk); q.fall = PZ; return q; };
       out.slots.push(er('hatul', 'Hátsó véghelyzet-érzékelő', 0), er('elol', 'Első véghelyzet-érzékelő', 100), fo('fa', 'Fojtó-visszacsapó az A csatlakozón', [1 - s, h + 4.5, 3.2])); if (p.kind === 'ket') out.slots.push(fo('fb', 'Fojtó-visszacsapó a B csatlakozón', [3.5, h + 4.5, 3.2]));
       out.sockets.push(so('X1', 'Hátsó véghelyzet', 'Hatul', 'hatul', 0), so('X2', 'Első véghelyzet', 'Elol', 'elol', 100));

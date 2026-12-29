@@ -169,7 +169,7 @@ export function createFal(env) {
     if (el) { const it = item(a.id); F.held = { k: 'elem', id: a.id, x0: w.x, y0: w.y, ox: it.x, oy: it.y, last: [it.x, it.y, it.u] }; } else if (a.k === 'furat') F.held = { k: 'furat', id: a.id, end: a.end }; else F.held = { k: 'kabel', id: a.id, part: a.part, board: a.k === 'bilincs' && !a.floor ? a.board : undefined, node: a.node, clip: a.clip, floor: a.floor, x0: w.x, y0: w.y }; if (H) H.picked(); F.tab = 'elem'; render();
   }
   function up(click) {
-    const g = F.held; F.held = null; if (!g) return; if (g.k === 'touch') { g.c.release(); return; } if (g.k === 'op') { F.sim.release(g.st); return; } if (!g.moved) { if (click === true && F.walk && g.k === 'elem') openPop(g.id); return; }
+    const g = F.held; F.held = null; if (!g) return; if (g.k === 'touch') { g.c.release(); return; } if (g.k === 'op') { F.sim.release(g.st); return; } if (!g.moved) { if (click === true && F.walk && g.k === 'elem' && (H || PARTS[item(g.id).type].params.length)) openPop(g.id); return; }
     if (g.bad && g.k === 'elem') { const it = item(g.id); [it.x, it.y, it.u] = g.last; Mo.settle(F.doc); toast(g.bad[2] || `Ide nem fér el: ${g.bad[0]} és ${g.bad[1]} egymásba lógna.`, 'warn'); } push(g.before); touched();
   }
   // Séta: az egér a nézetet forgatja, mint egy belső nézetes játékban. Az egérmutatós szerelés tartalék (érintőképernyő, tiltott egérbefogás).

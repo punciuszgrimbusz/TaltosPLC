@@ -43,7 +43,11 @@ function grid(s) {
   for (const e of s.elems) if (!ELEMENTS[e.type].tray) put(e, isCabinet(e) ? 12 : 4, isCabinet(e) ? 0 : 0.05);
   // csatorna: a padlón lévő a padló olcsó sávja, a magasabban lévő külön réteg a saját magasságával; a függőleges elem köti össze őket
   const high = new Map(), mark = (x, z, h) => { const q = cell(z) * N + cell(x); if (h > 0) high.set(q, Object.assign(high.get(q) || {}, { h: Math.max(h, (high.get(q) || {}).h || 0) })); else cost[q] = 0.25; };
-  for (const e of s.elems) if (ELEMENTS[e.type].tray) { const [a, b] = footprint(e), n = Math.round((Math.max(a, b) - 0.5) / G / 2 * 2) / 2; for (let k = -n; k <= n; k += 0.5) mark(e.x + (a >= b ? k * G : 0), e.z + (b > a ? k * G : 0), e.p.alak === 'fuggo' ? e.p.h + e.p.len : e.p.h); if (e.p.alak === 'fuggo') high.get(cell(e.z) * N + cell(e.x)).up = true; }
+  // a csatorna a teljes hosszán járható; a fél méteres idomok (sarok, elágazás, függőleges) mindkét irányban, hogy a szomszédhoz csatlakozzanak
+  for (const e of s.elems) if (ELEMENTS[e.type].tray) {
+    const [a, b] = footprint(e), run = (len, ux, uz) => { const m = len / 2 - G / 2; for (let k = -m; k <= m + 1e-6; k += G / 2) { const x = e.x + ux * k, z = e.z + uz * k; mark(x, z, e.p.alak === 'fuggo' ? e.p.h + e.p.len : e.p.h); if (e.p.alak === 'fuggo') high.get(cell(z) * N + cell(x)).up = true; } };
+    if (a >= b) run(a, 1, 0); if (b >= a) run(b, 0, 1);
+  }
   return { cost, high };
 }
 const UP = [0, 1, 0], D = [[1, 0], [0, 1], [-1, 0], [0, -1]];

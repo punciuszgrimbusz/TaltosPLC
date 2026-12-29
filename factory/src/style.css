@@ -85,5 +85,5 @@ input[type=checkbox] { accent-color: var(--amber); }
 /* Mester mód: három világ gombja és a teljes eszközsor kisebb képernyőn is elfér */
 @media (max-width: 1640px) { #top .wide-only { display: none; } #top { gap: 4px; padding: 0 8px; } #top button { padding-left: 7px; padding-right: 7px; } }
 .seg.wide { display: flex; margin: 0 0 10px; } .seg.wide button { flex: 1; } #pop .seg.wide { max-width: 260px; }
-.stat.fit { align-items: center; } .stat .bad, .stat span.bad { color: #ff8d6b; }
+.stat.fit { align-items: center; } .stat.fit .u { display: flex; align-items: center; gap: 4px; } .stat.fit input { width: 58px; } .stat .bad, .stat span.bad { color: #ff8d6b; }
 #cat .card:disabled { opacity: .45; }

@@ -73,12 +73,17 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
    robot vákuumos megfogóját. A kézbe vett egységnek zöld mező mutatja a szabad helyeit.
 2. **Szekrény**: minden gépnek egy közös gépszekrénye van, benne a 24 V-os tápegység a sorkapcsával és a levegő-előkészítő: az áramot és a levegőt innen
    vételezed. A szerelőlapra ugyanazok az elemek kerülhetnek, mint a Gyakorlófalra (PLC, szelepek, relék…).
-3. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es (sorkapocs vagy négyes
-   elosztó fogadja), a roboté és a kötőszekrényé M23-as. A henger, a kapu és a megfogó levegőt is kér.
-4. **Kötőszekrény**: hat M12-es aljzat a gép mellett, egyetlen M23-as gyűjtőkábellel a gépszekrényig.
-5. **Rendezés**: a kábelt a szekrényben és a padlón is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a **vezetékcsatornákban** viszi végig a
-   vezetékeket, a **kábelfésű** egyenletes közökkel tartja őket. A csatorna fedele feltehető.
-6. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
+3. **Kis gépszekrények**: állítható méretben, bárhová leteheted őket, és a szerelőlapjukra is bármi kerülhet. A lábakon álló szekrényből a kábelek az alján
+   vagy az oldalán lévő furaton jönnek ki; a tömszelencét megfogva áthúzhatod máshová.
+4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es, a nagyobb gépeké M23-as. A szekrények **I/O
+   szigeteit** M12-es, M23-as vagy 26 pólusú kábel köti össze; külön tápot nem kérnek, a 24 V a kábelükön érkezik. A **24 V-os elosztóról** tápkábel mehet másik
+   szekrénybe vagy közvetlenül a HMI-re. Két tápegység +24 V-ját ne kösd össze: indításkor az egyik lefüstölhet.
+5. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A véghelyzet-érzékelőket külön kell rátenni és a helyükre csúsztatni; a sebességét a
+   csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
+6. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
+   a padlóra, állítható magasságú állványra vagy falra kerülhet; a szintek között a függőleges eleme visz fel. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
+7. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
+8. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
 
 Séta közben (Tab) minden ugyanígy megy; az E palettáján a *Gép* és a *Szekrény* elemei között válthatsz. A gép `.tmester` fájlba menthető.
 

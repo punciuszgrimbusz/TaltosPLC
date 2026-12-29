@@ -65,7 +65,7 @@ export class WallSim {
     for (const it of itemsOf(doc)) { const d = PARTS[it.type]; if (d.joins) for (const g of d.joins(it.p)) for (const k of g) if (k !== g[0] && ix.has(it.id + '.' + k)) this.links.push([ix.get(it.id + '.' + g[0]), ix.get(it.id + '.' + k), null]); }
     for (const [a, b] of fed) if (ix.has(a) && ix.has(b)) this.links.push([ix.get(a), ix.get(b), null]);
     for (const [it, p] of ports) if (p.kind === 'net') { const s = this.st.get(it.id); (s.up = s.up || {})[p.k] = plugged.has(it.id + '.' + p.k); }
-    this.keep(); this.vl = new Int8Array(this.nEl).fill(-1); this.leaks = []; this.short = false;
+    this.keep(); this.vl = new Int8Array(this.nEl).fill(-1); this.leaks = []; this.short = false; this.electric();      // az Ellenőrzés a módosítás után rögtön a valódi állapotot lássa
   }
   keep() { this.p.clear(); for (const [k, n] of this.node) if (this.air[n] && (k.includes('.~') || this.isAir(k))) this.p.set(k, this.air[n].p); }
   isAir(k) { if (!this.kinds) this.kinds = new Map(); const i = k.indexOf('.'), it = itemOf(this.doc, k.slice(0, i)); const id = it.type + k.slice(i); let v = this.kinds.get(id); if (v === undefined) { const p = PARTS[it.type].ports(it.p).find((x) => x.k === k.slice(i + 1)); v = !!p && p.kind === 'air'; this.kinds.set(id, v); } return v; }
