@@ -30,7 +30,7 @@ with sync_playwright() as p:
     # blokk behúzása az Utasítások kártyáról
     pg.click('#tree .ti:has-text("Main")'); pg.wait_for_timeout(300)
     it = '[data-lib="lib:taltos-sim-futes:SIMF_Futes"]'
-    ok(pg.locator('#cat-lib [data-lib]').count() == 4, 'négy eszközblokk a Gyakorlótérben')
+    ok(pg.locator('#cat-lib [data-lib]').count() == 5, 'öt eszközblokk a Gyakorlótérben')
     pg.locator(it).scroll_into_view_if_needed(); pg.dblclick(it); pg.wait_for_timeout(300)
     ok('Hívási beállítások' in pg.inner_text('.modal'), 'hívási beállítások ablak')
     pg.click('.modal .btn:not(.pri)'); pg.wait_for_timeout(300)
