@@ -296,13 +296,14 @@ export class View {
   }
   // egér: { id } elem, { part } darab, vagy a padló pontja; ev = null: a kép közepe (séta)
   setRay(ev) { if (!ev) { this.cam.updateMatrixWorld(); this.ray.setFromCamera(new THREE.Vector2(0, 0), this.cam); return; } const b = this.r.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((ev.clientX - b.left) / b.width * 2 - 1, 1 - (ev.clientY - b.top) / b.height * 2), this.cam); }
-  pick(ev) {
+  // skip: ennek az elemnek a takarásában lévőt adja (falra szerelt elem húzása)
+  pick(ev, skip) {
     this.setRay(ev);
-    const g = this.ghost && this.ghost.group; if (g) this.root.remove(g);
-    const h = this.ray.intersectObjects(this.root.children, true)[0]; if (g) this.root.add(g);
+    const g = this.ghost && this.ghost.group, own = skip && this.root.children.find((q) => q.userData.id === skip); if (g) this.root.remove(g); if (own) this.root.remove(own);
+    const h = this.ray.intersectObjects(this.root.children, true)[0]; if (g) this.root.add(g); if (own) this.root.add(own);
     if (!h) return null;
     let o = h.object; while (o && !o.userData.id && !o.userData.part) o = o.parent;
-    return o ? { id: o.userData.id, part: o.userData.part, point: h.point, dist: h.distance, uv: h.object.userData.screen && h.uv ? [h.uv.x, 1 - h.uv.y] : null } : null;
+    return o ? { id: o.userData.id, part: o.userData.part, fit: h.object.userData.fit, point: h.point, dist: h.distance, uv: h.object.userData.screen && h.uv ? [h.uv.x, 1 - h.uv.y] : null } : null;
   }
   // a robot betanított pontja az egér vagy a célkereszt alatt: { id, n, point, dist }
   pickMark(ev) { if (!this.marks) return null; this.setRay(ev); const m = this.ray.intersectObject(this.marks, true).find((x) => x.object.userData.mark); return m ? { ...m.object.userData.mark, point: m.point.clone(), dist: m.distance } : null; }

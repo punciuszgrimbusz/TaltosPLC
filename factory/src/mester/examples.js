@@ -46,12 +46,12 @@ function valogatoGep() {
 function tavoliGep() {
   const hall = valogato(); Object.assign(hall.elems.find((e) => e.name === 'Jelzo').p, { n: 2, c2: 'red' });
   const m = powered(new Machine('Válogatószalag távoli I/O-val', { x: 0, z: -6 }).from(hall, ['Kerites_1']));
-  m.box('KS1', -3, 2.75, 0, { w: 1.25, hh: 0.5, lab: 0.375 }, [['taviom12', 'RIO1', 0, 250]]).tune('Henger', { fa: 60 });
+  m.box('KS1', -3, 2.75, 0, { w: 1.25, hh: 0.5, lab: 0.375 }, [['taviom12', 'RIO1', 110, 250], ['tapbonto', 'XT1', -230, 250]]).tune('Henger', { fa: 60 });
   m.tag('RIO1', 'Gép felőli jelek', { X1: 'Start', X2: 'Stop', X3: 'Magas', X4: 'Hengernél', X5: 'Szalag', X6: 'Adagoló', X7: 'Lámpák' });
   m.put('plc', 'PLC', -400, 1050, { cpu: 'sim32' }).put('sz32tek', 'V1', -1200, 760).put('m12blokk', 'XD1', -340, 540).put('tapeloszto', 'XG1', -720, 540);
   for (const [n, x, y, len, rot] of [['CS1', -400, 1280, 1060], ['CS2', -400, 790, 1060], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.tag('XD1', 'Henger', { X1: 'Hátul', X2: 'Elöl' }).tag('XG1', '24 V kifelé', { P1: 'KS1' }).tag('V1', 'Henger szelepe');
-  m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'X1:L3 > XG1:L+', 'X1:M3 > XG1:M', 'XG1:P1 > RIO1:X0', 'PLC:NET > RIO1:NET',
+  m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'X1:L3 > XG1:L+', 'X1:M3 > XG1:M', 'XG1:P1 > XT1:X1', 'XT1:L1 > RIO1:L+', 'XT1:M1 > RIO1:M', 'XT1:L2 > RIO1:2L+', 'XT1:M2 > RIO1:2M', 'PLC:NET > RIO1:NET',
     'Start:X1 > RIO1:X1', 'Stop:X1 > RIO1:X2', 'Magas:X1 > RIO1:X3', 'Hengernel:X1 > RIO1:X4', 'Szalag:X1 > RIO1:X5', 'Adagolo:X1 > RIO1:X6', 'Jelzo:X1 > RIO1:X7', 'Henger:X1 > XD1:X1', 'Henger:X2 > XD1:X2',
     'XD1:14 > PLC:I0.4', 'XD1:24 > PLC:I0.5', 'PLC:Q0.2 > V1:Y1+', 'V1:Y1- > X1:M5', 'Z1:1 > V1:1', 'V1:2 > Henger:A');
   // a program ugyanaz: csak a távoli jelek címe változik a SIM-IO állomás csatornáira

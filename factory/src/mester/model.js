@@ -1,7 +1,7 @@
 // Mester mód – adatmodell (.tmester): a csarnok elemei a felszerelt egységekkel, és a kapcsolószekrény teljes bekötése
 import { ELEMENTS } from '../elements.js';
 import { FORMAT as HALL, createElem, createScene, normalizeScene } from '../scene.js';
-import { FORMAT as WALL, STRIDE, boardOf, connect, createDoc, createItem, leaves, removeItems, settleClips, tidy, exportWall, normalizeDoc, pruneCables, wallIo, plcItem } from '../fal/model.js';
+import { FORMAT as WALL, STRIDE, boardOf, canPlug, clash, connect, createDoc, createItem, leaves, removeItems, settleClips, tidy, exportWall, normalizeDoc, pruneCables, wallIo, plcItem } from '../fal/model.js';
 import { fieldItem } from './field.js';
 import { CABINET, SMALL, boardFor, cabinetOf, isCabinet, spin, toPanel, worldDir, worldOf } from './place.js';
 import { gland, neatWay } from './route.js';
@@ -36,6 +36,14 @@ function upgrade(j) {
     panel: Object.assign({}, pn, { items: (Array.isArray(pn.items) ? pn.items : []).concat([...ids.values()].map((q) => ({ id: q.id, type: 'm12sziget', name: q.name, x: q.slot * STRIDE, y: 250, rot: 0, p: { mod: 'm23' } }))), cables: (Array.isArray(pn.cables) ? pn.cables : []).map((c) => (c && c.a && c.b ? Object.assign({}, c, { a: ref(c.a), b: ref(c.b) }) : c)) }),
   });
 }
+// a 0.18-as M12-es távoli I/O a tápkábelt közvetlenül kapta (X0): most tápelosztó kerül mellé, onnan megy külön a +24 V és a 0 V
+function splitPower(doc, was) {
+  for (const c of Array.isArray(was && was.cables) ? was.cables : []) for (const [e, f] of [['a', 'b'], ['b', 'a']]) {
+    const i = c && Array.isArray(c[e]) && Array.isArray(c[f]) && c[e][1] === 'X0' && doc.items.find((q) => q.id === String(c[e][0]) && q.type === 'taviom12'), b = i && boardOf(doc, i.x); if (!b) continue;
+    const t = createItem(doc, 'tapbonto', 0, 0, 0); let best = 1e9, at = null; for (let y = 60; y < b.h; y += 20) for (let x = b.x0 - b.w / 2 + 80; x < b.x0 + b.w / 2; x += 20) { Object.assign(t, { x, y }); const d = Math.hypot(x - i.x, y - i.y); if (d < best && !clash(doc, t)) { best = d; at = [x, y]; } }
+    if (!at) continue; [t.x, t.y] = at; doc.items.push(t); const far = c[f].map(String); if (!canPlug(doc, far, [t.id, 'X1'])) connect(doc, far, [t.id, 'X1']); for (const [k, q] of [['L1', 'L+'], ['M1', 'M'], ['L2', '2L+'], ['M2', '2M']]) connect(doc, [t.id, k], [i.id, q]);
+  }
+}
 export function normalizeMester(j) {
   if (!j || j.format !== FORMAT || !Array.isArray(j.elems)) throw new Error('Ez nem Mester mód-fájl (.tmester).');
   if (+j.version > 2) throw new Error('Ezt a gépet a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
@@ -45,6 +53,7 @@ export function normalizeMester(j) {
   for (const e of s.elems) { const o = from.get(e.id) || {}; e.fit = cleanFit(e, o.fit); e.io = {}; if (e.type === SMALL) e.slot = o.slot; }
   s.panel = createDoc('Kapcsolószekrény'); syncField(s);
   s.panel = normalizeDoc(Object.assign({}, j.panel, { format: WALL, version: 1, name: 'Kapcsolószekrény', items: Array.isArray(j.panel && j.panel.items) ? j.panel.items : [] }), s.panel.field, s.panel.boards);
+  splitPower(s.panel, j.panel);
   s.mode = j.mode === 'plc' && s.plc ? 'plc' : 'studio'; shareDoc(s); syncField(s);
   if (v1) neatWay(s, s.panel.cables.filter((c) => !c.way && leaves(s.panel, c)).map((c) => c.id));      // a régi fájlban a padlón futó kábelek maguktól rendeződtek
   return s;

@@ -42,7 +42,7 @@ export function fieldProblems(scene, ws) {
     if (need.length) add(e.id, `${n}: nincs bekötve: ${need.map((q) => `${q.k} (${q.label.toLowerCase()}, ${q.kind === 'pwr' ? '24 V-os tápkábel' : q.kind.toUpperCase()})`).join(', ')}.`);
     if (tubes.length) add(e.id, `${n}: nincs levegőcső ezen: ${tubes.map((a) => a.label).join(', ')}.`);
     if (e.type === 'hmi' && !has(e.id, 'NET') && !has(e.id, 'RS')) add(e.id, `${n}: nem vezet hálózati vagy RS485-kábel a PLC-hez.`);
-    if (s) for (const q of socketsOf(e)) if (has(e.id, q.k) && !s.el['P:' + q.k]) { const [a, b] = PLUG_POWER[q.kind], va = s.v(q.k + '.' + a), vb = s.v(q.k + '.' + b); add(e.id, `${n} ${q.k}: nem kap 24 V-ot (${va === 1 ? 'az M' : vb === 0 ? 'az L+' : va === 0 && vb === 1 ? 'az L+ és az M fel van cserélve' : 'az L+ és az M'}${va === 0 && vb === 1 ? '' : ' hiányzik a kábel másik végén'}).`, true); }
+    if (s && !ws.dark()) for (const q of socketsOf(e)) if (has(e.id, q.k) && !s.el['P:' + q.k]) { const [a, b] = PLUG_POWER[q.kind], va = s.v(q.k + '.' + a), vb = s.v(q.k + '.' + b); add(e.id, `${n} ${q.k}: nem kap 24 V-ot (${va === 1 ? 'az M' : vb === 0 ? 'az L+' : va === 0 && vb === 1 ? 'az L+ és az M fel van cserélve' : 'az L+ és az M'}${va === 0 && vb === 1 ? '' : ' hiányzik a kábel másik végén'}).`, true); }
   }
   return out;
 }
