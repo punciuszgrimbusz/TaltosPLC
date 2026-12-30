@@ -236,5 +236,12 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
   // átadás a Studiónak: csak a bekötött lábak, a gép neveivel
   { const s = make('m-valogato'), io = W.wallIo(s.panel).filter((r) => r.wired); ok(io.length === 11 && io.some((r) => r.addr === '%I0.0'), 'bekötött jelek'); const x = M.exportMester(s.panel); ok(x.plc.tags.length >= 11 && x.sol.devices.length >= 1, 'projekt a Studiónak'); }
+  // Bekötések: minden kábel mindkét végén ott van a listában, és a dokumentum nem változik
+  { const { wiring, filterWiring, GROUPS } = await src('fal/wiring.js'), { WALL_EXAMPLES } = await src('fal/examples.js').then((m) => ({ WALL_EXAMPLES: m.EXAMPLES || m.WALL_EXAMPLES || Object.values(m).find(Array.isArray) }));
+    for (const [k, d] of [...MESTER_EXAMPLES.map((x) => [x.key, x.make().panel]), ...WALL_EXAMPLES.map((x) => [x.key || x.name, x.make()])]) { const was = JSON.stringify(d), l = wiring(d), rows = l.flatMap((e) => e.rows);
+      ok(rows.length && new Set(rows.map((x) => x.key)).size === rows.length, k + ': minden csatlakozó egyszer');
+      for (const c of d.cables) ok(rows.filter((x) => x.links.some((q) => q.cable === c.id)).length >= 2, `${k}: a(z) ${c.id} kábel mindkét vége látszik`);
+      ok(rows.every((x) => x.free === !x.links.length), k + ': szabad = nincs rajta kábel'); ok(Object.keys(GROUPS).every((g) => filterWiring(l, g, '', true).every((e) => e.rows.every((x) => !x.free))), k + ': csak a bekötöttek'); ok(JSON.stringify(d) === was, k + ': az áttekintő nem módosít'); } }
+
   console.log(`Mester mód: ${n} ellenőrzés rendben.`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -257,18 +257,20 @@ function tidyBoard(doc, b, list, res) {
 
 // ---- PLC-jelek: melyik lábra mi van kötve ----
 export const plcItem = (doc) => doc.items.find((i) => i.type === 'plc') || null;
-// of: a PLC helyett egy távoli I/O-állomás csatornái (ilyenkor addr: DI0, DQ3…)
-export function wallIo(doc, of) {
-  const plc = of || plcItem(doc); if (!plc) return [];
-  // hálózatok a vezetékek és a sínek mentén
+// villamos hálózatok a vezetékek és a sínek mentén: find = egy érintkező hálózata, nets = hálózat → a végpontjai [elem, érintkező] (a sorkapcsok, szigetek csak továbbadják)
+export function netsOf(doc) {
   const up = new Map(), key = (r) => r[0] + '.' + r[1], find = (k) => { while (up.has(k)) k = up.get(k); return k; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
   for (const c of doc.cables) if (plugOf(doc, c)) for (const [n, m] of pinPairs(doc, c)) join(key(c.a) + '.' + n, key(c.b) + '.' + m); else if (!isAir(doc, c)) join(key(c.a), key(c.b));
   for (const i of itemsOf(doc)) if (PARTS[i.type].joins) for (const g of PARTS[i.type].joins(i.p)) for (const k of g) join(i.id + '.' + g[0], i.id + '.' + k);
-  const out = [], used = new Set(), nets = new Map();
-  for (const i of itemsOf(doc)) if (i !== plc && !PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p).flatMap(PARTS[i.type].pins || pinPorts)) if (t.kind === 'el') { const n = find(i.id + '.' + t.k); if (nets.has(n)) nets.get(n).push([i, t]); else nets.set(n, [[i, t]]); }
+  const nets = new Map(); for (const i of itemsOf(doc)) if (!PARTS[i.type].joins) for (const t of PARTS[i.type].ports(i.p).flatMap(PARTS[i.type].pins || pinPorts)) if (t.kind === 'el') { const n = find(i.id + '.' + t.k); if (nets.has(n)) nets.get(n).push([i, t]); else nets.set(n, [[i, t]]); }
+  return { find, nets };
+}
+// of: a PLC helyett egy távoli I/O-állomás csatornái (ilyenkor addr: DI0, DQ3…)
+export function wallIo(doc, of) {
+  const plc = of || plcItem(doc); if (!plc) return []; const { find, nets } = netsOf(doc), out = [], used = new Set();
   const chans = of ? ['I', 'Q'].flatMap((d) => PARTS[of.type].ios[d].map((k, n) => ({ k, dir: d, addr: 'D' + d + n }))) : PARTS.plc.ports(plc.p).filter((p) => /^[IQ]\d/.test(p.k)).map((p) => ({ k: p.k, dir: p.k[0], addr: '%' + p.k }));
   for (const p of chans) {
-    const ends = nets.get(find(plc.id + '.' + p.k)) || [];
+    const ends = (nets.get(find(plc.id + '.' + p.k)) || []).filter(([i]) => i !== plc);
     const wired = cablesAt(doc, [plc.id, of ? p.k.split('.')[0] : p.k]).length > 0 && (!of || !p.k.includes('.') || ends.length > 0), e = ends[0];
     let name = '', comment = '';
     if (e) {

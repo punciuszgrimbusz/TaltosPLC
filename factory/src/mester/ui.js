@@ -32,6 +32,13 @@ export function createMesterUi(env) {
     snap: () => JSON.stringify({ name: S().name, elems: S().elems, panel: { items: S().panel.items.map((i) => Object.assign({}, i, { sw: undefined })), cables: S().panel.cables } }),
     restore(s) { const o = JSON.parse(s), d = S().panel, sw = new Map(d.items.map((i) => [i.id, i.sw])); S().name = o.name; if (JSON.stringify(o.elems) !== JSON.stringify(S().elems)) S().elems = o.elems; d.items = o.panel.items.map((i) => Object.assign(i, { sw: sw.get(i.id) || {} })); d.cables = o.panel.cables; },
     touched: hall.touched, push: hall.push, saved: () => { A.dirty = true; hall.autosave(); }, render: hall.render, side: hall.renderSide, select: (id) => hall.select([id]),
+    // a Bekötések ablakból kiválasztott elem: kijelölve, a kamera elé
+    show(id) {
+      const e = elem(id), q = !e && F.doc.items.find((i) => i.id === id); if (!e && !q) return; if (e) hall.select([id]); else { F.sel = { k: 'elem', id }; H.picked(); hall.render(); }
+      // a szerelőlap pontja a lap saját helyén (kis szekrény, szerelőlap): out
+      const b = q && sideOf(F.doc, [id]), wp = (z) => { const p = [q.x, q.y, z]; return F.view.root.localToWorld(new THREE.Vector3(...(b && b.out ? b.out(p) : p))); }, at = q ? wp(40) : new THREE.Vector3(e.x, 0.8, e.z), n = q ? wp(1100).sub(at) : new THREE.Vector3(2.2, 2.6, 3.4);
+      view.setCam({ pos: at.clone().add(n).toArray(), target: at.toArray() });
+    },
     hmis: () => S().elems.filter((e) => e.type === 'hmi'), problems: (sim) => fieldProblems(S(), sim).concat(sim.problems()).map((p) => Object.assign(p, { text: clean(p.text) })),
     picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {}, rest: () => !A.sim, stale: () => { stale = true; },
     routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node),

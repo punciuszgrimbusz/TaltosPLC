@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.25.1', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.26.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -360,6 +360,7 @@ function bindKeys() {
     if (typing) return; if (A.mester && !W.on && M.key(e)) return;
     const go = (fn) => { e.preventDefault(); fn(); };
     if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (A.mester) { M.F.clip = null; A.clip = A.clip.filter((x) => !ELEMENTS[x.type].max); if (!A.clip.length) { A.clip = null; return; } } if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (A.mester && M.paste() ? null : W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
+    if (A.mester && k === 'b' && !ctrl && !e.repeat) { go(wiring); return; }
     if (k === 'tab' && (W.on || document.activeElement === document.body)) { go(() => (W.on ? W.set(false) : W.lock())); return; }
     if (k === 'escape') { if (A.teach) { A.teach = null; renderSide(); } else if (A.place) cancelPlace(); else if (A.unit) M.drop(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
     else if (k === 'f5' && e.shiftKey) go(stopSim); else if (k === 'f5') go(() => (A.playing ? pause() : play()));
@@ -385,8 +386,10 @@ function renderTop() {
     h('span', { class: 'seg', role: 'group', 'aria-label': 'Vezérlés' }, MST ? null : h('button', { id: 'm-kezi', class: A.scene.mode === 'kezi' ? 'on' : '', title: 'A kimeneteket te kapcsolod az I/O-táblában', onclick: () => setMode('kezi') }, 'Kézi'), h('button', { id: 'm-studio', class: A.scene.mode === 'studio' ? 'on' : '', title: 'Élő kapcsolat: a PLC-t a TaltosPLC Studio szimulátora futtatja', onclick: () => setMode('studio') }, 'Studio (élő)'), h('button', { id: 'm-plc', class: A.scene.mode === 'plc' ? 'on' : '', title: 'A jelenetbe mentett programot a Gyár saját szimulált PLC-je futtatja, Studio nélkül', onclick: () => setMode('plc') }, 'Beépített PLC')),
     MST ? h('span', { class: 'st ' + M.F.state(), id: 'plc-st' }, M.F.state()) : A.scene.mode === 'studio' ? h('span', { class: 'st ' + (link.online ? link.state : ''), id: 'plc-st' }, link.online || link.state === 'FOGLALT' ? link.state : 'NINCS KAPCSOLAT') : A.scene.mode === 'plc' && A.plc ? h('span', { class: 'st ' + A.plc.state, id: 'plc-st' }, A.plc.state) : null,
     h('span', { class: 'sp' }),
-    h('button', { class: A.labels ? 'on' : '', 'aria-pressed': String(A.labels), onclick: () => { A.labels = !A.labels; renderTop(); } }, 'Feliratok'), h('button', { class: 'wide-only', title: 'F', onclick: () => view.fit() }, 'Teljes nézet'), h('button', { onclick: help }, 'Súgó')].filter(Boolean));
+    h('button', { class: A.labels ? 'on' : '', 'aria-pressed': String(A.labels), onclick: () => { A.labels = !A.labels; renderTop(); } }, 'Feliratok'), h('button', { class: 'wide-only', title: 'F', onclick: () => view.fit() }, 'Teljes nézet'), MST ? h('button', { id: 'bekot', title: 'Minden csatlakozó és kötés listája (B)', onclick: () => wiring() }, 'Bekötések') : null, h('button', { onclick: help }, 'Súgó')].filter(Boolean));
 }
+// Mester mód: az összes kötés listája; séta közben B, bezárva a séta folytatódik
+function wiring() { const w = W.on; if (w) W.set(false); M.F.wiring((shown) => { if (w && !shown) W.lock(); }); }
 function help() {
   const r = (a, b) => h('tr', {}, h('td', {}, a), h('td', {}, b));
   modal('Kezelés', h('div', {}, h('table', {}, h('tbody', {},
@@ -402,6 +405,7 @@ function help() {
     A.mester && r('Kis szekrények', 'Bárhová letehetők, a méretük állítható, és bármi szerelhető beléjük. A kábel a szekrény alján vagy oldalán, tömszelencén lép ki: azt megfogva teheted máshová. Szekrényből szekrénybe csak többeres kábel vagy cső mehet, szál vezeték nem.'),
     A.mester && r('Feliratok', 'Bármelyik szerelt elem fölé és az I/O szigetek minden aljzata alá írhatsz: kattints az elemre. Külön felirati tábla is van a Szekrény katalógusban.'),
     A.mester && r('Kábelek rendezése', 'Fogd meg a kábelt a szekrényben vagy a padlón, és húzd a helyére. „Elrendezés” (séta közben T): magától rendbe teszi, ha van vezetékcsatorna, abban vezeti. Görgő húzás közben: hossz.'),
+    A.mester && r('Bekötések', 'A felső sáv gombja vagy a B billentyű: minden sorkapocs, I/O sziget, PLC és gépelem összes csatlakozója egy listában, azzal, hogy mi van beledugva, és a jel hová jut. A kék nevekre kattintva a másik végére ugrasz.'),
     A.mester && r('Ellenőrzés', 'Az alsó sávban sorolja fel, mi nincs felszerelve, bekötve vagy hol hiányzik a feszültség.'),
     r('Futás közben', 'A gombokat kattintva kezeled, a darabokat az egérrel megfoghatod és áthelyezheted.'), r('Studio (élő)', 'A PLC-t a másik ablakban nyitott Studio szimulátora futtatja, közben ott megy a megfigyelés.'), r('Kényszer', 'Az I/O-táblában egy jel 0-ra vagy 1-re rögzíthető: így próbálható ki egy beragadt érzékelő.'))),
     h('p', {}, `Táltos Gyár ${VERSION}. Felhasznált nyílt forráskódú könyvtárak: three.js (MIT), Rapier (Apache 2.0).`)), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);

@@ -94,6 +94,10 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
 9. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
     Leállított gépnél a szekrény is áll: a szelepek és a relék nem kapcsolhatók, a tápkapcsolót viszont előre beállíthatod.
 
+A **Bekötések** gomb (vagy a B billentyű, séta közben is) egy listában mutatja minden sorkapocs, I/O sziget, PLC és gépelem összes csatlakozóját: mi van
+rákötve, és az elosztókon, szigeteken át végül hová jut a jel. Kereshető, szűrhető; a kötésre kattintva a másik végére ugrik, a *Megmutatás* a gépen is odavisz.
+A Gyakorlófalon is megvan.
+
 Séta közben (Tab) minden ugyanígy megy; az E palettáján a *Gép* és a *Szekrény* elemei között válthatsz. A gép `.tmester` fájlba menthető.
 
 ## Felhasznált könyvtárak

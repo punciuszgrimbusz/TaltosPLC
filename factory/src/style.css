@@ -88,3 +88,13 @@ input[type=checkbox] { accent-color: var(--amber); }
 .seg.wide { display: flex; margin: 0 0 10px; } .seg.wide button { flex: 1; } #pop .seg.wide { max-width: 260px; }
 .stat.fit { align-items: center; } .stat.fit .u { display: flex; align-items: center; gap: 4px; } .stat.fit input { width: 58px; } .stat .bad, .stat span.bad { color: #ff8d6b; }
 #cat .card:disabled { opacity: .45; }
+
+.modal > .bk { width: min(1240px, 100%); height: 100%; padding: 14px 18px; display: flex; flex-direction: column; overflow: hidden; }
+.bk-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 12px; } .bk-top h2 { margin: 0 6px 0 0 !important; } .bk-top #bk-find { flex: 1 1 200px; } .bk-top .chk { white-space: nowrap; margin: 0; }
+.bk-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0,1fr); gap: 16px; } .bk-nav, .bk-list { overflow-y: auto; min-height: 0; outline: none; }
+.bk h3 { font-size: 13px; color: var(--dim); margin: 12px 0 6px; } .bk h3:first-child { margin-top: 0; }
+.bk-nav button { display: block; width: 100%; text-align: left; background: none; border-color: transparent; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk section { border: 1px solid var(--line); border-radius: 4px; margin-bottom: 12px; padding: 0 12px 6px; } .bk header { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; } .bk header b { font-size: 15px; } .bk header button { margin-left: auto; padding: 2px 8px; }
+.bk table { table-layout: fixed; } .bk th { text-align: left; font-weight: 400; color: var(--dim); font-size: 12px; padding: 2px 8px 2px 0; } .bk th:nth-child(1) { width: 23%; } .bk th:nth-child(2) { width: 17%; } .bk th:nth-child(5) { width: 84px; } .bk td:last-child { white-space: nowrap; overflow-wrap: normal; } .bk td { padding: 3px 8px 3px 0; overflow-wrap: anywhere; } .bk td:first-child { white-space: normal; } .bk tr:last-child td { border-bottom: 0; }
+.bk i { font-style: normal; } .bk i.dim { color: var(--dim); opacity: .75; } .bk .lnk { display: block; text-align: left; color: var(--blue); } .bk .hit { animation: bk-hit 1.6s ease-out; } @keyframes bk-hit { from { background: #f2a81d66; } }
+@media (max-width: 760px) { .bk-main { grid-template-columns: minmax(0,1fr); } .bk-nav { display: none; } }
