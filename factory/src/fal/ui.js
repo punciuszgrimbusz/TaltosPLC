@@ -9,6 +9,7 @@ import { Ropes } from './rope.js';
 import { pick } from './pick.js';
 import { FalView, BASE, PAL } from './view.js';
 import { EXAMPLES } from './examples.js';
+import { openWiring } from './wiring.js';
 import { HmiSet, NO_PLC, hmiOptions } from '../hmi.js';
 import { bitAddr, cpuName } from '../scene.js';
 import { linkHint, driverName } from '../studio.js';
@@ -241,7 +242,7 @@ export function createFal(env) {
     if (e.code === 'KeyC') { if (!e.repeat) F.duck = !F.duck; return; }      // guggolás: egy nyomás le, a következő fel
     if (/^Key[WASD]$|^Shift|^Space$|^Arrow/.test(e.code)) { if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); F.keys.add(e.code); if (e.code === 'Space') { if (ground) F.me.vy = JUMP; } return; }
     if (e.repeat) return; if (e.code === 'KeyQ') { F.zoom = true; return; }
-    if (k === 'escape') { if (F.wire || F.place || F.held) cancel(); else if (F.sel) { F.sel = null; render(); } } else if (k === 'r') { if (!flip()) rotate(); } else if (k === 'delete' || k === 'backspace') { e.preventDefault(); del(target()); } else if (k === 'x') del(F.aim && F.aim.id ? F.aim : F.sel); else if (k === 't') neat(F.aim && cable(F.aim.id) ? F.aim : F.sel); else if (k === 'v') { setAmps(!F.amps); toast(F.amps ? 'Áramjelzés bekapcsolva' : 'Áramjelzés kikapcsolva'); render(); } else if (k === 'f') home(); else if (k === 'e') { down(false); addEventListener('keyup', function q(v) { if (v.key.toLowerCase() === 'e') { removeEventListener('keyup', q); up(true); } }); }
+    if (k === 'escape') { if (F.wire || F.place || F.held) cancel(); else if (F.sel) { F.sel = null; render(); } } else if (k === 'r') { if (!flip()) rotate(); } else if (k === 'delete' || k === 'backspace') { e.preventDefault(); del(target()); } else if (k === 'x') del(F.aim && F.aim.id ? F.aim : F.sel); else if (k === 't') neat(F.aim && cable(F.aim.id) ? F.aim : F.sel); else if (k === 'v') { setAmps(!F.amps); toast(F.amps ? 'Áramjelzés bekapcsolva' : 'Áramjelzés kikapcsolva'); render(); } else if (k === 'f') home(); else if (k === 'b') go(wiringWalk); else if (k === 'e') { down(false); addEventListener('keyup', function q(v) { if (v.key.toLowerCase() === 'e') { removeEventListener('keyup', q); up(true); } }); }
   }
   // Mester mód: a gépszekrény billentyűi; true, ha ide tartozott
   function panelKey(e) {
@@ -342,8 +343,11 @@ export function createFal(env) {
       h('button', { title: 'Visszavonás (Ctrl+Z)', 'aria-label': 'Visszavonás', disabled: !F.undo.length, onclick: () => stepUndo(F.undo, F.redo) }, '↶'), h('button', { title: 'Újra (Ctrl+Y)', 'aria-label': 'Újra', disabled: !F.redo.length, onclick: () => stepUndo(F.redo, F.undo) }, '↷'), h('span', { class: 'sp' }),
       h('button', { id: 'walk', class: 'go', title: 'Tab', onclick: () => { audio(); lock(); } }, 'Séta (Tab)'), document.fullscreenEnabled ? h('button', { id: 'full', title: 'A fal az egész képernyőn, a böngésző kerete nélkül', onclick: full }, 'Teljes képernyő') : null, h('button', { id: 'fal-reset', title: 'A levegő leszellőzik, a hengerek és a szelepek alaphelyzetbe állnak', onclick: () => { F.sim.reset(); F.sim.plc = ctl(); render(); } }, 'Alaphelyzet'), h('span', { class: 'sp' }),
       h('span', { class: 'seg', role: 'group', 'aria-label': 'A PLC programját futtatja' }, seg('m-studio', 'Studio (élő)', 'studio', 'A falon lévő PLC-t a TaltosPLC Studio szimulátora futtatja'), seg('m-plc', 'Beépített PLC', 'plc', 'A falhoz mentett programot a Táltos Gyár saját PLC-je futtatja')), h('span', { class: 'st ' + state(), id: 'plc-st' }, state()),
-      h('button', { onclick: help }, 'Súgó')].filter(Boolean));
+      h('button', { id: 'bekot', title: 'Minden csatlakozó és kötés listája (B)', onclick: () => wiring() }, 'Bekötések'), h('button', { onclick: help }, 'Súgó')].filter(Boolean));
   }
+  // az összes csatlakozó és kötés áttekintése; closed: bezáráskor (a séta folytatásához), igaz, ha egy elemet mutatunk meg
+  function wiring(closed) { if (F.wire || F.place || F.held) cancel(); openWiring({ h, doc: () => F.doc, tagAt, sim: () => F.sim, closed: closed || (() => {}), show: (id) => { if (H) { H.show(id); return; } const r = Mo.bodyRect(item(id)); Object.assign(F.me, { x: (r[0] + r[2]) / 2000, z: Math.max(0.9, (r[2] - r[0]) / 700), yaw: 0, pitch: 0 }); F.sel = { k: 'elem', id }; F.tab = 'elem'; render(); } }); }
+  const wiringWalk = () => { const w = F.walk; if (w) document.exitPointerLock(); wiring((shown) => { if (w && !shown) lock(); }); };
   function state() { if (!Mo.plcItem(F.doc)) return 'NINCS PLC'; const s = F.sim.st.get(Mo.plcItem(F.doc).id); if (F.doc.mode === 'studio' && !link.online && link.state !== 'FOGLALT') return 'NINCS KAPCSOLAT'; return s && s.power === false ? 'NINCS TÁP' : ctl() ? ctl().state : 'NINCS PROGRAM'; }
   let sup = false;
   function catDown(ev, type) {
@@ -474,7 +478,7 @@ export function createFal(env) {
   // eszköznév a Studióból; a 0.25 előtti gép állomása ettől kezdve a neve szerint érhető el
   function nameStation(id, name) { const it = item(id); if (!it || !PARTS[it.type].ios || (it.p.nev || '') === name) return; change(() => { const p = Object.assign({}, it.p, { nev: name }); delete p.regi; it.p = Mo.normParams(it.type, p); }); render(); }
   return Object.assign(F, {
-    nameStation, enter() { F.on = true; $('#app').classList.add('fal'); env.scale(FINES[Q.fine][0]); Q.was = 0; eco(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
+    wiring,    nameStation, enter() { F.on = true; $('#app').classList.add('fal'); env.scale(FINES[Q.fine][0]); Q.was = 0; eco(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
     leave() { shutPop(); cancel(); if (document.pointerLockElement) document.exitPointerLock(); F.on = false; showFps(); env.scale(1); F.keys.clear(); F.sel = null; $('#app').classList.remove('fal', 'walk'); $('#hud').className = 'hud'; snd.quiet(); link.end(); },
     snap, restore, problemList: () => problems(), attach, sync, initView, putPlace, cancel, setAmps,  drawPanel, panelKey, wheel, canFlip, chips, down, up, pull, hudText, cards, catCards, paneSel, panePlc, renderIo, closePop, state, unselect, startPlace, copy, paste, loadPlc, startLink: wire, ctl, pumpHmi, tidyAll, setLive: (l) => { live = l; },
     pump, draw, tune, refresh, render, key, load, confirmLose, setMode, setWalk, resize: () => V && V.resize(), linkChanged: () => { if (F.on && V) render(); }, live: () => !!Mo.plcItem(F.doc), model: Mo, parts: PARTS, examples: EXAMPLES, touched, track, pick: () => F.aim, neat, home,
