@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.24.1', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.25.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -32,7 +32,10 @@ let M = null;      // Mester mód: a csarnok elemei gépszekrénnyel és valódi
 const stash = {};  // a Csarnok és a Mester mód jelenete külön él: ide kerül, amelyik épp nem látszik
 const snd = createSound(), ear = new HallEar();
 let view, thumbs = {};
-const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (A.mester) render(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000) });
+const link = A.link = new StudioLink({ changed: () => { if (F && F.on) F.linkChanged(); else if (A.mester) render(); else if (view) { if (A.sim) A.sim.rewire(); render(); } }, ack: (ok, msg) => toast(msg, ok ? '' : 'warn', 6000),
+  // távoli I/O-állomások (gyakorlófal, Mester mód): lista a Studiónak, onnan jön az eszköznév és a LED villogtatása
+  stations: () => { const S = wires(); return S ? S.stations() : []; }, station: (id, op, name) => { const S = wires(); if (!S) return; if (op === 'flash') S.flash(id); else if (op === 'name') (A.mester ? M.F : F).nameStation(id, name); } });
+const wires = () => (A.world === 'fal' ? F && F.sim : A.mester && M && M.F ? M.F.sim : null);
 // a vezérlő: a Studio (élő kapcsolat) vagy a beépített PLC
 const ctl = () => (A.scene.mode === 'studio' ? link : A.plc);
 // a jelenet HMI-elemei; amíg a gép áll, a beépített PLC-nek nincs mit mutatnia

@@ -80,7 +80,8 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
    szekrénybe vagy közvetlenül a HMI-re; a kis **tápelosztó** ebből a kábelből ad külön +24 V-os és 0 V-os kapcsokat. Két tápegység +24 V-ját ne kösd össze: indításkor
    az egyik lefüstölhet. Ilyenkor sehol nincs áram, amíg a kormos, KIÉGETT cédulás tápot ki nem cseréled a Tulajdonságoknál.
 5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Rendes +24 V-ot és 0 V-ot kér a kapcsain (külön az elektronikának és a kimeneteknek), a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban
-   ez a SIM-IO eszköz. Ha elveszíti a PLC-t, 3 másodperc múlva minden kimenetét lekapcsolja.
+   ez a SIM-IO eszköz. Etherneten a PLC az **eszközneve** alapján találja meg: a nevet futó gépnél a Studióból osztod ki neki (az állomás tulajdonságai → Eszköznév kiosztása), az IP-címét már a PLC adja.
+   Ha a PLC STOP-ba megy, vagy megszakad a kapcsolat, a kimenetei a Studióban csatornánként beállított állapotba kerülnek (alapból 0).
 6. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A **hengerérzékelő** külön elem: vedd a kezedbe, és kattints a henger zöld hornyán
    oda, ahol jeleznie kell. Később megfogva eltolhatod, X-szel leveszed; a sebességét a
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.

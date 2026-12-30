@@ -34,6 +34,14 @@ with sync_playwright() as p:
     gy.screenshot(path=out + '/mester_studio_2.png')
     gy.click('#w-gyar'); gy.wait_for_timeout(300); check(gy.evaluate('!TaltosGyar.A.mester'), 'vissza a Csarnokba'); gy.click('#w-mester'); gy.wait_for_timeout(300); check(gy.evaluate('TaltosGyar.A.mester && !TaltosGyar.A.sim'), 'világváltáskor a gép megáll')
 
+    # távoli I/O: a Studio a Gyár állomását látja, onnan kap nevet
+    gy.evaluate('TaltosGyar.A.dirty = false'); gy.click('#ex-btn'); gy.click('[data-ex=m-tavoli]'); gy.wait_for_timeout(400); st.evaluate('TaltosStudio.S.dirty = false'); gy.click('#m-studio'); gy.click('#st-project'); st.click('.modal button:has-text("Megnyitás")'); st.wait_for_timeout(500)
+    gy.wait_for_function(F + ".link.state === 'NINCS PROGRAM'"); st.keyboard.press('Control+l'); st.click('button:has-text("Betöltés")'); gy.click('#play'); gy.wait_for_function(F + ".link.state === 'RUN'"); gy.wait_for_timeout(1500)
+    rio = 'TaltosGyar.mester.F.doc.items.find((i) => i.name === "RIO1")'; dev = lambda: gy.evaluate(f'(() => {{ const s = TaltosGyar.mester.F.sim.st.get({rio}.id).dev; return [s.power, s.late, s.ip, !!s.par]; }})()'); check(dev()[1] is False and dev()[3], 'a PLC név szerint megtalálta az állomást, átadta a beállításait: ' + str(dev()))
+    st.click('#tree .ti:has-text("Eszközök és hálózatok")'); st.wait_for_timeout(300); st.locator('.nv-fd').first.click(); st.click('#nv-name-assign'); st.wait_for_selector('#sn-tab tr[data-sn]'); check('Táltos Gyár' in st.inner_text('#sn-info') and 'rio1' in st.inner_text('#sn-tab'), 'az ablakban a Gyár állomása: ' + st.inner_text('#sn-tab').replace('\n', ' '))
+    st.click('#sn-tab tr[data-sn]'); st.click('#sn-clear'); gy.wait_for_function(rio + '.p.nev === ""'); st.wait_for_timeout(1600); check('nincs eszközneve' in st.inner_text('#sn-tab') and 'Nem érhető el' in st.inner_text('[data-stdiag]') and dev()[1], 'név nélkül kiesik, a Studio jelzi: ' + st.inner_text('[data-stdiag]'))
+    st.screenshot(path=out + '/mester_studio_nev.png'); st.click('#sn-assign'); gy.wait_for_function(rio + '.p.nev === "rio1"'); st.wait_for_timeout(1500); check(st.inner_text('[data-stdiag]') == '' and not dev()[1], 'név kiosztva a Studióból, újra él'); st.click('#sn-flash'); gy.wait_for_function(f'TaltosGyar.mester.F.sim.st.get({rio}.id).flash > 0'); check(True, 'villog a LED'); st.click('.modal .mf .btn')
+
     # robotpont húzása és szekrényelem beállítása
     gy.evaluate('TaltosGyar.freeze(true); TaltosGyar.A.dirty = false'); gy.click('#ex-btn'); gy.click('[data-ex=m-robot]'); gy.wait_for_timeout(300)
     draw = lambda n=2: gy.evaluate('(n) => { for (let i = 0; i < n; i++) TaltosGyar.draw(0.016); }', n)

@@ -371,6 +371,24 @@ A passzív I/O sziget csak vezetékeket gyűjt egy kábelbe, ezért nem kell nek
 **Kommunikációs adatok:** gyári slave-cím 21, 9600 baud, 8N1 (19200 és 38400 is lehet); Etherneten `192.168.0.21`, 502-es port.
 A Studio 50 ms-onként kérdezi le. Kész blokk: `SIMIO_Allomas`.
 
+### Így állítsd be a Studióban
+
+1. **Eszközök és hálózatok** nézet: húzd a vászonra a SIM-IO-t, majd kösd a PLC ETH- vagy RS485-portjára. Ettől az állomás
+   I/O-címeket kap, PLC-változókat viszont nem.
+2. Kattints az állomásra. Az **I/O-változók** táblázatban annak a csatornának adj nevet, amelyiket használod (`Start_gomb`,
+   `Szalag`…). A név PLC-változóként jelenik meg, és a program ezen keresztül éri el a csatornát.
+3. Állítsd be a csatornákat: **bemeneti késleltetés** (ennél rövidebb jelet nem vesz észre) és **reakció CPU STOP-ra**
+   (kikapcsolás, utolsó érték tartása vagy helyettesítő érték: 1).
+4. Állítsd be a **frissítési időt** és az elfogadott kimaradó frissítések számát. A kettő szorzata a **felügyeleti idő**, a
+   szimulációban legalább 500 ms. A **diagnosztika** jelölőivel kéred, hogy a hiányzó terhelési táp és a zárlat hibaként látszódjon.
+5. Töltsd le a programot a PLC-re.
+6. Etherneten oszd ki az **eszköznevet**: az *Eszköznév kiosztása (online)…* ablakban válaszd ki az állomást, és nyomd meg a
+   *Név kiosztása* gombot. A PLC a neve alapján keresi meg az állomást, és ő adja neki az IP-címet meg a beállításokat. Ha több egyforma
+   állomás van, a *LED villogtatása* megmutatja, melyik melyik. RS485-ön név nem kell, ott a slave-cím azonosít.
+
+Ha valami nincs rendben, az állomás kártyáján a hálózati nézetben piros jel látszik, a tulajdonságainál pedig a hiba szövege. A
+hiba megjelenése és megszűnése a naplóba is bekerül.
+
 ### Regisztertábla
 
 | Regiszter | Funkció | Név | Típus | Hova kerül? |
@@ -378,6 +396,17 @@ A Studio 50 ms-onként kérdezi le. Kész blokk: `SIMIO_Allomas`.
 | 0 | 04 | Állapotszó | Word | bemenet, 0. bájttól |
 | 1 | 04 | Digitális bemenetek DI0…DI15 | Word | bemenet, 2. bájttól |
 | 0 | 06, 16 (írás), 03 (olvasás) | Digitális kimenetek DQ0…DQ15 | Word | kimenet, 0. bájttól |
+
+A következőket a PLC magától intézi, a programban nem kell velük foglalkoznod:
+
+| Regiszter | Funkció | Név | Tartalom |
+|---|---|---|---|
+| 2 | 04 | Zárlatos kimenetek | bitenként egy csatorna, mint a kimeneteknél |
+| 1 | 06 (írás), 03 (olvasás) | A PLC állapota | 1 = RUN, 0 = STOP: a kimenetek a beállított STOP-reakciót veszik fel |
+| 256 | 16, egyszerre 8 regiszter | Felügyeleti idő | ms, legalább 100 |
+| 257 | 16 | Diagnosztika | 0. bit: 2L+ hiánya, 1. bit: zárlat |
+| 258…261 | 16 | Bemeneti késleltetés | csatornánként 4 bit, a 0. csatorna a legalsó: 0; 0,05; 0,1; 0,4; 0,8; 1,6; 3,2; 12,8; 20 ms sorszáma |
+| 262…263 | 16 | Reakció CPU STOP-ra | csatornánként 2 bit: 0 kikapcsolás, 1 utolsó érték, 2 helyettesítő 1 |
 
 Összesen **4 bájt bemenet és 2 bájt kimenet**. A csatornák a szóban bájtonként következnek, a magas bájt jön elöl, így a programban
 természetes sorrendben látod őket: ha a kimenet címe `%QW10`, akkor DQ0 = `%Q10.0`, DQ7 = `%Q10.7`, DQ8 = `%Q11.0`.
@@ -390,12 +419,12 @@ Az állapotszó bitjei az első bemeneti bájtban:
 | %In.1 | Uzem | legalább egy kimenet be van kapcsolva |
 | %In.2 | Terheles_tap | a kimenetek terhelési tápja (2L+) megvan |
 | %In.3 | Zarlat | egy bekapcsolt kimenet zárlatos |
-| %In.4 | Idotullepes | 3 másodperce nem kapott kimeneti adatot |
+| %In.4 | Idotullepes | a felügyeleti idő óta nem kapott adatot (beállítások nélkül 3 másodperc) |
 
 ### Használat a programban
 
-A legegyszerűbb út, hogy a **PLC-változókat** használod: a Studio bekötéskor minden csatornához felvesz egyet (`SIM_IO_1_DI0`,
-`SIM_IO_1_DQ0`…), és a program ugyanúgy írja és olvassa őket, mint a PLC saját lábait. A blokk akkor hasznos, ha a hibát is
+A legegyszerűbb út, hogy a **PLC-változókat** használod: amelyik csatornának az I/O-változók táblázatban nevet adtál, azt a program
+ugyanúgy írja és olvassa, mint a PLC saját lábait. A blokk akkor hasznos, ha a hibát is
 kezelni szeretnéd: kapcsolat nélkül a `Bemenetek` 0 lesz, így egy régi 1-es érték nem tart mozgásban semmit. A kettőt ne keverd:
 ha a blokk írja a kimeneteket, a `%Q` címüket ne írd máshol.
 
@@ -406,7 +435,9 @@ ha a blokk írja a kimeneteket, a `%Q` címüket ne írd máshol.
 
 | Helyzet | Az állomás viselkedése | Amit a program lát |
 |---|---|---|
-| PLC STOP vagy kábelhiba | 3 másodperc után minden kimenet 0 | az állapotbájt nem 0; helyreállás után Idotullepes, amíg nem jön írás |
+| A PLC STOP-ba megy | a kimenetek azonnal a beállított STOP-reakciót veszik fel (alapból 0) | a program nem fut, a bemenetek tovább frissülnek |
+| Kábelhiba, vagy a PLC elhallgat | a felügyeleti idő után ugyanez a reakció | az állapotbájt nem 0, a bemenetek 0-nak olvasódnak |
+| Más vagy hiányzó eszköznév (Ethernet) | nem kap adatot, a kimenetek a reakció szerint állnak | mint kábelhibánál; a hálózati nézet megmondja, melyik nevet keresi |
 | Megszűnik a terhelési táp (2L+) | a kimenetek feszültségmentesek, a bemenetek élnek | Terheles_tap = 0 |
 | Megszűnik az elektronika tápja (L+) | nem válaszol, a kimenetek 0-k | RET_VAL `16#80A0`, állapotbájt `16#01` |
 | Zárlatos kimenet | az állomás letiltja a kimeneteit | Zarlat = 1, Kesz = 0 |

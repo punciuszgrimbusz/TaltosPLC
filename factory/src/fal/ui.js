@@ -471,8 +471,10 @@ export function createFal(env) {
     initView(); bind(); slowGpu(); env.resize();
     let s = null; try { s = JSON.parse(localStorage.getItem(AUTOSAVE) || 'null'); } catch (e) { void e; } try { load(s && s.items && s.items.length ? s : EXAMPLES[0].make()); } catch (e) { load(EXAMPLES[0].make()); }
   }
+  // eszköznév a Studióból; a 0.25 előtti gép állomása ettől kezdve a neve szerint érhető el
+  function nameStation(id, name) { const it = item(id); if (!it || !PARTS[it.type].ios || (it.p.nev || '') === name) return; change(() => { const p = Object.assign({}, it.p, { nev: name }); delete p.regi; it.p = Mo.normParams(it.type, p); }); render(); }
   return Object.assign(F, {
-    enter() { F.on = true; $('#app').classList.add('fal'); env.scale(FINES[Q.fine][0]); Q.was = 0; eco(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
+    nameStation, enter() { F.on = true; $('#app').classList.add('fal'); env.scale(FINES[Q.fine][0]); Q.was = 0; eco(Q.i); Q.all = -90; if (!V) init(); else { wire(); render(); } env.resize(); lastDraw = performance.now(); showFps(); },
     leave() { shutPop(); cancel(); if (document.pointerLockElement) document.exitPointerLock(); F.on = false; showFps(); env.scale(1); F.keys.clear(); F.sel = null; $('#app').classList.remove('fal', 'walk'); $('#hud').className = 'hud'; snd.quiet(); link.end(); },
     snap, restore, problemList: () => problems(), attach, sync, initView, putPlace, cancel, setAmps,  drawPanel, panelKey, wheel, canFlip, chips, down, up, pull, hudText, cards, catCards, paneSel, panePlc, renderIo, closePop, state, unselect, startPlace, copy, paste, loadPlc, startLink: wire, ctl, pumpHmi, tidyAll, setLive: (l) => { live = l; },
     pump, draw, tune, refresh, render, key, load, confirmLose, setMode, setWalk, resize: () => V && V.resize(), linkChanged: () => { if (F.on && V) render(); }, live: () => !!Mo.plcItem(F.doc), model: Mo, parts: PARTS, examples: EXAMPLES, touched, track, pick: () => F.aim, neat, home,

@@ -45,6 +45,7 @@ with sync_playwright() as p:
     pg.click('.modal .btn.pri'); pg.wait_for_timeout(400)
     d = S('return S.sol.devices.find((d) => d.type === "mbdev")')
     ok(d['master'] and d['iAddr'] == '%IW20' and d['statusAddr'] == '%IB40', 'bekötve, címek: IW20, állapot IB40 ' + json.dumps({k: d[k] for k in ('iAddr', 'statusAddr', 'slave')}))
+    ok(S('return S.project.tags.filter((t) => t.name.startsWith("XY_")).length') == 0, 'bekötéskor nincs automatikus változó'); pg.click('#nv-tags'); pg.wait_for_timeout(300)
     ok(S('return ["XY_MD02_1_Homerseklet", "XY_MD02_1_Paratartalom", "XY_MD02_1_Allapot"].every((n) => S.project.tags.some((t) => t.name === n))'), 'PLC-változók felvéve')
     ok(S('return S.compiled.ok && S.compiled.minFirmware === "0.3.9"'), 'fordítás rendben, firmware 0.3.9')
     h = S('const h = T.readImageHeader(S.compiled.image); return h.modbus')

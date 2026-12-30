@@ -1,8 +1,10 @@
 // Élő kapcsolat a Táltos Gyárral (0.17.0): a PLC-t a Studio szimulátora futtatja, a Gyár a gépet.
 // Azonos eredetű lapok közti BroadcastChannel (böngésző, asztali alkalmazás) – hálózat, szerver nem kell hozzá.
 // Üzenetek a Gyártól:  hello | io { plc, seq, in, mask, scene } | bye | tags { plc, tags } | project { sol } | grow { plc, addrs }
+//                       stations { plc, list } – a gép távoli I/O-állomásai: név, MAC, IP, táp, hibák (0.32.0)
 //                       hmi { plc, cid, id, sig, seq, idx, w } – egy HMI-elem a Gyárban: képek, változók olvasása, írása (0.19.0)
-//         a Studiótól: info { project, plcs } | out { plc, seq, state, q } | busy { plc } | ack { ok, msg } | hmi { plc, cid, seq, sig, model | vals | err } | bye
+//         a Studiótól: info { project, plcs } | out { plc, seq, state, q } | busy { plc } | ack { ok, msg } | hmi { plc, cid, seq, sig, model | vals | err }
+//                       station { plc, id, op: 'name' | 'flash', name } – eszköznév kiosztása, LED villogtatása | bye
 // `info` plcs[].bus (0.20.0): a letöltött program Modbus RTU-tételei; a Gyár érzékelői ezekre az `io` bemeneti bájtjaiban felelnek.
 // `in`/`mask`: 64–64 bájt; a maszk a Gyár által hajtott %I-biteket jelöli, a többi bemenet a Studióban kapcsolható.
 (function (root, factory) {
@@ -17,7 +19,7 @@
     const Ch = Channel || (typeof BroadcastChannel === 'function' ? BroadcastChannel : null);
     const links = new Map();      // PLC-azonosító → { gid, in, mask, at, scene }
     const sid = 's' + Math.random().toString(36).slice(2, 10);
-    if (!Ch) return { sid, links, linkOf: () => null, driven: () => false, poll() {}, close() {} };
+    if (!Ch) return { sid, links, linkOf: () => null, driven: () => false, station() {}, poll() {}, close() {} };
     const ch = new Ch(CHANNEL);
     const send = (m) => ch.postMessage(Object.assign({ v: 1, from: 'studio', sid }, m));
     const find = (id) => env.plcs().find((x) => x.plc.id === id) || null;
@@ -57,7 +59,8 @@
         const l = links.get(m.plc), x = find(m.plc); if (!l || l.gid !== m.gid || !x || !env.hmi) return;
         const vm = x.sim && x.sim.vm, r = env.hmi(m.plc, String(m.id));
         send(Object.assign({ t: 'hmi', gid: m.gid, plc: m.plc, cid: m.cid, seq: m.seq }, !vm ? { err: 'program' } : r.hc ? env.serve(r.hc, vm, m) : { err: r.err }));
-      } else if (m.t === 'tags') Promise.resolve(env.addTags(m.plc, m.tags)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
+      } else if (m.t === 'stations') { const l = links.get(m.plc); if (l && l.gid === m.gid && Array.isArray(m.list)) l.stations = m.list.slice(0, 64); }
+      else if (m.t === 'tags') Promise.resolve(env.addTags(m.plc, m.tags)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
       else if (m.t === 'grow') Promise.resolve(env.growCpu(m.plc, m.addrs)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
       else if (m.t === 'project') Promise.resolve(env.openProject(m.sol)).then((r) => { send({ t: 'ack', gid: m.gid, ok: r.ok, msg: r.msg }); info(); });
     };
@@ -65,6 +68,7 @@
     return {
       sid, links, info, drop: release,
       linkOf: (id) => links.get(id) || null,
+      station: (id, st, op, name) => { const l = links.get(id); if (l) send({ t: 'station', gid: l.gid, plc: id, id: st, op, name: name || '' }); },
       driven: (id, offset, bit) => { const l = links.get(id); return !!l && !!(l.mask[offset] >> bit & 1); },
       poll() { for (const [id, l] of links) if (env.now() - l.at > TIMEOUT || !find(id)) release(id); },
       close() { send({ t: 'bye' }); ch.close(); },

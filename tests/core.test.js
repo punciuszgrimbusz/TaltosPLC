@@ -1612,13 +1612,14 @@ test('Szimulált távoli I/O (SIM-IO, 0.31.0): csatornák, felügyelet, terhelé
   // DI0 → DQ0 és DI15 → DQ15 közvetlenül a PLC-változókkal
   plc.blocks[0].networks = [['DI0', 'DQ0'], ['DI15', 'DQ15']].map(([i, q]) => T.newNetwork([{ t: 'C', k: 'NO', op: `"SIM_IO_1_${i}"` }, { t: 'O', k: '=', op: `"SIM_IO_1_${q}"` }]));
   const comp = () => T.compileProject(plc, T.plcContext(sol, plc)); let c = comp(); assert.deepStrictEqual(c.errors.map((e) => e.msg), []);
-  const devs = [{ conn: 'eth', ip: d.ip, slave: 21, sim: T.simDevice(d.tdd) }], q = devs[0].sim; let vm = new T.VM(), now = 1000; vm.load(c.image);
+  assert.deepStrictEqual([d.host, d.phys.name, T.normalizeSolution(JSON.parse(JSON.stringify(sol))).devices[1].phys.name], ['sim-io-1', '', ''], 'új állomás: nincs benne név');
+  const devs = [{ conn: 'eth', ip: d.ip, slave: 21, name: d.host, sim: T.simDevice(d.tdd) }], q = devs[0].sim; let vm = new T.VM(), now = 1000; vm.load(c.image);
   const run = (s, inp, on = true) => { for (let i = 0; i < s * 50; i++) { now += 20; T.simDevStep(q, 0.02, Object.assign({ power: true, en: true, di: 0 }, inp)); T.simComm([{ plc, vm, run: on, devs }], now); if (on) vm.scan(now * 1000); if (vm.error) throw new Error(vm.error); } };
   const bit = (n, k) => vm.mem[k || 0][tag(n).offset] >> tag(n).bit & 1;
   run(1, { di: 1 }); assert.deepStrictEqual([q.out, bit('DI0'), bit('DI15'), bit('Uzem'), bit('Terheles_tap')], [1, 1, 0, 1, 1]);
   run(1, { di: 1 << 15 }); assert.strictEqual(q.out, 1 << 15);
   run(0.5, { di: 1, en: false }); assert.deepStrictEqual([q.out, bit('DI0'), bit('Terheles_tap')], [0, 1, 0], 'terhelési táp nélkül a bemenet él, a kimenet nem');
-  run(1, { di: 1 }); run(2, { di: 1 }, false); assert.strictEqual(q.out, 1); run(2, { di: 1 }, false); assert.ok(q.out === 0 && q.late, 'STOP után 3 s-mal minden kimenet 0');
+  run(1, { di: 1 }); assert.strictEqual(q.out, 1); run(0.1, { di: 1 }, false); assert.ok(q.out === 0 && q.stop && !q.late, 'STOP: a kimenetek alapból azonnal kikapcsolnak');
   // a kész blokk: szóval, hibajelzéssel
   plc.tags.push({ name: 'Be', type: 'Word', addr: '%MW100' }, { name: 'All', type: 'Word', addr: '%MW102' }, { name: 'Hiba', type: 'Bool', addr: '%M104.0' });
   const inst = { id: T.newId(), type: 'DB', name: 'SIMIO_DB', number: 9, instanceOf: b.name, vars: [] }; plc.blocks.push(inst);
@@ -1627,6 +1628,40 @@ test('Szimulált távoli I/O (SIM-IO, 0.31.0): csatornák, felügyelet, terhelé
   run(1, { di: 1 | 1 << 9 }); assert.deepStrictEqual([w(100), w(102), vm.mem[2][104] & 1, q.out], [0x0102, 0x7002, 0, 1 | 4 | 1 << 15]);
   run(1, { di: 1, en: false }); assert.strictEqual(w(102), 0x8402); run(1, { di: 1, short: true }); assert.strictEqual(w(102), 0x8401);
   run(6, { di: 1, power: false }); assert.deepStrictEqual([w(100), w(102), vm.mem[2][104] & 1], [0, 0x8600, 1], 'kapcsolat nélkül a bemenetek 0-k');
+});
+test('Távoli I/O-állomás ipari menettel (0.32.0): eszköznév, átadott beállítások, STOP-reakció, kiesés', () => {
+  const T = require('../app/src/core.js'), sol = T.createSolution('ST'), plc = T.createPlc(T.SIM_CPU, 'PLC_1'); sol.space = 'sim'; sol.devices.push(plc);
+  const tdd = T.findTdd(sol, 'taltos-sim-io'), add = (name, ip) => { const d = T.createFieldDevice(sol, tdd, name); d.conn = 'eth'; d.ip = ip; d.master = plc.id; sol.devices.push(d); T.assignFieldAddrs(sol, plc, d); return d; };
+  const a = add('Szalag_IO', '192.168.0.21'), b = add('Robot_IO', '192.168.0.22'), A = (d, k) => T.parseAddress(d[k]).offset;
+  assert.deepStrictEqual([a.host, b.host, a.phys.mac === b.phys.mac, plc.tags.length], ['szalag-io', 'robot-io', false, T.createPlc(T.SIM_CPU, 'X').tags.length]);
+  a.station.delay[2] = 8; a.station.stop[1] = 1; a.station.stop[2] = 2; a.station.miss = 20; a.station.diag = [true, false]; a.periodMs = 50;
+  const q = '%Q' + A(a, 'qAddr'); plc.blocks[0].networks = [0, 1].map((k) => T.newNetwork([{ t: 'C', k: 'NC', op: '%M200.0' }, { t: 'O', k: '=', op: q + '.' + k }]));
+  const comp = () => T.compileProject(plc, T.plcContext(sol, plc)), msgs = (c) => c.errors.map((e) => e.msg).join('|'); let c = comp(); assert.strictEqual(msgs(c), '');
+  const h = T.readImageHeader(c.image).stations; assert.deepStrictEqual(h.map((s) => [s.eth, s.ip, s.host, s.wd, s.pdu.length]), [[true, a.ip, 'szalag-io', 1000, 22], [true, b.ip, 'robot-io', 500, 22]]);
+  // a neveket felcserélve kapták: a PLC a név szerint találja meg őket, az IP-t és a beállításokat is ő adja
+  const sa = T.simDevice(a.tdd), sb = T.simDevice(b.tdd), devs = [{ conn: 'eth', ip: a.ip, name: '', sim: sa }, { conn: 'eth', ip: b.ip, name: '', sim: sb }], vm = new T.VM(); let now = 1000; vm.load(c.image);
+  const run = (sec, on = true, ia = {}, ib = {}) => { for (let i = 0; i < sec * 100; i++) { now += 10; T.simDevStep(sa, 0.01, Object.assign({ power: true, en: true, di: 0 }, ia)); T.simDevStep(sb, 0.01, Object.assign({ power: true, en: true, di: 0 }, ib)); T.simComm([{ plc, vm, run: on, devs }], now); if (on) vm.scan(now * 1000); assert.ok(!vm.error, vm.error); } };
+  const I = vm.mem[0], st = (d) => I[A(d, 'statusAddr')], di = (d) => I[A(d, 'iAddr') + 2] | I[A(d, 'iAddr') + 3] << 8;
+  run(0.5); assert.deepStrictEqual([st(a), st(b), sa.par, sa.ip], [1, 1, null, ''], 'név nélkül egyik sem érhető el');
+  devs[0].name = 'robot-io'; devs[1].name = 'szalag-io'; run(0.5, true, { di: 1 }, { di: 2 });
+  assert.deepStrictEqual([st(a), st(b), di(a), di(b), sb.ip, sa.ip, sb.out, sa.out], [0, 0, 2, 1, a.ip, b.ip, 3, 0]); assert.deepStrictEqual([sb.par.wd, sb.par.delay[2], sb.par.stop.slice(0, 3), sb.par.diag, sa.par.delay[2]], [1000, 8, [0, 1, 2], [true, false], 6]);
+  // bemeneti késleltetés: 20 ms-osnál a 10 ms-os impulzus elvész, 3,2 ms-osnál átjut
+  run(0.01, true, {}, { di: 4 | 8 }); assert.strictEqual(sb.di, 8); run(0.02, true, {}, { di: 4 | 8 }); assert.strictEqual(sb.di, 12);
+  // STOP: DQ0 kikapcsol, DQ1 tartja, DQ2 a helyettesítő értéket kapja; RUN-ban újra a program dönt
+  run(0.2, false); assert.strictEqual(sb.out, 6); run(0.2); assert.strictEqual(sb.out, 3);
+  // kiesés: a felügyeleti időig tart, utána a bemenet 0; tápvisszatérés után újra megkapja a beállításait
+  run(0.3, true, {}, { di: 2 }); run(0.5, true, {}, { power: false, di: 2 }); assert.deepStrictEqual([st(a), di(a)], [0, 2]); run(0.8, true, {}, { power: false, di: 2 }); assert.deepStrictEqual([st(a), di(a), sb.par], [1, 0, null]);
+  run(0.3, true, {}, { di: 2 }); assert.deepStrictEqual([st(a), di(a), sb.par.wd, sb.out], [0, 2, 1000, 3]);
+  // zárlat: csatornánként kiolvasható
+  run(0.1, true, {}, { short: 1 << 9 }); assert.deepStrictEqual(T.simDevPdu(sb, [4, 0, 2, 0, 1]), [4, 2, 0, 2]); assert.deepStrictEqual(T.simDevPdu(sb, [16, 1, 0, 0, 2, 4, 0, 0, 0, 0]), [0x90, 2]);
+  // azonos és hibás eszköznév
+  b.host = a.host; assert.ok(/eszköznevet .* is használja/.test(msgs(comp()))); b.host = 'Robot IO'; assert.ok(/érvénytelen eszköznév/.test(msgs(comp()))); b.host = 'robot-io';
+  // 0.32.0 előtti projekt: az állomás úgy viselkedik, mintha a neve már ki lenne osztva
+  const old = JSON.parse(JSON.stringify(sol)); for (const d of old.devices) for (const k of ['host', 'hostAuto', 'phys', 'station']) if (d.type === 'mbdev') delete d[k]; const o = T.normalizeSolution(old).devices[1]; assert.deepStrictEqual([o.host, o.phys.name, o.station.miss], ['szalag-io', 'szalag-io', 3]);
+  // RS485-ön a slave-cím azonosít, a beállítások itt is átmennek
+  sol.devices.pop(); a.conn = 'rtu'; a.slave = 21; plc.device.modbus = Object.assign(T.modbusDefaults(plc.device.profile), { enabled: true }); a.statusAddr = ''; T.autoAddrs(sol, plc); c = comp(); assert.strictEqual(msgs(c), '');
+  const v2 = new T.VM(), s2 = T.simDevice(a.tdd); v2.load(c.image); const go = (n, on) => { for (let i = 0; i < n; i++) { now += 10; T.simDevStep(s2, 0.01, { power: true, en: true, di: 1 }); T.simComm([{ plc, vm: v2, run: on, devs: [{ conn: 'rtu', slave: 21, sim: s2 }] }], now); if (on) v2.scan(now * 1000); } };
+  go(50, true); assert.deepStrictEqual([s2.par.wd, s2.out, v2.mem[0][A(a, 'iAddr') + 2]], [1000, 3, 1]); go(20, false); assert.strictEqual(s2.out, 6); assert.strictEqual(T.busOf(v2, []).stations[0].unit, 21);
 });
 test('Eszközpaletta és bővítők a nyers lapokon (0.26.0)', () => {
   const T = require('../app/src/core.js'), C = T.DEVICE_CATALOG.plc, free = C.filter((c) => !c.planned && !T.PROFILES[c.profile].virtual).map((c) => c.key);

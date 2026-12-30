@@ -713,6 +713,11 @@ body.start-mode #app { visibility: hidden; }
 .nif-name { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .fd-st { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #b8c0c8; margin-left: 6px; vertical-align: middle; }
 .fd-st.ok { background: #1f9d55; } .fd-st.bad { background: #d33; } .fd-st.sim { background: #2f6fde; }
+.fd-st.diag { width: 0; height: 0; border-radius: 0; background: none; border: 6px solid transparent; border-top-width: 0; border-bottom: 11px solid #d33; }
+.nv-fd.flash { animation: nv-flash .5s steps(2, jump-none) infinite; } @keyframes nv-flash { 50% { box-shadow: 0 0 0 4px #35c46a; } }
+.nv-iot2 > table { width: auto; } .nv-iot2 { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-start; } .nv-ch input.nv-iot, .nv-pts input.nv-iot { width: 150px; }
+.nv-ioh { margin: 14px 0 2px !important; } .nv-all td { background: var(--panel2); font-weight: 600; } .nv-dg { display: flex; flex-direction: column; gap: 3px; } .nv-diag:empty { display: none; }
+#sn-tab tbody tr { cursor: pointer; } #sn-tab tr.on td { background: rgba(47,111,222,.14); } table.grid#sn-tab td, table.grid.nv-ch td:not(:has(input, select)) { padding: 3px 8px; }
 .nv-side { width: 250px; flex: 0 0 250px; border-left: 1px solid var(--line); padding: 10px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .nv-side-h { font-weight: 700; color: var(--heading); }
 .nv-q { width: 100%; }

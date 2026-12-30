@@ -28,7 +28,7 @@ with sync_playwright() as p:
     devs = S('return S.sol.devices.filter((d) => d.type === "mbdev").map((d) => [d.iAddr, d.statusAddr, d.scaleAddr, !!d.autoAddr])')
     ok(devs == [['%IW20', '%IB40', '%MD0', False], ['%IW24', '%IB41', '%MD8', False]], 'kezdőcímek javaslattal, kézi címzés az alap: ' + json.dumps(devs))
     pg.click('#tree .ti:has-text("Eszközök és hálózatok")'); pg.wait_for_timeout(300)
-    pg.locator('.nv-fd').nth(1).click(); pg.wait_for_timeout(300)
+    pg.locator('.nv-fd').nth(1).click(); pg.wait_for_timeout(300); pg.click('#nv-tags'); pg.wait_for_timeout(300)
     ok(not pg.locator('input[data-fdp="iAddr"]').is_disabled(), 'a bemeneti kezdőcím közvetlenül írható')
     ok(not pg.locator('input[data-fdp="autoAddr"]').is_checked(), '„Automatikus címkiosztás” alapból ki')
     ok(not pg.locator('input[data-fdp="statusAddr"]').is_visible() and '%IB41' in pg.locator('[data-fdaddr="st"]').inner_text(), 'az állapotbájt csak kijelezve, a „Haladó” rész csukva')

@@ -46,7 +46,7 @@ function valogatoGep() {
 function tavoliGep() {
   const hall = valogato(); Object.assign(hall.elems.find((e) => e.name === 'Jelzo').p, { n: 2, c2: 'red' });
   const m = powered(new Machine('Válogatószalag távoli I/O-val', { x: 0, z: -6 }).from(hall, ['Kerites_1']));
-  m.box('KS1', -3, 2.75, 0, { w: 1.25, hh: 0.5, lab: 0.375 }, [['taviom12', 'RIO1', 110, 250], ['tapbonto', 'XT1', -230, 250]]).tune('Henger', { fa: 60 });
+  m.box('KS1', -3, 2.75, 0, { w: 1.25, hh: 0.5, lab: 0.375 }, [['taviom12', 'RIO1', 110, 250, { nev: 'rio1' }], ['tapbonto', 'XT1', -230, 250]]).tune('Henger', { fa: 60 });
   m.tag('RIO1', 'Gép felőli jelek', { X1: 'Start', X2: 'Stop', X3: 'Magas', X4: 'Hengernél', X5: 'Szalag', X6: 'Adagoló', X7: 'Lámpák' });
   m.put('plc', 'PLC', -400, 1050, { cpu: 'sim32' }).put('sz32tek', 'V1', -1200, 760).put('m12blokk', 'XD1', -340, 540).put('tapeloszto', 'XG1', -720, 540);
   for (const [n, x, y, len, rot] of [['CS1', -400, 1280, 1060], ['CS2', -400, 790, 1060], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
@@ -56,9 +56,8 @@ function tavoliGep() {
     'XD1:14 > PLC:I0.4', 'XD1:24 > PLC:I0.5', 'PLC:Q0.2 > V1:Y1+', 'V1:Y1- > X1:M5', 'Z1:1 > V1:1', 'V1:2 > Henger:A');
   // a program ugyanaz: csak a távoli jelek címe változik a SIM-IO állomás csatornáira
   const { sol, plcId } = m.s.plc, plc = sol.devices.find((d) => d.id === plcId); T.setCpu(plc, T.SIM_CPU, []); sol.space = 'sim';
-  const own = T.fieldDeviceTags(sol, bindField(sol, plc, m.s.panel.items.find((i) => i.name === 'RIO1'), 'eth')), used = new Set();
-  for (const [tag, ch] of [['Start', 'DI0'], ['Stop', 'DI2'], ['Magas_erzekelo', 'DI4'], ['Darab_hengernel', 'DI6'], ['Szalag', 'DQ0'], ['Adagolo', 'DQ2'], ['Zold_lampa', 'DQ4'], ['Piros_lampa', 'DQ5']]) { const t = plc.tags.find((x) => x.name === tag), o = own.find((x) => x.name === 'RIO1_' + ch); t.addr = o.addr; used.add(o); }
-  plc.tags.push(...own.filter((t) => !used.has(t)));
+  const own = T.fieldDeviceTags(sol, bindField(sol, plc, m.s.panel.items.find((i) => i.name === 'RIO1'), 'eth'));
+  for (const [tag, ch] of [['Start', 'DI0'], ['Stop', 'DI2'], ['Magas_erzekelo', 'DI4'], ['Darab_hengernel', 'DI6'], ['Szalag', 'DQ0'], ['Adagolo', 'DQ2'], ['Zold_lampa', 'DQ4'], ['Piros_lampa', 'DQ5']]) plc.tags.find((x) => x.name === tag).addr = own.find((x) => x.name === 'RIO1_' + ch).addr;
   return m.done();
 }
 // robotos cella: M23-as kábelek, vákuum a levegőből
