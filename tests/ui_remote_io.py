@@ -34,6 +34,8 @@ with sync_playwright() as p:
         if pg.locator('.modal').count(): pg.click('.modal .btn.pri'); pg.wait_for_timeout(300)
     d = S('return S.sol.devices.find((d) => d.type === "mbdev")')
     ok(d['master'] and d['iAddr'] == '%IW20' and d['qAddr'] == '%QW10' and d['statusAddr'] == '%IB40', 'bekötve: ' + json.dumps({k: d[k] for k in ('iAddr', 'qAddr', 'statusAddr', 'slave')}))
+    ok(S('return S.project.tags.filter((t) => t.name.startsWith("IO_N")).length') == 0, 'bekötéskor nincs automatikus változó')
+    for a, n in (('%I20.0', 'IO_N_1_DI0'), ('%I20.7', 'IO_N_1_DI7'), ('%Q10.0', 'IO_N_1_DQ0'), ('%IW22', 'IO_N_1_AI0')): pg.fill(f'[data-iot="{a}"]', n); pg.keyboard.press('Tab'); pg.wait_for_timeout(200)
     tg = S('return Object.fromEntries(S.project.tags.map((t) => [t.name, t.type + "@" + t.addr]))')
     ok(tg.get('IO_N_1_DI0') == 'Bool@%I20.0' and tg.get('IO_N_1_DI7') == 'Bool@%I20.7' and tg.get('IO_N_1_DQ0') == 'Bool@%Q10.0' and tg.get('IO_N_1_AI0') == 'Int@%IW22', 'bitenkénti PLC-változók')
     pg.locator('#nv-props').screenshot(path=f'{out}/rio_01_props.png')

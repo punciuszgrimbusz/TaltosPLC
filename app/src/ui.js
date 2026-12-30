@@ -1195,8 +1195,9 @@
     return base + Date.now();
   }
   // Operandus-hivatkozások cseréje az egész projektben
-  function replaceOperands(fn, onlyBlock) {
-    for (const bl of S.project.blocks) {
+  function replaceOperands(fn, onlyBlock, plc) {
+    plc = plc || S.project;
+    for (const bl of plc.blocks) {
       if (bl.type === 'DB' || (onlyBlock && bl !== onlyBlock)) continue;
       for (const net of bl.networks) T.walk(net.root, (el) => {
         if (el.op) el.op = fn(el.op);
@@ -1204,7 +1205,7 @@
         if (el.pins) for (const k in el.pins) if (el.pins[k]) el.pins[k] = fn(el.pins[k]);
       });
     }
-    if (!onlyBlock) for (const w of S.project.watch) for (const r of w.rows) r.op = fn(r.op);
+    if (!onlyBlock) for (const w of plc.watch || []) for (const r of w.rows) r.op = fn(r.op);
   }
   // terepi eszköz átnevezése: a rendszerállandója ("Név~IO") minden PLC programjában követi (az azonosító nem változik)
   function renameHwConst(oldName, newName) {
@@ -3790,7 +3791,7 @@
         const fd = T.createFieldDevice(S.sol, tdd);
         Object.assign(fd, { master: plc.id, slave: +it.slave || 1, periodMs: +it.periodMs || 1000, iAddr: it.addr || '', statusAddr: it.status || '', statusFix: true, pos: { x: 40 + 220 * n, y: 300 } });
         S.sol.devices.push(fd);
-        syncFieldScale(fd, plc);
+        addFieldTags(fd, plc);
         n++;
       }
       d.modbus.items = keep;
@@ -5356,7 +5357,7 @@
         return { ok: true, msg: 'A Studio megnyitotta a projektet. Ott töltsd le a szimulátorba (Ctrl+L).' };
       },
     });
-    setInterval(() => GY.poll(), 500); setInterval(() => { if (GR.on() && !plcById(GR.plcId)) GR.plcId = null; GR.kick(); }, 20);
+    setInterval(() => { GY.poll(); stationWatch(); }, 500); setInterval(() => { if (GR.on() && !plcById(GR.plcId)) GR.plcId = null; GR.kick(); }, 20);
     window.addEventListener('pagehide', (e) => { if (!e.persisted) GY.close(); });
   }
 
@@ -5374,12 +5375,12 @@
   let simDevAt = 0;
   function simDevOf(d) {
     if (!T.SIM_DEVS[d.tdd]) return null;
-    let x = simDevs.get(d.id); if (!x || x.d.id !== d.tdd) simDevs.set(d.id, x = { d: T.simDevice(d.tdd), power: true, en: true, di: 0 });
+    let x = simDevs.get(d.id); if (!x || x.d.id !== d.tdd) simDevs.set(d.id, x = { d: T.simDevice(d.tdd), power: true, en: true, di: 0, short: 0 });
     return x;
   }
   // a Gyár felel-e az eszköz helyett (az állapotbájtját ő írja)
   function gyarDrives(d) { const a = d.master && T.parseAddress(d.statusAddr || ''); return !!(GY && a && GY.driven(d.master, a.offset, 0)); }
-  function simDevsOf(plc) { return fieldDevs().filter((d) => d.master === plc.id && T.SIM_DEVS[d.tdd] && !gyarDrives(d)).map((d) => ({ conn: d.conn, slave: +d.slave, ip: d.ip, sim: simDevOf(d).d })); }
+  function simDevsOf(plc) { return fieldDevs().filter((d) => d.master === plc.id && T.SIM_DEVS[d.tdd] && !gyarDrives(d)).map((d) => ({ conn: d.conn, slave: +d.slave, ip: d.ip, name: d.phys ? d.phys.name : '', sim: simDevOf(d).d })); }
   function simDevTick() {
     const now = performance.now(), dt = Math.min(0.5, (now - simDevAt) / 1000); simDevAt = now;
     for (const d of fieldDevs()) { const x = simDevOf(d); if (x) T.simDevStep(x.d, dt, x); }
@@ -6927,28 +6928,38 @@
     const ok = await confirmBox('RS485-lábak', `A(z) ${plc.device.name} RS485-portja a GPIO${m.tx} (TX) és GPIO${m.rx} (RX) lábat használja, de ezek most foglaltak: ${clash.map((p) => (p.addr || p.kind) + ' = GPIO' + p.gpio).join(', ')}. Törlöm ezeket a sorokat a lábkiosztásból? (Ha nem, az eszköz be lesz kötve, de a fordító hibát jelez, amíg az RS485-port beállításaiban másik lábat nem választasz.)`, 'Lábak felszabadítása');
     return ok ? clash : [];
   }
-  // a skálázás / címek változása után a PLC-változók (a skálázott érték kapja a nevet, a nyers „_Nyers” lesz)
-  function syncFieldScale(dev, plc) {
-    if (!plc || !T.findTdd(S.sol, dev.tdd)) return;
-    const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_');
-    const want = new Set(T.fieldDeviceTags(S.sol, dev).map((t) => t.name));
+  // A címek, a skálázás vagy a név változása után a már meglévő PLC-változók követik az eszközt; újat ez nem vesz fel (0.32.0: a változót
+  // a felhasználó adja az I/O-címhez, mint az iparban). was = fieldSnap() a változás előtt.
+  function fieldSnap(dev) { return { master: dev.master, gen: new Map(dev.master ? T.fieldDeviceTags(S.sol, dev).map((t) => [t.name, t]) : []), i: dev.iAddr, q: dev.qAddr, st: dev.statusAddr }; }
+  function syncFieldTags(dev, plc, was) {
+    const tdd = T.findTdd(S.sol, dev.tdd); if (!plc || !tdd) return;
+    const base = dev.name.replace(/[^A-Za-z0-9_]/g, '_'), now = new Map(T.fieldDeviceTags(S.sol, dev).map((t) => [t.name, t])), sz = T.tddIoSize(tdd);
     // a már nem skálázott pontok „_Nyers” változója megszűnik (a fő változó visszakapja a nyers címet)
-    plc.tags = plc.tags.filter((t) => !(t.name.indexOf(base + '_') === 0 && /_Nyers$/.test(t.name) && !want.has(t.name)));
-    addFieldTags(dev, plc);
+    plc.tags = plc.tags.filter((t) => !(t.name.indexOf(base + '_') === 0 && /_Nyers$/.test(t.name) && !now.has(t.name)));
+    const own = was.master === plc.id, at = (x) => T.parseAddress(x || ''), moves = own ? [[was.i, dev.iAddr, sz.iBytes], [was.q, dev.qAddr, sz.qBytes], [was.st, dev.statusAddr, was.st && T.fieldStatusCount(dev, tdd)]].map(([x, y, n]) => [at(x), at(y), n]).filter(([x, y]) => x && y && x.offset !== y.offset) : [];
+    for (const t of plc.tags) {
+      const g = now.get(t.name), o = was.gen.get(t.name);
+      if (g) { if (!o || o.comment === t.comment || !t.comment) t.comment = g.comment; t.addr = g.addr; t.type = g.type; continue; }
+      const x = at(t.addr); if (!x) continue;
+      const m = moves.find(([f, , n]) => f.area === x.area && x.offset >= f.offset && x.offset < f.offset + n);
+      if (m) { const n = m[1].offset + x.offset - m[0].offset; t.addr = x.width === 0 ? `%${x.text[1]}${n}.${x.bit}` : x.text.replace(/\d+$/, String(n)); }
+    }
   }
+  // egy eszköz módosítása visszavonható lépésként, a változói követik
+  function changeField(dev, fn, opts) { mutate(() => { const w = fieldSnap(dev); fn(); if (dev.master) syncFieldTags(dev, plcById(dev.master), w); }, opts); }
   // Automatikus címzés (0.5.5, TIA-szerűen): a Studio által kiosztott rendszercímek (rendszer-/órajel-bájt, terepi eszközök
   // I/Q/állapot-címei és skálázott értékei) ütközéskor vagy hiányukban magától az első szabad helyre kerülnek, a PLC-változóik
   // követik őket – gombnyomás nélkül (a recompile előtt fut, a visszavonás a módosítással együtt viszi)
   const AUTO_KIND = { sys: 'Rendszermemória', clk: 'Órajel-memória', io: 'I/O-címek', scale: 'skálázott értékek' };
   function autoAddrsAll() {
     let n = 0;
-    for (const p of plcs()) for (const ch of T.autoAddrs(S.sol, p)) {
+    for (const p of plcs()) { const was = new Map(fieldDevs().filter((d) => d.master === p.id).map((d) => [d.id, fieldSnap(d)])); for (const ch of T.autoAddrs(S.sol, p)) {
       if (ch.link) addLinkTags(ch.dev, p);
       else if (ch.dev && ch.dev.type === 'hmipanel') addPanelTags(ch.dev, p);
-      else if (ch.dev) syncFieldScale(ch.dev, p);
+      else if (ch.dev) syncFieldTags(ch.dev, p, was.get(ch.dev.id));
       n++;
       log('info', `${p.device.name}${ch.dev ? ' / ' + (ch.dev.device ? ch.dev.device.name : ch.dev.name) : ''}: ${AUTO_KIND[ch.kind]} ${ch.from ? ch.from + ' → ' : ''}${ch.to || 'nincs szabad hely'}${ch.from ? ' (ütközés miatt automatikusan áthelyezve)' : ' (automatikusan kiosztva)'}.`);
-    }
+    } }
     return n;
   }
   // conn: 'rtu' (a PLC RS485-busza) vagy 'eth' (Modbus TCP, a PLC alhálózatában, saját IP-címmel); alap: ami az eszköznek és a PLC-nek is megvan
@@ -6962,7 +6973,7 @@
     const free = conn === 'rtu' ? await rs485PinsFree(plc) : [];
     mutate(() => {
       if (free.length) plc.device.pins = plc.device.pins.filter((p) => free.indexOf(p) < 0);
-      const same = dev.master === plc.id, old = same ? T.fieldDeviceTags(S.sol, dev).map((t) => t.name) : [];
+      const same = dev.master === plc.id, was = fieldSnap(dev), old = [...was.gen.keys()].filter((x) => same && plc.tags.some((t) => t.name === x));
       dev.master = plc.id; dev.conn = conn;
       if (tdd) tddToProject(tdd);
       if (conn === 'eth') {
@@ -6973,14 +6984,30 @@
         if (!good(dev.ip)) dev.ip = good(tdd.iface.ip) ? tdd.iface.ip : T.freePlcIp(S.sol, dev, n.subnet);
       } else if (!plc.device.modbus) plc.device.modbus = T.modbusDefaults(plc.device.profile);
       // csak a hálózat változott: az adatcímek maradnak, az állapotbájtok száma viszont más
-      if (same) { dev.statusAddr = ''; T.autoAddrs(S.sol, plc); const now = new Set(T.fieldDeviceTags(S.sol, dev).map((t) => t.name)); plc.tags = plc.tags.filter((t) => old.indexOf(t.name) < 0 || now.has(t.name)); } else T.assignFieldAddrs(S.sol, plc, dev);
-      const added = addFieldTags(dev, plc);
+      if (same) {
+        dev.statusAddr = ''; T.autoAddrs(S.sol, plc);
+        const now = T.fieldDeviceTags(S.sol, dev), names = new Set(now.map((t) => t.name)), st = /_Allapot(_\d+)?$/;
+        const had = old.some((x) => st.test(x)); plc.tags = plc.tags.filter((t) => old.indexOf(t.name) < 0 || names.has(t.name));
+        if (had) for (const t of now) if (st.test(t.name) && !plc.tags.some((x) => x.name === t.name)) plc.tags.push(t);
+      } else T.assignFieldAddrs(S.sol, plc, dev);
+      syncFieldTags(dev, plc, was);
       S.netSel = { kind: 'dev', id: dev.id };
-      S.netMsg = `${dev.name} → ${plc.device.name} (${conn === 'eth' ? 'Ethernet, ' + dev.ip : 'RS485'}): ${dev.iAddr || ''}${dev.qAddr ? ', ' + dev.qAddr : ''}${dev.statusAddr ? ', állapot ' + dev.statusAddr : ''}` + (added ? ` – ${added} PLC-változó felvéve` : '');
+      S.netMsg = `${dev.name} → ${plc.device.name} (${conn === 'eth' ? 'Ethernet, ' + dev.ip : 'RS485'}): ${dev.iAddr || ''}${dev.qAddr ? ', ' + dev.qAddr : ''}${dev.statusAddr ? ', állapot ' + dev.statusAddr : ''}. A csatornáinak lent, a tulajdonságoknál adhatsz nevet.`;
     });
     if (free.length) toast(`Felszabadítva: ${free.map((p) => p.addr || p.kind).join(', ')}`, 'ok', 5000);
   }
   function disconnectField(dev) { mutate(() => { dev.master = null; S.netSel = { kind: 'dev', id: dev.id }; }); }
+  // egy I/O-cím PLC-változója: név megadása = felvétel vagy átnevezés (a program követi), üres név = a változó törlése
+  const tagAt = (plc, addr) => { const a = (T.parseAddress(addr) || {}).text; return a ? plc.tags.find((t) => (T.parseAddress(t.addr) || {}).text === a) : null; };
+  function setIoTag(plc, addr, type, name) {
+    name = name.trim(); const t = tagAt(plc, addr); if ((t ? t.name : '') === name) return true;
+    if (/["\n\t]/.test(name)) { toast('A változó nevében nem lehet idézőjel.', 'err'); return false; }
+    if (name && plc.tags.some((x) => x !== t && x.name.toLowerCase() === name.toLowerCase())) { toast(`Már van „${name}” nevű PLC-változó.`, 'err'); return false; }
+    if (!name) plc.tags = plc.tags.filter((x) => x !== t);
+    else if (t) { const from = '"' + t.name + '"', to = '"' + name + '"'; replaceOperands((x) => (x === from ? to : x), null, plc); t.name = name; }
+    else plc.tags.push({ name, type, addr: (T.parseAddress(addr) || { text: addr }).text, comment: '' });
+    return true;
+  }
   // PLC-változók a terepi eszköz adatpontjaihoz (a meglévőt – azonos név – frissíti, foglalt címre nem tesz újat)
   function addFieldTags(dev, plc) {
     let n = 0;
@@ -7280,7 +7307,7 @@
         h('div', { class: 'nv-ic', html: IC.sensor }),
         h('div', { class: 'nv-n' }, d.name, h('span', { class: 'fd-st', 'data-fdst': d.id, title: '' })),
         h('div', { class: 'nv-t' }, tdd ? tdd.model : '⚠ hiányzó leíró: ' + d.tdd),
-        h('div', { class: 'nv-a' }, master ? `${eth ? d.ip || 'nincs IP-címe' : 'Modbus ' + d.slave} · ${master.device.name}` : 'nincs bekötve'));
+        h('div', { class: 'nv-a' }, master ? `${eth ? (tdd && tdd.station ? d.host + ' · ' : '') + (d.ip || 'nincs IP-címe') : 'Modbus ' + d.slave} · ${master.device.name}` : 'nincs bekötve'));
       canvas.append(card);
     }
     for (const d of pnls) {
@@ -7702,14 +7729,17 @@
       const sa = d && tdd ? T.fieldStatusAddrs(d, tdd)[0] : '';
       const a = sa ? T.parseAddress(sa) : null;
       let cls = '', tip = 'nincs adat (megfigyelés vagy szimulátor kell)';
+      const card = el.closest('.nv-fd'), fl = d && simDevs.get(d.id); if (card) card.classList.toggle('flash', !!(fl && fl.flash > performance.now()));
       if (d && d.master && S.project && d.master === S.project.id && mem && a) {
         const v = mem[0][a.offset];
         const dead = sim && !T.SIM_DEVS[d.tdd] && !gyarDrives(d);
         cls = dead ? 'sim' : v === 0 ? 'ok' : v === 0xFF ? '' : 'bad';
         tip = (dead ? 'Szimulátor – a Modbus nem fut, az érték kézzel állítható (Online eszközök). ' : gyarDrives(d) ? 'Táltos Gyár. ' : sim ? 'Szimulált eszköz. ' : '') + 'Állapot: ' + T.mbStatusText(v);
+        const pr = tdd.station && stationProblems(d); if (pr && pr.length) { cls = v ? 'bad' : 'diag'; tip = pr.join('\n'); }
       }
       el.className = 'fd-st ' + cls; el.title = tip;
     });
+    $$('[data-stdiag]').forEach((el) => { const d = fieldById(el.dataset.stdiag), p = (d && stationProblems(d)) || [], k = p.join('|'); if (el.dataset.k === k) return; el.dataset.k = k; el.replaceChildren(...p.map((t) => h('li', { class: 'err' }, t))); });
     $$('[data-pnst]').forEach((el) => {
       const d = panelById(el.dataset.pnst);
       const a = d && d.statusAddr ? T.parseAddress(d.statusAddr) : null;
@@ -7731,7 +7761,7 @@
     $$('[data-simdev]').forEach((el) => {
       const d = fieldById(el.dataset.simdev), x = d && simDevOf(d); if (!x) return;
       const u = x.d.unit, on = Array.from({ length: 16 }, (_, k) => k).filter((k) => x.d.out >> k & 1), num = (v) => Math.round(v).toLocaleString('hu-HU');
-      el.textContent = gyarDrives(d) ? 'A Táltos Gyár játssza el: a tápot és az engedélyező jelet a fal vezetékei adják.' : !x.power ? 'Nincs táp, nem válaszol.' : x.d.kind === 'io' ? 'Bekapcsolt kimenetek: ' + (on.length ? on.map((k) => 'DQ' + k).join(', ') : 'egy sem') + (!x.power || x.en ? '' : ' · nincs terhelési táp') + (x.d.late ? ' · nem érkezik kimeneti adat' : '') : `Alapjel ${num(x.d.set)} ${u} · teljesítmény ${num(x.d.out)} ${u}` + (x.d.late ? ' · nem érkezik alapjel' : '');
+      el.textContent = gyarDrives(d) ? 'A Táltos Gyár játssza el: a tápot és az engedélyező jelet a fal vezetékei adják.' : !x.power ? 'Nincs táp, nem válaszol.' : x.d.kind === 'io' ? (x.d.stop ? 'A PLC STOP-ban van. ' : '') + 'Bekapcsolt kimenetek: ' + (on.length ? on.map((k) => 'DQ' + k).join(', ') : 'egy sem') + (!x.power || x.en ? '' : ' · nincs terhelési táp') + (x.d.late ? ' · nem érkezik kimeneti adat' : '') : `Alapjel ${num(x.d.set)} ${u} · teljesítmény ${num(x.d.out)} ${u}` + (x.d.late ? ' · nem érkezik alapjel' : '');
     });
     $$('[data-fdv]').forEach((el) => {
       const [addr, type, scale, unit, offs] = el.dataset.fdv.split('|');
@@ -7822,32 +7852,34 @@
     const errs = fieldDevErrors(d), eth = d.conn === 'eth', simx = simDevOf(d);
     const sz = tdd ? Object.assign(T.tddIoSize(tdd), { requests: T.fieldStatusCount(d, tdd) }) : null;
     const scaledList = tdd ? T.fieldScaledPoints(d, tdd) : [];
-    const readPts = tdd ? T.fieldPointAddrs(d, tdd).filter((x) => x.area === 'I') : [];
+    const readPts = tdd ? T.fieldPointAddrs(d, tdd).filter((x) => x.area === 'I' && !Array.isArray(x.point.bits)) : [];
     const nScaled = scaledList.length;
-    const setScale = (pt, f, v) => mutate(() => {
+    const setScale = (pt, f, v) => changeField(d, () => {
       d.scaling = d.scaling || {};
       d.scaling[pt.name] = Object.assign(T.fieldScaleOf(d, pt), d.scaling[pt.name] || {}, { [f]: v });
-      syncFieldScale(d, master);
     });
     const numIn = (pt, f, cur, title) => h('input', { class: 'nv-sc', 'data-fsc': pt.name + '|' + f, value: String(cur).replace('.', ','), title,
       onchange: (e) => { const v = +String(e.target.value).trim().replace(',', '.'); if (!isFinite(v) || (f === 'mul' && v === 0)) { toast(f === 'mul' ? 'A szorzó szám legyen, és nem lehet 0.' : 'Az eltolás szám legyen.', 'err'); renderEditor(); return; } setScale(pt, f, v); } });
-    const setAddr = (f, v) => mutate(() => { d[f] = v ? (T.parseAddress(v) || { text: v }).text : ''; if (master) syncFieldScale(d, master); });
-    const setFlag = (f, v) => mutate(() => { if (v) d[f] = true; else delete d[f]; if (master) syncFieldScale(d, master); });
+    const setAddr = (f, v) => changeField(d, () => { d[f] = v ? (T.parseAddress(v) || { text: v }).text : ''; });
+    const setFlag = (f, v) => changeField(d, () => { if (v) d[f] = true; else delete d[f]; });
+    const station = !!(tdd && tdd.station);
     const addrIn = (f, ph) => h('input', { 'data-fdp': f, value: d[f] || '', placeholder: ph, title: d.autoAddr ? 'Automatikus címkiosztás: ütközéskor a Studio áthelyezi.' : 'Kézi cím: a Studio nem mozdítja el (ütközést a fordító jelzi).', onchange: (e) => setAddr(f, e.target.value.trim()) });
     box.append(h('h4', {}, `${d.name} – ${tdd ? tdd.name : 'ismeretlen eszköz'}`),
       h('div', { class: 'nv-pcols' },
         h('div', {},
           h('div', { class: 'devform' },
-            h('label', {}, 'Név'), h('input', { 'data-fdp': 'name', value: d.name, maxlength: 24, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } mutate(() => { renameHwConst(d.name, n); d.name = n; if (master) syncFieldScale(d, master); }); } }),
+            h('label', {}, 'Név'), h('input', { 'data-fdp': 'name', value: d.name, maxlength: 24, onchange: (e) => { const n = e.target.value.trim(); if (!n || !DEV_NAME_RE.test(n) || deviceNameTaken(n, d)) { toast('Érvénytelen vagy foglalt név.', 'err'); renderEditor(); return; } changeField(d, () => { renameHwConst(d.name, n); d.name = n; if (station && d.hostAuto) d.host = T.stationNameFor(n); }); } }),
             h('label', { title: 'A programban ezzel az azonosítóval hivatkozol az eszközre (rendszerállandó, HW_IO).' }, 'Hardverazonosító'), h('span', { id: 'nv-hwid' }, h('span', { class: 'mono' }, `${d.hwId || '–'}`), master ? h('button', { class: 'linkbtn', title: 'A PLC-változók Rendszerállandók füle', onclick: () => { activatePlc(master.id, true); S.tagsTab = 'sys'; openTab('tags'); } }, `"${T.hwConstName(d)}"`) : h('span', { class: 'hint' }, ' – a rendszerállandó bekötés után használható')),
             h('label', {}, 'Típus'), h('span', {}, tdd ? `${tdd.model}${tdd.vendor ? ' (' + tdd.vendor + ')' : ''} · leíró: ${tdd.id}` : d.tdd),
             h('label', {}, 'Hálózat'), h('select', { 'data-fdp': 'master', onchange: (e) => { const [id, c] = e.target.value.split('|'); if (id) connectField(d, plcById(id), c || 'rtu'); else disconnectField(d); } },
               h('option', { value: '', selected: !master }, 'nincs bekötve'), plcs().flatMap((p) => [h('option', { value: p.id, selected: master === p && !eth }, `${p.device.name} – RS485 (Modbus RTU)`)].concat(tdd && tdd.iface.tcp ? [h('option', { value: p.id + '|eth', selected: master === p && eth }, `${p.device.name} – Ethernet (Modbus TCP)`)] : []))),
-            eth ? h('label', { title: 'Az eszköz fix IP-címe. Ugyanezt kell beállítani az eszközön (a Gyakorlófalon az elem beállításai közt).' }, 'IP-cím') : null,
-            eth ? h('input', { 'data-fdp': 'ip', value: d.ip, placeholder: '192.168.0.11', onchange: (e) => { const v = e.target.value.trim(); if (!T.IPV4_RE.test(v)) { toast('Érvénytelen IP-cím.', 'err'); renderEditor(); return; } mutate(() => { d.ip = v; if (master) syncFieldScale(d, master); }); } }) : null,
+            eth ? h('label', { title: station ? 'Ezt a címet a PLC adja az állomásnak, amikor a neve alapján megtalálta. Az állomáson nem kell beállítani.' : 'Az eszköz fix IP-címe. Ugyanezt kell beállítani az eszközön (a Gyakorlófalon az elem beállításai közt).' }, station ? 'IP-cím (a PLC adja)' : 'IP-cím') : null,
+            eth ? h('input', { 'data-fdp': 'ip', value: d.ip, placeholder: '192.168.0.11', onchange: (e) => { const v = e.target.value.trim(); if (!T.IPV4_RE.test(v)) { toast('Érvénytelen IP-cím.', 'err'); renderEditor(); return; } changeField(d, () => { d.ip = v; }); } }) : null,
             eth ? null : h('label', { title: 'Az eszköz Modbus-címe a buszon. Gyárilag ' + (tdd ? tdd.iface.slave : 1) + ' – ha több egyforma eszköz van, előbb az eszközön kell átírni.' }, 'Slave-cím'),
             eth ? null : h('input', { 'data-fdp': 'slave', type: 'number', min: 1, max: 247, value: d.slave, onchange: (e) => set('slave', Math.max(1, Math.min(247, Math.round(+e.target.value) || 1))) }),
-            h('label', {}, 'Lekérdezés (ms)'), h('input', { 'data-fdp': 'periodMs', type: 'number', min: 50, max: 60000, step: 50, value: d.periodMs, onchange: (e) => set('periodMs', Math.max(50, Math.min(60000, Math.round(+e.target.value) || 1000))) }),
+            ...(station ? stationForm(d) : []),
+            h('label', {}, station ? 'Frissítési idő (ms)' : 'Lekérdezés (ms)'), h('input', { 'data-fdp': 'periodMs', type: 'number', min: 50, max: 60000, step: 50, value: d.periodMs, onchange: (e) => set('periodMs', Math.max(50, Math.min(60000, Math.round(+e.target.value) || 1000))) }),
+            ...(station ? stationWdRows(d) : []),
             sz && sz.iBytes ? h('label', { title: 'Az olvasott adatpontok egymás után, innen kezdve kerülnek az I-területre (mint a TIA I-címei).' }, `Bemeneti kezdőcím (${sz.iBytes} bájt)`) : null,
             sz && sz.iBytes ? addrIn('iAddr', '%IW20') : null,
             sz && sz.qBytes ? h('label', {}, `Kimeneti kezdőcím (${sz.qBytes} bájt)`) : null,
@@ -7863,10 +7895,12 @@
               h('div', { class: 'devform' },
                 fixAddrRow({ k: 'data-fdp', v: 'statusAddr' }, `Állapotbájt${sz && sz.requests > 1 ? 'ok' : ''}`, 'Lekérdezésenként egy bájt az I-területen', d.statusAddr, '%IB40', d.statusFix, (v) => setFlag('statusFix', v), (v) => setAddr('statusAddr', v)),
                 nScaled ? fixAddrRow({ k: 'data-fdp', v: 'scaleAddr' }, 'Skálázott értékek', 'Kezdőcím (%MD…), pontonként 4 bájt', d.scaleAddr, 'automatikus', d.scaleFix, (v) => setFlag('scaleFix', v), (v) => setAddr('scaleAddr', v)) : null)) : null),
+          station && master ? h('ul', { class: 'nv-errs nv-diag', 'data-stdiag': d.id }) : null,
           errs.length ? h('ul', { class: 'nv-errs' }, errs.map((e) => h('li', { class: e.err ? 'err' : 'warn' }, e.msg))) : master ? h('p', { class: 'ok-line' }, '✓ Rendben – a fordításkor ' + (sz ? sz.requests : 0) + ' Modbus-lekérdezés lesz belőle.') : null,
           h('div', { class: 'nv-btns' },
-            master ? h('button', { class: 'btn', id: 'nv-fd-assign', title: 'Egyszeri kiosztás: a bemeneti/kimeneti kezdőcímet és a rendszercímeket az első szabad helyre teszi.', onclick: () => mutate(() => { T.assignFieldAddrs(S.sol, master, d); syncFieldScale(d, master); }) }, 'Szabad címek kiosztása most') : null,
-            master ? h('button', { class: 'btn', id: 'nv-tags', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
+            master ? h('button', { class: 'btn', id: 'nv-fd-assign', title: 'Egyszeri kiosztás: a bemeneti/kimeneti kezdőcímet és a rendszercímeket az első szabad helyre teszi.', onclick: () => changeField(d, () => { T.assignFieldAddrs(S.sol, master, d); }) }, 'Szabad címek kiosztása most') : null,
+            master && station && eth ? h('button', { class: 'btn pri', id: 'nv-name-assign', title: 'Az állomásba beírja a projektben beállított eszköznevet. Enélkül a PLC nem találja meg.', onclick: () => stationNameDialog(d) }, 'Eszköznév kiosztása (online)…') : null,
+            master && !hasIoRows(tdd) ? h('button', { class: 'btn', id: 'nv-tags', title: 'Minden adatponthoz és állapotbithez felvesz egy PLC-változót, az eszköz nevéből képzett névvel.', onclick: () => { let n = 0; mutate(() => { n = addFieldTags(d, master); }); toast(n ? `${n} PLC-változó felvéve.` : 'A PLC-változók naprakészek.', 'ok'); } }, 'PLC-változók létrehozása') : null,
             tdd ? h('button', { class: 'btn', onclick: () => openTddEditor(tdd, true) }, 'Leíró megnyitása a szerkesztőben') : null,
             tdd && DEV_DOC[tdd.id] ? h('button', { class: 'btn', id: 'nv-komm-doc', title: 'Regiszterek, állapotszó, hibakódok, bekötés, és hogyan írj hozzá saját FB-t', onclick: () => openDoc('eszkozkomm', DEV_DOC[tdd.id]) }, 'Kommunikációs leírás…') : null,
             tdd && tdd.id === 'taltos-io-n' && !practice() ? h('button', { class: 'btn', id: 'nv-io-fw', title: 'A Táltos IO-N firmware az Arduino Unóra / Nanóra, USB-n (Arduino IDE nélkül).', onclick: () => ioFirmware(d) }, 'Firmware feltöltése (USB)…') : null,
@@ -7879,12 +7913,11 @@
             h('tbody', {}, T.fieldPointAddrs(d, tdd).map((x) => {
               const pt = x.point, sc = x.area === 'I' ? T.fieldScaleOf(d, pt) : null, sp = sc && sc.on ? scaledList.find((y) => y.index === x.index) : null;
               const shown = sp && sp.out ? sp.out : x.addr;
-              const tag = master && master.tags.find((t) => (T.parseAddress(t.addr) || {}).text === (T.parseAddress(shown) || {}).text);
               return h('tr', {}, h('td', {}, pt.label), h('td', { class: 'mono' }, `${String(pt.fc).padStart(2, '0')} · ${pt.reg}`), h('td', {}, sp ? pt.type + ' → Real' : pt.type),
                 h('td', { class: 'mono' }, master ? (sp && sp.out ? `${x.addr} → ${sp.out}` : x.addr) : '—'),
-                h('td', {}, tag ? '"' + tag.name + '"' : '—'),
+                h('td', {}, master && shown ? ioTagIn(master, shown, sp && sp.out ? 'Real' : pt.type) : '—'),
                 h('td', { class: 'mono', 'data-fdv': master ? `${x.addr}|${pt.type}|${sp ? sp.mul : 1}|${pt.unit}|${sp ? sp.off : 0}` : '' }, '—'));
-            }))),
+            }).concat(master ? T.fieldStatusAddrs(d, tdd).filter(Boolean).map((a, k, all) => h('tr', {}, h('td', { title: '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, 'Állapotbájt' + (all.length > 1 ? ' ' + (k + 1) : '')), h('td', {}, '—'), h('td', {}, 'Byte'), h('td', { class: 'mono' }, a), h('td', {}, ioTagIn(master, a, 'Byte')), h('td', { class: 'mono', 'data-fdv': `${a}|Byte|1||0` }, '—'))) : []))),
           readPts.length ? h('table', { class: 'grid nv-pts nv-scale', id: 'nv-scale' },
             h('thead', {}, h('tr', {}, h('th', { colspan: 2, title: 'A PLC minden ciklus elején, a program előtt kiszámolja: valós érték = nyers × szorzó + eltolás (Real, az M-területen). A PLC-változó ezt kapja, a nyers érték „_Nyers” végű változó lesz.' }, 'Skálázás (valós érték)'), h('th', {}, '× szorzó'), h('th', {}, '+ eltolás'))),
             h('tbody', {}, readPts.map((x) => {
@@ -7899,11 +7932,124 @@
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'power', checked: simx.power, onchange: (e) => { simx.power = e.target.checked; } }), ' 24 V táp'),
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-simin': 'en', checked: simx.en, onchange: (e) => { simx.en = e.target.checked; } }), simx.d.kind === 'io' ? ' Terhelési táp (2L+)' : ' Engedélyező jel (EN)'),
             simx.d.kind === 'io' ? h('div', { class: 'nv-di' }, h('span', {}, 'Bemenetek:'), Array.from({ length: 16 }, (_, k) => h('label', { class: 'chk', title: 'DI' + k }, h('input', { type: 'checkbox', 'data-simdi': k, checked: !!(simx.di >> k & 1), onchange: (e) => { simx.di = e.target.checked ? simx.di | 1 << k : simx.di & ~(1 << k); } }), ' ' + k))) : null,
+            simx.d.kind === 'io' ? h('label', { title: 'Zárlatos kimenet szimulálása' }, 'Zárlat: ', h('select', { 'data-simin': 'short', onchange: (e) => { simx.short = +e.target.value; } }, h('option', { value: 0 }, 'nincs'), Array.from({ length: 16 }, (_, k) => h('option', { value: 1 << k, selected: simx.short === 1 << k }, 'DQ' + k)))) : null,
             h('span', { 'data-simdev': d.id }, '')) : null,
           (tdd.blocks || []).length ? h('p', { class: 'hint', id: 'nv-blocks' }, h('b', {}, 'Funkcióblokk: '), tdd.blocks.map((b) => b.name).join(', '), ' – az Utasítások kártya „Eszközök funkcióblokkjai” csoportjából húzhatod a programba.') : null,
-          h('div', { class: 'nv-frames' }, h('b', {}, 'A PLC így kérdezi le: '), T.tddRequests(tdd).map((r) => eth ? h('code', { title: 'Modbus TCP: 2 bájt sorszám, 2 bájt protokoll (0), 2 bájt hossz, egységazonosító, utána ugyanaz a kérés, mint RS485-ön, CRC nélkül' }, '00 01 00 00 00 06 ' + T.modbusFrameHex(1, r.fc, r.reg, r.write ? 0 : r.qty).slice(0, -6)) : h('code', { title: `${d.slave} = slave-cím · ${String(r.fc).padStart(2, '0')} = funkció · ${r.reg} = kezdőregiszter · ${r.write ? 'érték' : r.qty + ' regiszter'} · utolsó két bájt = CRC` }, T.modbusFrameHex(d.slave, r.fc, r.reg, r.write ? 0 : r.qty)))),
-          tdd.specs.length ? h('div', { class: 'kv cat-specs' }, tdd.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])) : null) : null));
+          ...(hasIoRows(tdd) ? [advBox('fdm-' + d.id, 'Modbus-keretek, műszaki adatok', ...frames(d, tdd, eth))] : frames(d, tdd, eth))) : null),
+      tdd && master ? ioChannels(d, tdd, master) : null);
     return box;
+  }
+
+  // mintakeretek és adatlap
+  const frames = (d, tdd, eth) => [
+    h('div', { class: 'nv-frames' }, h('b', {}, 'A PLC így kérdezi le: '), T.tddRequests(tdd).map((r) => eth ? h('code', { title: 'Modbus TCP: 2 bájt sorszám, 2 bájt protokoll (0), 2 bájt hossz, egységazonosító, utána ugyanaz a kérés, mint RS485-ön, CRC nélkül' }, '00 01 00 00 00 06 ' + T.modbusFrameHex(1, r.fc, r.reg, r.write ? 0 : r.qty).slice(0, -6)) : h('code', { title: `${d.slave} = slave-cím · ${String(r.fc).padStart(2, '0')} = funkció · ${r.reg} = kezdőregiszter · ${r.write ? 'érték' : r.qty + ' regiszter'} · utolsó két bájt = CRC` }, T.modbusFrameHex(d.slave, r.fc, r.reg, r.write ? 0 : r.qty)))),
+    tdd.specs.length ? h('div', { class: 'kv cat-specs' }, tdd.specs.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)])) : null].filter(Boolean);
+
+  // ---- I/O-változók a hálózati nézetben (0.32.0) ----
+  // névmező egy I/O-címhez; Enter / Le: a következő csatorna, több soros beillesztés: a nevek lefelé töltődnek
+  function ioTagIn(plc, addr, type) {
+    const t = tagAt(plc, addr), key = (el) => [...$('#nv-props').querySelectorAll('[data-iot]')].indexOf(el);
+    const go = (el, by) => { const all = [...$('#nv-props').querySelectorAll('[data-iot]')], q = all[key(el) + by]; if (q) { q.focus(); q.select(); } else el.blur(); };
+    const put = (el, a, ty, v) => { let ok = true; mutate(() => { ok = setIoTag(plc, a, ty, v); }, { render: false }); const x = tagAt(plc, a); el.value = x ? x.name : ''; return ok; };
+    return h('input', { class: 'nv-iot', 'data-iot': addr, 'data-iotype': type, value: t ? t.name : '', placeholder: 'név', title: t && t.comment ? t.comment : `PLC-változó a(z) ${addr} címhez. Üresen hagyva nincs változó.`, 'aria-label': addr + ' PLC-változója', spellcheck: 'false',
+      onchange: (e) => put(e.target, addr, type, e.target.value),
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); go(e.target, 1); } else if (e.key === 'ArrowUp') { e.preventDefault(); go(e.target, -1); } else if (e.key === 'Escape') { const x = tagAt(plc, addr); e.target.value = x ? x.name : ''; } },
+      onpaste: (e) => {
+        const rows = String((e.clipboardData && e.clipboardData.getData('text')) || '').replace(/\r/g, '').replace(/\n+$/, '').split('\n'); if (rows.length < 2) return; e.preventDefault();
+        const tab = e.target.closest('tbody'), all = [...tab.querySelectorAll('[data-iot]')], at = all.indexOf(e.target);
+        mutate(() => rows.forEach((r, k) => { const el = all[at + k]; if (el) setIoTag(plc, el.dataset.iot, el.dataset.iotype, r.split('\t')[0]); }), { render: false });
+        all.forEach((el) => { const x = tagAt(plc, el.dataset.iot); el.value = x ? x.name : ''; });
+      } });
+  }
+  const isIoPoint = (tdd, pt) => Array.isArray(pt.bits) && pt.bits.length >= 8;
+  const hasIoRows = (tdd) => tdd.points.some((pt) => isIoPoint(tdd, pt));
+  // csatornánként egy sor: cím, PLC-változó, élő érték, állomásnál a csatorna beállítása is
+  function ioChannels(d, tdd, plc) {
+    const st = tdd.station ? T.stationOf(d) : null, setCh = (f, k, v) => mutate(() => { const c = T.stationOf(d); if (k < 0) c[f].fill(v); else c[f][k] = v; d.station = c; });
+    const opts = { delay: T.ST_DELAYS.map((x) => (x ? hu(x) + ' ms' : 'nincs')), stop: T.ST_STOP };
+    const pick = (f, k, cur) => h('select', { 'data-stch': f + '|' + k, onchange: (e) => { if (e.target.value !== '') setCh(f, k, +e.target.value); } }, k < 0 && cur < 0 ? h('option', { value: '', selected: true }, 'csatornánként eltérő') : null, opts[f].map((t, i) => h('option', { value: i, selected: i === cur }, t)));
+    const table = (x) => {
+      const a = T.parseAddress(x.addr); if (!a) return null; const pt = x.point, f = !st ? '' : x.area === 'Q' ? 'stop' : isIoPoint(tdd, pt) ? 'delay' : '', all = f && st[f].every((v) => v === st[f][0]) ? st[f][0] : -1;
+      return h('table', { class: 'grid nv-pts nv-ch', 'data-ioch': pt.name },
+        h('thead', {}, h('tr', {}, h('th', {}, x.area === 'Q' ? 'Kimenet' : isIoPoint(tdd, pt) ? 'Bemenet' : pt.label), h('th', {}, 'Cím'), h('th', {}, 'PLC-változó'), f ? h('th', { title: f === 'stop' ? 'Mit tegyen a kimenet, ha a PLC STOP-ba megy, vagy megszakad a kapcsolat' : 'Ennél rövidebb jelet a bemenet nem vesz észre (zavar- és pergésszűrés)' }, f === 'stop' ? 'Reakció CPU STOP-ra' : 'Bemeneti késleltetés') : null, h('th', {}, 'Érték'))),
+        h('tbody', {}, f ? h('tr', { class: 'nv-all' }, h('td', { colspan: 3 }, 'Minden csatorna'), h('td', {}, pick(f, -1, all)), h('td', {})) : null,
+          pt.bits.map((bn, k) => { if (!bn) return null; const ad = `%${x.area}${a.offset + (k >> 3)}.${k & 7}`; return h('tr', {}, h('td', {}, bn), h('td', { class: 'mono' }, ad), h('td', {}, ioTagIn(plc, ad, 'Bool')), f ? h('td', {}, pick(f, k, st[f][k])) : null, h('td', { class: 'mono', 'data-fdv': `${ad}|Bool|1||0` }, '—')); })));
+    };
+    const pts = T.fieldPointAddrs(d, tdd).filter((x) => Array.isArray(x.point.bits) && x.point.type === 'Word' && x.addr), io = pts.filter((x) => isIoPoint(tdd, x.point)), rest = pts.filter((x) => io.indexOf(x) < 0);
+    return h('div', {}, io.length ? h('h4', { class: 'nv-ioh' }, 'I/O-változók') : null, io.length ? h('p', { class: 'hint' }, 'Annak a csatornának adj nevet, amelyiket használod: ebből lesz a PLC-változó, és ugyanaz jelenik meg a PLC-változók táblájában. Több nevet táblázatkezelőből egyszerre is beilleszthetsz.') : null, io.length ? h('div', { class: 'nv-iot2' }, io.map(table)) : null,
+      rest.length ? advBox('fdb-' + d.id, 'Állapotbitek', h('div', { class: 'nv-iot2' }, rest.map(table))) : null);
+  }
+  const hu = (v) => String(v).replace('.', ',');
+  // ---- Távoli I/O-állomás: eszköznév, felügyelet, diagnosztika ----
+  function stationForm(d) {
+    if (d.conn !== 'eth') return [];
+    return [h('label', { title: 'A PLC a hálózaton ezen a néven keresi az állomást. A nevet az állomásba is be kell írni: „Eszköznév kiosztása (online)…”.' }, 'Eszköznév'),
+      h('span', { class: 'nif-name' }, h('input', { 'data-fdp': 'host', value: d.host, maxlength: 32, disabled: !!d.hostAuto, onchange: (e) => { const v = e.target.value.trim().toLowerCase(); if (!T.HOST_RE.test(v)) { toast('Az eszköznévben kisbetű, szám és kötőjel lehet, legfeljebb 32 karakter.', 'err'); renderEditor(); return; } mutate(() => { d.host = v; }); } }),
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-fdp': 'hostAuto', checked: !!d.hostAuto, onchange: (e) => mutate(() => { d.hostAuto = e.target.checked; if (d.hostAuto) d.host = T.stationNameFor(d.name); }) }), ' az eszköz nevéből'))];
+  }
+  function stationWdRows(d) {
+    const c = T.stationOf(d), set = (f, v) => mutate(() => { d.station = Object.assign(T.stationOf(d), { [f]: v }); }), wd = T.stationWdMs(d), raw = d.periodMs * c.miss;
+    return [h('label', { title: 'Ennyi egymás utáni frissítés maradhat el, mielőtt az állomás és a PLC is kiesettnek veszi a kapcsolatot.' }, 'Elfogadott kimaradó frissítés'), h('input', { 'data-fdp': 'miss', type: 'number', min: 1, max: 255, value: c.miss, onchange: (e) => set('miss', Math.max(1, Math.min(255, Math.round(+e.target.value) || 3))) }),
+      h('label', { title: 'Frissítési idő × elfogadott kimaradó frissítés. Ha ennyi ideig nincs kapcsolat, a kimenetek a beállított STOP-reakciót veszik fel, a bemenetek a PLC-ben 0-k.' }, 'Felügyeleti idő'), h('span', { 'data-fdaddr': 'wd' }, `${wd} ms` + (raw < wd ? ` (a szimulációban legalább ${T.ST_WD_MIN} ms)` : '')),
+      h('label', { title: 'A bejelölt hibát az állomás jelenti: látszik a hálózati nézetben és a naplóban. Alapból ki van kapcsolva.' }, 'Diagnosztika'), h('span', { class: 'nv-dg' }, T.ST_DIAG.map((t, k) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'data-stdg': k, checked: c.diag[k], onchange: (e) => { const g = c.diag.slice(); g[k] = e.target.checked; set('diag', g); } }), ' ' + t)))];
+  }
+  // a PLC hálózatán most elérhető állomások: a Táltos Gyár gépén lévők, nélküle a Studio szimulált állomásai
+  function stationsOn(plcId) {
+    const l = GY && GY.linkOf(plcId), g = l && l.stations;
+    if (g && (g.length || fieldDevs().some((d) => d.master === plcId && gyarDrives(d)))) return g.map((x) => Object.assign({ gyar: true }, x));
+    return fieldDevs().filter((d) => d.master === plcId && d.phys && T.findTdd(S.sol, d.tdd).station).map((d) => {
+      const x = simDevOf(d), v = x.d; return { id: d.id, label: d.name, eth: d.conn === 'eth', slave: +d.slave, mac: d.phys.mac, name: d.phys.name, type: T.findTdd(S.sol, d.tdd).model, ip: v.ip, power: x.power, en: x.en, short: v.short, diag: v.par ? v.par.diag : [false, false] };
+    });
+  }
+  const stationOn = (d) => stationsOn(d.master).find((x) => x.power && x.eth === (d.conn === 'eth') && (x.eth ? x.name === d.host || (x.legacy && !x.name && x.ip === d.ip) : x.slave === +d.slave)) || null;
+  // az állomás hibái a letöltött konfiguráció szerint; null = nincs mit mondani (nem fut szimulátor, még nincs adat)
+  function stationProblems(d) {
+    const sim = d.master && S.target === 'sim' && S.sims[d.master], tdd = T.findTdd(S.sol, d.tdd), a = tdd && T.parseAddress(T.fieldStatusAddrs(d, tdd)[0] || '');
+    if (!sim || !sim.vm || !sim.vm.header || !a || !(sim.vm.header.stations || []).some((x) => (d.conn === 'eth' ? x.eth && x.ip === d.ip : !x.eth && x.unit === +d.slave))) return null;
+    const v = sim.vm.mem[0][a.offset]; if (v === 0xFF) return null; const x = stationOn(d);
+    if (v) return [d.conn === 'eth' && !x ? `Nem érhető el: nincs „${d.host}” nevű, bekapcsolt állomás a hálózaton. Ellenőrizd a tápját, és oszd ki neki az eszköznevet.` : `Nem érhető el (${T.mbStatusText(v)}). Ellenőrizd a tápot és a kábelt.`];
+    if (!x) return []; const out = [], dq = Array.from({ length: 16 }, (_, k) => k).filter((k) => x.short >> k & 1);
+    if (x.diag[0] && !x.en) out.push('Nincs terhelési táp (2L+): a kimenetek feszültségmentesek.');
+    if (x.diag[1] && dq.length) out.push(`Zárlat a kimeneten: ${dq.map((k) => 'DQ' + k).join(', ')}.`);
+    return out;
+  }
+  // hiba megjelenése és megszűnése a naplóba (fél másodpercenként)
+  const stationSaid = new Map();
+  function stationWatch() {
+    if (!S.sol) return;
+    for (const d of fieldDevs()) {
+      const tdd = T.findTdd(S.sol, d.tdd); if (!tdd || !tdd.station) continue;
+      const p = stationProblems(d), was = stationSaid.get(d.id) || ''; if (!p) { stationSaid.delete(d.id); continue; }
+      const now = p.join(' '); if (now === was) continue; stationSaid.set(d.id, now);
+      log(now ? 'err' : 'ok', `${d.name}: ${now || 'a hiba megszűnt, az állomás rendben működik.'}`);
+    }
+  }
+  function flashStation(plcId, x) { if (x.gyar) GY.station(plcId, x.id, 'flash'); else { const d = fieldById(x.id); if (d) simDevOf(d).flash = performance.now() + 4000; } }
+  function nameStation(plcId, x, name) { if (x.gyar) GY.station(plcId, x.id, 'name', name); else { const d = fieldById(x.id); if (d) mutate(() => { d.phys.name = name; }); } }
+  // Eszköznév kiosztása: a projektben beállított név beírása a hálózaton talált állomásba
+  async function stationNameDialog(dev) {
+    const plcId = dev.master, list = fieldDevs().filter((d) => d.master === plcId && d.conn === 'eth' && (T.findTdd(S.sol, d.tdd) || {}).station);
+    let cur = dev, picked = null, sig = null; const body = h('tbody', {}), info = h('p', { class: 'hint', id: 'sn-info' });
+    const btn = (id, t, f, cls) => h('button', { class: 'btn ' + (cls || ''), id, onclick: f }, t), sel = () => stationsOn(plcId).find((x) => x.eth && x.power && x.id === picked);
+    const bFlash = btn('sn-flash', 'LED villogtatása', () => { const x = sel(); if (x) flashStation(plcId, x); }), bClear = btn('sn-clear', 'Név törlése', () => { const x = sel(); if (x) { nameStation(plcId, x, ''); draw(); } }),
+      bSet = btn('sn-assign', 'Név kiosztása', () => {
+        const x = sel(); if (!x) return; const twin = stationsOn(plcId).find((y) => y !== x && y.eth && y.power && y.id !== x.id && y.name === cur.host);
+        if (twin) { toast(`Ezt a nevet már egy másik állomás viseli (${twin.label}, ${twin.mac}). Előbb annak töröld a nevét.`, 'err', 7000); return; }
+        nameStation(plcId, x, cur.host); log('ok', `Eszköznév kiosztva: ${cur.host} → ${x.label} (${x.mac}).`); draw();
+      }, 'pri');
+    const draw = () => {
+      const all = stationsOn(plcId).filter((x) => x.eth && x.power), state = (x) => (x.name === cur.host ? 'ez az állomás, rendben' : !x.name ? 'nincs eszközneve' : list.some((d) => d.host === x.name) ? 'másik beállított állomás' : 'a projektben nem szereplő név');
+      if (!all.some((x) => x.id === picked)) picked = null;
+      const now = JSON.stringify([cur.id, cur.host, picked, all.map((x) => [x.id, x.name, x.ip, x.mac, x.label])]); if (now === sig) return; sig = now; body.innerHTML = '';
+      body.append(...(all.length ? all.map((x) => h('tr', { 'data-sn': x.id, class: x.id === picked ? 'on' : '', onclick: () => { picked = x.id; draw(); } }, h('td', {}, h('input', { type: 'radio', name: 'sn-pick', checked: x.id === picked, 'aria-label': x.label })), h('td', { class: 'mono' }, x.name || '—'), h('td', { class: 'mono' }, x.ip || '0.0.0.0'), h('td', { class: 'mono' }, x.mac), h('td', {}, x.type), h('td', {}, x.label), h('td', {}, state(x))))
+        : [h('tr', {}, h('td', { colspan: 7, class: 'hint' }, 'Most egyetlen állomás sem érhető el. Adj neki 24 V-ot, és kösd a hálózatra.'))]));
+      for (const b of [bFlash, bClear, bSet]) b.disabled = !picked;
+      info.textContent = all.some((x) => x.gyar) ? 'Az állomások a Táltos Gyár gépén vannak. A LED villogtatásával megkeresheted, melyik melyik.' : 'A Studio saját szimulált állomásai. Ha a Táltos Gyár hajtja a gépet, az ott lévők látszanak itt.';
+    };
+    const form = h('div', { class: 'devform' }, h('label', {}, 'Beállított állomás'), h('select', { id: 'sn-dev', onchange: (e) => { cur = fieldById(e.target.value); $('#sn-name').textContent = cur.host; draw(); } }, list.map((d) => h('option', { value: d.id, selected: d === dev }, d.name))), h('label', {}, 'Eszköznév'), h('b', { class: 'mono', id: 'sn-name' }, cur.host));
+    draw(); const timer = setInterval(draw, 400);
+    try { await modal('Eszköznév kiosztása (online)', h('div', {}, form, h('h4', {}, 'Elérhető állomások a hálózaton'), h('table', { class: 'grid', id: 'sn-tab' }, h('thead', {}, h('tr', {}, ['', 'Eszköznév', 'IP-cím', 'MAC-cím', 'Típus', 'Hol van', 'Állapot'].map((t) => h('th', {}, t)))), body), info, h('div', { class: 'nv-btns' }, bFlash, bClear, bSet)), [{ label: 'Bezárás', value: 1 }], { width: '860px' }); } finally { clearInterval(timer); }
+    renderEditor();
   }
 
   // HMI-panel tulajdonságai (az ipari analógia a feliratokban: eszköznév, frissítési idő, felügyeleti idő, elvárt konfiguráció)

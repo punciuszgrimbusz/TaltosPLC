@@ -1,6 +1,6 @@
 {
   "name": "taltos-gyar",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Táltos Gyár – voxeles folyamatszimulátor PLC-programok kipróbálásához",
   "license": "MIT",
   "private": true,

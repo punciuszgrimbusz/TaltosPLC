@@ -41,6 +41,7 @@ export class StudioLink {
     else if (this.cur && m.sid === this.cur.sid && m.plc === this.cur.plc.id) {
       if (m.t === 'out' && this.active) { this.q = m.q; this.got = m.seq; this.outAt = this.now(); this.set(m.state); }
       else if (m.t === 'busy') this.set('FOGLALT');
+      else if (m.t === 'station') { if (this.on.station) this.on.station(String(m.id), m.op, String(m.name || '')); }
       else if (m.t === 'hmi' && this.hmiFn.has(m.cid)) this.hmiFn.get(m.cid)(m);
     }
   }
@@ -83,6 +84,8 @@ export class StudioLink {
     if (!this.active) return;
     if (this.state !== 'KERES' && this.state !== 'FOGLALT' && t - this.outAt > LOST) this.lose();
     if (!running) this.begin();
+    // a gép távoli I/O-állomásai: a Studio ebből mutatja az elérhetőket és a hibáikat
+    if (this.cur && t - (this.stAt || -1e9) > 400) { this.stAt = t; const list = running && this.on.stations ? this.on.stations() : []; if (list.length || this.stN) this.send({ t: 'stations', sid: this.cur.sid, plc: this.cur.plc.id, list }); this.stN = list.length; }
     if (t - this.sentAt > 200) this.flush();
   }
   close() { this.send({ t: 'bye' }); if (this.ch) this.ch.close(); }

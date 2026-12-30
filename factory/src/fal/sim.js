@@ -24,7 +24,7 @@ const magnet = (it, cyl, x) => Math.abs(it.u - (x - cyl.p.stroke / 2)) <= 6;
 export function strokeRange(it, cyl) { let a = null, b = null; for (let x = 0; x <= cyl.p.stroke; x += 2) if (PARTS[it.type].host ? magnet(it, cyl, x) : sees(it, camAt(cyl, x))) { if (a === null) a = x; b = x; } return a === null ? null : [a, b]; }
 export const SMOKE = 0.35, STUTTER = 0.08;               // összekötött +24 V-nál ekkora eséllyel füstöl le egy táp bekapcsoláskor; földhuroknál ennyi buszkérés marad válasz nélkül
 export class WallSim {
-  constructor(doc) { this.rnd = Math.random; this.burnt = new Set(); this.pairs = null; this.doc = doc; this.ms = 0; this.st = new Map(); this.p = new Map(); this.plc = null; this.sounds = []; this.loose = null; this.room = new Room(doc.room); this.bus = new Map(); this.busAt = new Map(); this.rebuild(); }
+  constructor(doc) { this.rnd = Math.random; this.burnt = new Set(); this.pairs = null; this.doc = doc; this.ms = 0; this.st = new Map(); this.p = new Map(); this.plc = null; this.sounds = []; this.loose = null; this.room = new Room(doc.room); this.bus = new Map(); this.busAt = new Map(); this.okAt = new Map(); this.rebuild(); }
   // a kapcsolás (elemek, kábelek) változása után; az állapotok és a nyomások megmaradnak
   rebuild() {
     const doc = this.doc, old = this.st; this.st = new Map();
@@ -174,15 +174,27 @@ export class WallSim {
       if (!Array.isArray(r)) return 0x80 | r;
       r.forEach((v, k) => { const o = q.off + 2 * k; if (o < 63) this.bus.set(o, v >> 8).set(o + 1, v & 255); }); return 0;
     };
+    // a távoli I/O-állomás a letöltött beállításaival él; kiesésekor a felügyeleti idő után a bemenetei 0-nak olvasódnak
+    const list = (m && m.stations) || [], lost = (k, stn, items, r) => { if (!stn) return; if (!r) this.okAt.set(k, this.ms); else if (r !== null && this.ms - (this.okAt.get(k) || 0) >= stn.wd) for (const q of items) if (q.fc === 3 || q.fc === 4) for (let o = q.off; o < Math.min(64, q.off + 2 * q.qty); o++) this.bus.set(o, 0); }, run = c.state === 'RUN';
     if (rtu) m.items.forEach((q, i) => {
       if (!due('r' + i, q.per)) return; const on = plc.power ? devs.filter((s) => s.it.p.slave === q.slave && !this.busWhy(s, plc, m)) : [];
-      for (const s of on) heard(s, 'RS485'); const r = this.loop && on.length && this.rnd() < STUTTER ? 1 + (this.rnd() < 0.5) : on.length === 1 ? ask(on[0], q) : on.length ? 2 : 1; if (r !== null) status(q.st, r);
+      for (const s of on) heard(s, 'RS485'); const stn = list.find((x) => !x.eth && x.unit === q.slave); if (stn && on.length === 1 && on[0].d.ios) T.stationPrep(on[0].dev, stn, run);
+      const r = this.loop && on.length && this.rnd() < STUTTER ? 1 + (this.rnd() < 0.5) : on.length === 1 ? ask(on[0], q) : on.length ? 2 : 1; if (r !== null) status(q.st, r); lost('r' + q.slave, stn, [q], r);
     });
     if (tcp) m.tcp.forEach((l, i) => {
-      if (!due('t' + i, l.per)) return; const on = plc.power ? devs.filter((s) => s.d.sim && s.it.p.ip === l.ip && !this.ethWhy(s, plc)) : []; let r = on.length === 1 ? 0 : 1;
-      if (!r) { heard(on[0], 'Ethernet'); for (const q of l.items) { r = ask(on[0], q) || 0; if (r) break; } } status(l.st, r);
+      if (!due('t' + i, l.per)) return; const stn = list.find((x) => x.eth && x.ip === l.ip), on = plc.power ? devs.filter((s) => s.d.sim && (s.d.ios && stn ? this.named(s.it.p, stn) : s.it.p.ip === l.ip) && !this.ethWhy(s, plc)) : []; let r = on.length === 1 ? 0 : 1;
+      if (!r) { heard(on[0], 'Ethernet'); if (stn && on[0].d.ios) T.stationPrep(on[0].dev, stn, run); for (const q of l.items) { r = ask(on[0], q) || 0; if (r) break; } } status(l.st, r); lost('t' + i, stn, l.items, r);
     });
   }
+  // ezt az állomást keresi-e a PLC: a neve számít; a 0.25 előtti gépek névtelen állomása (regi) az IP-címe szerint felel, amíg nevet nem kap
+  named(p, stn) { return p.nev ? p.nev === stn.host : !!p.regi && p.ip === stn.ip; }
+  // a PLC-ről elérhető távoli I/O-állomások, a Studio „Eszköznév kiosztása” ablakának
+  stations() {
+    const plc = [...this.st.values()].find((s) => s.it.type === 'plc'), m = this.plc && this.plc.modbus, out = []; if (!plc || !plc.power) return out;
+    for (const s of this.st.values()) if (s.d.ios) { const eth = !this.ethWhy(s, plc), p = s.it.p, d = s.dev; if (eth || !this.busWhy(s, plc, m)) out.push({ id: s.it.id, label: s.it.name, eth, slave: p.slave, mac: T.macOf(s.it.id), name: p.nev, legacy: !!p.regi, type: d.id === 'taltos-sim-io' ? 'SIM-IO' : d.id, ip: d.ip || (p.regi && !p.nev ? p.ip : ''), power: d.power, en: d.en, short: d.short, diag: d.par ? d.par.diag : [false, false] }); }
+    return out;
+  }
+  flash(id) { const s = this.st.get(id); if (s && s.d.ios) s.flash = 5; }
   // miért nem felel az eszköz a buszon ('' = felel): RS485, illetve Ethernet
   busWhy(s, plc, m) { return !s.el.P ? 'nem kap 24 V-ot' : this.rtuWhy(s.it, plc.it) || (m && m.baud && +s.it.p.baud !== m.baud ? `a sebessége ${s.it.p.baud} baud, a PLC buszáé ${m.baud} baud` : ''); }
   ethWhy(s, plc) { return !s.el.P ? 'nem kap 24 V-ot' : !/^sim/.test(plc.it.p.cpu) ? 'ennek a PLC-nek nincs Ethernet-portja a vezérlőkhöz. Válaszd a Táltos SIM típust, vagy kösd be RS485-ön' : this.netWhy(s.it, plc.it); }
@@ -192,7 +204,7 @@ export class WallSim {
     for (const s of this.st.values()) {
       const q = s.it.p; if (s.d.room === 'heat') rated += q.w; if (s.d.sim === 'heat') rated += q.max;
       if (s.d.room && s.el.K) sum[s.d.room] += { heat: q.w, mist: q.g, vent: q.q }[s.d.room];
-      if (s.d.sim === 'io') { let di = 0; s.d.ios.I.forEach((k, n) => { const v = s.el.P && s.v(k) === 1 && this.same(s.it.id + '.' + k, s.it.id + '.' + s.d.zero); s.i[k] = v; if (v) di |= 1 << n; }); T.simDevStep(s.dev, DT, { power: s.el.P, en: s.el.E, di, short: !!s.ovl }); continue; }
+      if (s.d.sim === 'io') { let di = 0; s.d.ios.I.forEach((k, n) => { const v = s.el.P && s.v(k) === 1 && this.same(s.it.id + '.' + k, s.it.id + '.' + s.d.zero); s.i[k] = v; if (v) di |= 1 << n; }); T.simDevStep(s.dev, DT, { power: s.el.P, en: s.el.E, di, short: s.ovl ? 1 << s.d.ios.Q.indexOf(s.ovl) : 0 }); continue; }
       if (s.d.sim) { s.dev.rated = q.max; const heat = s.d.sim === 'heat'; T.simDevStep(s.dev, DT, { power: s.el.P, en: s.el.E, local: q.vez === 'helyi', hot: heat && R.oil >= HOT, cool: !heat || R.oil < COOL }); sum[s.d.sim] += s.dev.out; }
     }
     Object.assign(this, sum); R.step(DT, p, sum.heat, sum.mist, sum.vent, rated); const k = Math.min(1, DT * p.speed / 20);
@@ -290,10 +302,11 @@ export class WallSim {
         const plc = [...this.st.values()].find((x) => x.it.type === 'plc'), m = this.plc && this.plc.modbus, rs = has(it.id, 'RS'), nt = has(it.id, 'NET'), p = it.p, low = (w) => w[0].toLowerCase() + w.slice(1);
         if (d.ios) { if (d.ios.Q.some((k) => has(it.id, k.split('.')[0])) && !s.el.E) add(it.id, `${it.name}: a kimeneteknek nincs terhelési tápja (2L+).`, true); } else if (!has(it.id, 'EN')) miss.push('EN (engedélyező jel, 24 V)'); if (s.dev.trip && !d.ios) add(it.id, `${it.name}: túlmelegedett, ezért letiltott. ${COOL} °C alatti olajnál magától újra indulhat.`, true);
         if (p.vez !== 'helyi') {
-          const wr = rs && plc && s.el.P ? this.busWhy(s, plc, m) : '', wn = nt && plc && s.el.P ? this.ethWhy(s, plc) : '', okR = rs && !wr, okN = nt && !wn, two = (f) => doc.items.find((x) => x !== it && f(x) && (PARTS[x.type].regs || PARTS[x.type].sim)), a = okR && two((x) => x.p.slave === p.slave && has(x.id, 'RS')), b = okN && two((x) => x.p.ip === p.ip && has(x.id, 'NET'));
+          const wr = rs && plc && s.el.P ? this.busWhy(s, plc, m) : '', wn = nt && plc && s.el.P ? this.ethWhy(s, plc) : '', okR = rs && !wr, okN = nt && !wn, two = (f) => doc.items.find((x) => x !== it && f(x) && (PARTS[x.type].regs || PARTS[x.type].sim)), a = okR && two((x) => x.p.slave === p.slave && has(x.id, 'RS')), ios = d.ios, b = okN && two((x) => has(x.id, 'NET') && (ios ? p.nev && x.p.nev === p.nev : x.p.ip === p.ip)), byName = okN && ios && !(p.regi && !p.nev);
           if (!rs && !nt) miss.push('RS485- vagy hálózati kábel a PLC-hez'); else if (!okR && !okN) add(it.id, `${it.name}: ${low(wn || wr)}.`, true);
-          else if (a) add(it.id, `${it.name} és ${a.name}: ugyanaz a slave-címük (${p.slave}). Egy buszon minden eszköznek saját cím kell.`, true); else if (b) add(it.id, `${it.name} és ${b.name}: ugyanaz az IP-címük (${p.ip}). Minden eszköznek saját cím kell.`, true);
-          else if (plc && this.plc && s.el.P && plc.power && !(m && ((okR && m.items.some((q) => q.slave === p.slave)) || (okN && (m.tcp || []).some((q) => q.ip === p.ip))))) add(it.id, `${it.name}: a PLC-be töltött program nem kérdezi ${[okN && `a(z) ${p.ip} IP-címet`, okR && `a(z) ${p.slave}. slave-címet`].filter(Boolean).join(', sem ')}. Vedd fel az eszközt a Studióban (Eszközök és hálózatok), és töltsd le újra.`);
+          else if (a) add(it.id, `${it.name} és ${a.name}: ugyanaz a slave-címük (${p.slave}). Egy buszon minden eszköznek saját cím kell.`, true); else if (b) add(it.id, ios ? `${it.name} és ${b.name}: ugyanaz az eszköznevük (${p.nev}). A hálózaton minden állomásnak saját név kell.` : `${it.name} és ${b.name}: ugyanaz az IP-címük (${p.ip}). Minden eszköznek saját cím kell.`, true);
+          else if (byName && !okR && !p.nev) add(it.id, `${it.name}: nincs eszközneve, ezért a PLC nem találja. A Studióban az állomás tulajdonságainál: Eszköznév kiosztása (online).`, true);
+          else if (plc && this.plc && s.el.P && plc.power && !(m && ((okR && m.items.some((q) => q.slave === p.slave)) || (okN && (byName ? (m.stations || []).some((q) => q.eth && q.host === p.nev) : (m.tcp || []).some((q) => q.ip === p.ip)))))) add(it.id, `${it.name}: a PLC-be töltött program nem kérdezi ${[okN && (byName ? `a(z) „${p.nev}” nevű állomást` : `a(z) ${p.ip} IP-címet`), okR && `a(z) ${p.slave}. slave-címet`].filter(Boolean).join(', sem ')}. Vedd fel az eszközt a Studióban (Eszközök és hálózatok), és töltsd le újra.`);
         }
       }
       if (it.type === 'm12sziget' && !has(it.id, 'X0')) add(it.id, `${it.name}: nincs kábel a gyűjtő aljzatban (X0).`); else if (d.feed) { const [l, m] = d.feed(it.p), bad = s.v(l) !== 1 || s.v(m) !== 0, lo = d.central && !it.p.auto && it.type !== 'm12sziget' ? ['L+', 'M'].filter((k) => !has(it.id, k)) : []; if (lo.length && ((sup && sup.sw.be && !this.short) ? bad : lo.length < 2 || !has(it.id, 'X'))) miss.push(lo.join(' és ') + ' (központi 24 V)'); else if (bad && sup && sup.sw.be && !this.short) add(it.id, `${it.name}: nem kap 24 V-ot${s.v(m) === 0 ? ' (az L+ hiányzik)' : s.v(l) === 1 ? ' (az M hiányzik)' : ''}.`, true); }

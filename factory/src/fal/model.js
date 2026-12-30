@@ -22,9 +22,10 @@ export function normParams(type, p) {
   const out = defaults(type);
   for (const d of PARTS[type].params) {
     const v = p && p[d.key]; if (v === undefined || v === '' || v === null) continue;
-    if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'ip') { if (T.IPV4_RE.test(String(v).trim())) out[d.key] = String(v).trim(); } else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (d.kind === 'text') out[d.key] = String(v).replace(/\s+/g, ' ').trim().slice(0, d.max) || d.def; else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
+    if (d.kind === 'hmi') out[d.key] = String(v).slice(0, 60); else if (d.kind === 'ip') { if (T.IPV4_RE.test(String(v).trim())) out[d.key] = String(v).trim(); } else if (d.kind === 'num') { const n = +v; if (Number.isFinite(n)) out[d.key] = Math.min(d.max, Math.max(d.min, Math.round(Math.round((n - d.min) / d.step) * d.step * 1000 + d.min * 1000) / 1000)); } else if (d.host) { const t = String(v).trim().toLowerCase(); if (T.HOST_RE.test(t)) out[d.key] = t; } else if (d.kind === 'text') out[d.key] = String(v).replace(/\s+/g, ' ').trim().slice(0, d.max) || d.def; else if (Object.hasOwn(d.options, v)) out[d.key] = String(v);
   }
   if (p && p.nagy && PARTS[type].big) out.nagy = true;
+  if (p && p.regi && PARTS[type].ios) out.regi = true;                       // a 0.25 előtti gépek állomása: név nélkül az IP-címe szerint érhető el
   if (p && p.auto && PARTS[type].central) out.auto = true; return out;      // a 0.22 előtti gépekben a szigetek bekötés nélkül is megkapták a szekrény 24 V-ját: ott ez megmarad
 }
 // saját feliratok: note = az elem fölötti címke, tags = az aljzatok felirata
@@ -45,6 +46,7 @@ export function normalizeDoc(s, field, boards) {
   if (+s.version > 1) throw new Error('Ezt a gyakorlófalat a Táltos Gyár újabb változata mentette. Frissítsd a programot.');
   const out = createDoc(String(s.name || 'Gyakorlófal')), ids = new Set(); if (field) out.field = field; if (boards) out.boards = boards;
   for (const j of s.items) {
+    if (j && PARTS[j.type] && PARTS[j.type].ios && j.p && j.p.nev === undefined) j.p = Object.assign({}, j.p, { regi: true });
     const i = j && j.type === 'idorele' && j.p && j.p.mode === 'ki' ? Object.assign({}, j, { type: 'idoreleki' }) : j;   // 0.6.0-ig egy elem volt, választható működéssel
     if (!i || !Object.keys(PARTS).includes(i.type) || (PARTS[i.type].mester && !field) || (PARTS[i.type].max && !(field && PARTS[i.type].many) && out.items.filter((x) => x.type === i.type).length >= PARTS[i.type].max)) continue;
     if (!boardOf(out, num(i.x, 0))) continue; const id = i.id && !ids.has(String(i.id)) ? String(i.id) : newId('i'); ids.add(id);
@@ -282,7 +284,7 @@ export function wallIo(doc, of) {
 export function bindField(sol, plc, item, conn) {
   const nm = item.name.replace(/[^A-Za-z0-9_]/g, '_'), used = sol.devices.some((q) => String(q.type === 'plc' ? q.device.name : q.name).toLowerCase() === nm.toLowerCase());
   const d = T.createFieldDevice(sol, T.findTdd(sol, PARTS[item.type].tdd), used ? T.uniqueDeviceName(sol, nm) : nm); d.master = plc.id; d.slave = item.p.slave; d.conn = conn;
-  if (conn === 'eth') { const n = plc.device.netIf = T.netIfOf(plc.device); n.medium = 'eth'; if (!T.subnetById(sol, n.subnet)) n.subnet = T.addSubnet(sol).id; d.ip = item.p.ip; } else plc.device.modbus = Object.assign(T.modbusDefaults(plc.device.profile), plc.device.modbus, { enabled: true });
+  if (conn === 'eth') { const n = plc.device.netIf = T.netIfOf(plc.device); n.medium = 'eth'; if (!T.subnetById(sol, n.subnet)) n.subnet = T.addSubnet(sol).id; let ip = item.p.ip; if (d.station) { while (sol.devices.some((q) => q.ip === ip || (q.type === 'plc' && T.netIfOf(q.device).ip === ip))) ip = ip.replace(/\d+$/, (x) => (+x % 254) + 1); d.host = item.p.nev || d.host; d.hostAuto = d.host === T.stationNameFor(d.name); d.phys.name = d.host; } d.ip = ip; } else plc.device.modbus = Object.assign(T.modbusDefaults(plc.device.profile), plc.device.modbus, { enabled: true });
   sol.devices.push(d); T.assignFieldAddrs(sol, plc, d); return d;
 }
 // a falon lévő switchek a projektbe, a PLC alhálózatába
@@ -299,8 +301,11 @@ export function exportWall(doc) {
   const cpu = !doc.plc && devs.some((d) => d[1] === 'rtu') && T.COMM_PAIR[base] || base, x = buildProject(doc.name, doc.plc, rows, doc.plc && cpu !== PLC_CPU.sim32 ? null : cpu);
   for (const [i, conn] of devs) {
     if (conn === 'rtu' ? !T.hasRs485(x.plc.device) : !(T.catalogOf(x.plc.device) || {}).eth) continue;
-    if (T.fieldDevicesOf(x.sol, x.plc.id).some((d) => (conn === 'eth' ? d.conn === 'eth' && d.ip === i.p.ip : d.conn !== 'eth' && +d.slave === i.p.slave))) continue;
-    const d = bindField(x.sol, x.plc, i, conn), have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); const chan = PARTS[i.type].ios ? wallIo(doc, i).filter((r) => r.wired && r.name) : []; for (const t of T.fieldDeviceTags(x.sol, d)) if (!have.has(t.name.toLowerCase())) { const r = chan.find((q) => t.name === d.name + '_' + q.addr); if (r) t.comment = `${r.name}: ${r.comment}`; x.plc.tags.push(t); x.added++; }
+    if (T.fieldDevicesOf(x.sol, x.plc.id).some((d) => (conn === 'eth' ? d.conn === 'eth' && (PARTS[i.type].ios && !(i.p.regi && !i.p.nev) ? d.host === i.p.nev || (!i.p.nev && d.name === i.name) : d.ip === i.p.ip) : d.conn !== 'eth' && +d.slave === i.p.slave))) continue;
+    const d = bindField(x.sol, x.plc, i, conn), have = new Set(x.plc.tags.map((t) => t.name.toLowerCase())); const own = T.fieldDeviceTags(x.sol, d);
+    // távoli I/O: csak a bekötött csatornák kapnak változót, a rájuk kötött elem nevével; más eszköznél minden adatpont
+    if (PARTS[i.type].ios) for (const r of wallIo(doc, i).filter((q) => q.wired && q.name)) { const t = own.find((q) => q.name === d.name + '_' + r.addr); if (!t) continue; if (!have.has(r.name.toLowerCase())) t.name = r.name; have.add(t.name.toLowerCase()); t.comment = `${i.name} ${r.addr}: ${r.comment}`; x.plc.tags.push(t); x.added++; }
+    else for (const t of own) if (!have.has(t.name.toLowerCase())) { x.plc.tags.push(t); x.added++; }
   }
   if (devs.some((d) => d[1] === 'eth')) bindSwitches(doc, x.sol, x.plc);
   return x;
