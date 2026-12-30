@@ -35,6 +35,7 @@ const chan = (n) => 'X' + n;
 // M12-es aljzat két külön csatornával: a .0 a 4-es, a .1 a 2-es ér. Két egyjeles kábel vagy egy kétjeles mehet bele (model.js: chanOf);
 // a csatlakozó egy, a második kábel dugója az elsőre kerül
 const paired = (p, names) => Object.assign(p, { pair: names }), pairText = (g, p, t, size) => { for (const j of [0, 1]) txt(g, t[j], p.x + (j ? 1 : -1) * (t[0].length > 1 ? 11 : 8), p.y + 14, size); };
+const POLES = [['1', '+24 V', 'red'], ['2', 'jel 2', 'white'], ['3', '0 V', 'blue'], ['4', 'jel 1', 'black']];      // M12-es (A kódolású) csatlakozó pólusai
 const multi = (kind, k, x, y, label, z) => ({ k, x, y, z, dir: null, kind, label });
 // a többpólusú csatlakozó érintkezői külön villamos pontok
 export const pinPorts = (p) => (PINS[p.kind] ? PINS[p.kind].map((n) => Object.assign({}, p, { k: p.k + '.' + n, kind: 'el', of: p.k })) : [p]);
@@ -329,8 +330,17 @@ export const PARTS = {
     ports: () => [], body: (m, p, s) => { m.box(0, 0, 0, s.w, s.h, 5, DARK); for (let i = 0; i <= p.n; i++) m.box(7.5 + i * COMB, 5, 5, 5, 20, 25, DARK); },
     sym: (g) => { line(g, -30, -6, 30, -6); for (let x = -30; x <= 30; x += 10) line(g, x, -6, x, 8); },
   },
+  // egy M12-es aljzat, a négy pólusa egy-egy kapcson; semmit nem ad hozzá, a 24 V-ot is a kapcsain kapja (vagy a kábelén adja tovább)
+  m12bonto: {
+    name: 'Átalakító, M12-ből sorkapocsba', cat: CATS[4], prefix: 'XD', size: [110, 120, 45], mester: true, own: true, poles: true,
+    desc: 'Egy M12-es aljzat négy pólusa négy sorkapcson: 1 = +24 V, 2 = második jel, 3 = 0 V, 4 = első jel. Az 1-es és a 3-as kapocsra kösd a 24 V-ot, a 4-est (kétjeles készüléknél a 2-est is) vidd a PLC-hez.',
+    params: [], ports: () => [multi('m12', 'X', 0, 30, 'M12', 45), ...POLES.map(([k, , c], i) => el(k, -37.5 + i * 25, -30, k, c, 45))], joins: () => POLES.map(([k]) => [k, 'X.' + k]),
+    body: (m) => m.soft(0, 0, 0, 110, 120, 45, 0x39424a, 0.02), parts: () => [led(37.5, 42.5, 0x40e060, (st) => st.v('X.1') === 1 && st.v('X.3') === 0), led(37.5, 27.5, 0xffb020, (st) => st.v('X.4') === 1)],
+    plate: (g, p, it) => { g.fillStyle = '#f3f1e8'; POLES.forEach(([k, t], i) => { txt(g, k, -37.5 + i * 25, -13.5, 9); txt(g, t, -37.5 + i * 25, -49, 7); }); tagsOn(g, it, [{ k: 'X', x: 0, y: 30, kind: 'm12' }]); },
+    sym: (g) => { circ(g, 0, 5, 9); for (const x of [-3.5, 3.5]) for (const y of [1.5, 8.5]) circ(g, x, y, 1.5, true); for (const x of [-18, -6, 6, 18]) { line(g, x * 0.4, -4, x, -10); circ(g, x, -12, 2); } },
+  },
   m12blokk: {
-    name: 'Átalakító, M12-ből sorkapocsba', cat: CATS[4], prefix: 'XD', size: [280, 140, 45], mester: true, own: true, passive: true, central: true,
+    name: 'Négyes átalakító, M12-ből sorkapocsba', cat: CATS[4], prefix: 'XD', size: [280, 140, 45], mester: true, old: true, own: true, passive: true, central: true,
     desc: 'Négy M12-es aljzat, alattuk aljzatonként egy kapocspár. Aljzatonként két külön csatornája van (X1.0 és X1.1): ránézve a görgővel váltasz köztük, a jelük a saját kapcsán jön ki. A +24 V-ot és a 0 V-ot egyszer kell bekötni, a központi L+ és M kapocsra: onnan mind a négy aljzat megkapja.',
     feed: () => ['X1.1', 'X1.3'], params: [], ports: () => [...supplyPorts(-95, -15, -45), ...[0, 1, 2, 3].flatMap((i) => [paired(multi('m12', 'X' + (i + 1), -40 + i * 45, 30, 'X' + (i + 1), 45), [`X${i + 1}.0`, `X${i + 1}.1`]), el(`${i + 1}4`, -40 + i * 45, -15, `X${i + 1}.0`, 'black', 45), el(`${i + 1}2`, -40 + i * 45, -45, `X${i + 1}.1`, 'black', 45)])],
     joins: () => [['L+', 'X1.1', 'X2.1', 'X3.1', 'X4.1'], ['M', 'X1.3', 'X2.3', 'X3.3', 'X4.3'], ...[1, 2, 3, 4].flatMap((i) => [[`${i}4`, `X${i}.4`], [`${i}2`, `X${i}.2`]])],
@@ -572,7 +582,7 @@ const LOOK = {
   tapegyseg: { name: [12, -14, 9], dark: 1 }, eloszto: { name: [-80, -17, 8], sym: [0, -4, 0.8] }, tidom: { name: [0, -12, 7], sym: [0, 1, 0.7], dark: 1 }, mero: { name: [0, 11, 7] }, henger1: { cyl: 1 }, henger2: { cyl: 1 },
   sz32gorgo: { name: [-30, 19, 8], sym: [0, 0, 1] }, fojto: { name: [-24, 15, 8], sym: [0, -3, 0.95], dark: 1 }, es: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, vagy: { name: [-34, 20, 8], sym: [0, -4, 1.15] }, gyors: { name: [-27, 20, 8], sym: [-1, -2, 0.92], dark: 1 },
   vissza: { name: [-20, 13, 8], sym: [0, -3, 1.1], dark: 1 }, ido: { name: [-56, 25, 9], sym: [0, 0, 1.25] }, diff: { name: [54, 24, 9], sym: [0, -1, 1.25] }, latjelzo: { name: [-18, 31, 8] },
-  csatorna: { bare: 1 }, fesu: { bare: 1, dark: 1 }, m12kapocs: { name: [-60, 45, 8], dark: 1 }, m23kapocs: { name: [-177, 60, 9], dark: 1 }, m12blokk: { name: [-125, 61, 8], dark: 1 }, hckapocs: { name: [-150, 78, 10], dark: 1 }, m12sziget: { name: [0, 0, 9], dark: 1 }, tapeloszto: { name: [-90, 46, 9], dark: 1 }, tapbonto: { name: [30, 47, 8], dark: 1 }, felirat: { bare: 1 },
+  csatorna: { bare: 1 }, fesu: { bare: 1, dark: 1 }, m12kapocs: { name: [-60, 45, 8], dark: 1 }, m23kapocs: { name: [-177, 60, 9], dark: 1 }, m12blokk: { name: [-125, 61, 8], dark: 1 }, m12bonto: { name: [-36, 48, 9], dark: 1 }, hckapocs: { name: [-150, 78, 10], dark: 1 }, m12sziget: { name: [0, 0, 9], dark: 1 }, tapeloszto: { name: [-90, 46, 9], dark: 1 }, tapbonto: { name: [30, 47, 8], dark: 1 }, felirat: { bare: 1 },
   tavio: { name: [-150, 83, 9], dark: 1 }, taviom12: { name: [-110, 72, 9], dark: 1 }, tap: { name: [44, 43, 10], dark: 1 }, sorkapocs: { name: [107, 0, 7] }, plc: {}, hmi: {}, halozat: { name: [0, 26, 10], dark: 1 }, gomb: { name: [-28, 42, 9], dark: 1 }, kapcsolo: { name: [-28, 42, 9], dark: 1 }, veszstop: { name: [-28, 42, 9] }, lampa: { name: [0, -1, 8], dark: 1 }, jelzo: { dark: 1 }, rele: { name: [0, 66, 11], dark: 1 }, idorele: { name: [0, 66, 11], dark: 1 }, idoreleki: { name: [0, 66, 11], dark: 1 },
   xymd02: { name: [0, 0, 8] }, radiator: { name: [-20, 42, 8] }, parasito: { name: [-20, 42, 8] }, szellozteto: { name: [-20, 42, 8] }, ...Object.fromEntries(['futesvez', 'paravez', 'szellvez'].map((k) => [k, { name: [-8, 50, 10], sym: [-2, 13, 0.85], dark: 1 }])),
   reed: { name: [27, -5, 7.5], dark: 1, bare: 1 }, vegallas: { name: [-28, 19, 8], dark: 1 }, induktiv: { name: [-22, 8, 9], dark: 1 }, optikai: { name: [-22, 8, 9], dark: 1 }, nyomaskap: { name: [-24, 34, 9], dark: 1 },
