@@ -3,7 +3,7 @@ import { bitAddr } from '../scene.js';
 import { PARTS, PINS, PLUG_SIG, contactKind } from './parts.js';
 import { boardOf, cableOn, cablesAt, chanOf, itemOf, itemsOf, netsOf, pinPairs, portOf, sameRef } from './model.js';
 
-const KIND = { air: 'cső', net: 'hálózat', bus: 'RS485', m12: 'M12', m23: 'M23', hc: '26 pólus', pwr: '24 V táp' };
+const KIND = { air: 'cső', net: 'hálózat', bus: 'RS485', m8: 'M8', m12: 'M12', m23: 'M23', hc: '26 pólus', pwr: '24 V táp' };
 export const GROUPS = { mind: 'Minden elem', io: 'Sorkapcsok, I/O szigetek', plc: 'PLC, távoli I/O', gep: 'Gépelemek', egyeb: 'Egyéb' };
 const groupOf = (i, d) => (i.type === 'plc' || d.ios ? 'plc' : i.at ? 'gep' : d.joins && !d.supply && d.cat !== 'Levegőellátás' ? 'io' : 'egyeb');
 const varOf = (tagAt, k) => (tagAt && /^[IQ]\d/.test(k) && tagAt.get(bitAddr('%' + k, k[0]).text)) || '';

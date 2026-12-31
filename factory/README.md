@@ -24,7 +24,8 @@
 Válogatáshoz: **görgős pálya** (egyenes és íves), **döntött pálya** (szalag vagy görgősor, két magasság között), **fordítóasztal** (90°), **emelő** két vagy három szinttel. Emeletes pályához az
 *Alátámasztás* legyen *Bakokon* vagy *Láb nélkül*, a munkamagasság pedig az emelő tulajdonságainál kiírt szint. A **darabadagoló**
 darabjait te állítod össze (név, alak, méret, szín, anyag, arány; legfeljebb hatfélét). A **színérzékelőnek** legfeljebb hat digitális
-kimenete van, mindegyikhez saját szín és tűrés tartozik. A **felső érzékelő** fentről lefelé néz a pályára.
+kimenete van, mindegyikhez saját szín és tűrés tartozik. Az érzékelőnél előbb a fajtáját
+választod (optikai, induktív, szín), utána a **rögzítését**: állványon, vagy karos állványon, ahonnan fölülről nézi a pályát.
 
 **SCARA robot**: két karral és vákuumos megfogóval visz át darabokat. Legfeljebb nyolc betanított pontja lehet, mindegyiknek saját jele van
 (*Menj ide*), ezen kívül egy süllyesztés- és egy megfogójelet kap. Pontot a *Betanítás a képen* gombbal, majd a helyre vagy futó gépnél a megállt darabra
@@ -69,14 +70,19 @@ A fal `.tfal` fájlba menthető.
 Fent a **Mester mód** gombbal váltasz át. A csarnok gépei és a Gyakorlófal bekötése egyben: a gép elemei csak azt kapják meg, amit
 felszereltél és bekötöttél. Induló minták a **Példák** menüben: két teljesen bekötött gép és egy *Félkész gép*, amelyet neked kell befejezni.
 
-1. **Gép**: tedd le az elemeket, ahogy a Csarnokban, majd a *Felszerelhető egységek* közül szereld fel a hajtómotorokat, az érzékelőfejeket és a
-   robot vákuumos megfogóját. A kézbe vett egységnek zöld mező mutatja a szabad helyeit.
+1. **Gép**: tedd le az elemeket, ahogy a Csarnokban. A hajtómotor és a robot megfogója az elemmel együtt jár, csak be kell kötnöd; a szalag, a görgős és a
+   döntött pálya motorjának a helye (eleje, közepe, vége, jobb vagy bal oldal) a Tulajdonságoknál választható.
+   Az **érzékelő** állhat állványon, vagy lerakáskor egy szalagra mutatva állvány nélkül is felszerelődik: a szalag szélére vagy konzolra (R váltja, merre néz). Más elem álló oldalára is tehető.
+   A felszerelt érzékelő a hordozójával együtt mozog, és húzva csúsztatható rajta.
 2. **Szekrény**: minden gépnek egy közös gépszekrénye van, benne a 24 V-os tápegység a sorkapcsával és a levegő-előkészítő: az áramot és a levegőt innen
    vételezed. A szerelőlapra ugyanazok az elemek kerülhetnek, mint a Gyakorlófalra (PLC, szelepek, relék…).
 3. **Kis gépszekrények**: állítható méretben, bárhová leteheted őket, és a szerelőlapjukra is bármi kerülhet. A lábakon álló szekrényből a kábelek az alján
-   vagy az oldalán lévő kábelátvezetőn jönnek ki (megfogva áthúzhatod máshová), onnan pedig szabadon lógnak, ahogy a Gyakorlófalon.
-4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Az érzékelők és a motorok kábele M12-es, a nagyobb gépeké M23-as. A szekrények **I/O
-   szigeteit** egyetlen M23-as kábel köti össze: a gép felől 8 db M12-es aljzat (X1–X8), a PLC felől aljzatonként egy kapocspár (X1.0 és X1.1), a +24 V-ot és a 0 V-ot pedig egyszer kell bekötni, a központi L+ és M kapocsra. Egy aljzaton két külön csatorna van: ránézve a görgővel (vagy az R billentyűvel) váltasz köztük, és két érzékelő is mehet rá, a második dugója az elsőre kerül; a távoli I/O aljzatain ugyanígy választasz például a DI0 és a DI1 között. Az aljzatos szigetnek nem kell külön táp, a 24 V a kábelén érkezik, és bármelyik csatorna lehet be- vagy kimenet. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
+   vagy az oldalán lévő kábelátvezetőn jönnek ki (megfogva szabadon áthúzhatod máshová, két sorban is), onnan pedig szabadon lógnak, ahogy a Gyakorlófalon.
+4. **Kábelek**: kattints a gép csatlakozójára, majd a szekrényben a másikra. Amelyik készüléknek egyetlen jele van (érzékelő, nyomógomb, kétállású kapcsoló), annak a kábele **M8-as**, három
+   pólussal (+24 V, 0 V, jel), a kétjeleseké **M12-es**, négy pólussal, a nagyobb gépeké M23-as. A szekrények **I/O
+   szigeteit** egyetlen M23-as kábel köti össze: a gép felől 8 db M12-es aljzat (X1–X8), a PLC felől aljzatonként egy kapocspár (X1.0 és X1.1), a +24 V-ot és a 0 V-ot pedig egyszer kell bekötni, a központi L+ és M kapocsra.
+   Egy aljzatba egy kábel megy. Az M8-as kábel M8-as és M12-es aljzatba is bedugható (fordítva nem), M12-esben mindig a .0 csatornára kerül. Két egyjeles készülékhez a szekrénybe szerelhető **M12-ből két M8-asra bontó** átalakító vagy
+   az M12-es sorkapcsos átalakító kell; M8-asból sorkapocsba is van átalakító. Az aljzatos szigetnek nem kell külön táp, a 24 V a kábelén érkezik, és bármelyik csatorna lehet be- vagy kimenet. A **24 V-os kábelelosztóról** egyetlen tápkábel mehet másik
    szekrénybe vagy közvetlenül a HMI-re; a kis **tápelosztó** ebből a kábelből ad külön +24 V-os és 0 V-os kapcsokat. Két tápegység +24 V-ját ne kösd össze: indításkor
    az egyik lefüstölhet. Ilyenkor sehol nincs áram, amíg a kormos, KIÉGETT cédulás tápot ki nem cseréled a Tulajdonságoknál.
 5. **Távoli I/O**: 16 be- és kimenetes állomás kapcsokkal vagy M12-es aljzatokkal. Rendes +24 V-ot és 0 V-ot kér a kapcsain (külön az elektronikának és a kimeneteknek), a PLC hálózati kábelen vagy RS485-buszon éri el, a Studióban
@@ -85,7 +91,9 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
 6. **Munkahenger**: szögben is felszerelhető, lefelé vagy felfelé is nézhet. A **hengerérzékelő** külön elem: vedd a kezedbe, és kattints a henger zöld hornyán
    oda, ahol jeleznie kell. Később megfogva eltolhatod, X-szel leveszed; a sebességét a
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
-7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket. A **kábelcsatorna**
+7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. A szekrény **vezetékcsatornájában** nem kell bilincs: a belehúzott vezetékek maguktól,
+   több rétegben rendeződnek, te azt állítod, a fésű melyik résén bújjanak ki: fogd meg a vezetéket a csatornában, és húzd a másik réshez. A szekrényen kívüli **kábelcsatornában** ugyanígy, csak ott a vezeték oldalt vagy a csatorna végén lép ki.
+   Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket, a kábel lazasága pedig a szekrényen belül és kívül külön állítható. A **kábelcsatorna**
    a padlóra vagy állítható magasságú állványra kerülhet, falra vagy keretre célozva pedig felszerelődik: laposan vízszintesen, laposan függőlegesen vagy konzolon (R váltja).
    A csatorna tömör: a kábel benne fut, a végén vagy a nyitott oldalán lép ki, és ahol két
    csatorna összeér, a közös oldaluk magától kinyílik. Egymásba is csúsztathatók: keresztbe, végével a másik oldalába vagy hosszában. Több szintben is mehetnek egymás fölött: ilyenkor az alsó áll lábon, a felsőt a két végén áthidalók kötik hozzá. Lerakáskor egy csatornára célozva a következő fölé kerül, az R keresztbe vagy alá teszi. A lábak maguktól kikerülik a többi csatornát, és eltűnnek, ha szalag vagy más elem kerül a helyükre: a csatornák és a konzolok alatt minden átvihető, ami magasságban elfér. A kábel és a cső bilincse a csatornákba, a falra és a gépelemek állványára, keretére is letehető, utána az elemmel együtt mozog. A **kis szerelőlap** nyitott szerelőfal-darab: egy szalag lábára, egy henger állványára vagy falra

@@ -13,7 +13,10 @@ export function uniqueName(scene, prefix) {
   const used = new Set(scene.elems.map((e) => e.name.toLowerCase()));
   for (let i = 1; ; i++) if (!used.has((prefix + '_' + i).toLowerCase())) return prefix + '_' + i;
 }
+// a külön „felső érzékelő” (0.26-ig) most az optikai vagy az induktív érzékelő karos állványon; a színérzékelőnél a rögzítés neve változott
+const renew = (type, p) => (type === 'felso' ? [p && p.kind === 'ind' ? 'induktiv' : 'optikai', Object.assign({}, p, { tarto: 'felul' }, p && p.off !== undefined ? { top: p.off, off: undefined } : {})] : type === 'szin' && p && p.view && !p.tarto ? [type, Object.assign({}, p, { tarto: p.view === 'felul' ? 'felul' : 'allvany' })] : [type, p]);
 export function createElem(scene, type, x, z, rot, p) {
+  const was = type; [type, p] = renew(type, p); if (type !== was || p && 'view' in p) p = normalizeParams(type, p);
   const e = { id: newId(), type, name: uniqueName(scene, ELEMENTS[type].prefix), x: x || 0, z: z || 0, rot: rot || 0, p: Object.assign(defaultParams(type), p || {}), io: {} };
   if (scene.mester && 'karcsu' in e.p) e.p.karcsu = 'igen';      // a Mester módban a kezelőszervek vékony oszlopon állnak
   return e;
@@ -21,7 +24,7 @@ export function createElem(scene, type, x, z, rot, p) {
 
 const clampNum = (v, d) => { v = +v; if (!Number.isFinite(v)) v = d.def; return Math.min(d.max, Math.max(d.min, v)); };
 export function normalizeParams(type, p) {
-  const out = {};
+  const out = {}; if (type === 'szin') p = renew(type, p)[1];
   for (const d of ELEMENTS[type].params) {
     const v = p && p[d.key];
     if (d.kind === 'parts') out[d.key] = normalizeParts(v, p && p.mix);
@@ -42,7 +45,8 @@ export function normalizeScene(s, mester) {
   if (+s.version > 2) throw new Error('Ezt a jelenetet a Táltos Gyár újabb változata mentette – frissítsd a programot.');
   const out = createScene(String(s.name || 'Jelenet'));
   const ids = new Set();
-  for (const e of s.elems) {
+  for (let e of s.elems) {
+    if (e && e.type === 'felso') { const [type, p] = renew(e.type, e.p); e = Object.assign({}, e, { type, p }); }
     if (!e || !Object.hasOwn(ELEMENTS, e.type) || (ELEMENTS[e.type].mester && !mester)) continue;
     const id = e.id && !ids.has(e.id) ? String(e.id) : newId();
     ids.add(id);
@@ -50,6 +54,7 @@ export function normalizeScene(s, mester) {
     const io = {};
     for (const [k, v] of Object.entries(e.io || {})) if (typeof v === 'string' && v) io[k] = v;
     out.elems.push({ id, type: e.type, name: String(e.name || ELEMENTS[e.type].prefix), x: pos(e.x), z: pos(e.z), rot: ((Math.round(+e.rot) || 0) % 4 + 4) % 4, p: normalizeParams(e.type, e.p), io });
+    const last = out.elems[out.elems.length - 1]; if (!mester && (last.p.tarto === 'szel' || last.p.tarto === 'konzol')) last.p.tarto = 'allvany';
     if (!(+s.version > 1)) footed(out.elems[out.elems.length - 1]);
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };

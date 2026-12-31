@@ -10,29 +10,30 @@ const BLUE = 0x2f6fb5, DARK = 0x23292e, STEEL = 0xb4bdc4, BRASS = 0xc79a3a;
 const MODELS = {
   motor: { s: 0.5, z: 8, make: () => { const m = new Vox(11, 11, 8); m.cyl('z', 5.5, 5.5, 5.3, 0, 5, BLUE, 0.05); for (const z of [1, 3]) m.cyl('z', 5.5, 5.5, 5.3, z, 1, 0x24578f, 0.05); m.box(1, 1, 5, 9, 9, 2, DARK, 0.05).cyl('z', 5.5, 5.5, 2.6, 7, 1, STEEL); return m; } },
   fej: { s: 0.5, z: 6, make: () => new Vox(7, 7, 6).box(1, 1, 0, 5, 5, 5, DARK, 0.05).box(1, 5, 1, 5, 1, 3, 0xe5a01c).cyl('z', 3.5, 3.5, 2.1, 5, 1, STEEL) },
-  m12: { s: 0.3, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 3.4, 0, 4, STEEL, 0.05).cyl('z', 3.5, 3.5, 2.6, 4, 1, STEEL).cyl('z', 3.5, 3.5, 1.7, 4, 1, 0x15181a) },
-  m23: { s: 0.42, make: () => new Vox(7, 7, 4).cyl('z', 3.5, 3.5, 3.4, 0, 3, STEEL, 0.05).cyl('z', 3.5, 3.5, 2.7, 3, 1, 0x15181a).set(3, 3, 3, BRASS) },
-  air: { s: 0.3, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 2.9, 0, 3, BRASS, 0.05).cyl('z', 3.5, 3.5, 3.4, 3, 2, 0x2b7fd0).cyl('z', 3.5, 3.5, 1.8, 4, 1, 0x101416) },
-  hc: { s: 0.45, make: () => new Vox(10, 6, 5).box(0, 0, 0, 10, 6, 4, 0x8f989f, 0.05).box(1, 1, 4, 8, 4, 1, 0x15181a) },
-  pwr: { s: 0.3, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 3.4, 0, 4, 0xb03128, 0.05).cyl('z', 3.5, 3.5, 2.6, 4, 1, STEEL).cyl('z', 3.5, 3.5, 1.7, 4, 1, 0x15181a) },
+  m8: { s: 0.0923, make: () => new Vox(6, 6, 5).cyl('z', 3, 3, 2.6, 0, 4, STEEL, 0.05).cyl('z', 3, 3, 1.8, 4, 1, 0x15181a) },
+  m12: { s: 0.0869, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 3.4, 0, 4, STEEL, 0.05).cyl('z', 3.5, 3.5, 2.6, 4, 1, STEEL).cyl('z', 3.5, 3.5, 1.7, 4, 1, 0x15181a) },
+  m23: { s: 0.128, make: () => new Vox(7, 7, 4).cyl('z', 3.5, 3.5, 3.4, 0, 3, STEEL, 0.05).cyl('z', 3.5, 3.5, 2.7, 3, 1, 0x15181a).set(3, 3, 3, BRASS) },
+  air: { s: 0.0777, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 2.9, 0, 3, BRASS, 0.05).cyl('z', 3.5, 3.5, 3.4, 3, 2, 0x2b7fd0).cyl('z', 3.5, 3.5, 1.8, 4, 1, 0x101416) },
+  hc: { s: 0.1344, make: () => new Vox(10, 6, 5).box(0, 0, 0, 10, 6, 4, 0x8f989f, 0.05).box(1, 1, 4, 8, 4, 1, 0x15181a) },
+  pwr: { s: 0.0869, make: () => new Vox(7, 7, 5).cyl('z', 3.5, 3.5, 3.4, 0, 4, 0xb03128, 0.05).cyl('z', 3.5, 3.5, 2.6, 4, 1, STEEL).cyl('z', 3.5, 3.5, 1.7, 4, 1, 0x15181a) },
   hengererz: { s: 0.4, z: 5, make: () => new Vox(12, 4, 5).box(0, 0, 0, 12, 4, 3, DARK, 0.05).box(1, 0, 3, 4, 4, 2, DARK, 0.05).box(9, 1, 3, 2, 2, 1, 0xf0a020) },
   fojto: { s: 0.4, z: 8, make: () => new Vox(7, 9, 8).cyl('z', 3.5, 3.5, 3, 0, 8, 0x2a2f34, 0.05).cyl('z', 3.5, 3.5, 3.4, 0, 2, BRASS, 0.05).box(2, 6, 3, 3, 3, 3, STEEL) },
-  net: { s: 0.3, make: () => new Vox(8, 7, 4).box(0, 0, 0, 8, 7, 4, 0x1f5a37, 0.05).box(1, 1, 3, 6, 4, 1, 0x101416) },
-  bus: { s: 0.3, make: () => new Vox(9, 6, 4).box(0, 0, 0, 9, 6, 4, 0x7a3fa8, 0.05).box(1, 1, 3, 3, 4, 1, 0x35a853).box(5, 1, 3, 3, 4, 1, 0xd0342c) },
+  net: { s: 0.076, make: () => new Vox(8, 7, 4).box(0, 0, 0, 8, 7, 4, 0x1f5a37, 0.05).box(1, 1, 3, 6, 4, 1, 0x101416) },
+  bus: { s: 0.0853, make: () => new Vox(9, 6, 4).box(0, 0, 0, 9, 6, 4, 0x7a3fa8, 0.05).box(1, 1, 3, 3, 4, 1, 0x35a853).box(5, 1, 3, 3, 4, 1, 0xd0342c) },
 };
 function part(view, k, at, dir, deep, back) {
   const d = MODELS[k], g = view.bufGeo('mester|' + k, () => d.make()); if (!g.userData.m) { g.computeBoundingBox(); const b = g.boundingBox; g.translate(-(b.min.x + b.max.x) / 2, -(b.min.y + b.max.y) / 2, -b.min.z); g.computeBoundingSphere(); g.userData.m = true; }
   const m = new THREE.Mesh(g, view.mat), q = dirQ(dir); m.quaternion.copy(q); m.scale.set(d.s, d.s, deep ? deep / d.z : d.s); m.position.set(...at.map((v, i) => (v - dir[i] * (back || 0)) * V)); m.castShadow = m.receiveShadow = true; return m;
 }
-const DRAWN = /^(optikai|induktiv|felso|szin|scara)$/;      // ezeknél a fej (megfogó) az elem saját modelljének része
+const DRAWN = /^(optikai|induktiv|szin|scara)$/;      // ezeknél a fej (megfogó) az elem saját modelljének része
 const none = [];
 export const dress = (e, open) => { const s = rig(e).slots, fej = s.some((q) => (q.k === 'fej' || q.k === 'megfogo') && !mounted(e, q.k)); return Object.assign({}, e, { p: Object.assign({}, e.p, { bare: { fej }, nyit: none, told: none }, open && open.get(e.id)), fitKey: JSON.stringify(e.fit || {}) }); };
 // az elem csoportjába kerül, így vele mozog, és kattintásra is hozzá tartozik
 export function decorate(view, o, e) {
   const r = rig(e);
   for (const s of r.slots) if (mounted(e, s.k) && !DRAWN.test(e.type)) { const k = r.sockets.find((q) => q.slot === s.k), out = k ? s.dir.reduce((a, v, i) => a + v * (k.at[i] - s.at[i]), 0) : 2; const m = part(view, MODELS[s.unit] ? s.unit : 'fej', s.at, s.dir, s.unit === 'hengererz' ? 0 : s.unit === 'fojto' ? 3.6 : out + 2, s.unit === 'hengererz' ? 0.5 : s.unit === 'fojto' ? 0.3 : 2); if (s.unit === 'hengererz' && e.p.szog) m.rotation.set(0, 0, 0), m.quaternion.setFromAxisAngle(Z, e.p.szog * Math.PI / 180).multiply(dirQ([0, 1, 0])); if (s.unit === 'hengererz') m.userData.fit = s.k; o.group.add(m); }
-  for (const q of socketsOf(e)) o.group.add(part(view, q.kind, q.at, q.dir, 0, 0.9));
-  for (const q of airOf(e)) o.group.add(part(view, 'air', q.at, q.dir, 0, 0.9)); for (const q of r.ports) o.group.add(part(view, q.kind, q.at, q.dir, 0, 0.6));
+  for (const q of socketsOf(e)) o.group.add(part(view, q.kind, q.at, q.dir, 0, 0.15));
+  for (const q of airOf(e)) o.group.add(part(view, 'air', q.at, q.dir, 0, 0.15)); for (const q of r.ports) o.group.add(part(view, q.kind, q.at, q.dir, 0, 0.1));
 }
 const X = new THREE.Vector3(1, 0, 0), vec = (e, at) => new THREE.Vector3(...worldOf(e, at));
 export { vec };

@@ -319,7 +319,7 @@ export class View {
   // katalóguskép egy elemről
   thumb(type, p) {
     const s = new THREE.Scene(), o = this.makeElem({ type, p, x: 0, z: 0, rot: 0 }); s.add(o.group);
-    if (o.beam && !ELEMENTS[type].ray.down) o.beam.scale.x = 0.4;
+    if (o.beam) o.beam.scale.x = 0.4;
     s.add(new THREE.HemisphereLight(0xdce8f2, 0x7a6c5c, 1.7)); const d = new THREE.DirectionalLight(0xffe9c8, 3); d.position.set(4, 7, 5); s.add(d);
     const b = new THREE.Box3().setFromObject(o.group), c = b.getCenter(new THREE.Vector3()), sp = b.getBoundingSphere(new THREE.Sphere()), cam = new THREE.PerspectiveCamera(24, 1.25, 0.1, 100);
     cam.position.copy(c).add(new THREE.Vector3(1, 0.75, 1.25).normalize().multiplyScalar(sp.radius / Math.sin(12 * Math.PI / 180) * 0.95)); cam.lookAt(c);

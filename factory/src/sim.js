@@ -246,9 +246,9 @@ export class Sim {
       }
       case 'scara': this.scara(i, set, out); break;
       case 'utkozo': this.fixed(e, V, (p.h + p.hgt) * V / 2, 0, V, (p.h + p.hgt) * V / 2, 0.5, 0.1); break;
-      case 'optikai': case 'induktiv': case 'felso': case 'szin': {
+      case 'optikai': case 'induktiv': case 'szin': {
         const r = rayOf(e), y = r.y * V, metal = r.metal; i.range = r.len;
-        if (r.down) { this.fixed(e, 0, y / 2 + 2 * V, 0, V, y / 2 + 2 * V, V); this.fixed(e, 0, y + 2 * V, r.z * V, 2 * V, 2 * V, 2 * V); } else this.fixed(e, 0, y / 2 + V, 0, 2 * V, y / 2 + V, 2 * V);
+        if (r.down) { this.fixed(e, 0, y / 2 + 2 * V, 0, V, y / 2 + 2 * V, V); this.fixed(e, 0, y + 2 * V, r.z * V, 2 * V, 2 * V, 2 * V); } else if (p.tarto !== 'allvany') this.fixed(e, 0, y, 0, 2 * V, 2 * V, 2 * V); else this.fixed(e, 0, y / 2 + V, 0, 2 * V, y / 2 + V, 2 * V);
         const o = this.toWorld(e, r.x * V, y, r.z * V), f = this.toWorld({ x: 0, z: 0, rot: e.rot }, 1, 0, 0), ray = new this.R.Ray(o, r.down ? { x: 0, y: -1, z: 0 } : { x: f.x, y: 0, z: f.z });
         i.sense = () => {
           const hit = this.world.castRay(ray, r.len, true, undefined, groups(0xFFFF, G_PART | G_MOVE), undefined, undefined,
