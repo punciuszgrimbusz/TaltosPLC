@@ -1,6 +1,7 @@
 // Gyakorlófal – adatmodell (.tfal): elemek a falon, csövek és vezetékek, elrendezés, PLC-jelek
+import { throughDucts } from './duct.js';
 import T from '../../../app/src/core.js';
-import { COMB, PARTS, PINS, PLC_CPU, defaults, pinPorts, sizeOf, CYL_H, VX } from './parts.js';
+import { COMB, PARTS, PINS, PLC_CPU, defaults, pinPorts, scaleOf, sizeOf, CYL_H, VX } from './parts.js';
 import { bitAddr, buildProject } from '../scene.js';
 import { roomParams } from './room.js';
 
@@ -63,11 +64,12 @@ export function normalizeDoc(s, field, boards) {
   for (const i of out.items) if ((i.p.nagy || field && PARTS[i.type].passive) && clash(out, i)) { const { x, y } = i; let at = null; for (let r = 1; r <= 30 && !at; r++) for (let k = -r; k <= r && !at; k++) for (const [a, b] of [[r, k], [-r, k], [k, r], [k, -r]]) { i.x = x + a * SNAP; i.y = y + b * SNAP; if (!clash(out, i)) { at = [i.x, i.y]; break; } } if (!at) { delete i.p.nagy; [i.x, i.y] = [x, y]; } }
   for (const c of pairWires(out, Array.isArray(s.cables) ? s.cables : [])) {
     if (!c || !Array.isArray(c.a) || !Array.isArray(c.b)) continue;
-    const e = canPlug(out, c.a, c.b); if (e) continue;
+    const e = canPlug(out, c.a, c.b, null, true); if (e) continue;
     out.cables.push({ id: newId('c'), a: [String(c.a[0]), String(c.a[1])], b: [String(c.b[0]), String(c.b[1])], slack: clamp(num(c.slack, 20), 0, 100), color: /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : '', clips: (Array.isArray(c.clips) ? c.clips : []).filter((q) => Array.isArray(q)).slice(0, 60).map((q) => onBoard(out, num(q[0], 0), num(q[1], 0))).filter(Boolean) });
-    const last = out.cables[out.cables.length - 1]; if (c.swap && isBus(out, last)) last.swap = true; setCh(out, last, c.ch);
+    const last = out.cables[out.cables.length - 1]; if (c.swap && isBus(out, last)) last.swap = true; if (c.ch && plugOf(out, last) === 'm8') last.ch = 1;
     if (field && Array.isArray(c.way)) { const w = c.way.filter((q) => Array.isArray(q) && q.length >= 2 && q.length <= 4 && q.every(Number.isFinite)).slice(0, 60); if (w.length) last.way = w; }
-    if (field) for (const k of ['ga', 'gb']) if (Array.isArray(c[k]) && ['alul', 'bal', 'jobb', 'felul'].includes(c[k][0]) && Number.isFinite(c[k][1])) last[k] = [c[k][0], Math.round(c[k][1])];
+    if (field) for (const k of ['ga', 'gb']) if (Array.isArray(c[k]) && ['alul', 'bal', 'jobb', 'felul'].includes(c[k][0]) && Number.isFinite(c[k][1])) last[k] = [c[k][0], Math.round(c[k][1]), ...(Number.isFinite(c[k][2]) ? [Math.round(c[k][2])] : [])];
+    if (field && Number.isFinite(c.kint)) last.kint = clamp(c.kint, 0, 100);
   }
   if (s.plc && s.plc.sol) out.plc = { sol: s.plc.sol, plcId: s.plc.plcId || null, file: String(s.plc.file || '') };
   if (s.studio && s.studio.id) out.studio = { id: String(s.studio.id), name: String(s.studio.name || '') };
@@ -108,12 +110,15 @@ export const sameRef = (a, b) => a[0] === b[0] && a[1] === b[1];
 export const cablesAt = (doc, ref) => doc.cables.filter((c) => sameRef(c.a, ref) || sameRef(c.b, ref));
 // a cső / vezeték végpontja a falon (mm) és a kilépés iránya; n = hányadik dugó ugyanabban a hüvelyben
 export const PLUG = 18;      // a dugó hossza (mm)
+// a dugó szélessége (mm). A Mester módban egy méretrend van: a szekrényben és a gépen is ugyanakkora egy-egy fajta (a gépen kicsivel nagyobb, mert a kábel is vastagabb)
+const PLUG_W = { m8: 13, m12: 17, m23: 26, hc: 30, pwr: 17, net: 14, el: 13, air: 17 };
+export const plugW = (kind, k) => (PLUG_W[kind] || 13) * (k || 1);
 export function portPos(doc, ref, n) {
   const it = itemOf(doc, ref[0]), p = it && portOf(doc, ref); if (!p) return null;
   if (it.at) return it.at(p);
   if (p.kind === 'air') { const [x, y] = toWall(it, p.x + p.dir[0] * TIP, p.y + p.dir[1] * TIP), d = turn(it.rot, p.dir[0], p.dir[1]); return { x, y, z: p.z, dir: [d[0], d[1], 0], kind: 'air' }; }
-  const [x, y] = toWall(it, p.x, p.y); if (p.pair && !n && cablesAt(doc, ref).length > 1) return { x, y: y - PLUG / 2, z: p.z + PLUG / 2, dir: [0, -1, 0], kind: p.kind, side: null };      // rajta ül a másik dugó: a kábele oldalt, lefelé jön ki
-  return { x, y, z: p.z + PLUG + (n || 0) * (p.pair ? PLUG + 1 : 12), dir: [0, 0, 1], kind: p.kind, side: p.kind === 'bus' ? turn(it.rot, 1, 0) : null };
+  const [x, y] = toWall(it, p.x, p.y);
+  return { x, y, z: p.z + PLUG + (n || 0) * (p.pair ? PLUG : 12), dir: [0, 0, 1], kind: p.kind, w: doc.field ? plugW(p.kind, scaleOf(it.p)) : 0, side: p.kind === 'bus' ? turn(it.rot, 1, 0) : null };
 }
 const onField = (doc, ref) => { const i = doc.field && itemOf(doc, ref[0]); return !!(i && i.at); };
 export const sideOf = (doc, ref) => { const i = itemOf(doc, ref[0]); return !i || i.at ? null : boardOf(doc, i.x); };      // melyik lapon van a csatlakozó; gépelemnél null
@@ -127,58 +132,59 @@ export function parts(doc, c) {
 }
 // szekrényből szekrénybe áttett elem: szál vezeték nem maradhat a régi helyén; settleClips: a kábel által elhagyott lap bilincsei lekerülnek
 export const torn = (doc, id) => (doc.boards ? doc.cables.find((c) => (c.a[0] === id || c.b[0] === id) && (portOf(doc, c.a) || {}).kind === 'el' && sideOf(doc, c.a) !== sideOf(doc, c.b)) || null : null);
+// Lazaság: a szekrényből kilépő kábelnek a szekrényen belül (slack) és kívül (kint) külön állítható
+export const outKey = (doc, c) => [c.a, c.b].some((r) => { const b = sideOf(doc, r); return b && !b.open; }) && leaves(doc, c) ? 'kint' : 'slack', outSlack = (doc, c) => { const v = c[outKey(doc, c)]; return v === undefined ? c.slack : v; };
 export function settleClips(doc) { for (const c of doc.cables) if (c.clips.length) { const A = sideOf(doc, c.a), B = sideOf(doc, c.b), l = c.clips.filter((q) => { const b = boardOf(doc, q[0]); return b && (b === A || b === B) && (A === B || !b.open); }); if (l.length !== c.clips.length) c.clips = l; } }
 export const baseId = (key) => key.replace(/[~^]$/, '');
 export const leaves = (doc, c) => sideOf(doc, c.a) !== sideOf(doc, c.b) || (!!doc.field && onField(doc, c.a));      // a szekrényen kívül is fut
 // a megfogott bilincs a vezetékcsatornában középvonalba, a fésűben a legközelebbi szabad fogba ugrik
 export function snapClip(doc, x, y, c, n) {
   for (const i of doc.items) {
-    const d = PARTS[i.type]; if (!d.comb && !d.duct) continue; const s = sizeOf(i.type, i.p), [u, v] = toItem(i, x, y); if (Math.abs(u) > s.w / 2 || Math.abs(v) > s.h / 2 + (d.comb ? 12 : 0)) continue;
-    if (d.duct) return toWall(i, u, Math.max(-20, Math.min(20, Math.round(v / 10) * 10))).map(Math.round);
-    const used = new Set(); for (const o of doc.cables) o.clips.forEach((q, k) => { if (o === c && k === n) return; const [a, b] = toItem(i, q[0], q[1]); if (Math.abs(b) < 3) used.add(Math.round((a + s.w / 2 - 20) / COMB)); });
+    const d = PARTS[i.type]; if (!d.comb) continue; const s = sizeOf(i.type, i.p), [u, v] = toItem(i, x, y); if (Math.abs(u) > s.w / 2 || Math.abs(v) > s.h / 2 + 12) continue;
+const used = new Set(); for (const o of doc.cables) o.clips.forEach((q, k) => { if (o === c && k === n) return; const [a, b] = toItem(i, q[0], q[1]); if (Math.abs(b) < 3) used.add(Math.round((a + s.w / 2 - 20) / COMB)); });
     const at = (u + s.w / 2 - 20) / COMB, free = Array.from({ length: i.p.n }, (_, k) => k).filter((k) => !used.has(k)).sort((a, b) => Math.abs(a - at) - Math.abs(b - at)); if (free.length) return toWall(i, 20 + free[0] * COMB - s.w / 2, 0).map(Math.round);
   }
   return [x, y];
 }
-// ---- kétcsatornás M12-es aljzat (parts.js: pair) ----
-const isPair = (doc, ref) => { const p = portOf(doc, ref); return !!(p && p.pair); }, far = (c, e) => (e === 'a' ? c.b : c.a);
-export const sigCount = (doc, ref) => { const p = portOf(doc, ref); return p && p.kind === 'm12' && p.names ? Object.keys(p.names).length : 2; };      // hány jelet visz a kábel, ha ez a csatlakozó van a másik végén
-// melyik csatornában van a kábel e vége: 0, 1, 2 = mindkettőben; null: nem ilyen aljzat
-export const chanOf = (doc, c, e) => (!isPair(doc, c[e]) ? null : sigCount(doc, far(c, e)) > 1 ? 2 : c.ch ? 1 : 0);
-export const usedCh = (doc, ref, skip) => new Set(cablesAt(doc, ref).filter((c) => c !== skip).flatMap((c) => { const k = chanOf(doc, c, sameRef(c.a, ref) ? 'a' : 'b'); return k === 2 ? [0, 1] : [k]; }));
-// a megcélzott csatlakozóban lévő kábel; kétcsatornásnál a célzott csatornáé
+// ---- M8 és M12 ----
+// Az egyjeles készülék kábele M8-as (3 ér), a kétjelesé M12-es (4 ér). Az M8-as dugó M12-es aljzatba is illik, és ott mindig a 4-es érre (.0) kerül; fordítva nem.
+const isPair = (doc, ref) => { const p = portOf(doc, ref); return !!(p && p.pair); }, M812 = (a, b) => (a === 'm8' && b === 'm12') || (a === 'm12' && b === 'm8');
+export const mates = (a, b) => a === b || M812(a, b);      // összedugható csatlakozófajták (a készülékek M12-es kábele kivétel: canPlug)
+// a kétcsatornás aljzat (parts.js: pair) mely csatornáit használja a kábel e vége: 0, 1, 2 = mindkettőt; null: nem ilyen aljzat.
+// c.ch: csak a 0.27 előtti gépekben, ha az átalakítónak nem jutott hely (mester/model.js: splitPairs)
+export const chanOf = (doc, c, e) => (!isPair(doc, c[e]) ? null : plugOf(doc, c) !== 'm8' ? 2 : c.ch ? 1 : 0);
+// a csatlakozóban lévő kábel; kétcsatornásnál a kért csatornáé
 export const cableOn = (doc, ref, ch) => { const l = cablesAt(doc, ref); return isPair(doc, ref) && ch !== undefined ? l.find((c) => { const k = chanOf(doc, c, sameRef(c.a, ref) ? 'a' : 'b'); return k === 2 || k === ch; }) : l[l.length - 1]; };
-const oneEnd = (doc, c) => ['a', 'b'].find((e) => { const k = chanOf(doc, c, e); return k === 0 || k === 1; });
-// egyjeles kábel csatornája: a kért, ha szabad, különben a másik
-function setCh(doc, c, want) { delete c.ch; const e = oneEnd(doc, c); if (!e) return; const u = usedCh(doc, c[e], c); want = want ? 1 : 0; if (u.has(want) ? !u.has(1 - want) && !want : want) c.ch = 1; }
-// többpólusú kábel: melyik ere melyik érintkezőt köti össze; az egyjeles kábel jele a választott csatornára megy
-export function pinPairs(doc, c) { const e = plugOf(doc, c) === 'm12' && oneEnd(doc, c); if (!e) return PINS[plugOf(doc, c)].map((n) => [n, n]); const k = c.ch ? '2' : '4'; return [['1', '1'], ['3', '3'], e === 'a' ? [k, '4'] : ['4', k]]; }
+// többpólusú kábel: melyik ere melyik érintkezőt köti össze
+export function pinPairs(doc, c) { const k = plugOf(doc, c), l = PINS[k].map((n) => [n, n]); if (k === 'm8' && c.ch) l[2] = chanOf(doc, c, 'a') !== null ? ['2', '4'] : ['4', '2']; return l; }
 export const plugNo = (doc, c, end) => cablesAt(doc, c[end]).indexOf(c);
 // a kézben lévő kábel helye az aljzatban, mielőtt bedugnád
-export const nextPlug = (doc, ref) => cablesAt(doc, ref).length;
-export function canPlug(doc, a, b, skip) {
+export const nextPlug = (doc, ref) => ((portOf(doc, ref) || {}).pair ? 0 : cablesAt(doc, ref).length);
+// old: betöltéskor a 0.27 előtti, két kábeles aljzat is átjön (utána átalakítót kap)
+export function canPlug(doc, a, b, skip, old) {
   const p = portOf(doc, a), q = portOf(doc, b);
   if (!p || !q) return 'Nincs ilyen csatlakozó.';
   if (sameRef(a, b)) return 'A két vége nem mehet ugyanabba a csatlakozóba.';
-  if (p.kind !== q.kind && (PINS[p.kind] || PINS[q.kind])) { const k = ['hc', 'm23', 'm12', 'pwr'].find((n) => p.kind === n || q.kind === n); return `${PLUG_NAME[k]} csak ugyanolyan aljzatba dugható. A szekrényben ehhez ${PLUG_NEED[k]} kell.`; }
-  if (p.kind !== q.kind) return p.kind === 'bus' || q.kind === 'bus' ? 'Az RS485-kábel csak RS485-csatlakozóba (lila keret) dugható.' : p.kind === 'net' || q.kind === 'net' ? 'Hálózati kábel csak hálózati aljzatba (NET) dugható.' : 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
+  const dev = (r, k) => k.kind === 'm12' && onField(doc, r); if (M812(p.kind, q.kind) && (dev(a, p) || dev(b, q))) return 'Ennek a készüléknek két jele van, ezért M12-es kábelt kap, az pedig nem fér M8-as aljzatba. I/O sziget, távoli I/O vagy M12-es átalakító kell hozzá.';
+  if (!mates(p.kind, q.kind) && (PINS[p.kind] || PINS[q.kind])) { const k = ['hc', 'm23', 'm12', 'm8', 'pwr'].find((n) => p.kind === n || q.kind === n); return `${PLUG_NAME[k]} csak ${k === 'm8' ? 'M8-as vagy M12-es' : 'ugyanolyan'} aljzatba dugható. A szekrényben ehhez ${PLUG_NEED[k]} kell.`; }
+  if (!mates(p.kind, q.kind)) return p.kind === 'bus' || q.kind === 'bus' ? 'Az RS485-kábel csak RS485-csatlakozóba (lila keret) dugható.' : p.kind === 'net' || q.kind === 'net' ? 'Hálózati kábel csak hálózati aljzatba (NET) dugható.' : 'Cső csak légcsatlakozóba, vezeték csak villamos hüvelybe dugható.';
   if (p.kind === 'el' && sideOf(doc, a) !== sideOf(doc, b)) return 'Szál vezeték nem mehet át egyik szekrényből a másikba. Használj I/O szigetet többpólusú kábellel, a tápnak pedig tápkábelt: 24 V-os kábelelosztótól a másik szekrény tápelosztójáig.';
-  for (const r of [a, b]) if (isPair(doc, r)) { const u = usedCh(doc, r, skip), two = sigCount(doc, r === a ? b : a) > 1; if (u.size > 1) return 'Ennek az aljzatnak már mindkét csatornája foglalt.'; if (two && u.size) return 'Ez a kábel két jelet visz, ezért az aljzat mindkét csatornája kell neki, de az egyik már foglalt.'; } else { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (p.kind === 'el' ? MAX_WIRES : p.kind === 'bus' ? MAX_BUS : 1)) return p.kind === 'bus' ? 'Ebben az RS485-csatlakozóban már két kábel van. A buszt eszközről eszközre fűzd tovább.' : PINS[p.kind] ? 'Ebben az aljzatban már van kábel.' : p.kind === 'net' ? 'Ebben az aljzatban már van hálózati kábel. Elágazáshoz hálózati kapcsoló kell.' : p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
+  for (const r of [a, b]) { const n = cablesAt(doc, r).filter((c) => c !== skip).length; if (n >= (old && isPair(doc, r) ? 2 : p.kind === 'el' ? MAX_WIRES : p.kind === 'bus' ? MAX_BUS : 1)) return p.kind === 'bus' ? 'Ebben az RS485-csatlakozóban már két kábel van. A buszt eszközről eszközre fűzd tovább.' : PINS[p.kind] ? isPair(doc, r) ? 'Ebben az aljzatban már van kábel. Két egyjeles készülékhez M12-ből két M8-asra bontó átalakító kell.' : 'Ebben az aljzatban már van kábel.' : p.kind === 'net' ? 'Ebben az aljzatban már van hálózati kábel. Elágazáshoz hálózati kapcsoló kell.' : p.kind === 'air' ? 'Ebben a csatlakozóban már van cső. Elágazáshoz T-idom vagy légelosztó kell.' : `Egy hüvelybe legfeljebb ${MAX_WIRES} dugó fér. Használj potenciálelosztót.`; }
   if (doc.cables.some((c) => c !== skip && ((sameRef(c.a, a) && sameRef(c.b, b)) || (sameRef(c.a, b) && sameRef(c.b, a))))) return 'Ez a két pont már össze van kötve.';
   return null;
 }
-export function connect(doc, a, b, o) { const e = canPlug(doc, a, b); if (e) throw new Error(e); const c = Object.assign({ id: newId('c'), a, b, slack: portOf(doc, a).kind === 'air' ? 14 : 22, color: '', clips: [] }, o); doc.cables.push(c); setCh(doc, c, c.ch); return c; }
+export function connect(doc, a, b, o) { const e = canPlug(doc, a, b); if (e) throw new Error(e); const c = Object.assign({ id: newId('c'), a, b, slack: portOf(doc, a).kind === 'air' ? 14 : 22, color: '', clips: [] }, o); delete c.ch; doc.cables.push(c); return c; }
 export function removeItems(doc, ids) { const all = new Set(ids); for (const i of doc.items) if (all.has(i.host)) all.add(i.id); doc.items = doc.items.filter((i) => !all.has(i.id)); doc.cables = doc.cables.filter((c) => !all.has(c.a[0]) && !all.has(c.b[0])); }
 // megváltozott paraméterek után a megszűnt csatlakozók kábelei kiesnek
-export const pruneCables = (doc) => { doc.cables = doc.cables.filter((c) => portOf(doc, c.a) && portOf(doc, c.b)); };
+export const pruneCables = (doc) => { doc.cables = doc.cables.filter((c) => { const p = portOf(doc, c.a), q = portOf(doc, c.b); return p && q && mates(p.kind, q.kind) && !(M812(p.kind, q.kind) && [[p, c.a], [q, c.b]].some(([k, r]) => k.kind === 'm12' && onField(doc, r))); }); };
 export const isAir = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'air'; };
 export const isNet = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'net'; };
 export const isBus = (doc, c) => { const p = portOf(doc, c.a); return !!p && p.kind === 'bus'; };
-export const plugOf = (doc, c) => { const p = portOf(doc, c.a); return p && PINS[p.kind] ? p.kind : ''; };      // többpólusú kábel fajtája
+export const plugOf = (doc, c) => { const p = portOf(doc, c.a), q = portOf(doc, c.b); return !p || !PINS[p.kind] ? '' : p.kind === 'm12' && q && q.kind === 'm8' ? 'm8' : p.kind; };      // többpólusú kábel fajtája
 export const isField = (doc, c) => !!doc.field && [c.a, c.b].some((r) => onField(doc, r));
-export const PLUG_COLOR = { m12: '#d9a21f', m23: '#d8681c', hc: '#5b6a75', pwr: '#3a4147' };
-export const PLUG_NAME = { m12: 'M12-es kábel', m23: 'M23-as kábel', hc: '26 pólusú kábel', pwr: '24 V-os tápkábel' };
-const PLUG_NEED = { m12: 'M12-es I/O sziget, távoli I/O vagy átalakító sorkapocsba', m23: 'M23-as I/O sziget', hc: 'ugyanilyen (régi) sziget', pwr: '24 V-os kábelelosztó vagy tápelosztó' };
+export const PLUG_COLOR = { m12: '#d9a21f', m23: '#d8681c', hc: '#5b6a75', pwr: '#3a4147', m8: '#e6c653' };
+export const PLUG_NAME = { m8: 'M8-as kábel', m12: 'M12-es kábel', m23: 'M23-as kábel', hc: '26 pólusú kábel', pwr: '24 V-os tápkábel' };
+const PLUG_NEED = { m8: 'I/O sziget, távoli I/O vagy M8-as átalakító', m12: 'I/O sziget, távoli I/O vagy M12-es átalakító', m23: 'M23-as I/O sziget', hc: 'ugyanilyen (régi) sziget', pwr: '24 V-os kábelelosztó vagy tápelosztó' };
 export const BUS_COLOR = '#7b3fa6', NET_COLOR = '#1d6b40';      // az RS485-kábel lila köpenye, a hálózati kábel sötétzöldje
 export function cableColor(doc, c) {
   if (isBus(doc, c)) return BUS_COLOR;
@@ -207,7 +213,7 @@ function tidyBoard(doc, b, list, res) {
   // a már rendezett kábelek sávjai foglaltak
   const mark = (pts) => { for (let i = 1; i < pts.length; i++) { let [x, y] = at(...pts[i - 1]); const [X, Y] = at(...pts[i]), hor = Math.abs(X - x) >= Math.abs(Y - y) ? 0 : 1; for (let k = 0; k < 400 && (x !== X || y !== Y); k++) { used[(y * NX + x) * 2 + hor]++; x += Math.sign(X - x); y += Math.sign(Y - y); } used[(y * NX + x) * 2 + hor]++; } };
   for (const c of doc.cables) if (!list.some((q) => q.c === c)) for (const q of parts(doc, c)) if (q.board === b && q.clips.length > 1) mark(q.clips.map((i) => c.clips[i]));
-  const D = [[1, 0], [0, 1], [-1, 0], [0, -1]], len = ({ a, b }) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  const through = throughDucts(doc), D = [[1, 0], [0, 1], [-1, 0], [0, -1]], len = ({ a, b }) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
   let done = 0;
   for (const q of list.slice().sort((a, b) => len(a) - len(b))) {
     const { a, b } = q;
@@ -228,11 +234,15 @@ function tidyBoard(doc, b, list, res) {
     const line = (p, i, n) => { const v = p.dir[0] ? 1 : 0, o = v ? p.y : p.x; if (cor[n] && cor[n][v] === cor[i][v] && cor.length > 2) cor[n][v] = o; cor[i][v] = o; };
     line(a, 0, 1); line(b, cor.length - 1, cor.length - 2);
     const thin = a.kind !== 'air';
+    let last = null; const add = (p) => { if (!through || !through.at(...p)) clips.push(p); }, pass = (p) => { const D = through && through.at(...p); if (D && D !== last) clips.push(through.mid(D, ...p)); last = D; };
     cor.forEach((p, i) => {
       const n = cor[i + 1], prev = cor[i - 1], cut = (t) => { const L = Math.hypot(t[0] - p[0], t[1] - p[1]) || 1, k = Math.min(18, L * 0.4); return [p[0] + (t[0] - p[0]) / L * k, p[1] + (t[1] - p[1]) / L * k]; };
-      if (prev && n && !thin) clips.push(cut(prev), cut(n)); else clips.push(p);
-      if (n) { const L = Math.hypot(n[0] - p[0], n[1] - p[1]), m = Math.floor(L / (thin ? 340 : 260)); for (let k = 1; k <= m; k++) clips.push([p[0] + (n[0] - p[0]) * k / (m + 1), p[1] + (n[1] - p[1]) * k / (m + 1)]); }
+      if (prev && n && !thin) { add(cut(prev)); add(cut(n)); } else add(p);
+      if (!n) return; const L = Math.hypot(n[0] - p[0], n[1] - p[1]), m = Math.floor(L / (thin ? 340 : 260)), on = (d) => [p[0] + (n[0] - p[0]) * d / (L || 1), p[1] + (n[1] - p[1]) * d / (L || 1)]; let k = 1;
+      for (let d = 0; d <= L; d += 10) { pass(on(d)); if (k <= m && d >= L * k / (m + 1)) { add(on(d)); k++; } }
     });
+    // egyenesen a csatornába futó vezetéknek nem kell bilincs a csatlakozó tövében
+    if (through && thin) { const bare = (p, n, e) => p && n && !through.at(...p) && through.at(...n) && Math.min(Math.abs(p[0] - e.x), Math.abs(p[1] - e.y)) < 3; if (bare(clips[0], clips[1], a)) clips.shift(); if (bare(clips[clips.length - 1], clips[clips.length - 2], b)) clips.pop(); }
     res.get(q.c.id).set(q.key, clips.map(([x, y]) => [clamp(Math.round(x), X0, X0 + W), clamp(Math.round(y), 0, H)])); mark(cor); done++;
   }
   return done;
@@ -313,6 +323,3 @@ export function exportWall(doc) {
   return x;
 }
 
-// egy bedugott, egyjeles kábel áttétele az aljzat másik csatornájára; ha ott van valami, helyet cserélnek
-export function moveCh(doc, c, ch) { const e = oneEnd(doc, c); if (!e) return; const o = cablesAt(doc, c[e]).find((x) => x !== c); const set = (q, v) => { if (v) q.ch = 1; else delete q.ch; }; set(c, ch); if (o) set(o, 1 - ch); }
-export const chanPick = (doc, c) => { const e = oneEnd(doc, c); return e ? { names: portOf(doc, c[e]).pair, ch: c.ch ? 1 : 0 } : null; };

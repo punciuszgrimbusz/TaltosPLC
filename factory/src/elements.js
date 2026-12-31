@@ -174,6 +174,14 @@ const legPart = (p) => { const l = p.labak || trayLegs(p).flatMap((x) => trayLeg
 export const CYL_X = 5;
 const cylBox = (p) => { const S = p.stroke * 16, l = [[-S, 0], [-S, 10], [5, 0], [5, 10], [S + 8, 1], [S + 8, 9]].map(([x, y]) => ELEMENTS.henger.turn(p, [x, p.h + y, 0])[0]); return [Math.min(...l, l[0]), Math.max(...l)]; };
 // a felülről néző érzékelők karja: a talp a helyén marad, a hossz a fejet viszi
+// a szállítópálya motorja: melyik végén és melyik oldalon; motorAt: a helye a pálya közepétől (voxel), a lábak mellett
+const MOTOR = (def) => [sel('mhol', 'Motor helye', def, { vege: 'A pálya végén', kozep: 'Középen', eleje: 'A pálya elején' }), sel('mold', 'Motor oldala', 'jobb', { jobb: 'Jobb oldalt', bal: 'Bal oldalt' })];
+export const motorAt = (p) => { const L = p.len * 16; if (p.mhol !== 'kozep' || L < 32) return p.mhol === 'eleje' || p.mhol === 'kozep' && L < 24 ? 9 - L / 2 : L / 2 - 9; for (let d = 0; d < 12; d++) for (const x of [d, -d]) if (legXs(p.len).every((q) => Math.abs(q + 1 - L / 2 - x) >= 5)) return x; return 0; };
+// érzékelő rögzítése; a pálya szélére és a konzolra szerelés a Mester módé (mester/sense.js), fy: a bilincs magassága, fd: merre van a hordozó
+const HOLD = [Object.assign(sel('tarto', 'Rögzítés', 'allvany', { allvany: 'Állványon', felul: 'Karos állványon, felülről néz', szel: 'A pálya szélén', konzol: 'Konzolon' }), { mester: ['szel', 'konzol'] }), num('fy', '', 12, 0, 80, 1, '', () => false), Object.assign(sel('fd', '', '0', { 0: '', 1: '', 2: '', 3: '' }), { show: () => false })];
+const isTop = (p) => p.tarto === 'felul', notTop = (p) => p.tarto !== 'felul';
+const TOPS = [num('top', 'Fej a munkamagasság fölött', 20, 8, 40, 1, 'voxel', isTop)];
+const MIN = num('min', 'Legkisebb érzékelt magasság', 2, 1, 30, 1, 'voxel', isTop), lowest = (p) => { p.min = Math.min(p.min, p.top - 2); };
 const ARM_LEN = (show) => num('arm', 'Kinyúlás a talptól', 11, 10, 64, 1, 'voxel', show);
 // a kezelőszervek vékony oszlopos kivitele a Mester módban (createElem, normalizeMester állítja); a Csarnokban a vaskosabb marad
 const SLIM = Object.assign(sel('karcsu', 'Kivitel', 'nem', { nem: 'Vaskos', igen: 'Karcsú' }), { show: () => false });
@@ -181,7 +189,7 @@ const desk = (col) => [g('fix', new Vox(4, 19, 6).box(0, 0, 0, 4, 1, 6, C.dark).
 export const ELEMENTS = {
   szalag: {
     name: 'Szállítószalag', cat: 'Anyagmozgatás', prefix: 'Szalag', desc: 'Motoros szalag. A Fut jelre a nyíl irányába viszi a darabokat.',
-    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, RAIL('nincs'), LEGS],
+    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, ...MOTOR('vege'), RAIL('nincs'), LEGS],
     signals: () => [Q('Fut', 'Szalag fut'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a szalag visszafelé megy.' })],
     size: (p) => [p.len, 1],
     build: (p) => {
@@ -192,14 +200,14 @@ export const ELEMENTS = {
       for (const x of [2, L - 3]) for (const z of [0, 15]) m.set(x, h - 3, z, C.steel);
       // iránynyilak a kereten
       for (let x = 9; x < L - 8; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
-      if (!p.bare) m.box(L - 12, h - 7, 13, 7, 5, 3, C.blue); straightRails(m, p);
+      if (!p.bare) m.box(Math.round(motorAt(p) + L / 2) - 3, h - 7, p.mold === 'bal' ? 0 : 13, 7, 5, 3, C.blue); straightRails(m, p);
       return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 5));
     },
     belt: (p) => ({ len: p.len, y: p.h }),
   },
   gorgos: {
     name: 'Görgős pálya', cat: 'Anyagmozgatás', prefix: 'Gorgos', desc: 'Hajtott görgősor: a Fut jelre a nyíl irányába viszi a darabokat.',
-    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, RAIL('nincs'), LEGS],
+    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, ...MOTOR('vege'), RAIL('nincs'), LEGS],
     signals: () => [Q('Fut', 'Görgők futnak'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a pálya visszafelé visz.' })],
     size: (p) => [p.len, 1],
     build: (p) => {
@@ -207,7 +215,7 @@ export const ELEMENTS = {
       m.box(0, h - 6, 1, L, 1, 14, C.dark);
       for (const z of [0, 15]) { m.box(0, h - 5, z, L, 4, 1, C.frame); for (let x = 1; x < L; x += 4) m.box(x, h - 3, z, 2, 1, 1, C.steel); }
       for (let x = 9; x < L - 4; x += 16) for (const z of [0, 15]) { m.set(x, h - 2, z, C.amber); m.set(x + 1, h - 3, z, C.amber); m.set(x, h - 4, z, C.amber); }
-      if (!p.bare) m.box(L - 10, h - 6, 4, 6, 1, 8, C.blue); straightRails(m, p);
+      if (!p.bare) m.box(Math.round(motorAt(p) + L / 2) - 1, h - 6, 4, 6, 1, 8, C.blue); straightRails(m, p);
       return [g('fix', m, -L / 2, 0, -8)].concat(straightLegs(p, h - 6));
     },
     rollers: (p) => ROLL(p.len),
@@ -215,7 +223,7 @@ export const ELEMENTS = {
   lejto: {
     name: 'Döntött pálya', cat: 'Anyagmozgatás', prefix: 'Dontott', desc: 'Emelkedő vagy lejtő hajtott pálya két különböző magasság között. A Fut jelre a nyíl irányába viszi a darabokat.',
     params: [sel('kind', 'Kivitel', 'szalag', { szalag: 'Szállítószalag', gorgos: 'Görgős pálya' }), num('len', 'Vízszintes hossz', 4, 1, 12, 1, 'cella'), Object.assign({}, LEVEL, { label: 'Magasság a pálya elején' }),
-      num('rise', 'Emelkedés a végéig (negatív: lejt)', 16, -74, 74, 1, 'voxel'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), RAIL('nincs'), LEGS],
+      num('rise', 'Emelkedés a végéig (negatív: lejt)', 16, -74, 74, 1, 'voxel'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), ...MOTOR('eleje'), RAIL('nincs'), LEGS],
     // a túl meredek pályán a darab felborulna vagy megcsúszna: a görgősor laposabb lehet csak, mint a szalag
     fix: (p) => { const m = Math.floor(p.len * 16 * SLOPE_MAX[p.kind]); p.rise = Math.max(-m, 6 - p.h, Math.min(m, MAX_LEVEL - p.h, p.rise)); },
     info: (p) => `Dőlésszög: ${Math.round(Math.atan(Math.abs(p.rise) / (p.len * 16)) * 180 / Math.PI)}°. A végéhez csatlakozó pálya munkamagassága: ${p.h + p.rise} voxel. Ezen a hosszon legfeljebb ${Math.floor(p.len * 16 * SLOPE_MAX[p.kind])} voxel szintkülönbség lehet. A magas, keskeny darab meredek vagy gyors pályán felborulhat.`,
@@ -426,38 +434,25 @@ export const ELEMENTS = {
     },
   },
   optikai: {
-    name: 'Optikai érzékelő', cat: 'Érzékelők', prefix: 'Optikai', desc: 'Fénysugaras érzékelő: jelez, ha tárgy van a hatótávon belül. Magasabbra állítva csak a magas darabot látja.',
-    params: [num('off', 'Sugár a munkamagasság fölött', 4, 1, 30, 1, 'voxel'), num('range', 'Hatótáv', 1, 0.25, 6, 0.25, 'cella'), sel('contact', 'Kimenet', 'NO', { NO: 'Záró (NO): tárgynál 1', NC: 'Nyitó (NC): tárgynál 0' }), LEVEL],
-    signals: () => [I('Jel', 'Tárgy érzékelve')], size: () => [0.25, 0.25], ray: { metal: false, color: 0xff3a2a },
+    name: 'Optikai érzékelő', cat: 'Érzékelők', prefix: 'Optikai', desc: 'Fénysugaras érzékelő: jelez, ha tárgy van a hatótávon belül. Magasabbra állítva csak a magas darabot látja. Állhat állványon, vagy karon fölülről is nézheti a pályát.',
+    params: [...HOLD, num('off', 'Sugár a munkamagasság fölött', 4, 1, 30, 1, 'voxel', notTop), num('range', 'Hatótáv', 1, 0.25, 6, 0.25, 'cella', notTop), ...TOPS, MIN, ARM_LEN(isTop), sel('contact', 'Kimenet', 'NO', { NO: 'Záró (NO): tárgynál 1', NC: 'Nyitó (NC): tárgynál 0' }), LEVEL],
+    fix: lowest, signals: () => [I('Jel', 'Tárgy érzékelve')], size: () => [0.25, 0.25], ray: { metal: false, color: 0xff3a2a },
     build: (p) => sensor(p, C.dark, C.red),
   },
   induktiv: {
-    name: 'Induktív érzékelő', cat: 'Érzékelők', prefix: 'Induktiv', desc: 'Csak a fém darabot érzékeli, közelről.',
-    params: [num('off', 'Érzékelés a munkamagasság fölött', 4, 1, 30, 1, 'voxel'), num('range', 'Hatótáv', 0.5, 0.25, 1, 0.25, 'cella'), sel('contact', 'Kimenet', 'NO', { NO: 'Záró (NO): fémnél 1', NC: 'Nyitó (NC): fémnél 0' }), LEVEL],
-    signals: () => [I('Jel', 'Fém érzékelve')], size: () => [0.25, 0.25], ray: { metal: true, color: 0x39a0ff },
+    name: 'Induktív érzékelő', cat: 'Érzékelők', prefix: 'Induktiv', desc: 'Csak a fém darabot érzékeli, közelről. Állhat állványon, vagy karon fölülről is nézheti a pályát.',
+    params: [...HOLD, num('off', 'Érzékelés a munkamagasság fölött', 4, 1, 30, 1, 'voxel', notTop), num('range', 'Hatótáv', 0.5, 0.25, 1, 0.25, 'cella', notTop), ...TOPS, MIN, ARM_LEN(isTop), sel('contact', 'Kimenet', 'NO', { NO: 'Záró (NO): fémnél 1', NC: 'Nyitó (NC): fémnél 0' }), LEVEL],
+    fix: lowest, signals: () => [I('Jel', 'Fém érzékelve')], size: () => [0.25, 0.25], ray: { metal: true, color: 0x39a0ff },
     build: (p) => sensor(p, C.steel, C.blue),
-  },
-  felso: {
-    name: 'Felső érzékelő', cat: 'Érzékelők', prefix: 'Felso', desc: 'Az oszlopáról karon a pálya fölé nyúlik, és lefelé néz a darabokra. A legkisebb magassággal állítod be, hogy az alacsony darabot is lássa, vagy csak a magasat.',
-    params: [sel('kind', 'Típus', 'opt', { opt: 'Optikai (minden tárgyat lát)', ind: 'Induktív (csak a fémet)' }), num('off', 'Fej a munkamagasság fölött', 20, 8, 40, 1, 'voxel'), num('min', 'Legkisebb érzékelt magasság', 2, 1, 30, 1, 'voxel'),
-      ARM_LEN(), sel('contact', 'Kimenet', 'NO', { NO: 'Záró (NO): tárgynál 1', NC: 'Nyitó (NC): tárgynál 0' }), LEVEL],
-    fix: (p) => { p.min = Math.min(p.min, p.off - 2); },
-    signals: (p) => [I('Jel', p.kind === 'ind' ? 'Fém érzékelve' : 'Tárgy érzékelve')], size: () => [0.25, 0.25], ray: { down: true },
-    build: (p) => {
-      const y = p.h + p.off, m = new Vox(4, y + 6, p.arm + 5), ind = p.kind === 'ind', z = -(p.arm + 1);      // az elem helye az oszlop talpa; a fej a kar végén, a -z irányban
-      m.box(1, 0, p.arm + 2, 2, y + 4, 2, C.leg).box(0, 0, p.arm + 1, 4, 1, 4, C.dark).box(1, y + 3, 1, 2, 2, p.arm + 3, C.frame);
-      if (!(p.bare && p.bare.fej)) m.box(0, y, 0, 4, 4, 4, ind ? C.steel : C.dark).box(1, y, 1, 2, 1, 2, ind ? C.blue : C.red);
-      return [g('fix', m, -2, 0, z - 2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 5, z - 1, { glow: C.yellow })];
-    },
   },
   szin: {
     name: 'Színérzékelő', cat: 'Érzékelők', prefix: 'Szin', desc: 'Több digitális kimenetű színérzékelő: minden kimenethez egy színt tanítasz be. A kimenet akkor 1, ha a sugárban lévő darab színe a tűrésen belül van.',
-    params: [{ key: 'colors', label: 'Színek', kind: 'colors', def: normalizeColors() }, sel('view', 'Elhelyezés', 'oldal', { oldal: 'Oldalról néz a pályára', felul: 'Felülről, karon néz a pályára' }),
-      num('off', 'Sugár a munkamagasság fölött', 4, 1, 30, 1, 'voxel', (p) => p.view === 'oldal'), num('range', 'Hatótáv', 1, 0.25, 2, 0.25, 'cella', (p) => p.view === 'oldal'),
-      num('top', 'Fej a munkamagasság fölött', 20, 8, 40, 1, 'voxel', (p) => p.view === 'felul'), ARM_LEN((p) => p.view === 'felul'), LEVEL],
+    params: [{ key: 'colors', label: 'Színek', kind: 'colors', def: normalizeColors() }, ...HOLD,
+      num('off', 'Sugár a munkamagasság fölött', 4, 1, 30, 1, 'voxel', notTop), num('range', 'Hatótáv', 1, 0.25, 2, 0.25, 'cella', notTop),
+      ...TOPS, ARM_LEN(isTop), LEVEL],
     signals: (p) => p.colors.map((c) => I('Szin' + c.n, `${c.n}. kimenet: ${c.name}`)).concat([I('Targy', 'Tárgy a sugárban', { opt: true, hint: 'Bármilyen színű tárgynál 1. Ezzel az ismeretlen szín is észrevehető.' })]),
     size: () => [0.25, 0.25], ray: { color: 0xf4f6f0 },
-    build: (p) => (p.view === 'felul' ? ELEMENTS.felso.build({ h: p.h, off: p.top, arm: p.arm, kind: 'opt', bare: p.bare }) : sensor(p, C.light, C.black)).map((q) => (q.name === 'led' ? Object.assign(q, { vox: cube(2, 1, 2, C.white, 0) }) : q)),
+    build: (p) => sensor(p, C.light, C.black).map((q) => (q.name === 'led' ? Object.assign(q, { vox: cube(2, 1, 2, C.white, 0) }) : q)),
   },
   gomb: {
     name: 'Nyomógomb', cat: 'Kezelés és jelzés', prefix: 'Gomb', desc: 'Addig jelez, amíg nyomva tartod. A leállító gomb az iparban nyitó (NC) érintkezős.',
@@ -625,15 +620,21 @@ export const ELEMENTS = {
 // az érzékelő sugara: kiindulópont, hossz, irány, szín; metal = csak a fémet látja
 export function rayOf(e) {
   const r = ELEMENTS[e.type].ray, p = e.p;
-  if (p.view === 'felul') return { x: 0, z: -(p.arm + 1), y: p.h + p.top, len: (p.top - 1) / 16, down: true, color: r.color };
-  if (r.down) return { x: 0, z: -(p.arm + 1), y: p.h + p.off, len: (p.off - p.min) / 16, down: true, metal: p.kind === 'ind', color: p.kind === 'ind' ? 0x39a0ff : 0xff3a2a };
+  if (isTop(p)) return { x: 0, z: -(p.arm + 1), y: p.h + p.top, len: (p.top - (p.min || 1)) / 16, down: true, metal: r.metal, color: r.color };
   return { x: 2, z: 0, y: p.h + p.off, len: p.range, down: false, metal: r.metal, color: r.color };
 }
 function sensor(p, body, accent) {
-  const y = p.h + p.off, m = new Vox(4, y + 3, 4);
-  m.box(1, 0, 1, 2, y - 1, 2, C.leg).box(0, 0, 0, 4, 1, 4, C.dark);
-  if (!(p.bare && p.bare.fej)) m.box(0, y - 2, 0, 4, 4, 4, body).box(3, y - 1, 1, 1, 2, 2, accent);
-  return [g('fix', m, -2, 0, -2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 2, -1, { glow: C.yellow })];
+  if (isTop(p)) {
+    const y = p.h + p.top, m = new Vox(4, y + 6, p.arm + 5), z = -(p.arm + 1);      // az elem helye az oszlop talpa; a fej a kar végén, a -z irányban
+    m.box(1, 0, p.arm + 2, 2, y + 4, 2, C.leg).box(0, 0, p.arm + 1, 4, 1, 4, C.dark).box(1, y + 3, 1, 2, 2, p.arm + 3, C.frame).box(0, y, 0, 4, 4, 4, body).box(1, y, 1, 2, 1, 2, accent);
+    return [g('fix', m, -2, 0, z - 2), g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 5, z - 1, { glow: C.yellow })];
+  }
+  const y = p.h + p.off, led = g('led', cube(2, 1, 2, C.yellow, 0), -1, y + 2, -1, { glow: C.yellow }), stand = p.tarto === 'allvany' || !p.tarto;
+  if (stand) { const m = new Vox(4, y + 3, 4); m.box(1, 0, 1, 2, y - 1, 2, C.leg).box(0, 0, 0, 4, 1, 4, C.dark).box(0, y - 2, 0, 4, 4, 4, body).box(3, y - 1, 1, 1, 2, 2, accent); return [g('fix', m, -2, 0, -2), led]; }
+  // felszerelve: a talplemez a hordozó síkján (fd felé, k voxelre), onnan kar és függőleges szár a fejig
+  const k = p.tarto === 'szel' ? 2 : 6, o = 6, m = new Vox(12, Math.max(y + 3, p.fy + 4), 12), put = (a, y0, b, w, h, d, c) => { const [x, z, u, v] = p.fd === '0' ? [a, b, w, d] : p.fd === '2' ? [-a - w, b, w, d] : p.fd === '1' ? [b, a, d, w] : [b, -a - w, d, w]; m.box(o + x, y0, o + z, u, h, v, c); }, fy = p.fy, lo = Math.min(fy, y - 3), hi = Math.max(fy + 1, y - 2);
+  put(k - 1, Math.max(0, fy - 1), -2, 1, 3, 4, C.frame); if (k > 2) { put(-1, fy, -1, k, 1, 2, C.leg); put(-1, lo, -1, 2, hi - lo, 2, C.leg); } else put(k - 1, lo, -1, 1, hi - lo, 2, C.leg);
+  m.box(o - 2, y - 2, o - 2, 4, 4, 4, body).box(o + 1, y - 1, o - 1, 1, 2, 2, accent); return [g('fix', m, -o, 0, -o), led];
 }
 function post(col) {
   const m = new Vox(8, 24, 8);

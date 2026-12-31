@@ -113,7 +113,7 @@ function ketszint() {
     { id: 'd1', name: 'Kék doboz', shape: 'doboz', w: 8, d: 8, h: 7, color: '#2f74d6', metal: false, share: 1 }, { id: 'd2', name: 'Narancs torony', shape: 'doboz', w: 8, d: 8, h: 14, color: '#e5761c', metal: false, share: 1 },
     { id: 'd3', name: 'Fémkocka', shape: 'doboz', w: 8, d: 8, h: 8, color: '#b4bec6', metal: true, share: 1 }, { id: 'd4', name: 'Zöld hordó', shape: 'henger', w: 8, d: 8, h: 10, color: '#3fae5a', metal: false, share: 1 }] }, { Adagol: '%Q0.1' });
   add(s, 'optikai', 'Belepo', -2.75, 0.75, 1, { h: mid, off: 3 }, { Jel: '%I1.3' });
-  add(s, 'felso', 'Magas', -2, 0.75, 0, { h: mid, min: 12 }, { Jel: '%I0.2' });
+  add(s, 'optikai', 'Magas', -2, 0.75, 0, { h: mid, tarto: 'felul', min: 12 }, { Jel: '%I0.2' });
   add(s, 'induktiv', 'Fem', -1.25, 0.75, 1, { h: mid, off: 4 }, { Jel: '%I0.3' });
   add(s, 'emelo', 'Emelo', 0, 0, 0, { h: lo, up: hi - lo, mid: mid - lo }, { Fel: '%Q0.2', Le: '%Q0.3', Fut: '%Q0.4', Lent: '%I0.4', Kozep: '%I0.5', Fent: '%I0.6', Darab: '%I0.7' });
   add(s, 'gorgos', 'Felso_1', 1.5, 0, 0, { len: 2, h: hi, legs: 'nincs' }, { Fut: '%Q0.7' });

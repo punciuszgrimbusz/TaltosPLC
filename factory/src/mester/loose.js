@@ -19,7 +19,7 @@ export class Loose {
       }
       if (seq[i].clip !== undefined) at[seq[i].clip] = P.length - 1;
     }
-    this.n = P.length; this.pos = new Float64Array(P.flat()); this.old = this.pos.slice(); this.pin = new Uint8Array(pin); this.rest = new Float64Array(rest); this.at = at; this.spans = spans; this.look(); this.wake(); if (!spans.length) this.still = 99; this.ver++; return true;
+    this.n = P.length; this.pos = new Float64Array(P.flat()); this.old = this.pos.slice(); this.pin = new Uint8Array(pin); this.rest = new Float64Array(rest); this.at = at; this.spans = spans; this.look(); this.avoid(); this.wake(); if (!spans.length) this.still = 99; this.ver++; return true;
   }
   ground(x, z) { return Math.max(this.y, this.env.top(x, z) + this.r + 8); }
   // a kábel körüli gépelemek; true, ha változtak: csak az a kábel ébred fel, amelyiknek a közelében mozdult valami
@@ -32,6 +32,15 @@ export class Loose {
     let l = line(0), T = len(l); if (T < L - 5) { let lo = 0, hi = L * 0.5; for (let k = 0; k < 9; k++) { const mid = (lo + hi) / 2, q = line(mid); if (len(q) < L) lo = mid; else hi = mid; } l = line(lo); T = len(l); }
     const p = [], seg = T / m; let i = 1, done = 0; for (let k = 1; k < m; k++) { const want = seg * k; for (;;) { const s = dist(l[i], l[i - 1]); if (done + s >= want || i === N) { const f = s ? Math.min(1, (want - done) / s) : 0, v = [0, 1, 2].map((c) => l[i - 1][c] + (l[i][c] - l[i - 1][c]) * f); v[1] = Math.max(v[1], ground(v[0], v[2])); p.push(v); break; } done += s; i++; } }
     p.push(b); return { p, l: Math.max(seg, L / m) };
+  }
+  // ami induláskor egy gépelembe esne, az a szabad oldalára kerül (a kábel az elemet megkerüli, nem átmegy rajta)
+  avoid() {
+    const p = this.pos, solid = this.around.solid; for (const [a, b] of this.spans) {
+      const dx = p[b * 3] - p[a * 3], dz = p[b * 3 + 2] - p[a * 3 + 2], q = Math.hypot(dx, dz), s = q > 1 ? [-dz / q, dx / q] : [1, 0]; let on = [];
+      const flush = () => { if (!on.length) return; let best = null; for (const g of [1, -1]) for (let k = 40; k < 1200; k += 40) { if (best && k >= best[1]) break; if (on.every((i) => [0, 0.5].every((f) => { const c = (n) => p[i * 3 + n] * (1 - f) + p[i * 3 + 3 + n] * f; return !solid(c(0) + s[0] * g * k, c(1), c(2) + s[1] * g * k); }))) { best = [g, k]; break; } }
+        if (best) { const m = best[0] * (best[1] + 60), lo = on[0] - 1, hi = on[on.length - 1] + 2; for (let i = Math.max(a + 1, lo - 4); i <= Math.min(b - 1, hi + 4); i++) { const f = i < lo ? 1 - (lo - i) / 5 : i > hi ? 1 - (i - hi) / 5 : 1, x = p[i * 3] + s[0] * m * f, z = p[i * 3 + 2] + s[1] * m * f; p[i * 3] = x; p[i * 3 + 2] = z; p[i * 3 + 1] = Math.max(p[i * 3 + 1], this.ground(x, z)); } } on = []; };
+      for (let i = a + 1; i < b; i++) if (solid(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]) || solid((p[i * 3] + p[i * 3 + 3]) / 2, (p[i * 3 + 1] + p[i * 3 + 4]) / 2, (p[i * 3 + 2] + p[i * 3 + 5]) / 2)) on.push(i); else flush(); flush();
+    } this.old = p.slice();
   }
   wake() { if (this.spans.length) { this.still = 0; this.age = 0; this.snap = null; } }
   step() {
@@ -48,6 +57,8 @@ export class Loose {
       if (solid(p[k], p[k + 1], p[k + 2]) && !solid(o[k], o[k + 1], o[k + 2])) { if (!solid(p[k], o[k + 1], p[k + 2])) p[k + 1] = o[k + 1]; else if (!solid(o[k], p[k + 1], o[k + 2])) { p[k] = o[k]; p[k + 2] = o[k + 2]; } else for (let c = k; c < k + 3; c++) p[c] = o[c]; o[k] += (p[k] - o[k]) * 0.4; o[k + 2] += (p[k + 2] - o[k + 2]) * 0.4; }
       mv = Math.max(mv, Math.abs(p[k] - o[k]) + Math.abs(p[k + 1] - o[k + 1]) + Math.abs(p[k + 2] - o[k + 2]));
     }
+    // két pont közt sem vághat át sarkon
+    if (this.around.key.length > 2) for (let i = 0; i + 1 < n; i++) { if (pin[i] && pin[i + 1]) continue; const a = i * 3, b = a + 3; const m = (i & 1 ? 1 : -1) * 3, cut = (q) => [0.17, 0.33, 0.5, 0.67, 0.83].some((t) => { const x = q[a] + (q[b] - q[a]) * t, y = q[a + 1] + (q[b + 1] - q[a + 1]) * t, z = q[a + 2] + (q[b + 2] - q[a + 2]) * t; return solid(x + m, y, z + m) || solid(x - m, y, z - m); }); if (cut(p) && !cut(o)) for (let c = a; c < b + 3; c++) if (!pin[c < b ? i : i + 1]) { p[c] = o[c]; } }
     this.still = mv < 0.25 ? this.still + 1 : 0; this.ver++;
     if (this.age % 45 === 0) { let far = 0; if (this.snap) for (let i = 0; i < p.length; i++) far = Math.max(far, Math.abs(p[i] - this.snap[i])); if (this.snap && (far < (this.age > 400 ? 6 : 1.5) || this.age > 900)) this.still = 99; this.snap = p.slice(); }
     return true;

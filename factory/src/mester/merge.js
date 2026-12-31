@@ -54,6 +54,11 @@ export function split(trays) {
     const tp = through(P, Q), tq = through(Q, P); if (!p || q && (tp !== tq ? tp : P.plane !== Q.plane && (P.ax === Q.n) !== (Q.ax === P.n) ? Q.ax === P.n : size(P) > size(Q))) [P, Q] = [Q, P];
     P.cuts.push([Q.lo[P.ax], Q.hi[P.ax]]); if (P.plane === Q.plane && Q.T.long) { Q.ext[0] = Math.min(Q.ext[0], P.lo[Q.ax]); Q.ext[1] = Math.max(Q.ext[1], P.hi[Q.ax]); }
   }
+  // sarok átfedés nélkül: az egyik vége a másik végének az oldalához ér (vagy csak a sarkuk) – a másik a teljes szélességig meghosszabbodik
+  for (const P of runs) for (const Q of runs) {
+    if (P === Q || P.plane !== Q.plane || P.ax === Q.ax || !P.T.long || !Q.T.long || meets(P, Q)) continue; const p = P.ax, q = Q.ax, gap = Math.max(Q.lo[p] - P.hi[p], P.lo[p] - Q.hi[p]); if (gap < 0 || gap > 4 || P.lo[q] > Q.hi[q] || P.hi[q] < Q.lo[q]) continue;
+    if (P.lo[q] < Q.lo[q]) Q.ext[0] = Math.min(Q.ext[0], P.lo[q]); if (P.hi[q] > Q.hi[q]) Q.ext[1] = Math.max(Q.ext[1], P.hi[q]);
+  }
   const out = [];
   for (const R of runs) {
     const k = R.ax, near = (d) => runs.filter((o) => o !== R && o.T.long && o.plane === R.plane && o.ax === k && [0, 1, 2].every((a) => a === k || o.lo[a] === R.lo[a])).map((o) => (d ? o.lo[k] : o.hi[k]));

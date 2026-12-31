@@ -21,8 +21,9 @@ export function clipAt(e, p) {
   if (e.type === 'falszakasz') { if (Math.abs(Math.abs(q.z) - 2) > 0.3 || p.y < 0.15 || p.y > e.p.hgt - 0.05) return null; const s = q.z > 0 ? 1 : -1; return face(e, clamp(L, -w + 1, w - 1), snap(p.y, V16), s * (2 + OFF * 16), 1 + (e.rot + (s > 0 ? 0 : 2)) % 4); }
   if (!isTray(e)) return null;
   if (upright(e)) { const y0 = e.p.h, v = vertical(e); return onPlate(e, v ? clamp(q.x, -2.2, 2.2) : clamp(L, -w, w), v ? clamp(snap(p.y, V16), y0 + 0.03, y0 + e.p.len) : clamp(snap(p.y, V16 / 2), y0 + 0.11, y0 + 0.39)); }
-  const r = e.p.alak === 'egyenes' ? toWorld(e, { x: clamp(L, -w, w), z: clamp(q.z, -2.6, 2.6) }) : toWorld(e, { x: clamp(q.x, -w, w), z: clamp(q.z, -d, d) }); return e.p.h > 0 ? [r.x, r.z, e.p.h] : [r.x, r.z];
+  const r = e.p.alak === 'egyenes' ? toWorld(e, { x: clamp(L, -w, w), z: Math.abs(q.z) > 2.2 ? Math.sign(q.z) * 3 : 0 }) : toWorld(e, { x: clamp(q.x, -w, w), z: clamp(q.z, -d, d) }); return e.p.h > 0 ? [r.x, r.z, e.p.h] : [r.x, r.z];
 }
+// (fekvő csatornában a közepe csak irányt ad, a pereme azt jelenti: itt lép ki oldalt)
 // a kód felületének kifelé mutató iránya a világban
 export const normalOf = (c) => [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]][(c - 1) % 10];
 // Falra célozva így kerülhet fel: laposan vízszintesen, laposan függőlegesen (idomnál a négy állása), végül konzolon

@@ -1,32 +1,37 @@
 // Csövek és vezetékek lógása: pontsor távolság- és hajlításkényszerrel (Verlet), a fal és az elemek előtt. Egység: mm.
 import { PARTS, sizeOf } from './parts.js';
+import { ductPlan } from './duct.js';
 import { bodyRect, nextPlug, parts, portPos, sideOf, isAir } from './model.js';
 
-export const THICK = { m12: 4, m23: 7, hc: 9, pwr: 4.5 };      // többeres kábel sugara
+export const THICK = { m8: 3, m12: 4, m23: 7, hc: 9, pwr: 4.5 };      // többeres kábel sugara
 const STEP = 1 / 90, GRAV = 9000;
+export const radiusOf = (kind, air) => air ? 5 : kind === 'net' ? 3.4 : kind === 'bus' ? 4 : THICK[kind] || 2.2;
 export class Rope {
   constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; this.whip = 0; this.want = 0; this.time = 0; this.base = null; }
   // ends: [{x,y,z,dir}] kezdő- és végpont; clips: [[x,y]]; zAt(x,y): az ott lévő elem magassága
-  shape(a, b, clips, slack, air, lane, zAt) {
-    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = air ? 5 : a.kind === 'net' ? 3.4 : a.kind === 'bus' ? 4 : THICK[a.kind] || 2.2, add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
-    const fix = [a, add(a, lead), ...clips.map(([x, y]) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r })), ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]); this.sides = [a.side, b.side || null]; this.dirs = [a.dir, b.dir];
+  // plan: a vezetékcsatornán átmenő kábelnél a duct.js szakaszai (bilincs vagy menet); a menet pontjai rögzítettek
+  shape(a, b, clips, slack, air, lane, zAt, plan) {
+    const lead = air ? 14 : 8, seg = air ? 16 : 14, r = radiusOf(a.kind, air), add = (p, k) => ({ x: p.x + p.dir[0] * k, y: p.y + p.dir[1] * k, z: p.z + p.dir[2] * k });
+    const clip = ([x, y], n) => ({ x, y, z: zAt(x, y) + r + 3 + (lane % 4) * r, clip: n }), mid = plan ? plan.flatMap((q, k) => q.way ? q.pts.map(([x, y, z], i) => ({ x, y, z, run: k, hard: i > 0 })) : clip(q.p, q.clip)) : clips.map(clip), fix = [a, add(a, lead), ...mid, ...(b.free ? [b] : [add(b, lead), b])], key = JSON.stringify([fix, slack, air]); this.plan = plan; this.sides = [a.side, b.side || null]; this.dirs = [a.dir, b.dir]; this.pw = [a.w, b.w];
     if (key === this.key) return;
     // szakaszonként annyi pont, amennyi a (lazasággal növelt) hosszhoz kell; a régi alak átmintavételezve marad
     const spans = []; let n = 1;
-    for (let i = 1; i < fix.length; i++) { const d = Math.hypot(fix[i].x - fix[i - 1].x, fix[i].y - fix[i - 1].y, fix[i].z - fix[i - 1].z), hard = i === 1 || (i === fix.length - 1 && !b.free), L = hard ? d : d * (1 + slack / 100) + slack * 0.6, m = hard ? 1 : Math.max(2, Math.min(70, Math.round(L / seg))); spans.push([m, L / m]); n += m; }
-    const keepShape = this.pos && this.spanN === spans.length && this.n, old = this.pos, on = this.n;
-    this.key = key; this.grav = GRAV * Math.min(1, 0.04 + slack / 12); this.air = air; this.r = r; this.lane = lane; this.spanN = spans.length;
+    for (let i = 1; i < fix.length; i++) { const d = Math.hypot(fix[i].x - fix[i - 1].x, fix[i].y - fix[i - 1].y, fix[i].z - fix[i - 1].z), hard = fix[i].hard || i === 1 || (i === fix.length - 1 && !b.free), L = hard ? d : d * (1 + slack / 100) + slack * 0.6, m = hard ? Math.max(1, Math.ceil(d / 45)) : Math.max(2, Math.min(70, Math.round(L / seg))); spans.push([m, L / m, hard]); n += m; }
+    const old = this.pos, was = this.free, free = []; this.marks = [];
+    this.key = key; this.grav = GRAV * Math.min(1, 0.04 + slack / 12); this.air = air; this.r = r; this.lane = lane; 
     const pos = new Float64Array(n * 3), pin = new Uint8Array(n), rest = new Float64Array(n - 1);
     let k = 0; const put = (i, p) => { pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z; };
-    put(0, fix[0]); pin[0] = 1;
-    spans.forEach(([m, l], s) => {
+    put(0, fix[0]); pin[0] = 1; this.ends = [1, n - 2];
+    spans.forEach(([m, l, hard], s) => {
       const p = fix[s], q = fix[s + 1], d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), extra = 0.45 * Math.sqrt(Math.max(0, m * l * m * l - d * d)), t1 = s === 1 ? a.dir : null, t2 = s === spans.length - 2 && !b.free ? b.dir : null, h = Math.min(130, m * l * 0.45);
       // a kezdő alak a csatlakozók irányából induló ív: így nem gyűrődik hurok a cső végébe
       const P = [p, t1 ? { x: p.x + t1[0] * h, y: p.y + t1[1] * h, z: p.z + t1[2] * h * 0.4 } : { x: p.x + (q.x - p.x) / 3, y: p.y + (q.y - p.y) / 3 - extra, z: p.z }, t2 ? { x: q.x + t2[0] * h, y: q.y + t2[1] * h, z: q.z + t2[2] * h * 0.4 } : { x: q.x - (q.x - p.x) / 3, y: q.y - (q.y - p.y) / 3 - extra, z: q.z }, q];
-      for (let j = 1; j <= m; j++) { const t = j / m, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t], c = (k) => w[0] * P[0][k] + w[1] * P[1][k] + w[2] * P[2][k] + w[3] * P[3][k]; rest[k + j - 1] = l; put(k + j, { x: c('x'), y: c('y'), z: c('z') }); }
-      k += m; pin[k] = 1;
+      if (hard) for (let j = 1; j <= m; j++) { const t = j / m; rest[k + j - 1] = l; put(k + j, { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t }); pin[k + j] = 1; }
+      else for (let j = 1; j <= m; j++) { const t = j / m, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t], c = (k) => w[0] * P[0][k] + w[1] * P[1][k] + w[2] * P[2][k] + w[3] * P[3][k]; rest[k + j - 1] = l; put(k + j, { x: c('x'), y: c('y'), z: c('z') }); }
+      if (!hard) free.push([k, k + m]); k += m; pin[k] = 1; if (q.clip !== undefined) this.marks.push([k, q.clip]); if (q.run !== undefined && !q.hard) this.marks.push([k, -1, q.run, 0]); if (p.run !== undefined && q.run !== p.run) this.marks.push([k - m, -1, p.run, 1]);
     });
-    if (keepShape && on > 3) for (let i = 1; i < n - 1; i++) if (!pin[i]) { const t = i / (n - 1) * (on - 1), j = Math.min(on - 2, Math.floor(t)), f = t - j; for (let c = 0; c < 3; c++) pos[i * 3 + c] = old[j * 3 + c] * (1 - f) + old[j * 3 + 3 + c] * f; }
+    // a szabad szakaszok a régi alakjukból indulnak
+    if (old && was && was.length === free.length) free.forEach(([p, q], s) => { const [u, v] = was[s]; if (v - u < 2) return; for (let i = p + 1; i < q; i++) { const t = u + (i - p) / (q - p) * (v - u), j = Math.min(v - 1, Math.floor(t)), f = t - j; for (let c = 0; c < 3; c++) pos[i * 3 + c] = old[j * 3 + c] * (1 - f) + old[j * 3 + 3 + c] * f; } }); this.free = free; this.marks.sort((p, q) => p[0] - q[0]);
     this.base = b.free ? [b.x, b.y, b.z] : null; this.n = n; this.pos = pos; this.old = pos.slice(); this.pin = pin; this.rest = rest; this.wake(); this.ver++;
   }
   wake() { this.still = 0; this.age = 0; this.snap = null; }
@@ -78,12 +83,12 @@ export class Ropes {
   constructor() { this.map = new Map(); this.acc = 0; this.boxes = []; }
   // drag: húzott kábel { ref, to:[x,y,z], air } – a szabad vége követi a célkeresztet
   sync(doc, drag) {
-    this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], PARTS[i.type].duct || PARTS[i.type].comb ? 6 : sizeOf(i.type, i.p).d]; });
+    this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], PARTS[i.type].comb ? 6 : sizeOf(i.type, i.p).d]; });
     // csak az a kábel ébred fel, amelynek a közelében elem mozdult, került fel vagy tűnt el
     const now = new Map(this.boxes.map((b) => [b.join(), b])), was = this.bk || new Map(), diff = [...now].filter(([k]) => !was.has(k)).concat([...was].filter(([k]) => !now.has(k))).map((x) => x[1]); this.bk = now;
     if (diff.length) for (const r of this.map.values()) { const p = r.pos; let hit = false; for (let i = 0; i < p.length && !hit; i += 3) for (const b of diff) if (p[i] > b[0] - 25 && p[i] < b[2] + 25 && p[i + 1] > b[1] - 25 && p[i + 1] < b[3] + 25) { hit = true; break; } if (hit) r.wake(); }
-    const zAt = (x, y) => { let z = 0; for (const b of this.boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) z = Math.max(z, b[4]); return z; }, seen = new Set();
-    doc.cables.forEach((c, i) => { for (const q of parts(doc, c)) { seen.add(q.key); let r = this.map.get(q.key); if (!r) this.map.set(q.key, r = new Rope(q.key)); r.of = c.id; r.board = q.board; r.ci = q.clips; r.gland = q.gland; r.gl = q.gland === 1 ? q.a : q.gland ? q.b : null; r.shape(q.a, q.b, q.clips.map((k) => c.clips[k]), c.slack, isAir(doc, c), i, zAt); } });
+    const zAt = (x, y) => { let z = 0; for (const b of this.boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) z = Math.max(z, b[4]); return z; }, seen = new Set(), plan = ductPlan(doc, (c, q) => radiusOf(q.a.kind, isAir(doc, c)));
+    doc.cables.forEach((c, i) => { for (const q of parts(doc, c)) { seen.add(q.key); let r = this.map.get(q.key); if (!r) this.map.set(q.key, r = new Rope(q.key)); r.of = c.id; r.board = q.board; r.ci = q.clips; r.gland = q.gland; r.gl = q.gland === 1 ? q.a : q.gland ? q.b : null; r.shape(q.a, q.b, q.clips.map((k) => c.clips[k]), c.slack, isAir(doc, c), i, zAt, plan && plan.get(q.key)); } });
     if (doc.routes) for (const [k, r] of doc.routes) { this.map.set(k, r); seen.add(k); }      // a padlón futó szakaszok (mester/route.js)
     if (drag && this.drag(doc, drag)) seen.add('*');
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);

@@ -35,7 +35,7 @@ function valogatoGep() {
   const cs = (n, x, z, rot, p) => m.add('kabelcsatorna', n, x, z, rot, p), fugg = { mod: 'sik', irany: 'fugg', len: 1 };
   cs('KCS1', -4.75, 2.75, 2, fugg); cs('KCS2', -4.75, -0.75, 1, { len: 6.5, h: 1 }); cs('KCS3', -4.75, -4.25, 0, fugg);
   m.tag('IS1', 'Gép felőli jelek', { X1: 'Start', X2: 'Stop', X3: 'Magas doboz', X4: 'Hengernél', X5: 'Szalag', X6: 'Adagoló' });
-  m.put('plc', 'PLC', -500, 1050, { cpu: 'c6' }).put('sz32tek', 'V1', -1200, 760).put('m23kapocs', 'XR1', -720, 540).put('m12bonto', 'XD1', -460, 540).put('m12bonto', 'XD2', -340, 540).put('m12bonto', 'XD3', -220, 540);
+  m.put('plc', 'PLC', -500, 1050, { cpu: 'c6' }).put('sz32tek', 'V1', -1200, 760).put('m23kapocs', 'XR1', -720, 540).put('m8bonto', 'XD1', -460, 540).put('m8bonto', 'XD2', -340, 540).put('m12bonto', 'XD3', -220, 540);
   for (const [n, x, y, len, rot] of [['CS1', -500, 1260, 860], ['CS2', -500, 790, 860], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.tag('XR1', 'KS1 szekrény').tag('XD1', '', { X: 'Hátul' }).tag('XD2', '', { X: 'Elöl' }).tag('XD3', '', { X: 'Lámpák' }).tag('V1', 'Henger szelepe');
   // a 24 V az XR1 központi kapcsán és az XD1–XD3 1-es és 3-as kapcsán megy ki a gépre
@@ -50,7 +50,7 @@ function tavoliGep() {
   const m = powered(new Machine('Válogatószalag távoli I/O-val', { x: 0, z: -6 }).from(hall, ['Kerites_1']));
   m.box('KS1', -3, 2.75, 0, { w: 1.25, hh: 0.5, lab: 0.375 }, [['taviom12', 'RIO1', 110, 250, { nev: 'rio1' }], ['tapbonto', 'XT1', -230, 250]]).tune('Henger', { fa: 60 });
   m.tag('RIO1', 'Gép felőli jelek', { X1: 'Start', X2: 'Stop', X3: 'Magas', X4: 'Hengernél', X5: 'Szalag', X6: 'Adagoló', X7: 'Lámpák' });
-  m.put('plc', 'PLC', -400, 1050, { cpu: 'sim32' }).put('sz32tek', 'V1', -1200, 760).put('m12bonto', 'XD1', -400, 540).put('m12bonto', 'XD2', -280, 540).put('tapeloszto', 'XG1', -720, 540);
+  m.put('plc', 'PLC', -400, 1050, { cpu: 'sim32' }).put('sz32tek', 'V1', -1200, 760).put('m8bonto', 'XD1', -400, 540).put('m8bonto', 'XD2', -280, 540).put('tapeloszto', 'XG1', -720, 540);
   for (const [n, x, y, len, rot] of [['CS1', -400, 1280, 1060], ['CS2', -400, 790, 1060], ['CS3', -970, 1070, 700, 1]]) m.put('csatorna', n, x, y, { len }, false, rot);
   m.tag('XD1', '', { X: 'Hátul' }).tag('XD2', '', { X: 'Elöl' }).tag('XG1', '24 V kifelé', { P1: 'KS1' }).tag('V1', 'Henger szelepe');
   m.link('X1:L2 > PLC:L+', 'X1:M2 > PLC:M', 'X1:L3 > XG1:L+', 'X1:M3 > XG1:M', 'XG1:P1 > XT1:X1', 'XT1:L1 > RIO1:L+', 'XT1:M1 > RIO1:M', 'XT1:L2 > RIO1:2L+', 'XT1:M2 > RIO1:2M', 'PLC:NET > RIO1:NET', 'X1:L4 > XD1:1', 'X1:M4 > XD1:3', ...chain('XD', 1, 2),
@@ -79,7 +79,7 @@ function robotGep() {
 }
 // félkész gép: a szalag és a kezelőszervek a helyükön, a felszerelés és a bekötés a felhasználóé
 function felkesz() {
-  const m = new Machine('Félkész gép: szereld össze és kösd be', { x: 0, z: -3.5 });
+  const m = new Machine('Félkész gép: kösd be', { x: 0, z: -3.5 });
   m.add('szalag', 'Szalag', 0, 0, 0, { len: 4 }, true).add('optikai', 'Erzekelo', 1, 0.75, 1, {}, true).add('gomb', 'Start', -1.5, 1.5, 3, { color: 'green' }).add('gomb', 'Stop', -0.75, 1.5, 3, { color: 'red', contact: 'NC' });
   m.box('KS1', 1.5, 2, 0, { w: 1, hh: 0.5, lab: 0.375 }, [['m12sziget', 'IS1', 0, 250, { mod: 'm23' }]]).put('plc', 'PLC', -500, 1000, { cpu: 'c6' }).put('m23kapocs', 'XR1', -650, 450);
   return m.done();
@@ -88,5 +88,5 @@ export const MESTER_EXAMPLES = [
   { key: 'm-valogato', name: 'Válogatószalag, teljes bekötéssel', desc: 'Kész gép: szalag, adagoló, henger, érzékelők, jelzőoszlop, kis szekrény a gép mellett, kábelcsatorna a gépszekrényig. Indítsd el, aztán húzz ki egy vezetéket, és nézd meg, mi történik.', make: valogatoGep },
   { key: 'm-tavoli', name: 'Válogatószalag távoli I/O-val', desc: 'Ugyanaz a gép, de a jelek egy M12-es távoli I/O-állomásra futnak: a gépszekrénybe csak egy hálózati és egy tápkábel megy. A program a Táltos SIM PLC-n fut.', make: tavoliGep },
   { key: 'm-robot', name: 'Dobozoló robot, teljes bekötéssel', desc: 'SCARA robot M23-as kábelekkel, a megfogója a szekrényből kap levegőt.', make: robotGep },
-  { key: 'm-felkesz', name: 'Félkész gép', desc: 'Szalag, érzékelő, két nyomógomb, egy kis szekrény I/O szigettel és a gépszekrény a PLC-vel, még bekötetlenül. Szereld fel a motort és az érzékelőfejet, aztán kösd be.', make: felkesz },
+  { key: 'm-felkesz', name: 'Félkész gép', desc: 'Szalag, érzékelő, két nyomógomb, egy kis szekrény I/O szigettel és a gépszekrény a PLC-vel, még bekötetlenül. Kösd be a motort, az érzékelőt és a gombokat, aztán írj rá programot.', make: felkesz },
 ];
