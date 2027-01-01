@@ -94,6 +94,7 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
 7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. A szekrény **vezetékcsatornájában** nem kell bilincs: a belehúzott vezetékek maguktól,
    több rétegben rendeződnek, te azt állítod, a fésű melyik résén bújjanak ki: fogd meg a vezetéket a csatornában, és húzd a másik réshez. A szekrényen kívüli **kábelcsatornában** ugyanígy, csak ott a vezeték oldalt vagy a csatorna végén lép ki.
+   Ha a vezetékcsatorna hosszát növeled, két irányba egyformán nő, akadálynál pedig a szabad oldala felé megy tovább.
    Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket, a kábel lazasága pedig a szekrényen belül és kívül külön állítható. A **kábelcsatorna**
    a padlóra vagy állítható magasságú állványra kerülhet, falra vagy keretre célozva pedig felszerelődik: laposan vízszintesen, laposan függőlegesen vagy konzolon (R váltja).
    A csatorna tömör: a kábel benne fut, a végén vagy a nyitott oldalán lép ki, és ahol két
