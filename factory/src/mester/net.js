@@ -45,6 +45,15 @@ export function trayAt(net, w) {
   }
   return null;
 }
+// a legközelebbi alacsony, fekvő csatorna a padló e pontjához: { T, d: a testétől mért távolság (m), w: a pont a csatornába húzva }, legfeljebb lim-en belül
+export function nearTray(net, x, z, lim) {
+  let best = null; for (const T of net.trays) { if (T.up || T.y0 > 0.5) continue; const [u, v] = T.from([x, T.y0, z]), W = T.long ? 4 : T.L, d = Math.hypot(Math.max(0, Math.abs(u) - T.L), Math.max(0, Math.abs(v) - W)) / 16; if (d > lim || best && d >= best.d) continue; const p = T.to(clamp(u, -T.L, T.L), T.long ? clamp(v, -2, 2) : 0, 0); best = { T, d, w: T.e.p.h ? [p[0], p[2], T.e.p.h] : [p[0], p[2]] }; }
+  return best;
+}
+// a töréspont a csatornája közepére húzva
+export const centred = (T, w) => { if (T.up) return w; const [u] = T.from([w[0], T.y0, w[1]]), p = T.to(T.long ? u : 0, 0, 0); return w[2] ? [p[0], p[2], w[2]] : [p[0], p[2]]; };
+// mekkora az út a csatornákban két töréspont közt (m)
+export function along(net, A, a, B, b) { if (A === B) return dist(a, b); const q = reach(net, A, a).get(B); return q ? q.c + dist(q.at, b) : Infinity; }
 // melyik csatorna belsejében van ez a pont (világ)
 export const trayOf = (net, p) => net.trays.find((T) => { const [u, v, n] = T.from(p); return Math.abs(u) <= T.L && Math.abs(v) <= (T.long ? INNER : T.L) && n > -0.2 && n < T.wall + 0.1; }) || null;
 
@@ -71,9 +80,14 @@ function door(net, T0, w, t, avoid, pin) {
   }
   return best || { T: T0, k: 'fel', u: u0, v: clamp(v0, -INNER + 0.3, INNER - 0.3), via: [], key: '' };
 }
+// egyetlen töréspont csak az egyik ajtót jelölheti ki (azt, amelyikkel rövidebb az út), különben a kábel ugyanott menne be és ki
+function doors(net, A, B, from, to, avoid) {
+  const a = door(net, A.t, A.w, from, avoid, true); if (A !== B) return [a, door(net, B.t, B.w, to, a.key, true)]; const b = door(net, B.t, B.w, to, '', true); if (a.key !== b.key || a.k === 'fel') return [a, b];
+  const a2 = door(net, A.t, A.w, from, b.key), b2 = door(net, B.t, B.w, to, a.key), c = (x, y) => dist(doorOut(x), from) + dist(doorOut(y), to); return c(a2, b) < c(a, b2) ? [a2, b] : [a, b2];
+}
 // stops: a menet töréspontjai [{ t: csatorna, w: világ }], from / to: a menet előtti és utáni pont (világ), avoid: az előző menet ajtaja
 export function trace(net, stops, from, to, avoid) {
-  const A = stops[0], B = stops[stops.length - 1], a = door(net, A.t, A.w, from, avoid || '', true), b = door(net, B.t, B.w, to, a.key, true); let via = [...a.via].reverse();
+  const A = stops[0], B = stops[stops.length - 1], [a, b] = doors(net, A, B, from, to, avoid || ''); let via = [...a.via].reverse();
   for (let i = 1; i < stops.length; i++) if (stops[i].t !== stops[i - 1].t) { const q = reach(net, stops[i - 1].t, stops[i - 1].w).get(stops[i].t); if (q) via.push(...q.via); } via.push(...b.via);
   // ugyanazon a találkozáson oda-vissza nem megy
   const out = []; for (const j of via) if (out[out.length - 1] === j) out.pop(); else out.push(j); let T = a.T; const path = [T]; for (const j of out) path.push(T = j.a === T ? j.b : j.a); return { T0: a.T, via: out, path, a, b, g: a.T.g };
@@ -81,22 +95,6 @@ export function trace(net, stops, from, to, avoid) {
 export const joined = (A, B) => A.g === B.g;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], add3 = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], sub3 = (a, b) => add3(a, b, -1);
 const uAt = (T, p) => clamp(T.from(p)[0], -T.L, T.L);
-// a menet középvonala: [csatorna, pont] sora az egyik ajtótól a másikig
-function spine(r) {
-  const pts = [], mid = (T, p) => (T.long ? T.to(uAt(T, p), 0, 0.4) : T.to(0, 0, 0.4)), sq = (d, j) => (j && d.k === 'oldal' && d.T.long && Math.abs(dot(j.d, d.T.U)) < 0.5 && Math.abs(uAt(d.T, j.p) - d.u) < 8 ? Object.assign({}, d, { u: uAt(d.T, j.p) }) : d), e = (d) => (d.k === 'end' ? [side(d.T, d.s, 0, 0, 0.4), side(d.T, d.s, 9, 0, 0.4)] : d.k === 'oldal' ? [d.T.to(d.u, 0, 0.4), d.T.to(d.u, d.g * 9, 0.4)] : [d.T.to(d.u, 0, 0.4), d.T.to(d.u, 0, 9)]);
-  let T = r.T0; pts.push(...e(sq(r.a, r.via[0])).reverse().map((p) => [T, p])); if (!T.long) pts.push([T, T.to(0, 0, 0.4)]); for (const j of r.via) { pts.push([T, mid(T, j.p)]); T = j.a === T ? j.b : j.a; pts.push([T, mid(T, j.p)]); } if (!T.long && r.via.length) pts.push([T, T.to(0, 0, 0.4)]); pts.push(...e(sq(r.b, r.via[r.via.length - 1])).map((p) => [T, p]));
-  return pts.filter((q, i) => !i || dist(q[1], pts[i - 1][1]) > 0.02);
-}
-// merre válik szét két útvonal, ha egy közös ponttól ugyanarra indulnak: { s: +1, ha az első megy balra, at: hol } vagy null
-function part(A, B, N) {
-  let p = A[0][1], i = 1, k = 1, dir = null;
-  for (;;) {
-    const a = A[i], b = B[k]; if (!a || !b) return null; const da = sub3(a[1], p), db = sub3(b[1], p), la = Math.hypot(...da), lb = Math.hypot(...db); if (la < 0.02) { i++; continue; } if (lb < 0.02) { k++; continue; }
-    const ua = da.map((v) => v / la), ub = db.map((v) => v / lb), left = (d, u) => dot(d, cross(N, u));
-    if (dot(ua, ub) > 0.98) { dir = ua; if (Math.abs(la - lb) < 0.03) { p = a[1]; N = a[0].N; i++; k++; continue; } const [near, l, m, g] = la < lb ? [A, a, i, 1] : [B, b, k, -1], nx = near.slice(m + 1).find((q) => dist(q[1], l[1]) > 0.02); if (!nx) return null; const s = left(sub3(nx[1], l[1]), ua); if (Math.abs(s) > 0.01) return { s: Math.sign(s) * g, at: l[1] }; if (la < lb) i++; else k++; if (la < lb ? dot(sub3(nx[1], l[1]), ua) < 0 : dot(sub3(nx[1], l[1]), ua) < 0) return null; continue; }
-    if (!dir) return null; const s = left(ua, dir) - left(ub, dir); return Math.abs(s) > 0.01 ? { s: Math.sign(s), at: p } : null;
-  }
-}
 // Az a hely, ahol a kábelek sorrendje számít: egy hosszú csatorna, két idom találkozása vagy egy idom nyitott vége. { key, T, D: a menetirány, C: a sáv tengelye, p }
 const laneT = (T) => ({ key: 'T' + T.i, T, D: T.U, C: T.V, p: T.to(0, 0, 0.4) }), laneS = (T, s, key) => ({ key, T, D: sideDir(T, s), C: axis(s) ? T.U : T.V, p: side(T, s, 0, 0, 0.4) });
 const doorKey = (D) => 'E' + D.T.i + ':' + D.s;
@@ -105,14 +103,38 @@ function spaces(q) {
   q.via.forEach((j, i) => { if (!j.a.long && !(j.b.long && Math.abs(dot(j.d, j.b.U)) === 1)) out.push(Object.assign(laneS(j.a, j.s, 'J' + j.a.i + ':' + j.s), { lo: 0, hi: 0 })); }); for (const D of [q.a, q.b]) if (D.k === 'end' && !D.T.long) out.push(Object.assign(laneS(D.T, D.s, doorKey(D)), { lo: 0, hi: 0 })); return out;
 }
 const D0 = (D) => (D.k === 'end' ? sign(D.s) * D.T.L : D.u);
-// a középvonal része a hely egy pontjától a D irányba (g = 1) vagy ellene (g = -1)
-function half(sp, S, p, g) {
-  for (let i = 0; i + 1 < sp.length; i++) { const a = sp[i][1], b = sp[i + 1][1], d = sub3(b, a), l = Math.hypot(...d), t = dot(sub3(p, a), d) / l; if (Math.abs(dot(d, S.D)) / l < 0.98 || t < -0.05 || t > l + 0.05 || dist(add3(a, d, clamp(t / l, 0, 1)), p) > 0.3) continue; const fwd = dot(d, S.D) * g > 0; return [[S.T, p], ...(fwd ? sp.slice(i + 1) : sp.slice(0, i + 1).reverse())]; } return null;
+// ---- két kábel sorrendje. A közös útjukon végig ugyanaz marad az egyik bal oldalán a másik; hogy melyik, azt a közös út két vége dönti el: amelyik ott előbb válik ki
+// balra, az fut bal oldalt. Ha a két vége mást kíván, a kettő egyszer keresztezi egymást, lehetőleg ott, ahol az egyik oldalról úgyis a többi fölött lép be ----
+const outOf = (j, T) => (j.a === T ? j.d : j.d.map((v) => -v)), sgn = (v, e) => (Math.abs(v) <= (e || 0.01) ? 0 : Math.sign(v));
+// hol és merre hagyja el a T csatornát: egy találkozásnál (j) vagy egy ajtón; u: hol a hossza mentén, s: merre keresztben, d: világirány
+function leave(T, x) { if (x.k === undefined) { const d = outOf(x, T); return { u: T.long ? uAt(T, x.p) + dot(d, T.U) : 0, s: dot(d, T.V), d }; } if (x.k === 'end') { const d = sideDir(T, x.s); return { u: T.long ? sign(x.s) * (T.L + 1) : 0, s: 0, d, to: x.to, key: x.s }; } return { u: x.u0 === undefined ? x.u : x.u0, s: x.g || 0, d: x.g ? T.V.map((v) => v * x.g) : T.N, weak: true, to: x.to }; }
+const beyond = (X, Y, left) => (X.to && Y.to ? sgn(dot(sub3(X.to, Y.to), left), 0.06) : 0);
+// +1, ha X van balra: a hosszú csatornában g irányba haladva
+function alongT(T, g, X, Y) { const left = cross(T.N, T.U.map((v) => v * g)), L = dot(left, T.V), k = g * (X.u - Y.u); if (Math.abs(k) < 0.3) return X.s !== Y.s ? sgn((X.s - Y.s) * L) : X.key !== undefined && X.key === Y.key ? beyond(X, Y, left) : 0; return k < 0 ? X.s * L : -Y.s * L; }
+// a közös út vége a T csatornában, amelybe d irányból, a p helyen jöttek; M: az előző csatorna síkja. → [melyik oldal, merre mennek tovább a T hossza mentén]
+function split2(T, d, p, M, X, Y) {
+  const left = cross(M, d); if (!T.long) { const k = sgn(dot(left, X.d) - dot(left, Y.d)); return [k || (X.key !== undefined && X.key === Y.key ? beyond(X, Y, cross(T.N, X.d)) : 0), 0]; }
+  const g = dot(d, T.U); if (Math.abs(g) === 1) return [alongT(T, g, X, Y), g]; const u = uAt(T, p), x = sgn(X.u - u, 0.3), y = sgn(Y.u - u, 0.3); return x === y && x ? [alongT(T, x, X, Y), x] : [sgn(dot(left, T.U) * (x - y)), 0];
 }
-// a kettő sorrendje a helyen a C tengely mentén: negatív, ha x van előrébb. Ha a két végükön más-más sorrend kellene, a közös út mindkét végén ugyanaz a vég dönt, így csak egyszer keresztezik egymást
-function rank(x, y, S, X, Y) {
-  const lo = Math.max(X.lo, Y.lo), hi = Math.min(X.hi, Y.hi), p = add3(S.p, S.D, (S.T.long && S.key[0] === 'T' ? (lo + hi) / 2 : 0) / 16), one = (g) => { const a = half(x, S, p, g), b = half(y, S, p, g), r = a && b && part(a, b, S.T.N); return r && { at: r.at, s: r.s * Math.sign(dot(cross(S.T.N, S.D.map((v) => v * g)), S.C)) }; };
-  const f = one(1), b = one(-1); if (!f && !b) return 0; if (!f || !b) return (f || b).s; const c = f.at.findIndex((v, i) => Math.abs(v - b.at[i]) > 0.01); return (c < 0 || f.at[c] < b.at[c] ? f : b).s;
+function shared(x, y) {
+  const out = [], P = x.path, Q = y.path, eq = (i, k) => x.via[i] && x.via[i] === y.via[k];
+  for (let i = 0; i < P.length; i++) for (let k = 0; k < Q.length; k++) {
+    if (P[i] !== Q[k] || i && (eq(i - 1, k - 1) || eq(i - 1, k))) continue; let g = eq(i, k) ? 1 : eq(i, k - 1) ? -1 : 1, n = 0; while (eq(i + n, g > 0 ? k + n : k - n - 1)) n++;
+    const T = P[i], E = P[i + n], k1 = k + g * n; let X0 = leave(T, i ? x.via[i - 1] : x.a), X1 = leave(E, x.via[i + n] || x.b);
+    let Y0 = leave(T, g > 0 ? (k ? y.via[k - 1] : y.a) : y.via[k] || y.b), Y1 = leave(E, g > 0 ? y.via[k1] || y.b : k1 ? y.via[k1 - 1] : y.a); const trays = P.slice(i, i + n + 1), joins = x.via.slice(i, i + n), dirs = new Map(); let e0 = 0, e1 = 0, g0 = 0, g1 = 0;
+    if (n) {
+      const j0 = joins[0], j1 = joins[n - 1]; [e1, g1] = split2(E, outOf(j1, P[i + n - 1]), j1.p, P[i + n - 1].N, X1, Y1); [e0, g0] = split2(T, outOf(j0, P[i + 1]), j0.p, P[i + 1].N, X0, Y0); e0 = -e0; if (T.long) dirs.set('T' + T.i, -g0); if (E.long) dirs.set('T' + E.i, g1);
+      for (let m = 1; m < n; m++) if (trays[m].long) { const B = trays[m], f = joins[m - 1], h = joins[m], o = dot(outOf(f, trays[m - 1]), B.U); dirs.set('T' + B.i, o || sgn(uAt(B, h.p) - uAt(B, f.p), 0.05)); } joins.forEach((j, m) => dirs.set('J' + j.a.i + ':' + j.s, outOf(j, trays[m])));
+    } else if (T.long) { const lo = (A, B) => (A.u <= B.u ? [A, B] : [B, A]), [xl, xh] = lo(X0, X1), [yl, yh] = lo(Y0, Y1); X0 = xl; X1 = xh; Y0 = yl; Y1 = yh; e0 = -alongT(T, -1, xl, yl); e1 = alongT(T, 1, xh, yh); dirs.set('T' + T.i, 1); } else { const two = [X0, X1], c = two.find((A) => A.key !== undefined && (A.key === Y0.key || A.key === Y1.key)); if (!c) continue; const o = (A, B) => (A.key === c.key ? B : A), d = c.d.map((v) => -v), yc = Y0.key === c.key ? Y0 : Y1; e0 = -beyond(c, yc, cross(T.N, c.d)); [e1] = split2(T, d, null, T.N, o(X0, X1), o(Y0, Y1)); dirs.set('E' + T.i + ':' + c.key, d); }
+    if (n) { if (!T.long && X0.key !== undefined && X0.key === Y0.key) dirs.set('E' + T.i + ':' + X0.key, X0.d.map((v) => -v)); if (!E.long && X1.key !== undefined && X1.key === Y1.key) dirs.set('E' + E.i + ':' + X1.key, X1.d); }
+    const soft = (A, B) => !!(A.weak || B.weak); out.push({ side: !e0 ? e1 : !e1 || e0 === e1 ? e0 : soft(X0, Y0) && !soft(X1, Y1) ? e1 : e0, dirs });
+  }
+  return out;
+}
+// a kettő sorrendje az S helyen a sáv tengelye mentén: pozitív, ha x van hátrébb
+const pairs = new WeakMap();      // menetpáronként a közös útjuk; a menetek változáskor cserélődnek
+function rank(x, y, S) {
+  const turn = x.no > y.no; if (turn) [x, y] = [y, x]; let M = pairs.get(x); if (!M) pairs.set(x, M = new WeakMap()); let l = M.get(y); if (!l) M.set(y, l = shared(x, y)); for (const o of l) { const g = o.dirs.get(S.key); if (g === undefined) continue; const d = typeof g === 'number' ? S.T.U.map((v) => v * g) : g; return [o, o.side * sgn(dot(cross(S.T.N, d), S.C)) * (turn ? -1 : 1)]; } return null;
 }
 // A menetek helye a csatornákban: egymás mellett, a sorrendet a kanyarok és a kilépések adják, így a kábelek nem keresztezik egymást fölöslegesen; ha nem férnek, több rétegben.
 // runs: [{ r: sugár (voxel), ... }] → mindegyik kap: at (hely → sáv), n (magasság), pts (a kész vonal)
@@ -124,8 +146,14 @@ export function slots(runs) {
     // az egymás mellett, ugyanott kilépők helyet adnak egymásnak
     const out = new Map(); for (const q of l) for (const D of [q.a, q.b]) if (D.k === 'oldal' || D.k === 'elol') { const k = D.T.i + D.k + (D.g || ''); if (!out.has(k)) out.set(k, []); if (D.u0 === undefined) D.u0 = D.u; out.get(k).push([D, q.r]); }
     for (const m of out.values()) { m.sort((x, y) => x[0].u0 - y[0].u0); const L = m[0][0].T.L - 0.4; let at = -Infinity; for (const [D, r] of m) { D.u = Math.max(D.u0, at + r + GAP); at = D.u + r; } at = Infinity; for (const [D, r] of m.slice().reverse()) { D.u = Math.min(D.u, Math.min(at, L) - r - GAP); at = D.u - r; } }
-    const places = new Map(), sp = new Map(l.map((q) => [q, spine(q)])); for (const q of l) { q.at = new Map(); q.lay = -1; for (const S of spaces(q)) { if (!places.has(S.key)) places.set(S.key, []); places.get(S.key).push([q, S]); } }
-    const order = [...places.values()].sort((a, b) => b.length - a.length).map((m) => { const o = [], meet = ([, a], [, b]) => a.lo < b.hi + 0.7 && b.lo < a.hi + 0.7; for (const x of m) { let i = o.length, to = i; while (i > 0) { const y = o[i - 1], c = meet(x, y) ? rank(sp.get(x[0]), sp.get(y[0]), x[1], x[1], y[1]) : 0; if (c > 0) break; i--; if (c < 0) to = i; } o.splice(to, 0, x); } return { o, meet }; });
+    const places = new Map(), flip = new Set(); for (const q of l) { q.at = new Map(); q.lay = -1; for (const S of spaces(q)) { if (!places.has(S.key)) places.set(S.key, []); places.get(S.key).push([q, S]); } }
+    const order = [...places.values()].sort((a, b) => b.length - a.length).map((m) => { const meet = ([, a], [, b]) => a.lo < b.hi + 0.7 && b.lo < a.hi + 0.7, n = m.length, run = m.map(() => []), R = m.map((x, i) => m.map((y, k) => { if (i === k || !meet(x, y)) return 0; const r = rank(x[0], y[0], x[1]); if (!r) return 0; run[i][k] = r[0]; return r[1] * (flip.has(r[0]) ? -1 : 1); })), rest = m.map((x, i) => i), q = [];
+      // mindig az következik, amelyik elé a még hátralévők közül a legkevesebb kívánkozik; utána mindegyik oda csúszik, ahol a legkevesebbel kerül szembe
+      while (rest.length) { let b = 0, bc = n + 1; rest.forEach((a, i) => { const c = rest.reduce((s, k) => s + (R[a][k] > 0 ? 1 : 0), 0); if (c < bc) { bc = c; b = i; } }); q.push(rest.splice(b, 1)[0]); }
+      for (let pass = 0, go = true; go && pass < 4; pass++) { go = false; for (let a = 0; a < n; a++) { const at = q.indexOf(a); q.splice(at, 1); let c = q.reduce((s, k) => s + (R[a][k] > 0 ? 1 : 0), 0), best = 0, bc = c, was = at ? 0 : c; q.forEach((k, i) => { c += (R[a][k] < 0 ? 1 : 0) - (R[a][k] > 0 ? 1 : 0); if (i + 1 === at) was = c; if (c < bc) { bc = c; best = i + 1; } }); if (bc < was) go = true; else best = at; q.splice(best, 0, a); } }
+      // akiket itt nem sikerült a kívánt sorrendbe tenni, azok a közös útjukon máshol is így maradnak
+      for (let i = 0; i < n; i++) for (let k = i + 1; k < n; k++) if (R[q[i]][q[k]] > 0) { const r = run[q[i]][q[k]]; if (flip.has(r)) flip.delete(r); else flip.add(r); } const o = q.map((i) => m[i]);
+      return { o, meet }; });
     const big = Math.max(...l.map((q) => q.r)), pitch = big * 2 + GAP;
     const plan = (more, flip) => { for (let k = 1 + more; k < 9; k++) {
       let wide = 0; for (const q of l) q.lay = -1;
@@ -137,13 +165,21 @@ export function slots(runs) {
       if (wide <= WIDE) break;
     }
     if (flip) { const t = Math.max(...l.map((x) => x.lay)); for (const q of l) q.lay = t - q.lay; }
-    for (const q of l) { q.n = q.lay * pitch + q.r + 0.02; q.top = (Math.max(...l.map((x) => x.lay)) + 1) * pitch; q.pts = lay(q); q.ver = ++serial; } return hop(l, flip); };
+    for (const q of l) { q.n = q.lay * pitch + q.r + 0.02; q.top = (Math.max(...l.map((x) => x.lay)) + 1) * pitch; q.pts = calm(lay(q)); } return hop(l, flip); };
     // ha így két kábel mégis összeér, más rétegekkel is megpróbálja, és a legjobb marad
-    let best = null; for (const [m, f] of [[0, false], [1, false], [0, true], [1, true], [2, false], [2, true]]) { const bad = plan(m, f); if (!best || bad < best.bad) best = { bad, m, f }; if (!bad) break; if (l.length > 60) break; } if (best.bad) plan(best.m, best.f); for (const q of l) q.sig = sig;
+    let best = null; for (const [m, f] of [[0, false], [1, false], [0, true], [1, true], [2, false], [2, true]]) { const bad = plan(m, f); if (!best || bad < best.bad) best = { bad, m, f }; if (!bad) break; if (l.length > 60) break; } if (best.bad) plan(best.m, best.f); for (const q of l) { q.sig = sig; const was = q.was, same = was && was.pts.length === q.pts.length && was.pts.every((p, i) => p[0] === q.pts[i][0] && p[1] === q.pts[i][1] && p[2] === q.pts[i][2]); q.ver = same ? was.ver : ++serial; q.was = { pts: q.pts, ver: q.ver }; }
   }
   return runs;
 }
 let serial = 0;
+// a csatornában futó kábel nem fordul vissza: ami a szomszédaihoz képest visszafelé ugrik, az a pont kimarad
+function calm(pts) {
+  for (let i = 1; i + 1 < pts.length;) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1], u = sub3(b, a), v = sub3(c, b), A = Math.hypot(...u), B = Math.hypot(...v); if (b.in && (A < 1e-4 || B < 1e-4 && i + 2 < pts.length)) { pts.splice(i, 1); i = Math.max(1, i - 1); continue; }
+    if (a.in && b.in && c.in && dot(u, v) < -0.3 * A * B) { pts.splice(i, 1); i = Math.max(1, i - 1); } else i++;
+  }
+  return pts;
+}
 // ahol két kábel mégis keresztezi egymást, ott a második átlép az első fölött
 function hop(l, back) {
   if (back) l = l.slice().reverse();
@@ -153,7 +189,7 @@ function hop(l, back) {
       for (let j = 0; j < i; j++) { const o = l[j], R = (o.r + q.r) / 16; for (let k = 1; k < o.pts.length; k++) { const c = o.pts[k - 1], d = o.pts[k]; if (Math.min(a[0], b[0]) - R > Math.max(c[0], d[0]) || Math.max(a[0], b[0]) + R < Math.min(c[0], d[0]) || Math.min(a[2], b[2]) - R > Math.max(c[2], d[2]) || Math.max(a[2], b[2]) + R < Math.min(c[2], d[2]) || Math.min(a[1], b[1]) - R > Math.max(c[1], d[1]) || Math.max(a[1], b[1]) + R < Math.min(c[1], d[1])) continue; const [s, , g] = seg(a, b, c, d); if (g >= R * 0.95) continue; const cd = sub3(d, c), rise = Math.abs(dot(cd, N)) > Math.hypot(...cd) * 0.7;
         // felfelé kilépő kábelt oldalról kerül meg, nem a teteje fölött
         if (rise) { const W = cross(N, sub3(b, a).map((v) => v / len)), x = dot(sub3(add3(c, cd, 0.5), a), W); hits.push({ m, at: s * len, len, N, up: 0, by: x > 0 ? x - R * 1.1 : x + R * 1.1 }); } else hits.push({ m, at: s * len, len, N, by: 0, up: Math.min(R * 1.1 + Math.max(0, dot(sub3(c, a), N)), 5 * R) }); } } });
-    if (!hits.length) break; const pts = []; q.pts.forEach((b, m) => { const a = q.pts[m - 1], h = hits.filter((x) => x.m === m).sort((x, y) => x.at - y.at); if (h.length) { const len = h[0].len, at = (t, up, by = 0) => { let p = add3(add3(a, sub3(b, a), t / len), h[0].N, up); if (by) p = add3(p, cross(h[0].N, sub3(b, a).map((v) => v / len)), by); p.in = h[0].N; pts.push(p); }, F = 0.03, E = 0.07; let end = 0; for (let i = 0; i < h.length;) { let e = i, up = h[i].up, by = h[i].by; while (e + 1 < h.length && h[e + 1].at - h[e].at < 2 * E) { up = Math.max(up, h[++e].up); if (Math.abs(h[e].by) > Math.abs(by)) by = h[e].by; } const x0 = Math.max(end, h[i].at - E), x3 = Math.min(len, h[e].at + E); if (x0 > 0.001) at(x0, 0); at(Math.max(x0, h[i].at - F), up, by); at(Math.min(x3, h[e].at + F), up, by); if (x3 < len - 0.001) at(x3, 0); end = x3; i = e + 1; } } pts.push(b); }); q.pts = pts;
+    if (!hits.length) break; const pts = []; q.pts.forEach((b, m) => { const a = q.pts[m - 1], h = hits.filter((x) => x.m === m).sort((x, y) => x.at - y.at); if (h.length) { const len = h[0].len, at = (t, up, by = 0) => { let p = add3(add3(a, sub3(b, a), t / len), h[0].N, up); if (by) p = add3(p, cross(h[0].N, sub3(b, a).map((v) => v / len)), by); p.in = h[0].N; pts.push(p); }, F = 0.03, E = 0.07; let end = 0; for (let i = 0; i < h.length;) { let e = i, up = h[i].up, by = h[i].by; while (e + 1 < h.length && h[e + 1].at - h[e].at < 2 * E) { up = Math.max(up, h[++e].up); if (Math.abs(h[e].by) > Math.abs(by)) by = h[e].by; } const x0 = Math.max(end, h[i].at - E), x3 = Math.min(len, h[e].at + E); if (x0 > 0.001) at(x0, 0); at(Math.max(x0, h[i].at - F), up, by); at(Math.min(x3, h[e].at + F), up, by); if (x3 < len - 0.001) at(x3, 0); end = x3; i = e + 1; } } pts.push(b); }); q.pts = calm(pts);
   }
   // hány összeérő pár maradt a csatornákon belül
   let bad = 0; const box = l.map((q) => [0, 1, 2].map((c) => [Math.min(...q.pts.map((p) => p[c])), Math.max(...q.pts.map((p) => p[c]))]));

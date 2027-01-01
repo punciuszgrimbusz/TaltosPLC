@@ -51,8 +51,13 @@ export class View {
     if (!m) { if (this.walking) { this.walking = false; this.cam.fov = 38; this.cam.near = 0.1; this.cam.updateProjectionMatrix(); this.setCam(this.orbit); } return; }
     this.walking = true; this.cam.position.set(m.x, m.y, m.z); this.cam.rotation.set(m.pitch, m.yaw, 0, 'YXZ'); if (this.cam.fov !== m.fov || this.cam.near !== 0.04) { this.cam.fov = m.fov; this.cam.near = 0.04; this.cam.updateProjectionMatrix(); }
   }
-  setCam(c) { this.cam.position.fromArray(c.pos); this.ctl.target.fromArray(c.target); this.ctl.update(); }
+  setCam(c) { if (this.walking) { this.orbit = c; return; } this.cam.position.fromArray(c.pos); this.ctl.target.fromArray(c.target); this.ctl.update(); }
   getCam() { if (this.walking) return this.orbit; const f = (v) => v.toArray().map((x) => Math.round(x * 100) / 100); return { pos: f(this.cam.position), target: f(this.ctl.target) }; }
+  // szabad kamera: járás a nézés irányában (f: előre, s: jobbra), a magasság és a dőlés marad
+  move(f, s, edge = 19.7) {
+    const c = this.cam.position, t = this.ctl.target, dx = t.x - c.x, dz = t.z - c.z, l = Math.hypot(dx, dz) || 1, lim = (v, d) => Math.max(-edge, Math.min(edge, v + d)) - v, x = lim(t.x, (dx * f - dz * s) / l), z = lim(t.z, (dz * f + dx * s) / l);
+    t.x += x; t.z += z; c.x += x; c.z += z;
+  }
   // hangerő a kamerától mért távolság szerint (0..1)
   hears = (x, y, z) => { const c = this.cam.position, d = Math.hypot(c.x - x, c.y - y, c.z - z); return 1 / (1 + (d / 11) ** 2); };
   // az összes elem a képbe

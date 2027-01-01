@@ -19,13 +19,13 @@ export function rigOf(type, p, fit) {
   const all = signalsOf({ type, p }), S = (...k) => k.map((x) => all.find((s) => s.key === x)).filter(Boolean), out = { slots: [], sockets: [], air: [], ports: [] }, L = (p.len || 0) * 16, h = p.h || 0;
   const drive = (x, y) => { const k = p.mold === 'bal' ? -1 : 1, d = k < 0 ? NZ : PZ; out.slots.push(slot('motor', 'motor', 'Hajtómotor', [x, y, 6.5 * k], d)); out.sockets.push(sock('X1', 'Motor', S('Fut', 'Vissza'), [x, y, 8.3 * k], d, 'motor')); };
   switch (type) {
-    case 'szalag': case 'gorgos': drive(motorAt(p), Math.max(3, h - 9)); break;
-    case 'lejto': { const x = motorAt(p); drive(x, Math.max(3, h - 9 + p.rise * (x / L + 0.5))); break; }
-    case 'iv': { const c = curve(p), q = c.at(c.R + 0.4, 0.35), y = Math.max(3, h - 9), k = -c.k, dir = [0, 0, k]; out.slots.push(slot('motor', 'motor', 'Hajtómotor', [q.x * 16, y, q.z * 16], dir)); out.sockets.push(sock('X1', 'Motor', S('Fut', 'Vissza'), [q.x * 16, y, q.z * 16 + 3 * k], dir, 'motor')); break; }
+    case 'szalag': case 'gorgos': drive(motorAt(p), Math.max(3, h - 6.5)); break;
+    case 'lejto': { const x = motorAt(p); drive(x, Math.max(3, h - 6.5 + p.rise * (x / L + 0.5))); break; }
+    case 'iv': { const c = curve(p), q = c.at(c.R + 0.4, 0.35), y = Math.max(3, h - 6.5), k = -c.k, dir = [0, 0, k]; out.slots.push(slot('motor', 'motor', 'Hajtómotor', [q.x * 16, y, q.z * 16 - 1.5 * k], dir)); out.sockets.push(sock('X1', 'Motor', S('Fut', 'Vissza'), [q.x * 16, y, q.z * 16 + 3 * k], dir, 'motor')); break; }
     case 'fordito': {
-      const y = Math.max(4, h - 9), z = 12;
+      const y = Math.max(3, h - 9), z = 12;
       out.slots.push(slot('gorgo', 'motor', 'Görgőhajtás', [-7, y, z], PZ), slot('forgato', 'motor', 'Forgatómű', [7, y, z], PZ));
-      out.sockets.push(sock('X1', 'Görgőhajtás', S('Fut', 'Vissza'), [-7, y, z + 3.5], PZ, 'gorgo'), sock('X2', 'Forgatómű', S('Fordul'), [7, y, z + 3.5], PZ, 'forgato'), sock('X3', 'Állásjelek', S('Alap', 'Elfordulva'), [-1.5, y, z - 0.5], PZ), sock('X4', 'Darabérzékelő', S('Darab'), [1.5, y, z - 0.5], PZ)); break;
+      out.sockets.push(sock('X1', 'Görgőhajtás', S('Fut', 'Vissza'), [-7, y, z + 3.5], PZ, 'gorgo'), sock('X2', 'Forgatómű', S('Fordul'), [7, y, z + 3.5], PZ, 'forgato'), sock('X3', 'Állásjelek', S('Alap', 'Elfordulva'), [-1.5, y, z - 1], PZ), sock('X4', 'Darabérzékelő', S('Darab'), [1.5, y, z - 1], PZ)); break;
     }
     case 'emelo':
       out.slots.push(slot('gorgo', 'motor', 'Görgőhajtás', [0, 20, 12.5], PZ), slot('emelo', 'motor', 'Emelőmotor', [0, 11, 12.5], PZ));
@@ -35,7 +35,7 @@ export function rigOf(type, p, fit) {
       // az érzékelők a henger hornyában csúsztathatók (a löket %-ában), a fojtó-visszacsapó szelepek a csatlakozókra csavarhatók
       const s = p.stroke * 16, f = fit || {}, pos = (k, d) => (typeof f[k] === 'number' ? f[k] : d) / 100, x = (q) => 2 - s + (s + 1) * q, T = (a) => ELEMENTS.henger.turn(p, a), up = p.szog ? [-Math.sin(p.szog * Math.PI / 180), Math.cos(p.szog * Math.PI / 180), 0] : UPY;
       const er = (k, label, d) => Object.assign(slot(k, 'hengererz', label, T([x(pos(k, d)), h + 9, 0]), up), { num: [0, 100, d], unitName: '%', step: 5, what: 'Helye a löketen' }), fo = (k, label, at) => Object.assign(slot(k, 'fojto', label, T(at), PZ), { num: [5, 100, 40], unitName: '%', step: 5, what: 'Nyitása', opt: true });
-      const so = (k, label, sg, fk, d) => { const q = sock(k, label, S(sg), T([x(pos(fk, d)), h + 11.5, 0]), up, fk); q.fall = PZ; return q; };
+      const so = (k, label, sg, fk, d) => { const q = sock(k, label, S(sg), T([x(pos(fk, d)) - 1.2, h + 10.5, 0]), up, fk); q.fall = PZ; return q; };
       out.slots.push(er('hatul', 'Hátsó véghelyzet-érzékelő', 0), er('elol', 'Első véghelyzet-érzékelő', 100), fo('fa', 'Fojtó-visszacsapó az A csatlakozón', [1 - s, h + 4.5, 3.2])); if (p.kind === 'ket') out.slots.push(fo('fb', 'Fojtó-visszacsapó a B csatlakozón', [3.5, h + 4.5, 3.2]));
       out.sockets.push(so('X1', 'Hátsó véghelyzet', 'Hatul', 'hatul', 0), so('X2', 'Első véghelyzet', 'Elol', 'elol', 100));
       const pi = (k, label, X, fk) => pipe(k, label, T([X, h + 4.5, f[fk] ? 6.4 : 3.2]), PZ); out.air.push(pi('A', 'A (kitolás)', 1 - s, 'fa')); if (p.kind === 'ket') out.air.push(pi('B', 'B (behúzás)', 3.5, 'fb')); break;
@@ -47,11 +47,11 @@ export function rigOf(type, p, fit) {
       out.sockets.push(sock('X1', 'Érzékelő', all, r.down ? [0, y, 1.2] : back ? [0, r.y, 2.2] : up ? [-2.2, r.y, 0] : [-1.2, y, 0], r.down || back ? PZ : NX)); break;
     }
     case 'gomb': case 'kapcsolo': case 'vesz': out.sockets.push(sock('X1', 'Kezelőszerv', all, [-1.2, 10, 0], NX)); break;
-    case 'oszlop': out.sockets.push(sock('X1', 'Lámpák', all, [-1.5, 3, 0], NX)); break;
-    case 'hmi': out.sockets.push(Object.assign(sock('X1', '24 V-os táp', [], [-2.2, 12, 0], NX), { kind: 'pwr' })); out.ports.push({ k: 'NET', kind: 'net', label: 'NET', at: [-2.2, 9, 0], dir: NX }, { k: 'RS', kind: 'bus', label: 'RS485', at: [-2.2, 6, 0], dir: NX }); break;
+    case 'oszlop': out.sockets.push(sock('X1', 'Lámpák', all, [-1, 3, 0], NX)); break;
+    case 'hmi': { const X = (y) => [y >= p.hgt ? -2 : -1, y, 0]; out.sockets.push(Object.assign(sock('X1', '24 V-os táp', [], X(12), NX), { kind: 'pwr' })); out.ports.push({ k: 'NET', kind: 'net', label: 'NET', at: X(9), dir: NX }, { k: 'RS', kind: 'bus', label: 'RS485', at: X(6), dir: NX }); break; }
     case 'scara': {
       const y = 6, t = tip(p, home(p)); out.slots.push(slot('megfogo', 'megfogo', 'Vákuumos megfogó', [t.x * 16, h + p.lift + 1.5, t.z * 16], [0, -1, 0]));
-      out.sockets.push(sock('X1', 'Parancsok', all.filter((s) => s.dir === 'Q'), [-5.7, y, -2.2], NX), sock('X2', 'Visszajelzések', all.filter((s) => s.dir === 'I'), [-5.7, y, 2.2], NX)); out.air.push(pipe('P', 'P (vákuum)', [-5.7, y + 4.5, 0], NX)); break;
+      out.sockets.push(sock('X1', 'Parancsok', all.filter((s) => s.dir === 'Q'), [-5, y, -2.2], NX), sock('X2', 'Visszajelzések', all.filter((s) => s.dir === 'I'), [-5, y, 2.2], NX)); out.air.push(pipe('P', 'P (vákuum)', [-5, y + 4.5, 0], NX)); break;
     }
     default:
   }

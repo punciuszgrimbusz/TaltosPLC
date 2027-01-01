@@ -4,6 +4,7 @@
 import { PARTS } from './parts.js';
 import { boardOf, parts } from './model.js';
 
+
 const HALF = 30, IN = 25, FLOOR = 5.5, TOP = 53, NEAR = 12, PITCH = 20;
 export const ductsOf = (doc) => doc.items.filter((i) => PARTS[i.type].duct).map((i) => { const hor = !(i.rot & 1), a = hor ? i.x : i.y; return { id: i.id, hor, c: hor ? i.y : i.x, lo: a - i.p.len / 2, hi: a + i.p.len / 2, b: boardOf(doc, i.x) }; });
 const uv = (D, x, y) => D.hor ? [x, y - D.c] : [y, x - D.c], xy = (D, u, v) => D.hor ? [u, D.c + v] : [D.c + v, u];
@@ -82,22 +83,24 @@ function lay(N, run, from, to, r, used, KEEP = 14) {
 // a derékszögű törések lekerekítve
 function round(pts, k) { const out = [pts[0]]; for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], cut = (q) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1, m = Math.min(k, L * 0.45) / L; return [0, 1, 2].map((c) => p[c] + (q[c] - p[c]) * m); }; out.push(cut(pts[i - 1]), cut(pts[i + 1])); } out.push(pts[pts.length - 1]); return out; }
 
-let memo = { key: '' };
+let memo = { key: '', dk: '', radius: null };      // N, a legutóbbi menetek és az általuk elfoglalt helyek: egy kábel húzásakor csak az az egy kerül új helyre, a többi marad
 // → Map: kábelszakasz kulcsa → [{ clip, p } | { run, pts, … }] sorrendben; radius(c, q): a kábel sugara
 export function ductPlan(doc, radius) {
-  const N = network(doc); if (!N.ducts.length) return null; const jobs = [];
+  const ducts = ductsOf(doc); if (!ducts.length) return null; const dk = JSON.stringify(ducts.map((D) => [D.id, D.hor, D.c, D.lo, D.hi, D.b && D.b.k])), N = memo.dk === dk ? memo.N : network(doc); const jobs = [];
   for (const c of doc.cables) if (c.clips.length) for (const q of parts(doc, c)) if (q.clips.length) jobs.push({ key: q.key, q, clips: q.clips.map((k) => c.clips[k]), r: radius(c, q) });
-  const at = (p) => ({ x: p.x + p.dir[0] * 25, y: p.y + p.dir[1] * 25 }), key = JSON.stringify([N.ducts.map((D) => [D.id, D.hor, D.c, D.lo, D.hi]), jobs.map((j) => [j.key, j.clips, j.r, at(j.q.a), at(j.q.b)])]); if (memo.key === key) return memo.map;
+  const at = (p) => ({ x: p.x + p.dir[0] * 25, y: p.y + p.dir[1] * 25 }), jk = (j) => JSON.stringify([j.clips, j.r, at(j.q.a), at(j.q.b)]); for (const j of jobs) j.jk = jk(j); const key = dk + jobs.map((j) => j.key + j.jk).join(); if (memo.key === key) return memo.map;
+  if (memo.dk === dk) { const on = new Set(jobs.map((j) => j.key)), fresh = jobs.filter((j) => { const o = memo.map.at.get(j.key); return !o || o.jk !== j.jk; }); if (fresh.length < 3) { const keep = new Map([...memo.map.at].filter(([k]) => on.has(k) && !fresh.some((j) => j.key === k))), [m, bad] = pass(N, fresh, at, keep, memo.map); if (!bad.length) { memo = { key, dk, N, map: m, radius }; return m; } } }
   // akinek nem jutott szabad hely, az a következő körben az elsők közt választ
   let best = null, order = jobs; for (let k = 0; k < 8; k++) { const [m, bad] = pass(N, order, at); if (!best || bad.length < best.bad.length) best = Object.assign(m, { bad }); if (!bad.length) break; order = [...bad, ...order.filter((j) => !bad.includes(j))]; }
-  memo = { key, map: best }; return best;
+  memo = { key, dk, N, map: best, radius }; return best;
 }
-function pass(N, order, at) {
-  const used = new Map(N.ducts.map((D) => [D, []])), map = new Map(), bad = [];
+// keep: a helyükön maradó menetek (kulcs → { jk, boxes }), was: a korábbi eredmény, ahonnan valók
+function pass(N, order, at, keep, was) {
+  const used = new Map(N.ducts.map((D) => [D, []])), map = new Map(), bad = []; map.at = keep || new Map(); for (const [k, o] of map.at) { if (was.has(k)) map.set(k, was.get(k)); o.boxes.forEach((l, i) => used.get(N.ducts[i]).push(...l)); }
   for (const j of order) {
-    const A = at(j.q.a), B = at(j.q.b), l = runsOf(N, j.clips, A, B); if (!l.some((x) => x.way)) continue;
+    const A = at(j.q.a), B = at(j.q.b), l = runsOf(N, j.clips, A, B), n0 = N.ducts.map((D) => used.get(D).length), save = () => map.at.set(j.key, { jk: j.jk, boxes: N.ducts.map((D, i) => used.get(D).slice(n0[i])) }); if (!l.some((x) => x.way)) { save(); continue; }
     const mid = (x, e) => { if (x.p) return { x: x.p[0], y: x.p[1] }; const D = x.way[e ? x.way.length - 1 : 0]; const [px, py] = xy(D, (D.lo + D.hi) / 2, 0); return { x: px, y: py }; };
-    let last = A; map.set(j.key, l.map((x, i) => { if (!x.way) { last = mid(x); return x; } const s = lay(N, x, last, l[i + 1] ? mid(l[i + 1], 0) : B, j.r, used); if (s.bad && !bad.includes(j)) bad.push(j); const e = s.pts[s.pts.length - 1]; last = { x: e[0], y: e[1] }; return { way: x.way, i0: x.i0, i1: x.i1, a: s.a, b: s.b, raw: s.pts, pts: round(s.pts, 7), pinA: !!x.a, pinB: !!x.b }; }));
+    let last = A; map.set(j.key, l.map((x, i) => { if (!x.way) { last = mid(x); return x; } const s = lay(N, x, last, l[i + 1] ? mid(l[i + 1], 0) : B, j.r, used); if (s.bad && !bad.includes(j)) bad.push(j); const e = s.pts[s.pts.length - 1]; last = { x: e[0], y: e[1] }; return { way: x.way, i0: x.i0, i1: x.i1, a: s.a, b: s.b, raw: s.pts, pts: round(s.pts, 7), pinA: !!x.a, pinB: !!x.b }; })); save();
   }
   return [map, bad];
 }
@@ -117,6 +120,26 @@ export function dragDuct(doc, clips, plan, g, x, y) {
   if (!T) return [...head, ps, ...tail]; if (!end) way.reverse();
   const k = way.indexOf(T); if (k >= 0) way.length = k + 1; else { const w = way.length ? walk(net, way[way.length - 1], T, uv(way[way.length - 1], x, y)[0]) : [T]; if (!w) return [...head, ...clips.slice(run.i0, run.i1 + 1), ...tail]; way.push(...w.slice(1)); }
   const other = end ? run.a : run.b, keep = other && (end ? run.pinA : run.pinB) ? [clips[end ? run.i0 : run.i1]] : [], l = [...keep, ...way.map((E) => centre(E, E === T ? uv(E, x, y)[0] : (E.lo + E.hi) / 2)), pinAt(T, x, y)]; if (!end) l.reverse(); return [...head, ...l, ...tail];
+}
+// Hurkok kivétele egy kábelből, miután kézzel vagy a T-vel átrendeződött: ami miatt a vezeték visszafordulna, önmagát keresztezné, egy résen ki-be járna vagy
+// egymásba érő csatornák közt kijönne és visszabújna, az a régi bilincs kiesik. keep: ezek a pontok maradnak (amit most húztak oda). → true, ha változott
+const crossing = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+export function flaws(q, l, net = memo.N.net) {
+  const lead = (p) => [p.x + p.dir[0] * 25, p.y + p.dir[1] * 25], P = []; let n = 0, len = 0, last = null;
+  for (const p of [[q.a.x, q.a.y], lead(q.a), ...l.flatMap((x) => x.way ? x.raw : [x.p]), lead(q.b), [q.b.x, q.b.y]]) { const e = P[P.length - 1], s = e ? Math.hypot(p[0] - e[0], p[1] - e[1]) : 9; if (s > 3) { P.push(p); len += e ? s : 0; } }
+  for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], c = P[i + 1]; if (c) { const x = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]); if (x < -0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(c[0] - b[0], c[1] - b[1])) n++; } for (let j = i + 2; j < P.length; j++) if (crossing(a, b, P[j - 1], P[j])) n++; }
+  for (const x of l) if (x.way) { if (last && walk(net, last, x.way[0], 0)) n++; last = x.way[x.way.length - 1]; }
+  return { n, len };
+}
+export function unloop(doc, c, keep = []) {
+  let any = false; if (!memo.radius || !c.clips.length) return false; const kept = (p) => keep.some((k) => k[0] === p[0] && k[1] === p[1]);
+  const rate = () => { const plan = ductPlan(doc, memo.radius); let n = 0, len = 0, duct = false; for (const q of parts(doc, c)) { const l = plan && plan.get(q.key); if (!l) continue; duct = true; const f = flaws(q, l); n += f.n; len += f.len; } return { n: duct ? n : 0, len }; };
+  for (let round = 0; round < 3; round++) {
+    const was = c.clips, f = rate(); if (!f.n) break; let best = null;
+    for (let i = 0; i < was.length; i++) for (let j = i, pay = 0; j < was.length && j < i + 8 && !kept(was[j]); j++) { pay += ductAt(memo.N.ducts, was[j][0], was[j][1]) ? 300 : 5; c.clips = [...was.slice(0, i), ...was.slice(j + 1)]; const g = rate(), s = g.n * 1000 + g.len + pay; if (g.n < f.n && (!best || s < best.s)) best = { s, clips: c.clips }; }
+    c.clips = best ? best.clips : was; if (!best) break; any = true;
+  }
+  return any;
 }
 // rendezéskor: a nyomvonal bilincsei, a csatornába esők helyett csatornánként egy
 export function throughDucts(doc) { const ducts = ductsOf(doc); return ducts.length ? { at: (x, y) => ductAt(ducts, x, y), mid: (D, x, y) => centre(D, uv(D, x, y)[0]) } : null; }
