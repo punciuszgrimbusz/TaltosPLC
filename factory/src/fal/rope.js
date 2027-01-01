@@ -79,6 +79,7 @@ export class Sag {
   step() { return false; }
   wake() {}
 }
+const hash = (r) => { let a = 5381, b = 52711; for (let i = 0; i < r.key.length; i++) { const c = r.key.charCodeAt(i); a = a * 33 ^ c; b = b * 31 + c | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
 export class Ropes {
   constructor() { this.map = new Map(); this.acc = 0; this.boxes = []; }
   // drag: húzott kábel { ref, to:[x,y,z], air } – a szabad vége követi a célkeresztet
@@ -102,5 +103,12 @@ export class Ropes {
     this.acc = Math.min(0.05, this.acc + sec); const t0 = performance.now(), l = [], out = []; for (const r of this.map.values()) if (r.base || !(r.still > 40)) (r.env ? out : l).push(r); const n = l.length + out.length;
     while (this.acc >= STEP) { this.acc -= STEP; for (const q of [l, out]) for (let i = 0; i < q.length; i++) { if (performance.now() - t0 > BUDGET) { this.acc = 0; return; } this.turn = ((this.turn || 0) + 1) % (n * 64); q[this.turn % q.length].step(this.boxes); } }
   }
-  settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
+  // A nyugalmi alakok eltehetők: ugyanazt a gépet újra betöltve a kábelek nem másodpercekig rendeződnek, hanem rögtön a helyükön vannak. A kulcs a kábel rögzített pontjaiból és lazaságából jön.
+  get calm() { for (const r of this.map.values()) if (r.base || !(r.still > 40)) return false; return true; }
+  rest() { const o = {}; for (const [k, r] of this.map) if (k !== '*' && r.n < 2000 && r.still > 40) o[hash(r)] = Array.from(r.pos, (v) => Math.round(v * 10)); return o; }
+  recall(o) { let n = 0; for (const [k, r] of this.map) { const l = k !== '*' && o && o[hash(r)]; if (!Array.isArray(l) || l.length !== r.n * 3 || !l.every(Number.isFinite)) continue; for (let i = 0; i < l.length; i++) if (!r.pin[i / 3 | 0]) r.pos[i] = r.old[i] = l[i] / 10; r.still = 99; r.ver++; n++; } return n; }
+  // betöltéskor a kezdő ívek már a helyük közelében vannak: a kilengés kimarad, csak a megnyugvás jön
+  hush() { for (const r of this.map.values()) if (!r.age && !(r.still > 40)) r.age = r.env ? 300 : 400; }
+  // ms: legfeljebb ennyi ideig; ami addig nem nyugszik meg, az a képen rendeződik tovább
+  settle(n, ms = Infinity) { const t = performance.now(); for (let i = 0; i < n && (i < 60 || performance.now() - t < ms); i++) { let on = false; for (const r of this.map.values()) on = r.step(this.boxes) || on; if (!on) return; } }
 }
