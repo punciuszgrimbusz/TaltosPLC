@@ -51,7 +51,7 @@ export function createWalk(env) {
   const { A, view, h, $, toast, grab } = env, canvas = view.r.domElement, w = new Walker(), m = w.m;
   const W = { on: false, pop: null, aim: null, mark: null, keys: new Set(), zoom: false, duck: false, yaw: 0, pitch: -0.08, fov: FOV, w };
   const P = () => (A.mester ? A.mester : null);      // Mester mód: a gépszekrény szerelése (mester/ui.js)
-  let seen = false, rev = -1, statics = [], eye = BODY.stand - EYE, foot = 0, aimAt = 0, held = null;
+  let left = null, rev = -1, statics = [], eye = BODY.stand - EYE, foot = 0, aimAt = 0, held = null;
   const elem = (id) => A.scene.elems.find((e) => e.id === id);
 
   function lock() {
@@ -60,11 +60,23 @@ export function createWalk(env) {
     try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(bad); } catch (e) { bad(); }
   }
   function solids() { if (rev !== view.rev) { rev = view.rev; const g = grab.on && grab.on.k === 'elem' ? grab.on.ids : []; statics = solidsOf((P() ? P().solid(A.scene.elems) : A.scene.elems).filter((e) => !g.includes(e.id))); w.solids = statics; w.unstick(); } }
-  // első belépéskor a kamera alól indul, a gép felé nézve; később onnan, ahol abbamaradt
-  function start() { const c = view.getCam(), dx = c.target[0] - c.pos[0], dz = c.target[2] - c.pos[2]; solids(); w.spot(clamp(c.pos[0], -EDGE, EDGE), clamp(c.pos[2], -EDGE, EDGE)); W.yaw = Math.atan2(-dx, -dz); W.pitch = -0.12; foot = m.feet; seen = true; }
+  // Séta és szabad kamera közt a hely és a nézési irány megmarad, csak a magasság változik. Be: a kamera alá, ugyanarra a pontra nézve; ha közben a kamera nem mozdult, oda, ahol abbamaradt.
+  const same = (a, b) => !!a && a.pos.every((v, i) => Math.abs(v - b.pos[i]) < 0.06) && a.target.every((v, i) => Math.abs(v - b.target[i]) < 0.06);
+  function start() {
+    const c = view.getCam(); solids(); if (left && left.out && same(left.out, c)) { Object.assign(m, left.m, { vy: 0 }); w.unstick(); W.yaw = left.yaw; W.pitch = left.pitch; foot = m.feet; return; }
+    w.spot(clamp(c.pos[0], -EDGE, EDGE), clamp(c.pos[2], -EDGE, EDGE)); let dx = c.target[0] - m.x, dz = c.target[2] - m.z; const d = Math.hypot(dx, dz); if (d < 0.4) { dx = c.target[0] - c.pos[0]; dz = c.target[2] - c.pos[2]; }
+    if (Math.hypot(dx, dz) > 1e-3) W.yaw = Math.atan2(-dx, -dz); W.pitch = clamp(Math.atan2(c.target[1] - m.feet - BODY.stand + EYE, Math.max(1.2, d)), -1, 0.6); foot = m.feet; left = { in: c, x: m.x, z: m.z, yaw: W.yaw, pitch: W.pitch };
+  }
+  // Ki: a kamera a látogató fölé emelkedik a korábbi magasságába, és arra néz, amire a látogató nézett
+  function out() {
+    const c = view.getCam(), l = left; if (l && l.in && Math.hypot(m.x - l.x, m.z - l.z) < 0.05 && Math.abs(W.pitch - l.pitch) + Math.abs(Math.sin(W.yaw - l.yaw)) < 0.01) { left = { out: c, ...now() }; return c; }
+    const a = view.pick(null), e = view.cam.position, hd = clamp(a ? Math.hypot(a.point.x - e.x, a.point.z - e.z) : W.pitch < -0.05 ? e.y / Math.tan(-W.pitch) : 6, 1.5, 8), t = [e.x - Math.sin(W.yaw) * hd, 0, e.z - Math.cos(W.yaw) * hd];
+    const y = Math.max(0, e.y + Math.tan(W.pitch) * hd), h = Math.max(e.y, Math.min(c.pos[1], y + hd * 1.5)); t[1] = Math.min(y, h - 0.1 * hd); return { pos: [e.x, h, e.z], target: t };
+  }
+  const now = () => ({ m: { x: m.x, z: m.z, feet: m.feet, h: m.h, ground: m.ground, on: null }, yaw: W.yaw, pitch: W.pitch });
   function set(v) {
-    if (W.on === v) return; W.on = v; release(); W.keys.clear(); W.zoom = W.duck = false; $('#app').classList.toggle('walk', v); view.ctl.enabled = !v && A.world === 'gyar';
-    if (v) { A.sel = []; view.select([]); if (!seen) start(); solids(); W.fov = FOV; camera(); view.resize(); } else { shut(); W.aim = W.mark = null; view.setBots([]); view.setHot(null); view.walkCam(null); $('#hud').className = 'hud'; if ($('#tips')) $('#tips').remove(); view.resize(); if (!v && document.pointerLockElement === canvas) document.exitPointerLock(); }
+    if (W.on === v) return; release(); const c = v ? null : out(), was = now(); W.on = v; W.keys.clear(); W.zoom = W.duck = false; $('#app').classList.toggle('walk', v); view.ctl.enabled = !v && A.world === 'gyar';
+    if (v) { A.sel = []; view.select([]); start(); solids(); W.fov = FOV; camera(); view.resize(); } else { shut(); W.aim = W.mark = null; view.setBots([]); view.setHot(null); view.walkCam(null); view.setCam(c); left = { out: view.getCam(), ...was }; $('#hud').className = 'hud'; if ($('#tips')) $('#tips').remove(); view.resize(); if (!v && document.pointerLockElement === canvas) document.exitPointerLock(); }
     env.render();
   }
   const camera = () => view.walkCam({ x: m.x, y: foot + eye, z: m.z, yaw: W.yaw, pitch: W.pitch, fov: W.fov });
@@ -187,7 +199,7 @@ export function createWalk(env) {
     if (e.ctrlKey || e.metaKey) { if (k === 'c' || k === 'd') A.sel = W.aim && W.aim.id ? [W.aim.id] : []; return false; }
     if (e.code === 'KeyC') { if (!e.repeat) W.duck = !W.duck; return true; }      // guggolás: egy nyomás le, a következő fel
     if (/^Key[WASD]$|^Shift|^Space$|^Arrow/.test(e.code)) { if (/^(Space|Arrow)/.test(e.code)) e.preventDefault(); if (e.code !== 'Space') W.keys.add(e.code); else if (!e.repeat) W.keys.add('jump'); return true; }
-    if (e.code === 'KeyQ') { W.zoom = true; return true; } if (k === 'f') { start(); return true; }
+    if (e.code === 'KeyQ') { W.zoom = true; return true; } if (k === 'f') { left = null; start(); return true; }
     if (k === 'e' && !grab.on) { e.preventDefault(); palette(); return true; }
     if (grab.on) { if (k === 'r') grab.turn(); return k !== 'tab'; }
     // a célzott robotpont forgatása, törlése
@@ -195,5 +207,5 @@ export function createWalk(env) {
     if ((k === 'r' || k === 'delete' || k === 'backspace') && !A.place) A.sel = W.aim && W.aim.id ? [W.aim.id] : [];
     return false;
   }
-  return Object.assign(W, { set, lock, step, key, fill, close, open, panelPop, busy: () => !!held, palette, down, release, forget: () => { seen = false; rev = -1; if (W.on) start(); } });
+  return Object.assign(W, { set, lock, step, key, fill, close, open, panelPop, busy: () => !!held, palette, down, release, forget: () => { left = null; rev = -1; if (W.on) start(); } });
 }

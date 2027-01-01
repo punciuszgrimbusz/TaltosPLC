@@ -16,7 +16,7 @@ import { createGrab, SNAP, toLocal } from './grab.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.27.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.28.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -349,11 +349,18 @@ function catDown(ev, type) {
 }
 let suppress = false;
 
+const fly = new Set();      // szabad kamera: lenyomva tartott járás-billentyűk
+function flyStep(dt) {
+  if (!fly.size) return; const on = (c) => (fly.has(c) ? 1 : 0), f = on('KeyW') - on('KeyS'), s = on('KeyD') - on('KeyA'); if (!f && !s || W.on || document.querySelector('.modal')) return;
+  const d = view.cam.position.distanceTo(view.ctl.target), v = Math.max(3, Math.min(14, d * 0.6)) * (on('ShiftLeft') || on('ShiftRight') ? 2.2 : 1) * dt / Math.hypot(f, s); view.move(f * v, s * v);
+}
 function bindKeys() {
+  window.addEventListener('keyup', (e) => fly.delete(e.code)); window.addEventListener('blur', () => fly.clear());
   window.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || $('.modal'), k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
     if (A.world === 'fal') { F.key(e, typing); return; }
     if (W.on && !$('.modal') && W.key(e)) return;
+    if (!W.on && !typing && !ctrl && !e.altKey && /^Key[WASD]$|^Shift/.test(e.code)) { fly.add(e.code); if (e.code[0] === 'K') { e.preventDefault(); return; } }
     // húzás közben csak a forgatás és a visszalépés él
     if (G.on) { if (k === 'r' || k === 'escape') { e.preventDefault(); if (k === 'r') G.turn(); else G.end(false); } if (!typing) return; }
     if (ctrl && k === 's') { e.preventDefault(); saveScene(e.shiftKey); return; }
@@ -395,8 +402,8 @@ function help() {
   modal('Kezelés', h('div', {}, h('table', {}, h('tbody', {},
     r('Elem lerakása', 'Kattints a katalógusban, majd a padlóra (Shift: több egymás után), vagy húzd be.'), r('R', 'Forgatás 90°-kal'), r('Húzás, nyilak', 'Mozgatás negyed cellánként; Shift + nyíl: egy voxel'),
     r('Ctrl/Shift + kattintás', 'Több elem kijelölése'), r('Ctrl+C, V, D, Z, Y, S', 'Másolás, beillesztés, kettőzés, visszavonás, újra, mentés'), r('Delete', 'Törlés'),
-    r('Húzás üres helyen', 'Kamera forgatása; jobb gombbal eltolás, görgővel közelítés; F: minden a képbe'), r('F5', 'Indítás és szünet; Shift + F5: leállítás'),
-    r('Séta', 'A Séta gombbal vagy a Tab billentyűvel. W A S D: járás, egér: nézelődés, Shift: futás, Szóköz: ugrás, C: guggolás, újra C: felállás, Q nyomva tartva: ráközelítés, F: vissza a kiindulóhelyre, Tab vagy Esc: kilépés.'),
+    r('Húzás üres helyen', 'Kamera forgatása; jobb gombbal eltolás, görgővel közelítés; F: minden a képbe'), r('W A S D', 'A kamera mozgatása előre, balra, hátra és jobbra; Shift: gyorsabban'), r('F5', 'Indítás és szünet; Shift + F5: leállítás'),
+    r('Séta', 'A Séta gombbal vagy a Tab billentyűvel; oda érkezel, ahol a kamera áll, és kilépéskor a kamera is ott marad. W A S D: járás, egér: nézelődés, Shift: futás, Szóköz: ugrás, C: guggolás, újra C: felállás, Q nyomva tartva: ráközelítés, F: vissza a kiindulóhelyre, Tab vagy Esc: kilépés.'),
     r('Építés séta közben', 'E: elempaletta. Egy elemre kattintva a beállításai jelennek meg, nyomva tartva viheted máshová, közben R vagy görgő: forgatás. Ctrl+C és Ctrl+V: másolás, Delete: törlés, Ctrl+Z: visszavonás.'), r('Gép indítása séta közben', 'F5: indítás és szünet, Shift + F5: leállítás. Futó gépnél a gombokat nyomod, a darabokat megfogod.'),
     r('Robot pontjai', 'A kijelölt (séta közben a megnézett) robot számozott pontjait az egérrel húzhatod a helyükre, futó gépnél is. Húzás közben R: forgatás 15 fokkal.'),
     r('Sétapálya', 'A Járószintek csoport lépcsőiből, hídjaiból és pódiumaiból. Az azonos magasságúak pontosan egymáshoz illeszkednek. Egy lépcsőfoknyi szintre magától fellép a látogató, a magasabbra ugrani kell.'),
@@ -673,7 +680,7 @@ function updateLabels() {
 let last = 0, liveAt = 0, manualClock = false;
 function draw(dt) {
   if (A.world === 'fal') { F.draw(dt); return; }
-  if (W.on) W.step(dt || 0);
+  if (W.on) W.step(dt || 0); else flyStep(dt || 0);
   view.update(A.sim, A.playing ? Math.min(1, A.acc / DT) : 1, A.scene.mode === 'studio' ? (link.online ? link.state : '') : A.plc && A.scene.mode === 'plc' ? A.plc.state : '');
   if (A.mester && A.scene.panel && M.F.view) M.draw(dt || 0);
   view.render(); updateLabels(); ear.play(snd, A.sim, A.playing && !document.hidden, view.hears);

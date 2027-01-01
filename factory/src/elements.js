@@ -153,8 +153,9 @@ function deck(L, W, top, r) {
 }
 
 // szekrényváz (Mester mód): lábak, fenéklemez, hátlap, oldalak, tető; L: láb, top: a tető alja (voxel)
+// a lábak vékony lemezek a két szélén: köztük egy kábelcsatorna teljes szélességében be lehet vezetni a kábeleket
 const cabinet = (w, L, top) => {
-  const m = new Vox(w, top + 2, 8); for (const x of [0, w - 3]) for (const z of [0, 6]) m.box(x, 0, z, 3, L, 2, C.dark);
+  const m = new Vox(w, top + 2, 8); for (const x of [0, w - 3]) for (const z of [0, 7]) m.box(x, 0, z, 3, L, 1, C.dark);
   m.box(0, L, 0, w, top + 2 - L, 2, C.light, 0.02).box(0, L, 2, w, 2, 6, C.light, 0.02).box(0, top, 2, w, 2, 6, C.light, 0.02); for (const x of [0, w - 2]) m.box(x, L, 2, 2, top - L, 6, C.light, 0.02); return m;
 };
 // kábelcsatorna: ahol egy másik csatorna csatlakozik hozzá, ott a fala nyitott. nyit: [x, y, z, w, h, d] az elem saját voxelrendszerében (mester/net.js, dress)
@@ -278,6 +279,7 @@ export const ELEMENTS = {
       const h = p.h, m = new Vox(24, h, 24), r = new Vox(24, h, 24);
       for (const x of [1, 21]) for (const z of [1, 21]) leg(m, x, z, h - 3);
       if (h > 9) { m.cyl('y', 12, 12, 5, 0, h - 7, C.frame).cyl('y', 12, 12, 7, 0, 1, C.dark); if (!p.bare) m.box(17, 1, 9, 4, Math.min(5, h - 8), 6, C.blue); }
+      if (p.bare) { const y = Math.max(3, h - 9), t = h > 9 ? h - 6 : h - 2; m.box(1, y - 3, 21, 22, t - y + 3, 2, C.frame); }      // a két első lábat összekötő tartó: ezen ülnek a motorok és a csatlakozók
       for (let x = 0; x < 24; x++) for (let z = 0; z < 24; z++) if (Math.hypot(x + 0.5 - 12, z + 0.5 - 12) > 12.4) m.box(x, h - 3, z, 1, 1, 1, C.yellow);
       r.cyl('y', 12, 12, 12, h - 6, 1, C.dark);
       for (const z of [4, 19]) r.box(3, h - 5, z, 18, 4, 1, C.frame);

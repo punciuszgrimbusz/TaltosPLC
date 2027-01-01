@@ -15,6 +15,8 @@ function pickOn(doc, ropes, o, d, opt, bd) {
   const items = !bd ? [] : doc.boards ? doc.items.filter((i) => boardOf(doc, i.x) === bd) : doc.items;
   // pont távolsága a sugártól és a sugár menti távolság
   const near = (x, y, z) => { const a = x - o[0], b = y - o[1], c = z - o[2], t = a * d[0] + b * d[1] + c * d[2]; return [t, Math.hypot(a - d[0] * t, b - d[1] * t, c - d[2] * t)]; };
+  // ugyanez foglalás nélkül, a kábelek sok pontjához: R[0] a sugár menti, R[1] a merőleges távolság
+  const R = [0, 0], fast = (p, k, f) => { const g = 1 - f, a = p[k] * g + p[k + 3 * (f > 0)] * f - o[0], b = p[k + 1] * g + p[k + 1 + 3 * (f > 0)] * f - o[1], c = p[k + 2] * g + p[k + 2 + 3 * (f > 0)] * f - o[2], t = a * d[0] + b * d[1] + c * d[2], x = a - d[0] * t, y = b - d[1] * t, z = c - d[2] * t; R[0] = t; R[1] = Math.sqrt(x * x + y * y + z * z); return R; };
   const at = (z) => { if (Math.abs(d[2]) < 1e-6) return null; const t = (z - o[2]) / d[2]; return t > 0 ? [o[0] + d[0] * t, o[1] + d[1] * t, t] : null; };
   let best = null, score = 1;
   for (const it of items) for (const p of PARTS[it.type].ports(it.p)) {
@@ -43,11 +45,11 @@ function pickOn(doc, ropes, o, d, opt, bd) {
     const r = ropes.map.get(key); if (!r || r.board !== bd) continue; const rad = isAir(doc, c) ? 12 : 8;
     if (r.gl) { const m = near(r.gl.x, r.gl.y, r.gl.z); if (m[0] > 0 && m[1] < Math.max(26, r.gl.w * 0.7) && m[1] / 200 < cs) { cs = m[1] / 200; cab = { k: 'furat', id: c.id, end: r.gland === 2 ? 'a' : 'b', t: m[0], wall, plate }; } }
     for (const [node, k] of r.marks) { if (k < 0) continue; const i = r.ci[k], m = near(...r.pos.subarray(node * 3, node * 3 + 3)); if (m[0] > 0 && m[1] < CLIP && m[1] / CLIP * 0.5 < cs && m[0] < lim + 30) { cs = m[1] / CLIP * 0.5; cab = { k: 'bilincs', id: c.id, clip: i, t: m[0], wall, plate }; } }
-    for (let i = 0; i + 1 < r.n; i++) for (const f of [0, 0.5]) { const k = i * 3, m = near(...[0, 1, 2].map((j) => r.pos[k + j] * (1 - f) + r.pos[k + 3 + j] * f)); if (m[0] > 0 && m[0] < lim && m[1] / rad < cs) { cs = m[1] / rad; cab = { k: 'kabel', id: c.id, part: key, node: i, t: m[0], wall, plate }; } }
+    for (let i = 0; i + 1 < r.n; i++) for (let f = 0; f < 1; f += 0.5) { const m = fast(r.pos, i * 3, f); if (m[0] > 0 && m[0] < lim && m[1] / rad < cs) { cs = m[1] / rad; cab = { k: 'kabel', id: c.id, part: key, node: i, t: m[0], wall, plate }; } }
   }
   if (!bd && doc.routes) for (const r of doc.routes.values()) {
     if (r.own) for (const [i, n] of r.at.entries()) { const k = n * 3, m = near(r.pos[k], r.pos[k + 1], r.pos[k + 2]); if (m[0] > 0 && m[0] < lim && m[1] < 40 && m[1] / 80 < cs) { cs = m[1] / 80; cab = { k: 'bilincs', id: r.of, clip: i, floor: true, t: m[0], wall }; } }
-    for (let i = 0; i + 1 < r.n; i++) { const k = i * 3, a = near(r.pos[k], r.pos[k + 1], r.pos[k + 2]); if (a[0] < 0 || a[0] > lim || a[1] > 130) continue; for (const f of [0, 0.25, 0.5, 0.75]) { const m = near(...[0, 1, 2].map((j) => r.pos[k + j] * (1 - f) + r.pos[k + 3 + j] * f)), q = m[1] / Math.min(30, 12 + m[0] * 0.003); if (q < cs) { cs = q; cab = { k: 'kabel', id: r.of, node: i, floor: true, t: m[0], wall }; } } }
+    for (let i = 0; i + 1 < r.n; i++) { const k = i * 3, a = fast(r.pos, k, 0); if (a[0] < 0 || a[0] > lim || a[1] > 130) continue; for (let f = 0; f < 1; f += 0.25) { const m = fast(r.pos, k, f), q = m[1] / Math.min(30, 12 + m[0] * 0.003); if (q < cs) { cs = q; cab = { k: 'kabel', id: r.of, node: i, floor: true, t: m[0], wall }; } } }
   }
   return cab || body || { k: 'fal', wall, plate, t: plate || Infinity };
 }

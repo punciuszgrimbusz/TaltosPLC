@@ -10,7 +10,7 @@ import { clipOn, isPlate, liftOver, mountSpot, mountable, planeOf, raise, releas
 import { faceOf, isLine, isSensor, nearest, perch, perched, turnOf, unperch } from './sense.js';
 import { MODE_NAME, clipAt, isSide, isTray, modeOf, wallModes } from './tray.js';
 import { fittings, legsOf, withLegs } from './legs.js';
-import { dropClips, grabWay, holdClips, moveClips, neatWay, routes } from './route.js';
+import { dropClips, grabWay, holdClips, moveClips, neatWay, routes, tidyWay } from './route.js';
 import { ELEMENTS } from '../elements.js';
 import { toLocal } from '../grab.js';
 import { clash, sideOf } from '../fal/model.js';
@@ -42,7 +42,7 @@ export function createMesterUi(env) {
     },
     hmis: () => S().elems.filter((e) => e.type === 'hmi'), problems: (sim) => fieldProblems(S(), sim).concat(sim.problems()).map((p) => Object.assign(p, { text: clean(p.text) })),
     picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {}, rest: () => !A.sim, stale: () => { stale = true; },
-    routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node),
+    routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node), laid: (c, i) => tidyWay(S(), c, i),
     neat: (ids) => neatWay(S(), ids),
     // a kábelbilincs helye ott, ahová a célkereszt mutat: kábelcsatorna vagy fal (tray.js), egy elem állványa vagy kerete (mount.js), különben a padló
     floor(o, d) {

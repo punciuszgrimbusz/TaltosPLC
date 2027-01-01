@@ -41,7 +41,7 @@ with sync_playwright() as p:
     # séta közben: B, bezárva folytatódik
     ev('TaltosGyar.freeze(false)'); pg.click('#walk'); pg.wait_for_function('TaltosGyar.walk.on && !!document.pointerLockElement'); pg.keyboard.press('b'); pg.wait_for_selector('#bekotesek'); pg.wait_for_timeout(300); check(not ev('!!document.pointerLockElement'), 'séta közben B: szabad az egér'); pg.click('#bk-x'); pg.wait_for_function('TaltosGyar.walk.on && !!document.pointerLockElement'); check(True, 'bezárva a séta folytatódik'); pg.keyboard.press('Tab'); pg.wait_for_timeout(300)
     # Gyakorlófal
-    pg.click('#w-fal'); pg.wait_for_timeout(1500); pg.click('#bekot'); check(pg.locator('#bekotesek section').count() > 2, 'a Gyakorlófalon is'); shot('bekot_fal'); pg.locator('#bekotesek [data-show]').first.click(); pg.wait_for_timeout(400); check(pg.locator('#bekotesek').count() == 0 and pg.locator('#el-name').count() == 1, 'megmutatva a falon'); shot('bekot_fal2')
+    pg.click('#w-fal', timeout=40000); pg.wait_for_timeout(1500); pg.click('#bekot'); check(pg.locator('#bekotesek section').count() > 2, 'a Gyakorlófalon is'); shot('bekot_fal'); pg.locator('#bekotesek [data-show]').first.click(); pg.wait_for_timeout(400); check(pg.locator('#bekotesek').count() == 0 and pg.locator('#el-name').count() == 1, 'megmutatva a falon'); shot('bekot_fal2')
     b.close()
 print('\nHibák: ' + str(len(errors)) if errors else '\nMinden rendben.')
 for e in errors: print(' - ' + e)

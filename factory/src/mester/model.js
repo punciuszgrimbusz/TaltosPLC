@@ -5,7 +5,7 @@ import { FORMAT as HALL, createElem, createScene, normalizeScene } from '../scen
 import { FORMAT as WALL, STRIDE, boardOf, cablesAt, canPlug, chanOf, clash, connect, createDoc, createItem, leaves, removeItems, settleClips, tidy, exportWall, normalizeDoc, pruneCables, wallIo, plcItem, plugW, sameRef } from '../fal/model.js';
 import { fieldItem } from './field.js';
 import { CABINET, SMALL, boardFor, cabinetOf, isCabinet, spin, toPanel, worldDir, worldOf } from './place.js';
-import { feet, gland, neatWay } from './route.js';
+import { feet, gland, neatWay, steady } from './route.js';
 import { attach, hostFor, isPlate, mountable, settle } from './mount.js';
 import { perched } from './sense.js';
 import { isTray, normalOf } from './tray.js';
@@ -111,7 +111,7 @@ export function syncField(s, prune) {
   s.panel.field = s.elems.filter((e) => hasRig(e.type)).map((e) => fieldItem(e, (p) => portAt(s, e, p.k)));
   for (const k of ['gland', 'routes']) if (!Object.getOwnPropertyDescriptor(s.panel, k)) Object.defineProperty(s.panel, k, { enumerable: false, writable: true, configurable: true, value: undefined });
   Object.defineProperty(s.panel, 'field', { enumerable: false, writable: true, configurable: true, value: s.panel.field });
-  if (prune) { pruneCables(s.panel); settleClips(s.panel); } shareDoc(s); s.panel.gland = (c, end) => gland(s, c, end);
+  if (prune) { pruneCables(s.panel); settleClips(s.panel); } shareDoc(s); s.panel.gland = (c, end) => gland(s, c, end); s.panel.steady = (fn) => steady(s, fn);
 }
 export { exportWall as exportMester, wallIo, plcItem };
 export const mesterElems = () => Object.entries(ELEMENTS).filter(([, d]) => !d.hall);

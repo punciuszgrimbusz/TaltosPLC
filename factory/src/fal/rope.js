@@ -4,7 +4,7 @@ import { ductPlan } from './duct.js';
 import { bodyRect, nextPlug, parts, portPos, sideOf, isAir } from './model.js';
 
 export const THICK = { m8: 3, m12: 4, m23: 7, hc: 9, pwr: 4.5 };      // többeres kábel sugara
-const STEP = 1 / 90, GRAV = 9000;
+const STEP = 1 / 90, GRAV = 9000, BUDGET = 5;
 export const radiusOf = (kind, air) => air ? 5 : kind === 'net' ? 3.4 : kind === 'bus' ? 4 : THICK[kind] || 2.2;
 export class Rope {
   constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.old = null; this.still = 0; this.ver = 0; this.age = 0; this.snap = null; this.whip = 0; this.want = 0; this.time = 0; this.base = null; }
@@ -82,7 +82,10 @@ export class Sag {
 export class Ropes {
   constructor() { this.map = new Map(); this.acc = 0; this.boxes = []; }
   // drag: húzott kábel { ref, to:[x,y,z], air } – a szabad vége követi a célkeresztet
-  sync(doc, drag) {
+  sync(doc, drag) { return doc.steady ? doc.steady(() => this.syncAll(doc, drag)) : this.syncAll(doc, drag); }
+  // csak a szekrényeken kívüli kábelek változtak
+  outside(doc) { for (const [k, r] of doc.routes || []) this.map.set(k, r); for (const k of this.map.keys()) if (k.endsWith('~') && !doc.routes.has(k)) this.map.delete(k); }
+  syncAll(doc, drag) {
     this.boxes = doc.items.map((i) => { const r = bodyRect(i); return [r[0], r[1], r[2], r[3], PARTS[i.type].comb ? 6 : sizeOf(i.type, i.p).d]; });
     // csak az a kábel ébred fel, amelynek a közelében elem mozdult, került fel vagy tűnt el
     const now = new Map(this.boxes.map((b) => [b.join(), b])), was = this.bk || new Map(), diff = [...now].filter(([k]) => !was.has(k)).concat([...was].filter(([k]) => !now.has(k))).map((x) => x[1]); this.bk = now;
@@ -94,8 +97,10 @@ export class Ropes {
     for (const k of this.map.keys()) if (!seen.has(k)) this.map.delete(k);
   }
   drag(doc, d) { const a = portPos(doc, d.ref, nextPlug(doc, d.ref)); if (!a) return false; let r = this.map.get('*'); if (doc.field) { if (!r) this.map.set('*', r = new Sag()); const b = sideOf(doc, d.ref); if (b && b.out) { [a.x, a.y, a.z] = b.out([a.x, a.y, a.z]); a.dir = b.dir(a.dir); a.side = null; } r.set(a, { x: d.to[0], y: d.to[1], z: d.to[2] }, d.air, d.air ? 5 : a.kind === 'el' ? 2.2 : THICK[a.kind] || 4, -585); return true; } if (!r) this.map.set('*', r = new Rope('*')); r.shape(a, { x: d.to[0], y: d.to[1], z: d.to[2], free: true, dir: [0, 0, 1] }, [], 12, d.air, 0, () => 0); return true; }
-  run(sec) { this.acc = Math.min(0.05, this.acc + sec); while (this.acc >= STEP) { this.acc -= STEP; const t0 = performance.now(), late = []; for (const r of this.map.values()) if (r.around) late.push(r); else r.step(this.boxes);
-      // a szekrényeken kívüli kábelek (mester/loose.js) soronként kapnak időt: sok egyszerre mozgó kábel sem akasztja meg a képet
-      for (let i = 0, n = late.length; i < n && performance.now() - t0 < 5; i++) { this.turn = ((this.turn || 0) + 1) % n; late[this.turn].step(); } } }
+  // Képkockánként legfeljebb BUDGET ms jut a kábelekre: sok egyszerre mozgó kábel lassabban nyugszik meg, de nem akasztja meg a képet. Soronként kapnak időt.
+  run(sec) {
+    this.acc = Math.min(0.05, this.acc + sec); const t0 = performance.now(), l = [], out = []; for (const r of this.map.values()) if (r.base || !(r.still > 40)) (r.env ? out : l).push(r); const n = l.length + out.length;
+    while (this.acc >= STEP) { this.acc -= STEP; for (const q of [l, out]) for (let i = 0; i < q.length; i++) { if (performance.now() - t0 > BUDGET) { this.acc = 0; return; } this.turn = ((this.turn || 0) + 1) % (n * 64); q[this.turn % q.length].step(this.boxes); } }
+  }
   settle(n) { for (let i = 0; i < n; i++) for (const r of this.map.values()) r.step(this.boxes); }
 }

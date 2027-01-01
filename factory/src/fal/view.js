@@ -339,13 +339,13 @@ export class FalView {
     h.g.visible = true; if (h.ver === rope.ver) return; h.ver = rope.ver; const C = this.curve(rope); for (const q of h.rings) { this.skin(q, C, rope.n * 2 - 1, rope.r + q.k); q.mesh.castShadow = q.mesh.receiveShadow = false; q.mesh.renderOrder = 6; }
   }
   syncCables(doc, ropes, sim, o2) {
-    const seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(), flow = sim.flow(); let np = 0, nc = 0, W = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
+    const until = performance.now() + 2, seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(), flow = sim.flow(); let np = 0, nc = 0, W = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
     // a gépekhez menő kábel padlón futó szakasza (Mester mód) ugyanannak a kábelnek a színét és jelzéseit kapja
     if (doc.field) for (const c of doc.cables) for (const [k, road] of [['~', true], ['^', false]]) if (ropes.map.has(c.id + k)) list.push(Object.assign(Object.create(c), { key: c.id + k, road }));
     for (const c of list) {
       const part = c.key || c.id, rope = ropes.map.get(part); if (!rope) continue; seen.add(part); let o = this.cables.get(part); const air = rope.air, gland = rope.gland || 0;
       if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; if (c.drag ? c.drag.kind === 'bus' : isBus(doc, c)) o.cores = [0, 1, 2, 3].map((i) => ({ g: o.g, air: true, mat: this.busMat[i & 1] })); this.cables.set(part, o); } const bx = c.drag || c.road ? 0 : rope.pos[0], bm = this.mat4(bx); this.into2(o.g, bx);
-      const swap = !!(c.drag ? c.drag.o && c.drag.o.swap : c.swap); if (o.ver !== rope.ver || o.swap !== swap) { o.ver = rope.ver; o.swap = swap; this.tube(o, rope); this.dirty = true; }
+      const swap = !!(c.drag ? c.drag.o && c.drag.o.swap : c.swap); if ((o.ver !== rope.ver || o.swap !== swap) && (c.drag || o.ver < 0 || o2.sel === c.id || performance.now() < until || o.late > 3 || !(o.late = (o.late || 0) + 1))) { o.late = 0; o.ver = rope.ver; o.swap = swap; this.tube(o, rope); this.dirty = true; }
       C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? NET_COLOR : c.drag.kind === 'bus' ? BUS_COLOR : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
       if (air) { if (o2.show) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); } else { const dir = o2.amps && flow.get(c.id) || 0, v = dir ? 1 : o2.amps && sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; }   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
       if (o2.hot === c.id || o2.sel === c.id) glow += 0.3;

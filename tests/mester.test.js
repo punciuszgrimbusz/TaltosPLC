@@ -305,5 +305,27 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
       for (const c of d.cables) ok(rows.filter((x) => x.links.some((q) => q.cable === c.id)).length >= 2, `${k}: a(z) ${c.id} kábel mindkét vége látszik`);
       ok(rows.every((x) => x.free === !x.links.length), k + ': szabad = nincs rajta kábel'); ok(Object.keys(GROUPS).every((g) => filterWiring(l, g, '', true).every((e) => e.rows.every((x) => !x.free))), k + ': csak a bekötöttek'); ok(JSON.stringify(d) === was, k + ': az áttekintő nem módosít'); } }
 
+  // nincs lebegő csatlakozó: minden aljzat közvetlenül az elem modelljéhez ér, a paraméterek szélső értékeinél is
+  { const { gridOf } = await src('collide.js');
+    for (const [t, d] of Object.entries(ELEMENTS)) { if (!Rig.hasRig(t) || d.hall) continue; const nums = (d.params || []).filter((q) => typeof q.min === 'number');
+      for (const pick of ['def', 'min', 'max']) { const e = createElem(M.createMester('t'), t, 0, 0, 0); for (const q of nums) if (q.key !== 'szog') e.p[q.key] = q[pick]; if (d.fix) d.fix(e.p); e.p.bare = { fej: false }; e.fit = {}; Rig.fitAll(e); const G = gridOf(e);
+        for (const s of Rig.rig(e).sockets) { if (s.slot) continue; let m = 99; for (let z = -2; z < 3; z++) for (let y = -2; y < 3; y++) for (let x = -2; x < 3; x++) { const v = [Math.floor(s.at[0]) + x, Math.floor(s.at[1]) + y, Math.floor(s.at[2]) + z], [i, j, k] = [v[0] - G.x, v[1] - G.y, v[2] - G.z]; if (i < 0 || j < 0 || k < 0 || i >= G.w || j >= G.h || k >= G.d || !G.c[i + G.w * (j + G.h * k)]) continue; m = Math.min(m, Math.hypot(...s.at.map((a, q) => Math.max(v[q] - a, 0, a - v[q] - 1)))); }
+          ok(m < 0.5, `${t} ${s.k} (${pick}): az aljzat az elemhez ér (${m.toFixed(1)})`); } } } }
+
+  // vezetékcsatorna: rossz helyre húzva sem marad hurok, a most odahúzott pont viszont megmarad
+  { const D = await src('fal/duct.js'), s = make('m-valogato'); s.panel.routes = routes(s); const doc = s.panel, rad = () => 2.2, rate = (c) => { const pl = D.ductPlan(doc, rad); let f = 0; for (const q of W.parts(doc, c)) { const l = pl.get(q.key); if (l) f += D.flaws(q, l).n; } return f; };
+    D.ductPlan(doc, rad); let seed = 7, was = 0, now = 0, num = 0; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, all = D.ductsOf(doc);
+    for (let k = 0; k < 40; k++) { const cs = doc.cables.filter((c) => W.parts(doc, c).some((q) => all.some((d) => d.b === q.board))), c = cs[Math.floor(rnd() * cs.length)], q = W.parts(doc, c).find((x) => all.some((d) => d.b === x.board)), ds = all.filter((d) => d.b === q.board), d = ds[Math.floor(rnd() * ds.length)], u = d.lo + 30 + rnd() * (d.hi - d.lo - 60), v = (rnd() - 0.5) * 50, old = c.clips, mine = q.clips.map((i) => old[i]);
+      const l = D.dragDuct(doc, mine, null, { n: Math.floor(rnd() * (mine.length + 1)), run: null, end: 0 }, ...(d.hor ? [u, d.c + v] : [d.c + v, u])); if (!l) continue; num++; const first = q.clips.length ? q.clips[0] : 0; c.clips = [...old.slice(0, first), ...l, ...old.slice(first + mine.length)];
+      const a = rate(c), keep = c.clips.filter((x) => !old.includes(x)); D.unloop(doc, c, keep); const b = rate(c); was += a; now += b; ok(b <= a && keep.every((x) => c.clips.includes(x)), 'a rendezés nem ront, és a húzott pont marad'); }
+    ok(num > 20 && now < was * 0.6, `a hurkok többsége kikerül (${was} → ${now})`); }
+
+  // kábelcsatorna mellé ejtett bilincs a csatornába ugrik, és a kábel nem fordul vissza miatta
+  { const { tidyWay } = await src('mester/route.js'), s = M.createMester('t'), tr = createElem(s, 'kabelcsatorna', 0, 0, 0); tr.p.len = 4; tr.p.h = 0; s.elems.push(tr); const g = createElem(s, 'gomb', 1.5, 1.5, 0); g.fit = {}; s.elems.push(g); M.syncField(s, true); const it = W.createItem(s.panel, 'm12sziget', 0, 500, 0, {}); s.panel.items.push(it); W.connect(s.panel, [g.id, 'X1'], [it.id, 'X1']); const c = s.panel.cables[s.panel.cables.length - 1];
+    c.way = [[0, 0.33]]; tidyWay(s, c, 0); ok(Math.abs(c.way[0][1]) < 0.25, 'a csatorna mellé ejtett pont a csatornába kerül'); }
+
+  // szabad kábelek: a szekrény lábai közt egy csatornányi szélesség marad
+  { const { gridOf } = await src('collide.js'), s = M.createMester('t'), G = gridOf(s.elems[0]); let free = 0; for (let z = 0; z < G.d; z++) { let hit = false; for (let x = 0; x < G.w; x++) if (G.c[x + G.w * (0 + G.h * z)]) hit = true; if (!hit) free++; } ok(free >= 6, 'a lábak közt befér a csatorna belseje'); }
+
   console.log(`Mester mód: ${n} ellenőrzés rendben.`);
 })().catch((e) => { console.error(e); process.exit(1); });

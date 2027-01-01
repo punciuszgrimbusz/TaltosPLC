@@ -37,6 +37,7 @@ A darabokat a pálya végén **ütköző** állítja meg. Kész minták: *Doboz 
 A **jelzőoszlopnak** egy–öt lámpája lehet, mindegyik színe választható, és minden lámpának saját jele van. A falon ugyanez kézzel kötendő be.
 
 **Séta (Tab)**: a csarnok belső nézetben is bejárható. W A S D: járás, Shift: futás, Szóköz: ugrás, C: guggolás (még egyszer: felállás), Q: ráközelítés, Tab: vissza.
+A séta onnan indul, ahol a szabad kamera áll, és kilépéskor a kamera is ott marad, ugyanarra nézve; csak a magasság változik. Szabad kameránál a W A S D a kamerát viszi, a Shift gyorsít.
 Séta közben építhetsz is: E: elempaletta, kattintás: az elem beállításai, nyomva tartva: áthelyezés, R vagy görgő: forgatás, Ctrl+C / Ctrl+V: másolás, Delete: törlés.
 A megnézett robot pontjai is húzhatók. F5: indítás és szünet, Shift + F5: leállítás. Futó gépnél a gombokat megnyomod, a darabokat megfogod. Sétapályához
 **lépcső**, **híd** és **pódium** van (Járószintek), korláttal; kész minta a *Sétapálya* példa.
