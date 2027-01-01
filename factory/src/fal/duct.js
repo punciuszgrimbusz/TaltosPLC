@@ -78,51 +78,92 @@ function lay(N, run, from, to, r, used, KEEP = 14) {
   row.sort((p, q) => p.c - q.c); let best = null; for (const q of row) { if (best && q.c >= best.c) break; const g = gate(w[n - 1], b, q.l), c = q.c + g.c; if (!best || c < best.c) best = { c, pts: [...q.pts, ...g.pts.slice().reverse()] }; }
   if (best.c >= 10 && KEEP < 50 && !draft) return lay(N, run, from, to, r, used, 99);      // zsúfolt csatorna: minden sávot végigpróbál
   const pts = best.pts.filter((p, i, l) => !i || Math.hypot(...[0, 1, 2].map((k) => p[k] - l[i - 1][k])) > 0.1), D0 = w[0], D1 = w[n - 1];
-  for (let i = 1; i < pts.length; i++) { const x = box(pts[i - 1], pts[i], R); for (const D of N.ducts) if (D.b === D0.b) { const [p, q] = [xy(D, D.lo - 50, -HALF - 20), xy(D, D.hi + 50, HALF + 20)]; if (x[3] > p[0] && x[0] < q[0] && x[4] > p[1] && x[1] < q[1]) used.get(D).push(x); } }
+  occupy(N, D0.b, pts, R, (D, x) => used.get(D).push(x));
   return { pts, a: Object.assign({ D: D0 }, a), b: Object.assign({ D: D1 }, b), bad: best.c >= 10 };
+}
+// a vonal által elfoglalt helyek csatornánként
+function occupy(N, b, pts, R, put) {
+  for (let i = 1; i < pts.length; i++) { const x = box(pts[i - 1], pts[i], R); for (const D of N.ducts) if (D.b === b) { const [p, q] = [xy(D, D.lo - 50, -HALF - 20), xy(D, D.hi + 50, HALF + 20)]; if (x[3] > p[0] && x[0] < q[0] && x[4] > p[1] && x[1] < q[1]) put(D, x); } }
 }
 // a derékszögű törések lekerekítve
 function round(pts, k) { const out = [pts[0]]; for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], cut = (q) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1, m = Math.min(k, L * 0.45) / L; return [0, 1, 2].map((c) => p[c] + (q[c] - p[c]) * m); }; out.push(cut(pts[i - 1]), cut(pts[i + 1])); } out.push(pts[pts.length - 1]); return out; }
 
 // vázlat: húzás közben egy kábelnek csak gyors helykeresés jut, a többi nem mozdul miatta; ha a zsúfolt csatornában így nem fér el, az elengedéskor rendeződik el (todo)
-let draft = false; export const drafting = (v) => { draft = v; }; export const unsettled = () => !!(memo.todo && memo.todo.length);
+let draft = false; export const drafting = (v) => { draft = v; }; 
+// háttérben: szerelés közben egy nagy átrendeződés (pl. új csatorna a meglévő vezetékeknél) előbb vázlatban készül el, a végleges helyeket képkockánként, kis adagokban keresi (settleStep)
+let lazy = false, work = null; export const background = (v) => { lazy = v; }; export const unsettled = () => !!(memo.todo && memo.todo.length);
 let memo = { key: '', dk: '', radius: null };      // N, a legutóbbi menetek és az általuk elfoglalt helyek: egy kábel húzásakor csak az az egy kerül új helyre, a többi marad
 // → Map: kábelszakasz kulcsa → [{ clip, p } | { run, pts, … }] sorrendben; radius(c, q): a kábel sugara
 export function ductPlan(doc, radius) {
   const ducts = ductsOf(doc); if (!ducts.length) return null; const dk = JSON.stringify(ducts.map((D) => [D.id, D.hor, D.c, D.lo, D.hi, D.b && D.b.k])), N = memo.dk === dk ? memo.N : network(doc); const jobs = [];
   for (const c of doc.cables) if (c.clips.length) for (const q of parts(doc, c)) if (q.clips.length) jobs.push({ key: q.key, q, clips: q.clips.map((k) => c.clips[k]), r: radius(c, q) });
-  const at = (p) => ({ x: p.x + p.dir[0] * 25, y: p.y + p.dir[1] * 25 }), jk = (j) => JSON.stringify([j.clips, j.r, at(j.q.a), at(j.q.b)]); for (const j of jobs) j.jk = jk(j); const key = dk + jobs.map((j) => j.key + j.jk).join(); if (memo.key === key && (draft || !unsettled())) return memo.map;
-  const done = (map, todo) => { memo = { key, dk, N, map, radius, todo }; return map; };
+  const at = (p) => ({ x: p.x + p.dir[0] * 25, y: p.y + p.dir[1] * 25 }), jk = (j) => JSON.stringify([j.clips, j.r, at(j.q.a), at(j.q.b)]); for (const j of jobs) j.jk = jk(j); const key = dk + jobs.map((j) => j.key + j.jk).join(); if (memo.key === key && (draft || lazy || !unsettled())) return memo.map;
+  if (memo.dk && memo.dk !== dk && memo.map && memo.map.at) memo = Object.assign({}, memo, { dk, N, map: carry(N, jobs, at) });
+  const done = (map, todo) => { memo = { key, dk, N, map, radius, todo, jobs, at }; return map; };
   if (memo.dk === dk) {
     const on = new Set(jobs.map((j) => j.key)), fresh = jobs.filter((j) => { const o = memo.map.at.get(j.key); return !o || o.jk !== j.jk; }), late = new Set((memo.todo || []).concat(fresh.map((j) => j.key)));
-    if (draft || late.size < 3 || late.size < jobs.length / 4) {
-      const keep = new Map([...memo.map.at].filter(([k]) => on.has(k) && !fresh.some((j) => j.key === k))), [m, bad] = pass(N, fresh, at, keep, memo.map);
-      if (draft) return done(m, [...late].filter((k) => on.has(k) && (bad.some((j) => j.key === k) || !fresh.some((j) => j.key === k))));
-      const todo = jobs.filter((j) => bad.includes(j) || (memo.todo || []).includes(j.key) && !fresh.includes(j)); return done(todo.length ? makeRoom(N, jobs, at, m, todo) : m, []);
+    if (draft || lazy || late.size < 3 || late.size < jobs.length / 4) {
+      const keep = new Map([...memo.map.at].filter(([k]) => on.has(k) && !fresh.some((j) => j.key === k))), [m, bad] = quick(() => all(pass(N, fresh, at, keep, memo.map)), lazy && late.size > 2);
+      if (draft || lazy && late.size > 2) return done(m, [...late].filter((k) => on.has(k) && (bad.some((j) => j.key === k) || !fresh.some((j) => j.key === k))));
+      const todo = jobs.filter((j) => bad.includes(j) || (memo.todo || []).includes(j.key) && !fresh.includes(j)); return done(todo.length ? all(makeRoom(N, jobs, at, m, todo)) : m, []);
     }
   }
-  if (draft) { const [m, bad] = pass(N, jobs, at); return done(m, bad.map((j) => j.key)); }
-  // akinek nem jutott szabad hely, az a következő körben az elsők közt választ; ha két körön át nem javul, már csak az útban lévők mozdulnak
-  let best = null, order = jobs; for (let k = 0, idle = 0; k < 8 && idle < 2; k++) { const [m, bad] = pass(N, order, at); if (!best || bad.length < best.bad.length) { best = Object.assign(m, { bad }); idle = 0; } else idle++; if (!bad.length) break; order = [...bad, ...order.filter((j) => !bad.includes(j))]; }
-  return done(best.bad.length ? makeRoom(N, jobs, at, best, best.bad) : best, []);
+  if (draft || lazy) { const [m, bad] = quick(() => all(pass(N, jobs, at)), true); return done(m, bad.map((j) => j.key)); }
+  return done(all(solve(N, jobs, at)), []);
+}
+const all = (g) => { for (;;) { const q = g.next(); if (q.done) return q.value; } }, quick = (fn, on) => { const was = draft; draft = was || on; try { return fn(); } finally { draft = was; } };
+// akinek nem jutott szabad hely, az a következő körben az elsők közt választ; ha két körön át nem javul, már csak az útban lévők mozdulnak
+function* solve(N, jobs, at) {
+  let best = null, order = jobs; for (let k = 0, idle = 0; k < 8 && idle < 2; k++) { const [m, bad] = yield* pass(N, order, at); if (!best || bad.length < best.bad.length) { best = Object.assign(m, { bad }); idle = 0; } else idle++; if (!bad.length) break; order = [...bad, ...order.filter((j) => !bad.includes(j))]; }
+  return best.bad.length ? yield* makeRoom(N, jobs, at, best, best.bad) : best;
+}
+// a vázlatból: előbb csak az útban lévők mozdulnak, és ha az kevés, akkor mindenki új helyet kap
+function* improve({ N, jobs, at, map, todo }) { const l = jobs.filter((j) => todo.includes(j.key)), m = yield* makeRoom(N, jobs, at, map, l); return m.left ? yield* solve(N, jobs, at) : m; }
+// legfeljebb ms ideig dolgozik a végleges helyeken; true, ha elkészült, és a vezetékek új helyet kaptak
+export function settleStep(ms) {
+  if (!unsettled()) return false; if (!work || work.memo !== memo) work = { memo, gen: improve(memo) }; const t = performance.now(), was = draft; draft = false;
+  try { do { const q = work.gen.next(); if (q.done) { memo = Object.assign({}, memo, { map: q.value, todo: [] }); work = null; return true; } } while (performance.now() - t < ms); } finally { draft = was; } return false;
+}
+// Egy csatorna került fel, mozdult vagy változott a hossza: akit ez nem érint, az a helyén marad, és aki végig a mozgatott csatornában fut, az vele együtt tolódik.
+const ends = (j, at) => JSON.stringify([j.r, at(j.q.a), at(j.q.b)]);
+function carry(N, jobs, at) {
+  const old = memo.map, map = new Map(), by = new Map(N.ducts.map((D) => [D.id, D])), moved = [], used = new Map(N.ducts.map((D) => [D, []])); map.at = new Map(); const mod = (v) => Math.abs(v - Math.round(v / PITCH) * PITCH) < 0.01;
+  // mennyivel tolódott a csatorna (mm), vagy null, ha más lett
+  const shift = new Map(memo.N.ducts.map((D) => { const E = by.get(D.id); if (!E || E.hor !== D.hor || !E.b || !D.b || E.b.k !== D.b.k) return [D.id, null]; const a = E.lo - D.lo, b = E.hi - D.hi, u = Math.abs(a - b) < 0.01 ? a : 0; return [D.id, { d: D.hor ? [u, E.c - D.c] : [E.c - D.c, u], lo: Math.abs(a - u) < 0.01, hi: Math.abs(b - u) < 0.01, comb: mod(a - u), E, u }]; }));
+  const side = (x, d, pin, now, k) => { const q = shift.get(d.D.id); if (d.end ? !(d.end < 0 ? q.lo : q.hi) : !q.comb) return false; return pin ? !!now && (d.end || 0) === (now.end || 0) && (d.side || 0) === (now.side || 0) && (!!d.end || Math.abs(d.u + q.u - now.u) < 0.01) : !now; };
+  for (const j of jobs) {
+    const o = old.at.get(j.key), was = old.get(j.key); if (!o || o.ends !== ends(j, at)) continue; const l = runsOf(N, j.clips, at(j.q.a), at(j.q.b)); if (!was) { if (!l.some((x) => x.way)) map.at.set(j.key, { jk: j.jk, r: j.r, ends: o.ends, boxes: N.ducts.map(() => []) }); continue; } if (l.length !== was.length) continue;
+    let go = false; const out = l.map((x, i) => {
+      const w = was[i]; if (!x.way || !w.way) return x.way || w.way ? null : x; if (x.way.length !== w.way.length || x.way.some((D, k) => D.id !== w.way[k].id)) return null; const q = w.way.map((D) => shift.get(D.id)); if (q.some((v) => !v || v.d[0] !== q[0].d[0] || v.d[1] !== q[0].d[1])) return null;
+      if (!side(w, w.a, w.pinA, x.a) || !side(w, w.b, w.pinB, x.b)) return null; const [dx, dy] = q[0].d, mv = (p) => [p[0] + dx, p[1] + dy, p[2]], raw = w.raw.map(mv); if (dx || dy) go = true;
+      // a rövidebb lett csatornából nem lóghat ki
+      if (q.some((v) => !v.lo || !v.hi) && raw.slice(1, -1).some((p) => !x.way.some((D) => far(D, p[0], p[1]) <= 0.01))) return null;
+      // ahol kilép, oda most másik csatorna került
+      if ([raw[0], raw[raw.length - 1]].some((p) => N.ducts.some((D) => { const v = shift.get(D.id); return (!v || v.d[0] !== dx || v.d[1] !== dy || !v.lo || !v.hi) && !x.way.includes(D) && D.b === x.way[0].b && far(D, p[0], p[1]) <= 0; }))) return null;
+      const door = (d) => Object.assign({}, d, { D: by.get(d.D.id) }, d.end ? {} : { u: d.u + shift.get(d.D.id).u }); return { way: x.way, i0: x.i0, i1: x.i1, a: door(w.a), b: door(w.b), raw, pts: w.pts.map(mv), pinA: w.pinA, pinB: w.pinB };
+    }); if (out.some((x) => !x)) continue;
+    const boxes = N.ducts.map(() => []); for (const x of out) if (x.way) occupy(N, x.way[0].b, x.raw, j.r + 0.25, (D, v) => boxes[N.ducts.indexOf(D)].push(v)); const put = () => { map.set(j.key, out); map.at.set(j.key, { jk: j.jk, r: j.r, ends: o.ends, boxes }); boxes.forEach((v, i) => used.get(N.ducts[i]).push(...v)); }; if (go) moved.push([boxes, put]); else put();
+  }
+  const still = new Map([...used].map(([D, v]) => [D, v.slice()])); for (const [boxes, put] of moved) if (!boxes.some((l, i) => l.some((a) => clash(a, still.get(N.ducts[i]), 0) > 0))) put();
+  return map;
 }
 // Zsúfolt csatorna: a hely nélkül maradt kábelek (bad) elsőként választanak, és csak azok keresnek új helyet, akiknek az útjába kerültek.
 const hits = (p, q) => p.boxes.some((l, i) => l.some((a) => clash(a, q.boxes[i], 0) > 0));
-function makeRoom(N, jobs, at, map, bad) {
+function* makeRoom(N, jobs, at, map, bad) {
   let best = { map, n: bad.length }; const moved = new Set();
   for (let k = 0; k < 14 && bad.length; k++) {
     for (const j of bad) moved.add(j); const mine = bad.map((j) => map.at.get(j.key)), push = jobs.filter((j) => !bad.includes(j) && mine.some((o) => hits(o, map.at.get(j.key)))), out = new Set([...bad, ...push]);
-    const keep = new Map([...map.at].filter(([q]) => ![...out].some((j) => j.key === q))), [m, left] = pass(N, [...bad, ...push], at, keep, map); map = m; bad = left; if (left.length < best.n) best = { map: m, n: left.length };
+    const keep = new Map([...map.at].filter(([q]) => ![...out].some((j) => j.key === q))), [m, left] = yield* pass(N, [...bad, ...push], at, keep, map); map = m; bad = left; if (left.length < best.n) best = { map: m, n: left.length };
   }
-  return best.map;
+  best.map.left = best.n; return best.map;
 }
 // keep: a helyükön maradó menetek (kulcs → { jk, boxes }), was: a korábbi eredmény, ahonnan valók
-function pass(N, order, at, keep, was) {
+function* pass(N, order, at, keep, was) {
   const used = new Map(N.ducts.map((D) => [D, []])), map = new Map(), bad = []; map.at = keep || new Map(); for (const [k, o] of map.at) { if (was.has(k)) map.set(k, was.get(k)); o.boxes.forEach((l, i) => used.get(N.ducts[i]).push(...l)); }
   for (const j of order) {
-    const A = at(j.q.a), B = at(j.q.b), l = runsOf(N, j.clips, A, B), n0 = N.ducts.map((D) => used.get(D).length), save = () => map.at.set(j.key, { jk: j.jk, boxes: N.ducts.map((D, i) => used.get(D).slice(n0[i])) }); if (!l.some((x) => x.way)) { save(); continue; }
+    const A = at(j.q.a), B = at(j.q.b), l = runsOf(N, j.clips, A, B), n0 = N.ducts.map((D) => used.get(D).length), save = () => map.at.set(j.key, { jk: j.jk, r: j.r, ends: ends(j, at), boxes: N.ducts.map((D, i) => used.get(D).slice(n0[i])) }); if (!l.some((x) => x.way)) { save(); continue; }
     const mid = (x, e) => { if (x.p) return { x: x.p[0], y: x.p[1] }; const D = x.way[e ? x.way.length - 1 : 0]; const [px, py] = xy(D, (D.lo + D.hi) / 2, 0); return { x: px, y: py }; };
-    let last = A; map.set(j.key, l.map((x, i) => { if (!x.way) { last = mid(x); return x; } const s = lay(N, x, last, l[i + 1] ? mid(l[i + 1], 0) : B, j.r, used); if (s.bad && !bad.includes(j)) bad.push(j); const e = s.pts[s.pts.length - 1]; last = { x: e[0], y: e[1] }; return { way: x.way, i0: x.i0, i1: x.i1, a: s.a, b: s.b, raw: s.pts, pts: round(s.pts, 7), pinA: !!x.a, pinB: !!x.b }; })); save();
+    let last = A; map.set(j.key, l.map((x, i) => { if (!x.way) { last = mid(x); return x; } const s = lay(N, x, last, l[i + 1] ? mid(l[i + 1], 0) : B, j.r, used); if (s.bad && !bad.includes(j)) bad.push(j); const e = s.pts[s.pts.length - 1]; last = { x: e[0], y: e[1] }; return { way: x.way, i0: x.i0, i1: x.i1, a: s.a, b: s.b, raw: s.pts, pts: round(s.pts, 7), pinA: !!x.a, pinB: !!x.b }; })); save(); yield;
   }
   return [map, bad];
 }

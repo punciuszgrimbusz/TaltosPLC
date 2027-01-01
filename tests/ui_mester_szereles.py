@@ -180,6 +180,12 @@ with sync_playwright() as p:
     go((5, 400)); shot('szer_13_atvezetok'); z = 300 if h0[2] < 200 else 60; drag(a, ev('(q) => pmm(...q)', [g['x'] + 130, g['y'], z]), 10); h1 = hole(); check(h1[0] == 'alul' and abs(h1[1] - h0[1] - 130) < 50 and abs(h1[2] - z) < 50, 'az átvezető szélességben és mélységben is húzható: ' + json.dumps([h0, h1])); shot('szer_13_huzva')
     ev('(c) => { const F = G.mester.F; F.sel = { k: "kabel", id: c }; F.render(); }', g['id']); draw(); sl = lambda: ev('(c) => { const q = G.mester.F.doc.cables.find((x) => x.id === c); return [q.slack, q.kint]; }', g['id']); s0 = sl(); pg.fill('#c-kint', '60'); draw(); s1 = sl(); pg.fill('#c-slack', '35'); draw(); s2 = sl(); check(s1 == [s0[0], 60] and s2 == [35, 60], 'a feszesség a szekrényen belül és kívül külön áll: ' + str([s0, s1, s2])); check('null' not in pg.inner_text('#side'), 'a kábel lapja rendben')
 
+    # a csatorna hossza: két irányba nő, elakadva a szabad oldal felé; ha mindkét vége elakadt, üzenet
+    load('m-valogato'); ev('''() => { const F = G.mester.F, P = F.model; F.doc.cables = []; const d = F.doc.items.filter((i) => i.type === 'csatorna' && i.rot % 2 === 0), c = d[0]; window.cs = c.id; F.doc.items = [c]; const b = P.boardOf(F.doc, c.x), mk = (id, x) => { const q = JSON.parse(JSON.stringify(c)); Object.assign(q, { id, name: id, x, rot: 1 }); q.p.len = 200; F.doc.items.push(q); return q; }; c.p.len = 200; c.x = b.x0; mk('akadaly', b.x0 + 200); G.touched(); F.sel = { k: 'elem', id: c.id }; F.render(); }'''); draw()
+    span = lambda: ev('() => { const F = G.mester.F, c = F.doc.items.find((i) => i.id === cs), r = F.model.bodyRect(c), b = F.model.boardOf(F.doc, c.x); return [r[0] - b.x0, r[2] - b.x0].map(Math.round); }')
+    setl = lambda v: (pg.fill('#side [data-p=len]', str(v)), pg.press('#side [data-p=len]', 'Tab'), draw()); setl(300); l1 = span(); setl(600); l2 = span(); check(l1 == [-150, 150] and l2[1] - l2[0] == 600 and 150 <= l2[1] <= 175, 'a csatorna két irányba nő, elakadva balra tovább: ' + json.dumps([l1, l2])); shot('szer_17_hossz')
+    setl(3000); l3 = span(); check(l3[1] == l2[1] and l3[0] < l2[0] and 'Eddig fér el' in pg.inner_text('body'), 'mindkét végén elakadva megáll, és szól: ' + json.dumps(l3)); pg.keyboard.press('Control+z'); draw(); check(span() == l2, 'visszavonható')
+
     b.close()
 print('\nHibák: ' + str(len(errors)) if errors else '\nMinden rendben.')
 for e in errors: print(' - ' + e)

@@ -68,15 +68,23 @@ function reach(net, T, w) {
 // { T, k: 'end' | 'oldal' | 'elol' | 'fel', s | g, u }. A töréspontok csak azt mondják meg, merre menjen és hol lépjen ki; a csatornán belüli helyet a slots() osztja ki.
 const EDGE = 2.9;      // ennél kijjebb tett töréspont: itt lép ki, ezen az oldalon
 const uvOf = (T, w) => { const [u, v] = T.from(w); return [clamp(u, -T.L, T.L), v]; };
+// Ahol oldalról egy másik csatorna csatlakozik, ott nem lehet kilépni: a hely a csatlakozás mellé csúszik; null, ha ezen az oldalon nincs szabad hely
+function sideAt(T, g, u, r = 0.4) {
+  const lim = T.L - 1.5, gaps = T.joins.filter((j) => j.b === T && dot(j.d, T.V) === -g).map((j) => T.from(j.p)[0]), ok = (v) => Math.abs(v) <= lim && gaps.every((q) => Math.abs(v - q) >= 4.2 + r - 1e-6); let best = null;
+  for (const v of [clamp(u, -lim, lim), ...gaps.flatMap((q) => [q - 4.2 - r, q + 4.2 + r])]) if (ok(v) && (best === null || Math.abs(v - u) < Math.abs(best - u) - 1e-9)) best = v; return best;
+}
 const doorOut = (d) => { const { T } = d; if (d.k === 'end') return side(T, d.s, 1.2, 0, 1); if (d.k === 'oldal') return T.to(d.u, d.g * 4.5, T.wall + 0.4); return T.to(d.u, 0, T.wall + 1); };
 function door(net, T0, w, t, avoid, pin) {
   const [u0, v0] = uvOf(T0, w);
-  if (pin) { for (const s of T0.open) if (net.free.has(T0.i + ':' + s) && (axis(s) ? v0 : u0) * sign(s) > T0.L - 1.05) return { T: T0, k: 'end', s, via: [], key: `${T0.i}:${s}` }; if (T0.long && !T0.lid && Math.abs(v0) > EDGE) { const g = Math.sign(v0); return { T: T0, k: 'oldal', g, u: clamp(u0, -T0.L + 0.6, T0.L - 0.6), via: [], key: `${T0.i}:p${g}` }; } }
+  if (pin) { for (const s of T0.open) if (net.free.has(T0.i + ':' + s) && (axis(s) ? v0 : u0) * sign(s) > T0.L - 1.05) return { T: T0, k: 'end', s, via: [], key: `${T0.i}:${s}` }; 
+    // oldalt ott lép ki, ahová a bilincset tették, de azon az oldalon, amerre a folytatása van
+    if (T0.long && !T0.lid && Math.abs(v0) > EDGE) { const o = T0.from(t)[1], g = Math.abs(o) > 4 ? Math.sign(o) : Math.sign(v0), u = sideAt(T0, g, u0); if (u !== null) return { T: T0, k: 'oldal', g, u, via: [], key: `${T0.i}:p${g}` }; }
+  }
   let best = null; const offer = (T, q, d, at, extra) => { d.key = `${T.i}:${d.k === 'end' ? d.s : d.k === 'elol' ? 'n' : 'p' + d.g}`; const c = 0.4 * (q.c + dist(q.at, at)) + dist(doorOut(d), t) + extra + (d.key === avoid ? 1.5 : 0); if (!best || c < best.c - 1e-9) best = Object.assign(d, { c, via: q.via }); };
   for (const [T, q] of reach(net, T0, w)) {
     for (const s of T.open) if (net.free.has(T.i + ':' + s)) { const e = side(T, s, 0, 0, 0.4), back = dot(sideDir(T, s), [0, 1, 2].map((k) => t[k] - e[k])) < -0.3; offer(T, q, { T, k: 'end', s }, e, back ? 1.2 : 0); }
     if (!T.long || T.lid) continue; const u = clamp(T.from(t)[0], -T.L + 1, T.L - 1);
-    if (T.up) offer(T, q, { T, k: 'elol', u }, T.to(u, 0, 0.4), T.from(t)[2] < 0 ? 2.5 : 0.8); else for (const g of [1, -1]) offer(T, q, { T, k: 'oldal', g, u }, T.to(u, 0, 0.4), 0.8);
+    if (T.up) offer(T, q, { T, k: 'elol', u }, T.to(u, 0, 0.4), T.from(t)[2] < 0 ? 2.5 : 0.8); else for (const g of [1, -1]) { const w = sideAt(T, g, u); if (w !== null) offer(T, q, { T, k: 'oldal', g, u: w }, T.to(w, 0, 0.4), 0.8); }
   }
   return best || { T: T0, k: 'fel', u: u0, v: clamp(v0, -INNER + 0.3, INNER - 0.3), via: [], key: '' };
 }
@@ -145,7 +153,9 @@ export function slots(runs) {
     const sig = l.map((q) => q.no = q.no || ++serial).join(); if (l[0].sig === sig && l.every((q) => q.pts)) continue;
     // az egymás mellett, ugyanott kilépők helyet adnak egymásnak
     const out = new Map(); for (const q of l) for (const D of [q.a, q.b]) if (D.k === 'oldal' || D.k === 'elol') { const k = D.T.i + D.k + (D.g || ''); if (!out.has(k)) out.set(k, []); if (D.u0 === undefined) D.u0 = D.u; out.get(k).push([D, q.r]); }
-    for (const m of out.values()) { m.sort((x, y) => x[0].u0 - y[0].u0); const L = m[0][0].T.L - 0.4; let at = -Infinity; for (const [D, r] of m) { D.u = Math.max(D.u0, at + r + GAP); at = D.u + r; } at = Infinity; for (const [D, r] of m.slice().reverse()) { D.u = Math.min(D.u, Math.min(at, L) - r - GAP); at = D.u - r; } }
+    for (const m of out.values()) { m.sort((x, y) => x[0].u0 - y[0].u0); const L = m[0][0].T.L - 0.4; let at = -Infinity; for (const [D, r] of m) { D.u = Math.max(D.u0, at + r + GAP); at = D.u + r; } at = Infinity; for (const [D, r] of m.slice().reverse()) { D.u = Math.min(D.u, Math.min(at, L) - r - GAP); at = D.u - r; } 
+      // a csatlakozó csatornánál a többi mellett marad hely a legközelebbinek
+      if (m[0][0].k === 'oldal' && m[0][0].T.joins.length) { const used = []; for (const [D, r] of m) { let best = null; for (let k = 0; k < 60 && best === null; k++) for (const d of k ? [k / 4, -k / 4] : [0]) { const u = sideAt(D.T, D.g, D.u + d, r); if (u !== null && used.every(([v, w]) => Math.abs(u - v) >= r + w + GAP / 2)) { best = u; break; } } if (best !== null) D.u = best; used.push([D.u, r]); } } }
     const places = new Map(), flip = new Set(); for (const q of l) { q.at = new Map(); q.lay = -1; for (const S of spaces(q)) { if (!places.has(S.key)) places.set(S.key, []); places.get(S.key).push([q, S]); } }
     const order = [...places.values()].sort((a, b) => b.length - a.length).map((m) => { const meet = ([, a], [, b]) => a.lo < b.hi + 0.7 && b.lo < a.hi + 0.7, n = m.length, run = m.map(() => []), R = m.map((x, i) => m.map((y, k) => { if (i === k || !meet(x, y)) return 0; const r = rank(x[0], y[0], x[1]); if (!r) return 0; run[i][k] = r[0]; return r[1] * (flip.has(r[0]) ? -1 : 1); })), rest = m.map((x, i) => i), q = [];
       // mindig az következik, amelyik elé a még hátralévők közül a legkevesebb kívánkozik; utána mindegyik oda csúszik, ahol a legkevesebbel kerül szembe

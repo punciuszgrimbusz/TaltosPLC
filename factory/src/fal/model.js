@@ -101,6 +101,16 @@ export function clash(doc, it) {
   for (const o of doc.items) if (o.id !== it.id && !(o.host && o.host === it.id) && o.id !== it.host && rects(o).some((r) => mine.some((m) => over(m, r)))) return o.name;
   return null;
 }
+// A vezetékcsatorna hosszabbítása: két irányba egyformán nő; amelyik vége akadályba ütközik, ott megáll, és a maradék a másik végén folytatódik.
+// Visszatér: a kért hosszból ennyi mm nem fért el.
+export function stretch(doc, it, p) {
+  const len = it.p.len, add = p.len - len, v = it.rot % 2 ? 'y' : 'x', x0 = it.x, y0 = it.y, E = 10;
+  const at = (lo, hi) => { it.x = x0; it.y = y0; it[v] += (hi - lo) / 2; it.p = Object.assign({}, p, { len: len + lo + hi }); return !clash(doc, it); };
+  const free = (q, max) => { let k = 0; while (k + E <= max && at(q ? 0 : k + E, q ? k + E : 0)) k += E; return k; };
+  if (add <= 0 || at(add / 2, add / 2)) { it.p = p; return 0; }
+  const lo = free(0, add), hi = free(1, add), a = Math.min(lo, Math.max(add / 2, add - hi)), b = Math.min(hi, add - a), cut = (a + b) % 20;
+  if (b >= cut) at(a, b - cut); else at(a - cut, b); return add - (it.p.len - len);
+}
 // elem + a rajta lévő érzékelők együttes vizsgálata
 export const clashAll = (doc, ids) => { for (const i of doc.items) if (ids.includes(i.id) || ids.includes(i.host)) { const c = clash(doc, i); if (c) return [i.name, c]; } return null; };
 
