@@ -1,14 +1,15 @@
 // Mester mód – a szekrényeken kívül futó kábel fizikája: két rögzített pont közt szabadon lóg, a padlóra és a padlón lévő csatornák tetejére fekszik,
 // és nem csúszik bele a gépelemekbe. Ugyanaz a pontsor, mint a falon (fal/rope.js), csak itt a tér minden irányában szabad. Egység: mm, a nagy szekrény rendszerében.
 const CUT = [0.17, 0.33, 0.5, 0.67, 0.83], STEP = 1 / 90, GRAV = 9000, SEG = 60, MAX = 140;
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const dist = (a, b) => { const x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return Math.sqrt(x * x + y * y + z * z); };
 export class Loose {
   constructor(id) { this.id = id; this.key = ''; this.n = 0; this.pos = null; this.ver = 0; this.still = 99; this.age = 0; this.snap = null; this.spans = []; this.live = []; }
   // seq: [{ p: [x, y, z], free: az előző ponttól ideáig szabadon lóg, clip: a töréspont sorszáma }]; o: { slack, air, r, lane, dirs, y: a padlón fekvő kábel közepe, env: { key, top(x, z), near(lo, hi) } }
+  // draft: vázlat, az akadályok megkerülése nélkül (rough): gépelem húzása közben elég ennyi, a végleges alak az elengedés után készül el
   shape(seq, o) {
-    if (this.seq === seq && this.slack === o.slack && this.r === o.r && this.env === o.env && this.y === o.y) return false; this.seq = seq; this.slack = o.slack;
+    const redo = this.rough && !o.draft; this.draft = !!o.draft; if (!redo && this.seq === seq && this.slack === o.slack && this.r === o.r && this.env === o.env && this.y === o.y) return false; this.seq = seq; this.slack = o.slack;
     const key = JSON.stringify([seq.map((q) => [q.p.map(Math.round), q.free ? 1 : 0, q.clip]), o.slack, o.r]); this.air = o.air; this.r = o.r; this.lane = o.lane; this.y = o.y; const moved = this.env !== o.env; this.env = o.env;
-    if (key === this.key && !(moved && this.look())) return false; this.key = key; this.grav = GRAV * Math.min(1, 0.04 + o.slack / 12);
+    if (key === this.key && !redo && !(moved && this.look())) return false; this.key = key; this.rough = this.draft; this.grav = GRAV * Math.min(1, 0.04 + o.slack / 12);
     const P = [seq[0].p], pin = [1], rest = [], at = [], old = this.pos, was = this.spans, spans = [], live = [], safe = [], same = seq.filter((q) => q.free).length === was.length; if (seq[0].clip !== undefined) at[seq[0].clip] = 0;
     for (let i = 1; i < seq.length; i++) {
       const a = seq[i - 1].p, b = seq[i].p, d = dist(a, b);
@@ -41,13 +42,13 @@ export class Loose {
   }
   // a két pont közti darab belevág-e egy gépelembe (a közelében üres helyen nem kell nézni); skip: a rögzített vége felőli fele nem számít (-1: az eleje, 1: a vége)
   hits(a, b, m, skip) {
-    const { at, solid } = this.env, q = at(a[0], a[2]), w = at(b[0], b[2]); if (!(q && q.g.length) && !(w && w.g.length) && dist(a, b) < 120) return false;
-    const n = Math.max(6, Math.ceil(dist(a, b) / 10)); for (let i = 0; i <= n; i++) { const t = i / n; if (skip && (t - 0.5) * skip > -0.01) continue; const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, z = a[2] + (b[2] - a[2]) * t; if (solid(x + m, y, z + m) || solid(x - m, y, z - m)) return true; } return false;
+    const { at } = this.env, q = at(a[0], a[2]), w = at(b[0], b[2]); if (!(q && q.g.length) && !(w && w.g.length) && dist(a, b) < 120) return false;
+    return this.env.cuts(a, b, m, Math.max(6, Math.ceil(dist(a, b) / 10)), skip);
   }
   bad(l) { const o = [], n = l.length - 1; for (let i = 0; i < n; i++) if (this.hits(l[i], l[i + 1], i & 1 ? 3 : -3, i ? (i === n - 1 ? 1 : 0) : -1)) o.push(i); return o; }
   // A pontsor úgy, hogy egyetlen gépelembe se vágjon bele: fölötte vagy valamelyik oldalán megkerüli, amerre rövidebb. null: nincs mit kerülni, vagy nincs merre
   clear(P) {
-    const n = P.length - 1, first = this.bad(P); if (!first.length) return null;
+    if (this.draft) return null; const n = P.length - 1, first = this.bad(P); if (!first.length) return null;
     const dx = P[n][0] - P[0][0], dz = P[n][2] - P[0][2], q = Math.hypot(dx, dz), s = q > 1 ? [-dz / q, dx / q] : [1, 0]; let best = null, bl = Infinity, left = first.length; const len0 = len(P);
     for (const [x, y, z] of [[0, 1, 0], [s[0], 0, s[1]], [-s[0], 0, -s[1]], [s[1], 0, -s[0]], [-s[1], 0, s[0]]]) {
       if (!left && bl < len0 * 1.05) break;

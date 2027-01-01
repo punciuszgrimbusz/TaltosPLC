@@ -27,7 +27,7 @@ function part(view, k, at, dir, deep, back) {
 }
 const DRAWN = /^(optikai|induktiv|szin|scara)$/;      // ezeknél a fej (megfogó) az elem saját modelljének része
 const none = [];
-export const dress = (e, open) => { const s = rig(e).slots, fej = s.some((q) => (q.k === 'fej' || q.k === 'megfogo') && !mounted(e, q.k)); return Object.assign({}, e, { p: Object.assign({}, e.p, { bare: { fej }, nyit: none, told: none }, open && open.get(e.id)), fitKey: JSON.stringify(e.fit || {}) }); };
+export const dress = (e, open) => { const s = rig(e).slots, fej = s.some((q) => (q.k === 'fej' || q.k === 'megfogo') && !mounted(e, q.k)); return Object.assign({}, e, { p: Object.assign({}, e.p, { bare: { fej }, nyit: none, told: none, luk: none }, open && open.get(e.id)), fitKey: JSON.stringify(e.fit || {}) }); };
 // az elem csoportjába kerül, így vele mozog, és kattintásra is hozzá tartozik
 export function decorate(view, o, e) {
   const r = rig(e);

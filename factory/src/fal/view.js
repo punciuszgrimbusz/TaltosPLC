@@ -56,6 +56,15 @@ const hallLook = (v) => {
 };
 const shade = () => canvasTex(32, 32, (g) => { g.clearRect(0, 0, 32, 32); for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(12,14,16,.08)'; g.fillRect(i, i, 32 - 2 * i, 32 - 2 * i); } });
 
+// A középvonal egyenes szakaszain nem kell gyűrű: helyben kihagyja őket, a megmaradt sorok számát adja. A nagyobb töréseknél az előtte lévő is marad, hogy a cső ne vékonyodjon el.
+function thin(C, rows) {
+  let n = 1, lx = C[0], ly = C[1], lz = C[2]; const turn = (ax, ay, az, bx, by, bz, lim) => { const d = ax * bx + ay * by + az * bz; return d <= 0 || d * d < lim * (ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz); };
+  for (let r = 1; r < rows; r++) {
+    const q = r * 3, x = C[q], y = C[q + 1], z = C[q + 2]; if (r + 1 < rows) { const ux = C[q + 3] - x, uy = C[q + 4] - y, uz = C[q + 5] - z; if (!turn(x - lx, y - ly, z - lz, ux, uy, uz, 0.9992) && !(r + 2 < rows && turn(ux, uy, uz, C[q + 6] - C[q + 3], C[q + 7] - C[q + 4], C[q + 8] - C[q + 5], 0.97))) continue; }
+    const k = n++ * 3; C[k] = lx = x; C[k + 1] = ly = y; C[k + 2] = lz = z;
+  }
+  return n;
+}
 export class FalView {
   // into: { group, cam } – Mester módban a szerelőlap a csarnok gépszekrényében van: a csarnok kamerája és fényei élnek, itt csak az elemek és a kábelek készülnek
   constructor(renderer, host, into) {
@@ -285,7 +294,7 @@ export class FalView {
     o.soot.visible = on;
   }
   // ---- csövek, vezetékek ----
-  tube(o, rope) { const C = this.curve(rope); this.skin(o, C, rope.n * 2 - 1, rope.r); if (o.cores) this.pair(o, rope, C, rope.n * 2 - 1); }
+  tube(o, rope) { const C = this.curve(rope), rows = rope.n * 2 - 1; if (!o.cores) { this.skin(o, C, thin(C, rows), rope.r); return; } this.skin(o, C, rows, rope.r); this.pair(o, rope, C, rows); }
   curve(rope) {
     const n = rope.n, sub = 2, rows = (n - 1) * sub + 1, p = rope.pos, C = this.path && this.path.length >= rows * 3 ? this.path : (this.path = new Float64Array(rows * 3 + 300));
     // középvonal: simított görbe a pontokon át
@@ -317,9 +326,9 @@ export class FalView {
   skin(o, C, rows, rad) {
     const R = o.R || (o.R = o.air ? 8 : 6);
     if (!o.cap || o.cap < rows) {
-      if (o.mesh) { o.g.remove(o.mesh); o.mesh.geometry.dispose(); } o.cap = rows + 12; const g = new THREE.BufferGeometry(), ix = [];
+      if (o.mesh) { o.g.remove(o.mesh); o.mesh.geometry.dispose(); } o.cap = Math.ceil(rows * 1.25) + 12; const g = new THREE.BufferGeometry(), ix = [];
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(o.cap * R * 3), 3).setUsage(THREE.DynamicDrawUsage)); if (!o.air) g.setAttribute('along', new THREE.BufferAttribute(new Float32Array(o.cap * R), 1).setUsage(THREE.DynamicDrawUsage));
-      for (let i = 0; i + 1 < o.cap; i++) for (let j = 0; j < R; j++) { const a = i * R + j, b = i * R + (j + 1) % R; ix.push(a, b, a + R, b, b + R, a + R); } g.setIndex(ix); o.mesh = new THREE.Mesh(g, o.mat); o.mesh.castShadow = !this.into; o.mesh.receiveShadow = true; o.mesh.frustumCulled = false; o.g.add(o.mesh);
+      for (let i = 0; i + 1 < o.cap; i++) for (let j = 0; j < R; j++) { const a = i * R + j, b = i * R + (j + 1) % R; ix.push(a, b, a + R, b, b + R, a + R); } g.setIndex(ix); o.mesh = new THREE.Mesh(g, o.mat); o.mesh.castShadow = !this.into; o.mesh.receiveShadow = true; g.boundingSphere = new THREE.Sphere(); o.g.add(o.mesh);
     }
     const g = o.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array; g.setDrawRange(0, (rows - 1) * R * 6);
     // a gyűrűk iránya pontról pontra fordul tovább, így a cső nem csavarodik
@@ -330,14 +339,18 @@ export class FalView {
       const bx = ty * uz - tz * uy, by = tz * ux - tx * uz, bz = tx * uy - ty * ux, ring = RING[R];
       for (let j = 0; j < R; j++, k += 3) { const c = ring[j * 2], s = ring[j * 2 + 1], nx = ux * c + bx * s, ny = uy * c + by * s, nz = uz * c + bz * s; N[k] = nx; N[k + 1] = ny; N[k + 2] = nz; P[k] = x + nx * rad; P[k + 1] = y + ny * rad; P[k + 2] = z + nz * rad; }
     }
-    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true; if (A) g.attributes.along.needsUpdate = true;
+    for (const [n, k] of [['position', 3], ['normal', 3], ['along', 1]]) { const a = g.attributes[n]; if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, rows * R * k); a.needsUpdate = true; } }
+    // ami a képen kívül van, azt nem kell kirajzolni
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < rows * 3; i++) { const v = C[i], c = i % 3; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } g.boundingSphere.center.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2); g.boundingSphere.radius = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + rad + 1;
   }
   // a kijelölt kábel körül világoszöld, kifelé halványuló fény: a kábel eredeti színe alatta látszik
   halo(part, rope, on, bx) {
     const H = this.halos || (this.halos = new Map()); let h = H.get(part); if (!on) { if (h) h.g.visible = false; return; }
     if (!h) { h = { g: new THREE.Group(), ver: -1, rings: HALOS.map(([k, op]) => ({ k, air: true, mat: new THREE.MeshBasicMaterial({ color: HALO, transparent: true, opacity: op, depthWrite: false, toneMapped: false }) })) }; for (const q of h.rings) q.g = h.g; H.set(part, h); } this.into2(h.g, bx);
-    h.g.visible = true; if (h.ver === rope.ver) return; h.ver = rope.ver; const C = this.curve(rope); for (const q of h.rings) { this.skin(q, C, rope.n * 2 - 1, rope.r + q.k); q.mesh.castShadow = q.mesh.receiveShadow = false; q.mesh.renderOrder = 6; }
+    h.g.visible = true; if (h.ver === rope.ver) return; h.ver = rope.ver; const C = this.curve(rope), rows = thin(C, rope.n * 2 - 1); for (const q of h.rings) { this.skin(q, C, rows, rope.r + q.k); q.mesh.castShadow = q.mesh.receiveShadow = false; q.mesh.renderOrder = 6; }
   }
+  // a kábel színe a két csatlakozójától függ: ezt elég ritkábban megnézni
+  colorOf(o, doc, c) { if (!o.col || o.own !== c.color || o.ends !== c.a || (o.age = (o.age || 0) + 1) > 10) { o.col = cableColor(doc, c); o.own = c.color; o.ends = c.a; o.age = Math.random() * 5 | 0; } return o.col; }
   syncCables(doc, ropes, sim, o2) {
     const until = performance.now() + 2, seen = new Set(), list = doc.cables.slice(), C = new THREE.Color(), P = new THREE.Color(0xdfe6e8), M4 = new THREE.Matrix4(), flow = sim.flow(); let np = 0, nc = 0, W = 0; if (ropes.map.has('*') && o2.drag) list.push({ id: '*', clips: [], drag: o2.drag });
     // a gépekhez menő kábel padlón futó szakasza (Mester mód) ugyanannak a kábelnek a színét és jelzéseit kapja
@@ -346,7 +359,7 @@ export class FalView {
       const part = c.key || c.id, rope = ropes.map.get(part); if (!rope) continue; seen.add(part); let o = this.cables.get(part); const air = rope.air, gland = rope.gland || 0;
       if (!o) { o = { g: new THREE.Group(), air, ver: -1, mat: air ? new THREE.MeshStandardMaterial({ roughness: 0.35 }) : wireMat() }; if (c.drag ? c.drag.kind === 'bus' : isBus(doc, c)) o.cores = [0, 1, 2, 3].map((i) => ({ g: o.g, air: true, mat: this.busMat[i & 1] })); this.cables.set(part, o); } const bx = c.drag || c.road ? 0 : rope.pos[0], bm = this.mat4(bx); this.into2(o.g, bx);
       const swap = !!(c.drag ? c.drag.o && c.drag.o.swap : c.swap); if ((o.ver !== rope.ver || o.swap !== swap) && (c.drag || o.ver < 0 || o2.sel === c.id || performance.now() < until || o.late > 3 || !(o.late = (o.late || 0) + 1))) { o.late = 0; o.ver = rope.ver; o.swap = swap; this.tube(o, rope); this.dirty = true; }
-      C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? NET_COLOR : c.drag.kind === 'bus' ? BUS_COLOR : '#22272b') : cableColor(doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
+      C.set(c.drag ? c.drag.color || (air ? '#3f86d8' : c.drag.kind === 'net' ? NET_COLOR : c.drag.kind === 'bus' ? BUS_COLOR : '#22272b') : this.colorOf(o, doc, c)); let glow = 0; const ref = c.drag ? c.drag.ref : c.a, key = ref.join('.');
       if (air) { if (o2.show) C.lerp(P, 0.72 * (1 - Math.min(1, Math.max(0, sim.press(key)) / 4))); } else { const dir = o2.amps && flow.get(c.id) || 0, v = dir ? 1 : o2.amps && sim.volt(key) === 1 ? 0.6 : 0; o.mat.userData.live.value.set(v, dir * sim.ms * 0.07 % DASH); if (v) glow = 0.18; }   // áram: vándorló csíkok; csak feszültség: halványabb, álló csíkok
       if (o2.hot === c.id || o2.sel === c.id) glow += 0.3;
       o.mat.color.copy(C); o.mat.emissive.copy(o2.sel === c.id ? C.set(HALO) : C); o.mat.emissiveIntensity = o2.sel === c.id ? 0.38 : glow; this.halo(part, rope, o2.sel === c.id, bx);

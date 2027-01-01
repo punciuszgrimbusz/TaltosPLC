@@ -6,11 +6,12 @@ import { normalizeParams } from '../scene.js';
 import { PARTS } from '../fal/parts.js';
 import { BASE, CABINET, PLATE, cabinetOf, isCabinet, cleanFit, createMester, fileData, fromPanel, normalizeMester, plcItem, syncField } from './model.js';
 import { UNITS, airOf, fitAll, groove, missing, mounted, rig, sensorSpot, socketsOf } from './rig.js';
+import { magnet } from './magnet.js';
 import { clipOn, isPlate, liftOver, mountSpot, mountable, planeOf, raise, release, reseat, riders, settle, stackSpots, takeOff, slideSpot } from './mount.js';
 import { faceOf, isLine, isSensor, nearest, perch, perched, turnOf, unperch } from './sense.js';
 import { MODE_NAME, clipAt, isSide, isTray, modeOf, wallModes } from './tray.js';
 import { fittings, legsOf, withLegs } from './legs.js';
-import { dropClips, grabWay, holdClips, moveClips, neatWay, routes, tidyWay } from './route.js';
+import { dropClips, grabWay, holdClips, moveClips, neatWay, polish, routes, tidyWay } from './route.js';
 import { ELEMENTS } from '../elements.js';
 import { toLocal } from '../grab.js';
 import { clash, sideOf } from '../fal/model.js';
@@ -42,7 +43,7 @@ export function createMesterUi(env) {
     },
     hmis: () => S().elems.filter((e) => e.type === 'hmi'), problems: (sim) => fieldProblems(S(), sim).concat(sim.problems()).map((p) => Object.assign(p, { text: clean(p.text) })),
     picked: () => { A.sel = []; view.select([]); A.tab = 'elem'; }, copied: () => { A.clip = null; }, lock: () => W().lock(), pop: (v) => W().panelPop(v), say() {}, rest: () => !A.sim, stale: () => { stale = true; },
-    routes: (ids) => { S().panel.routes = routes(S(), ids); }, bend: (c, node) => grabWay(S(), c, node), laid: (c, i) => tidyWay(S(), c, i),
+    routes: (ids) => { S().panel.routes = routes(S(), 1, ids); }, bend: (c, node) => grabWay(S(), c, node), laid: (c, i) => tidyWay(S(), c, i),
     neat: (ids) => neatWay(S(), ids),
     // a kábelbilincs helye ott, ahová a célkereszt mutat: kábelcsatorna vagy fal (tray.js), egy elem állványa vagy kerete (mount.js), különben a padló
     floor(o, d) {
@@ -62,9 +63,10 @@ export function createMesterUi(env) {
   F.ioTab = 'hiba';
 
   // ---- a gép és a bekötése egyben: építés után a csatlakozók, a nyomvonalak és a szekrény helye is frissül ----
-  function refresh(only) {
+  // elem húzása közben a kábelek csak vázlatosan követik; a végleges útjuk az elengedés után, képkockánként pár ezredmásodpercben készül el
+  let rough = false, slow = 0; function refresh(only) {
     const s = S(), c = cabinetOf(s); rev = view.rev; at = performance.now(); if (!c) return; group.position.set(c.x, 0, c.z); group.rotation.y = c.rot * Math.PI / 2; group.updateMatrixWorld(true);
-    if (!only) for (const e of s.elems) { e.io = {}; const f = cleanFit(e, e.fit); if (JSON.stringify(f) !== JSON.stringify(e.fit)) e.fit = f; } syncField(s, !only); if (!only) dropClips(s); s.panel.routes = routes(s, only); F.sync(); if (!only) stale = true;
+    if (!only) for (const e of s.elems) { e.io = {}; const f = cleanFit(e, e.fit); if (JSON.stringify(f) !== JSON.stringify(e.fit)) e.fit = f; } syncField(s, !only); if (!only) dropClips(s); rough = !!only; s.panel.routes = routes(s, only ? 2 : 1); F.sync(); if (!only) stale = true; slow = performance.now() - at;
   }
   // a relék és a feszültség beállása, hogy az Ellenőrzés már az első pillanatban a valódi állapotot mutassa
   const prime = () => { for (let i = 0; i < 25; i++) F.sim.step(); };
@@ -105,15 +107,15 @@ export function createMesterUi(env) {
   const lastMode = {}; const styled = (e, p, k) => { const l = wallModes(p.alak); return Object.assign({}, e, { p: normalizeParams(e.type, Object.assign({}, p, l[k % l.length])) }); };
   const trayOn = (ev, e, p, skip) => {
     const a = view.pick(ev, skip); let o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id); if (!o || !a.n) return null; let at = a.point;
-    if (isTray(o)) { const h = o.on && elem(o.on.id); if (!h) return null; const f = planeOf(o), d = (at.x - f.at[0]) * f.n[0] + (at.z - f.at[2]) * f.n[2]; at = { x: at.x - f.n[0] * d, y: at.y, z: at.z - f.n[2] * d }; const w = styled(e, p, lastMode[p.alak] || 0); return raise(S().elems, h, w, mountSpot(h, at, { x: f.n[0], y: 0, z: f.n[2] }, w)); }
-    return mountSpot(o, at, a.n, styled(e, p, lastMode[p.alak] || 0));
+    if (isTray(o)) { const h = o.on && elem(o.on.id); if (!h) return null; const f = planeOf(o), d = (at.x - f.at[0]) * f.n[0] + (at.z - f.at[2]) * f.n[2]; at = { x: at.x - f.n[0] * d, y: at.y, z: at.z - f.n[2] * d }; const w = styled(e, p, lastMode[p.alak] || 0); return raise(S().elems, h, w, mountSpot(h, at, { x: f.n[0], y: 0, z: f.n[2] }, w, S().elems)); }
+    return mountSpot(o, at, a.n, styled(e, p, lastMode[p.alak] || 0), S().elems);
   };
   // Lerakáskor egy álló csatornára célozva: fölé, keresztbe vagy alá kerül (R váltja, a legutóbbi választás megmarad)
   let stack = null, lastStack = 'fel';
   const stackOn = (ev, g) => { stack = null; let a = view.pick(ev);
     // a padlón fekvő csatornának nincs feneke: a két oldala közt a padló látszik
     if (!a) { const q = view.onPlane(ev, 0), t = q && S().elems.find((e) => { if (!isTray(e) || isSide(e) || e.p.h) return false; const [w, d] = ELEMENTS[e.type].size(e.p), c = toLocal(e, q); return Math.abs(c.x) < w * 8 && Math.abs(c.z) < d * 8; }); if (t) a = { id: t.id, point: q, n: { y: 1 }, dist: q.distanceTo(view.cam.position) }; }
-    const o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id); if (!o || !isTray(o) || o.on || !a.n) return null; const l = stackSpots(S().elems, o, a.point, Object.assign({}, g, { p: g.free || g.p }), a.n.y < -0.5); if (!l.length) return null; const i = Math.max(0, l.findIndex((q) => q.key === lastStack)); stack = { o, l, i: a.n.y < -0.5 && lastStack === 'fel' ? 0 : i, g }; return l[stack.i]; };
+    const o = a && a.id && a.dist < (W().on ? 14 : 200) && elem(a.id); if (!o || !isTray(o) || o.on || !a.n || (g.free || g.p).mod === 'sik' && !isSide(o)) return null; const l = stackSpots(S().elems, o, a.point, Object.assign({}, g, { p: g.free || g.p }), a.n.y < -0.5); if (!l.length) return null; const i = Math.max(0, l.findIndex((q) => q.key === lastStack)); stack = { o, l, i: a.n.y < -0.5 && lastStack === 'fel' ? 0 : i, g }; return l[stack.i]; };
   const seat = (g, q) => { delete g.on; Object.assign(g, { x: q.x, z: q.z, rot: q.rot, p: q.p }); };
   // ---- érzékelő: a pálya szélére vagy konzolon bármely elem álló síkjára; R: másképp ----
   const LOOKS = { line: [['szel', 0], ['konzol', 0], ['konzol', 1], ['konzol', 3], ['konzol', 2]], other: [['konzol', 2], ['konzol', 1], ['konzol', 3], ['konzol', 0]] }, lastLook = { line: 0, other: 0 };
@@ -126,7 +128,11 @@ export function createMesterUi(env) {
     const q = e.on ? perchAgain(e, mod, mod === 'szel' ? 0 : turnOf(e)) : nearest(S().elems, e, { mod, turn: 0 }); if (q) Object.assign(e, q); return !!q;
   };
   const SPOT = { szel: 'a szélére szerelve', konzol: 'konzolon' };
-  M.placeTip = (g) => (isSensor(g) ? (g.on ? `${elem(g.on.id).name}: ${SPOT[g.p.tarto]}. R: másképp, kattintás: lerakod, jobb gomb: mégse` : 'A padlón állványon áll. Egy szalagra vagy más elem oldalára mutatva felszereled. R: forgatás') : stack && stack.g === g ? `${stack.o.name} csatornához: ${stack.l[stack.i].name}. ${stack.l.length > 1 ? 'R: másképp, ' : ''}kattintás: lerakod, jobb gomb: mégse` : '');
+  M.placeTip = (g) => (isSensor(g) ? (g.on ? `${elem(g.on.id).name}: ${SPOT[g.p.tarto]}. R: másképp, kattintás: lerakod, jobb gomb: mégse` : 'A padlón állványon áll. Egy szalagra vagy más elem oldalára mutatva felszereled. R: forgatás') : stack && stack.g === g ? `${stack.o.name} csatornához: ${stack.l[stack.i].name}. ${stack.l.length > 1 ? 'R: másképp, ' : ''}kattintás: lerakod, jobb gomb: mégse` : line && line.e === g && !g.on ? `Egy vonalban ezzel: ${line.o.name}. R: forgatás, T: beállítás, kattintás: lerakod` : '');
+  // szabadon álló csatorna helye: a rácson, vagy egy közeli csatornával egy vonalban; line: amelyikhez igazodott
+  let line = null; M.spot = (e, x, z) => { if (!isTray(e) || e.on) return null; const m = magnet(S().elems, e, x, z); line = m.to && { e, o: m.to }; return m; };
+  // lerakás előtt megválasztott elhelyezés: falra is így kerül
+  M.placeSet = (g, key) => { if (isTray(g) && /^(mod|irany|allas|alak)$/.test(key)) { const p = g.free || g.p; if (key !== 'alak') lastMode[p.alak] = modeOf(p); } };
   M.lift = (e, o) => liftOver(S().elems, e, o);
   // R: a falra vagy csatornára kerülő csatorna következő módja; true, ha volt mit váltani
   M.turnMount = (e, k = 1) => {
@@ -136,7 +142,7 @@ export function createMesterUi(env) {
     for (let i = 1; i < l.length; i++) { const m = (m0 + (k > 0 ? i : l.length - i)) % l.length, q = reseat(host, e, l[m]); if (q) { lastMode[e.p.alak] = m; Object.assign(e, q); return true; } } return true;
   };
   // beállítás a Tulajdonságok lapon: a felszerelt csatorna ugyanott marad a falon
-  M.reseat = (e, was) => { const host = isTray(e) && was.on && elem(was.on.id); if (!host) return; const q = reseat(host, was, Object.assign({}, e.p, { tarto: 'fal', h: e.p.h === was.p.h ? was.p.h : e.p.h })); if (!q) { release(e); return; } if (e.p.h !== was.p.h) { const w = slideSpot(host, Object.assign({}, e, q), q.x, q.z, e.p.h); if (w) Object.assign(q, w); } Object.assign(e, q); if (e.p.mod !== was.p.mod || e.p.irany !== was.p.irany || e.p.allas !== was.p.allas) lastMode[e.p.alak] = modeOf(e.p); };
+  M.reseat = (e, was) => { const host = isTray(e) && was.on && elem(was.on.id); if (!host) return; const q = reseat(host, was, Object.assign({}, e.p, { tarto: 'fal', h: e.p.h === was.p.h ? was.p.h : e.p.h })); if (!q) { release(e); return; } if (e.p.h !== was.p.h) { const w = slideSpot(host, Object.assign({}, e, q), q.x, q.z, e.p.h, null); if (w) Object.assign(q, w); } Object.assign(e, q); if (e.p.mod !== was.p.mod || e.p.irany !== was.p.irany || e.p.allas !== was.p.allas) lastMode[e.p.alak] = modeOf(e.p); };
   M.riders = (ids) => riders(S().elems, ids); M.settle = (ids) => { settle(S().elems, ids); if (ids.length) moveClips(S(), held); };
   let held = []; M.hold = (ids) => { held = ids.length ? holdClips(S(), ids.concat(M.riders(ids))) : []; };      // a mozgatott elemekre tett bilincsek
   // másolat: ha a hordozó is a másolatok közt van, azon marad, különben állványra kerül
@@ -162,7 +168,7 @@ export function createMesterUi(env) {
     }
     if (!mountable(e)) return null; const ev = W().on ? null : M.ev || null, tray = isTray(e), host = e.on && elem(e.on.id);
     if (tray) { const a = view.pick(ev, e.id), h = a && a.id && elem(a.id); if (h && h !== host && !isTray(h)) { const w = trayOn(ev, e, e.p, e.id); if (w) { o.d = null; return w; } } }
-    if (host) { view.setRay(ev); const f = planeOf(e), q = view.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(vec3(f.n), vec3(f.at)), new THREE.Vector3()); if (q) { if (!o.d) o.d = [e.x - q.x, e.p.h - q.y, e.z - q.z]; const t = [q.x + o.d[0], q.y + o.d[1], q.z + o.d[2]], w = slideSpot(host, e, t[0], t[2], t[1]); if (w && Math.hypot(w.x - t[0], w.p.h - t[1], w.z - t[2]) < OFF) return w; } }
+    if (host) { view.setRay(ev); const f = planeOf(e), q = view.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(vec3(f.n), vec3(f.at)), new THREE.Vector3()); if (q) { if (!o.d) o.d = [e.x - q.x, e.p.h - q.y, e.z - q.z]; const t = [q.x + o.d[0], q.y + o.d[1], q.z + o.d[2]], w = slideSpot(host, e, t[0], t[2], t[1], S().elems); if (w && Math.hypot(w.x - t[0], w.p.h - t[1], w.z - t[2]) < OFF) return w; } }
     const w = tray ? trayOn(ev, e, e.p, e.id) : mountOn(ev, e, e.id); if (w) o.d = null; return w;
   };
   M.aim = (ev) => { if (ev) M.ptr(ev); hitAt = -1e9; if (A.unit) { aimUnit(); return; } if (!busy()) F.track(); setFocus(); };
@@ -182,7 +188,8 @@ export function createMesterUi(env) {
   M.closePop = () => F.closePop();
   // ---- képkocka ----
   M.draw = (dt) => {
-    if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > THROTTLE) { const doc = S().panel, c = cabinetOf(S()), ids = g.ids.concat(M.riders(g.ids)), on = (r) => ids.includes(r[0]) || ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b) || held.some((q) => q.c === x.id)).map((x) => x.id)); } }
+    const busyOn = G().on && G().on.k === 'elem'; if (rough && !busyOn && rev === view.rev) refresh(); else if (!busyOn && !F.held && rev === view.rev) polish(S(), 5);
+    if (rev !== view.rev) { const g = G().on; if (!g || g.k !== 'elem') refresh(); else if (performance.now() - at > Math.max(THROTTLE, slow * 5)) { const doc = S().panel, c = cabinetOf(S()), ids = g.ids.concat(M.riders(g.ids)), on = (r) => ids.includes(r[0]) || ids.includes((sideOf(doc, r) || {}).id); refresh(g.ids.includes(c.id) ? [] : doc.cables.filter((x) => on(x.a) || on(x.b) || held.some((q) => q.c === x.id)).map((x) => x.id)); } }
     if (A.unit) aimUnit(); if (slide) slideTo(); F.drawPanel(dt, busy()); setFocus(); if (W().on) return; const hd = $('#hud'), pair = !A.unit && !over && !A.place && !!(F.aim && F.aim.port && F.aim.port.pair); F.chips(hd, pair); if (hd.className !== (pair ? 'hud pick' : 'hud')) hd.className = pair ? 'hud pick' : 'hud';
     const a = F.aim, st = $('#stage'), txt = A.place ? (isTray(A.place) || isSensor(A.place) ? M.placeTip(A.place) || ELEMENTS[A.place.type].tip : null) : A.unit ? M.hud().join('. ') : over ? M.hud().join('. ') : M.held() || M.focus && a && a.k !== 'fal' ? F.hudText().filter(Boolean).join('. ') : ''; if (txt !== null && $('#hint').textContent !== txt) $('#hint').textContent = txt;
     const c = over ? (slide && slide.moved ? 'grab' : 'hand') : M.held() ? (F.held && F.held.moved ? 'grab' : 'press') : M.focus && a && a.k !== 'fal' ? (a.k === 'elem' ? 'hand' : 'press') : ''; if (c || M.cls) st.className = M.cls = c;

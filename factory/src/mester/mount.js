@@ -4,6 +4,7 @@ import { gridOf, overlaps } from '../collide.js';
 import { normalizeParams } from '../scene.js';
 import { toLocal, toWorld } from '../grab.js';
 
+import { gridAt, magnet, phase } from './magnet.js';
 import { isTray, vertical } from './tray.js';
 import { isCabinet } from './place.js';
 import { follow, holds, isSensor, perched, unperch } from './sense.js';
@@ -33,16 +34,20 @@ export function clipOn(host, p, normal) {
 // melyik elemen van egy ilyen bilincs
 export const hostOf = (elems, w) => elems.find((e) => { const n = N[(w[3] - 1) % 10]; return Math.hypot(e.x - w[0], e.z - w[1]) < 9 && solid(e, { x: w[0] - n[0] * OFF, y: w[2], z: w[1] - n[1] * OFF }, n); }) || null;
 // az elem helye a megcélzott síkon: { x, z, rot, p, on } vagy null; ha a pálya alja vagy más útban van, a legközelebbi szabad magasságra csúszik
-export function mountSpot(host, p, normal, e) {
+// elems: a jelenet elemei, ha a csatorna a közeli csatornákhoz is igazodjon
+export function mountSpot(host, p, normal, e, elems) {
   if (!normal || isPlate(host) || isTray(host) || isSensor(host) && host.on || Math.abs(normal.y) > 0.1) return null; const f = N.findIndex((n) => n[0] * normal.x + n[1] * normal.z > 0.98); if (f < 0) return null;
   const n = N[f], S = STEP(e), rot = (f + 4 - (isTray(e) ? +e.p.konz || 0 : 0)) % 4; if (!solid(host, p, n) || isTray(e) && isCabinet(host) && f === host.rot) return null;
   const B = BACK(e) * V, o = n[0] ? { x: snap(p.x, V) + n[0] * B, z: snap(p.z, S.s) } : { x: snap(p.x, S.s), z: snap(p.z, V) + n[1] * B }, hi = top(host, e), h0 = Math.max(S.lo, Math.min(hi, snap(p.y - tall(e) / 2, S.h)));
+  if (isTray(e)) Object.assign(o, inLine(elems, at(e, 'fal', { rot, h: h0, x: n[0] ? o.x : p.x, z: n[0] ? p.z : o.z }), n));
   let best = null; for (let k = 0; k <= 40 && !best; k++) { const h = h0 + (k & 1 ? -1 : 1) * ((k + 1) >> 1) * S.h; if (h < S.lo || h > hi) continue; const q = at(e, 'fal', Object.assign({ rot, h }, o)); if (touches(host, q) && !overlaps(q, host)) best = q; }
   return best && { x: best.x, z: best.z, rot, p: best.p, on: onOf(host, best) };
 }
-// felszerelt elem csúsztatása a saját síkjában; null, ha már nem ér hozzá a hordozójához
-export function slideSpot(host, e, x, z, y) {
-  const S = STEP(e), q = at(e, 'fal', { x: snap(x, S.s), z: snap(z, S.s), h: Math.max(S.lo, Math.min(top(host, e), snap(y, S.h))) }); if (N[facing(e)][0]) q.x = e.x; else q.z = e.z; return touches(host, q) && !(isTray(e) && overlaps(q, host)) ? { x: q.x, z: q.z, rot: e.rot, p: q.p, on: onOf(host, q) } : null;
+// a síkja mentén a rácson, vagy egy közeli csatornával egy vonalban
+function inLine(elems, q, n) { const k = n[0] ? 2 : 0; if (elems) { const m = magnet(elems, q, q.x, q.z, [k]); return { x: m.x, z: m.z }; } const [a, b] = phase(q); return k ? { x: q.x, z: gridAt(q.z, b) } : { x: gridAt(q.x, a), z: q.z }; }
+// felszerelt elem csúsztatása a saját síkjában (elems: amihez igazodhat, null: pontosan oda); null, ha már nem ér hozzá a hordozójához
+export function slideSpot(host, e, x, z, y, elems) {
+  const S = STEP(e), q = at(e, 'fal', { x: snap(x, S.s), z: snap(z, S.s), h: Math.max(S.lo, Math.min(top(host, e), snap(y, S.h))) }), n = N[facing(e)]; if (elems === null) Object.assign(q, { x, z }); else if (isTray(e)) Object.assign(q, inLine(elems, Object.assign({}, q, { x, z }), n)); if (n[0]) q.x = e.x; else q.z = e.z; return touches(host, q) && !(isTray(e) && overlaps(q, host)) ? { x: q.x, z: q.z, rot: e.rot, p: q.p, on: onOf(host, q) } : null;
 }
 export const planeOf = (e) => { const n = N[facing(e)], B = BACK(e) * V; return { n: [n[0], 0, n[1]], at: [e.x - n[0] * B, 0, e.z - n[1] * B] }; };
 // ugyanott másképp felszerelve (laposan, függőlegesen, konzolon): p az új beállítás; { x, z, rot, p, on } vagy null
@@ -68,7 +73,7 @@ export function stackSpots(elems, o, p, e, below) {
 // a másik csatornába ütköző elem magasabbra emelve, vagy null: így húzva is a másik fölé kerül
 export function liftOver(elems, e, o) { if (!isTray(e) || !isTray(o) || e.on) return null; for (let h = Math.ceil(levelUp(o) * 8) / 8; h <= 2.5; h += 0.125) { const p = normalizeParams(e.type, Object.assign({}, e.p, { h })); if (clearOf(elems, Object.assign({}, e, { p }))) return p; } return null; }
 // a falon a már ott lévő csatorna fölé csúsztatva: q a mountSpot eredménye
-export function raise(elems, host, e, q) { const v = (o) => Object.assign({}, e, o, { id: e.id || '#' }), bad = (o) => elems.some((t) => t.id !== e.id && isTray(t) && overlaps(v(o), t)); if (!q || !bad(q)) return q; for (let h = q.p.h + 0.125; h <= top(host, v(q)); h += 0.125) { const w = slideSpot(host, v(q), q.x, q.z, h); if (w && !bad(w)) return w; } return q; }
+export function raise(elems, host, e, q) { const v = (o) => Object.assign({}, e, o, { id: e.id || '#' }), bad = (o) => elems.some((t) => t.id !== e.id && isTray(t) && overlaps(v(o), t)); if (!q || !bad(q)) return q; for (let h = q.p.h + 0.125; h <= top(host, v(q)); h += 0.125) { const w = slideSpot(host, v(q), q.x, q.z, h, null); if (w && !bad(w)) return w; } return q; }
 // a már falon lévő csatorna hordozója (régi fájl), vagy undefined
 export const hostFor = (elems, e) => elems.find((o) => o !== e && !mountable(o) && Math.hypot(o.x - e.x, o.z - e.z) < 12 && touches(o, e) && !overlaps(e, o));
 export const attach = (e, host) => { e.on = onOf(host, e); };

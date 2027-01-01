@@ -159,7 +159,8 @@ const cabinet = (w, L, top) => {
   m.box(0, L, 0, w, top + 2 - L, 2, C.light, 0.02).box(0, L, 2, w, 2, 6, C.light, 0.02).box(0, top, 2, w, 2, 6, C.light, 0.02); for (const x of [0, w - 2]) m.box(x, L, 2, 2, top - L, 6, C.light, 0.02); return m;
 };
 // kábelcsatorna: ahol egy másik csatorna csatlakozik hozzá, ott a fala nyitott. nyit: [x, y, z, w, h, d] az elem saját voxelrendszerében (mester/net.js, dress)
-const carve = (m, p, ox, oz) => { for (const [x, y, z, w, h, d] of p.nyit || []) m.box(x + ox, y, z + oz, w, h, d, null); };
+// luk: nyílás a fedélen, ahol fölülről jön be a kábel
+const carve = (m, p, ox, oz, lid) => { for (const [x, y, z, w, h, d] of (lid ? p.luk : p.nyit) || []) m.box(x + ox, y, z + oz, w, h, d, null); };
 // a csatlakozásnál hozzátett átmenet (told: [x, y, z] voxelek az elem saját rendszerében): meghosszabbított vályú és ferde sarok
 const joinPart = (p) => { const l = p.told || []; if (!l.length) return []; const lo = [0, 1, 2].map((k) => Math.min(...l.map((q) => q[k]))), hi = [0, 1, 2].map((k) => Math.max(...l.map((q) => q[k]))), m = new Vox(...lo.map((v, k) => hi[k] - v + 1)); for (const q of l) m.box(q[0] - lo[0], q[1] - lo[1], q[2] - lo[2], 1, 1, 1, C.steel); return [g('atmenet', m, ...lo)]; };
 // a kábelcsatorna alátámasztása: dobozok [x, y, z, w, h, d] az elem saját rendszerében. trayLegs: a szokásos helyek (a láb bal széle), trayLeg: egy láb vagy konzol ott.
@@ -190,7 +191,7 @@ const desk = (col) => [g('fix', new Vox(4, 19, 6).box(0, 0, 0, 4, 1, 6, C.dark).
 export const ELEMENTS = {
   szalag: {
     name: 'Szállítószalag', cat: 'Anyagmozgatás', prefix: 'Szalag', desc: 'Motoros szalag. A Fut jelre a nyíl irányába viszi a darabokat.',
-    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, ...MOTOR('vege'), RAIL('nincs'), LEGS],
+    params: [num('len', 'Hossz', 4, 1, 12, 0.25, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, ...MOTOR('vege'), RAIL('nincs'), LEGS],
     signals: () => [Q('Fut', 'Szalag fut'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a szalag visszafelé megy.' })],
     size: (p) => [p.len, 1],
     build: (p) => {
@@ -208,7 +209,7 @@ export const ELEMENTS = {
   },
   gorgos: {
     name: 'Görgős pálya', cat: 'Anyagmozgatás', prefix: 'Gorgos', desc: 'Hajtott görgősor: a Fut jelre a nyíl irányába viszi a darabokat.',
-    params: [num('len', 'Hossz', 4, 1, 12, 1, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, ...MOTOR('vege'), RAIL('nincs'), LEGS],
+    params: [num('len', 'Hossz', 4, 1, 12, 0.25, 'cella'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), LEVEL, ...MOTOR('vege'), RAIL('nincs'), LEGS],
     signals: () => [Q('Fut', 'Görgők futnak'), Q('Vissza', 'Forgásirány vissza', { opt: true, hint: 'A Fut jellel együtt a pálya visszafelé visz.' })],
     size: (p) => [p.len, 1],
     build: (p) => {
@@ -223,7 +224,7 @@ export const ELEMENTS = {
   },
   lejto: {
     name: 'Döntött pálya', cat: 'Anyagmozgatás', prefix: 'Dontott', desc: 'Emelkedő vagy lejtő hajtott pálya két különböző magasság között. A Fut jelre a nyíl irányába viszi a darabokat.',
-    params: [sel('kind', 'Kivitel', 'szalag', { szalag: 'Szállítószalag', gorgos: 'Görgős pálya' }), num('len', 'Vízszintes hossz', 4, 1, 12, 1, 'cella'), Object.assign({}, LEVEL, { label: 'Magasság a pálya elején' }),
+    params: [sel('kind', 'Kivitel', 'szalag', { szalag: 'Szállítószalag', gorgos: 'Görgős pálya' }), num('len', 'Vízszintes hossz', 4, 1, 12, 0.25, 'cella'), Object.assign({}, LEVEL, { label: 'Magasság a pálya elején' }),
       num('rise', 'Emelkedés a végéig (negatív: lejt)', 16, -74, 74, 1, 'voxel'), num('speed', 'Sebesség', 1, 0.2, 3, 0.1, 'cella/s'), ...MOTOR('eleje'), RAIL('nincs'), LEGS],
     // a túl meredek pályán a darab felborulna vagy megcsúszna: a görgősor laposabb lehet csak, mint a szalag
     fix: (p) => { const m = Math.floor(p.len * 16 * SLOPE_MAX[p.kind]); p.rise = Math.max(-m, 6 - p.h, Math.min(m, MAX_LEVEL - p.h, p.rise)); },
@@ -516,7 +517,7 @@ export const ELEMENTS = {
     tip: 'Falra vagy keretre célozva rákerül, R: laposan vízszintesen, függőlegesen vagy konzolon. Másik csatornára célozva fölé, keresztbe vagy alá kerül. Máshol a padlón fekszik. Jobb gomb: mégse',
     params: [sel('alak', 'Alak', 'egyenes', { egyenes: 'Egyenes', sarok: 'Sarok', te: 'T-elágazás', kereszt: 'Kereszteződés' }), sel('mod', 'Elhelyezés', 'fekvo', { fekvo: 'Fekve', sik: 'Laposan, falon' }),
       Object.assign(sel('irany', 'Iránya', 'vizsz', { vizsz: 'Vízszintes', fugg: 'Függőleges' }), { show: (p) => p.mod === 'sik' && p.alak === 'egyenes' }), Object.assign(sel('allas', 'Állása', 'a', { a: '0°', b: '90°', c: '180°', d: '270°' }), { show: (p) => p.mod === 'sik' && (p.alak === 'sarok' || p.alak === 'te') }),
-      Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.5, 'm'), { show: (p) => p.alak === 'egyenes' }), num('h', 'Alsó éle a padlótól', 0, 0, 2.5, 0.125, 'm'),
+      Object.assign(num('len', 'Hossz', 2, 0.5, 12, 0.25, 'm'), { show: (p) => p.alak === 'egyenes' }), num('h', 'Alsó éle a padlótól', 0, 0, 2.5, 0.125, 'm'),
       Object.assign(sel('tarto', 'Rögzítés', 'allvany', { allvany: 'Állványon', fal: 'Falra szerelve' }), { show: () => false }), Object.assign(sel('konz', 'Konzol oldala', '0', { 0: 'Hátul', 1: 'Balra', 2: 'Elöl', 3: 'Jobbra' }), { show: () => false }), sel('fedel', 'Fedél', 'nyitott', { nyitott: 'Levéve', zart: 'Feltéve' })],
     signals: () => [], size: (p) => [p.alak === 'egyenes' && p.irany !== 'fugg' ? p.len : 0.5, p.mod === 'sik' ? 0.25 : 0.5],
     fix: (p) => { if (p.mod !== 'sik' || p.alak !== 'egyenes') p.irany = 'vizsz'; if (p.irany === 'fugg') p.len = Math.min(p.len, 3); if (p.mod === 'sik' || p.alak === 'egyenes' && +p.konz & 1) p.konz = '0'; return p; },
@@ -530,7 +531,7 @@ export const ELEMENTS = {
         if (!open.includes(0)) m.box(L - 1, y, 1, 1, H, 2, C.steel); if (!open.includes(2)) m.box(0, y, 1, 1, H, 2, C.steel); if (!open.includes(1)) m.box(0, y, 1, L, 1, 2, C.steel); if (!open.includes(3)) m.box(0, y + H - 1, 1, L, 1, 2, C.steel);
         if (L === 8 && H === 8) for (const a of [0, 7]) for (const b of [0, 7]) m.box(a, y + b, 1, 1, 1, 2, C.steel);
         carve(m, p, L / 2, 2);
-        if (p.fedel === 'zart') m.box(0, y, 3, L, H, 1, C.frame, 0.03);
+        if (p.fedel === 'zart') { m.box(0, y, 3, L, H, 1, C.frame, 0.03); carve(m, p, L / 2, 2, true); }
         return [g('fix', m, -L / 2, 0, -2), ...joinPart(p), ...legPart(p)];
       }
       const L = p.alak === 'egyenes' ? p.len * 16 : 8, m = new Vox(L, y + 3, 8);
@@ -538,7 +539,7 @@ export const ELEMENTS = {
       if (p.alak === 'egyenes' || p.alak === 'te') m.box(0, y, 0, L, 2, 1, C.steel); if (p.alak === 'egyenes') m.box(0, y, 7, L, 2, 1, C.steel);
       if (p.alak === 'sarok') m.box(0, y, 0, L, 2, 1, C.steel).box(0, y, 0, 1, 2, 8, C.steel); if (p.alak !== 'egyenes') for (const x of [0, 7]) for (const z of [0, 7]) m.box(x, y, z, 1, 2, 1, C.steel);
       carve(m, p, L / 2, 4);
-      if (p.fedel === 'zart') m.box(0, y + 2, 0, L, 1, 8, C.frame, 0.03);
+      if (p.fedel === 'zart') { m.box(0, y + 2, 0, L, 1, 8, C.frame, 0.03); carve(m, p, L / 2, 4, true); }
       return [g('fix', m, -L / 2, 0, -4), ...joinPart(p), ...legPart(p)];
     },
   },
