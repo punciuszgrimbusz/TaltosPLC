@@ -7,7 +7,7 @@ import { WallPlc } from './plc.js';
 import { ROOM, roomParams } from './room.js';
 import { Ropes } from './rope.js';
 import { pick } from './pick.js';
-import { clipsIn, dragDuct, unloop } from './duct.js';
+import { clipsIn, dragDuct, drafting, unloop, unsettled } from './duct.js';
 import { FalView, BASE, PAL } from './view.js';
 import { EXAMPLES } from './examples.js';
 import { openWiring } from './wiring.js';
@@ -45,14 +45,20 @@ export function createFal(env) {
   function autosave() { if (H) { H.saved(); return; } clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(AUTOSAVE, JSON.stringify(data())); } catch (e) { void e; } }, 400); }
   // a kézben lévő cső a szimulációban is ott lóg a csatlakozóján
   function hang() { const l = F.wire && F.wire.air ? F.wire.ref : null; if (String(F.sim.loose) !== String(l)) { F.sim.loose = l; F.sim.rebuild(); } }
-  const syncRopes = () => { hang(); F.ropes.sync(F.doc, F.wire && { ref: F.wire.ref, to: F.wire.to, air: F.wire.air }); };
+  const syncRopes = () => { hang(); drafting(!!F.held && !!F.held.moved); F.ropes.sync(F.doc, F.wire && { ref: F.wire.ref, to: F.wire.to, air: F.wire.air }); };
   function load(raw, file) {
     const d = Mo.normalizeDoc(raw); F.doc = d; F.undo = []; F.redo = []; F.sel = null; F.place = null; F.wire = null; F.held = null; F.file = file || null; F.plc = null; F.ropes = new Ropes(); F.sim = new WallSim(d);
     if (d.plc) loadPlc(d.plc.sol, d.plc.plcId, d.plc.file, true); F.sim.plc = ctl(); if (d.cam) [F.me.x, F.me.y, F.me.z, F.me.yaw, F.me.pitch] = d.cam; else home();
-    V.setGhost(null); V.sync(d); syncRopes(); F.ropes.settle(150); F.dirty = false; if (F.on) wire(); render(); autosave();
+    V.setGhost(null); V.sync(d); syncRopes(); F.ropes.recall(rested()); F.ropes.settle(150); keptAt = 0; F.dirty = false; if (F.on) wire(); render(); autosave();
   }
   // Mester mód: a gépszekrény dokumentuma a jelenettel együtt cserélődik; sync: a gép vagy a bekötés változása után
-  function attach(d) { F.doc = d; F.sel = F.place = F.wire = F.held = F.aim = null; F.plc = null; F.ropes = new Ropes(); F.sim = new WallSim(d); if (d.plc) loadPlc(d.plc.sol, d.plc.plcId, d.plc.file, true); F.sim.plc = ctl(); V.setGhost(null); V.sync(d); syncRopes(); F.ropes.settle(60); }
+  // a megnyugodott kábelek alakja a böngészőben marad, a következő betöltéshez; ha mind megnyugodott, addig pedig 4 másodpercenként azoké, amelyek már igen; képkockák közti szünetben
+  const RESTED = 'taltosgyar.kabelek.v1.' + (H ? 'mester' : 'fal'), rested = () => { try { return JSON.parse(localStorage.getItem(RESTED) || 'null'); } catch (e) { return null; } }; let keptAt = 0, kept = '';
+  function keepRest(now) {
+    const calm = F.ropes.calm; if (F.held || F.wire || (!calm && keptAt === -1)) { keptAt = now; return; } if (keptAt === -1) return; if (!keptAt) keptAt = now; if (now - keptAt < (calm ? 500 : 4000)) return; keptAt = calm ? -1 : now;
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 0)), R = F.ropes; idle(() => { if (F.held || R !== F.ropes) { keptAt = 0; return; } try { const t = JSON.stringify(R.rest()); if (t !== kept && t.length < 1e6) localStorage.setItem(RESTED, t); kept = t; } catch (e) { void e; } }, { timeout: 1500 });
+  }
+  function attach(d) { F.doc = d; F.sel = F.place = F.wire = F.held = F.aim = null; F.plc = null; F.ropes = new Ropes(); F.sim = new WallSim(d); if (d.plc) loadPlc(d.plc.sol, d.plc.plcId, d.plc.file, true); F.sim.plc = ctl(); V.setGhost(null); V.sync(d); syncRopes(); F.ropes.recall(rested()); F.ropes.hush(); F.ropes.settle(400, 800); keptAt = 0; }
   function sync(keepSim) { dropSel(); if (!keepSim) F.sim.rebuild(); V.sync(F.doc); syncRopes(); if (F.pop) { if (mine(F.pop.id)) F.pop.sync(); else closePop(); } }
   const home = () => { const b = F.doc.items.length ? F.doc.items.map(Mo.bodyRect).reduce((a, r) => [Math.min(a[0], r[0]), Math.min(a[1], r[1]), Math.max(a[2], r[2]), Math.max(a[3], r[3])]) : [-900, 400, 900, 1300], a = V.cam.aspect || 1.6, t = Math.tan(29 * Math.PI / 180), z = clamp(Math.max((b[2] - b[0] + 300) / 2 / a, (b[3] - b[1] + 260) / 2) / 1000 / t, 0.9, 4.2), cy = (b[1] + b[3]) / 2000 + BASE; Object.assign(F.me, { x: (b[0] + b[2]) / 2000, y: 1.62, z, yaw: 0, pitch: Math.atan2(cy - 1.62, z), fov: 58, vy: 0 }); };
   async function confirmLose() { return !F.dirty || await modal('Nem mentett változások', h('p', {}, 'A gyakorlófal módosításai elvesznek. Folytatod?'), [{ label: 'Eldobom a változásokat', value: true }, { label: 'Mégse', value: false, cls: 'pri' }]); }
@@ -208,7 +214,7 @@ export function createFal(env) {
   }
   function up(click) {
     const g = F.held; F.held = null; if (!g) return; if (g.k === 'touch') { g.c.release(); return; } if (g.k === 'op') { F.sim.release(g.st); return; } if (!g.moved) { if (click && g.again) unselect(); if (click === true && F.walk && g.k === 'elem' && (H || PARTS[item(g.id).type].params.length)) openPop(g.id); return; }
-    if (g.floor && g.clip !== undefined) { const c = cable(g.id); if (c && c.way) { H.laid(c, g.clip); H.routes([g.id]); } } if (g.k === 'furat') dropHole(g); if (g.skip) pullTo(g, ...g.skip); if (g.ci && g.was && !g.floor) { const c = cable(g.id), old = new Set(g.was.map((q) => q.join())); if (c && unloop(F.doc, c, c.clips.filter((q) => !old.has(q.join())))) syncRopes(); }
+    if (g.floor && g.clip !== undefined) { const c = cable(g.id); if (c && c.way) { H.laid(c, g.clip); H.routes([g.id]); } } if (g.k === 'furat') dropHole(g); if (g.skip) pullTo(g, ...g.skip); if (g.ci && g.was && !g.floor) { const c = cable(g.id), old = new Set(g.was.map((q) => q.join())); if (c && unloop(F.doc, c, c.clips.filter((q) => !old.has(q.join()))) || unsettled()) syncRopes(); } else if (unsettled()) syncRopes();
     if (g.bad && g.k === 'elem') { const it = item(g.id); [it.x, it.y, it.u] = g.last; Mo.settle(F.doc); ride(g); toast(g.bad[2] || `Ide nem fér el: ${g.bad[0]} és ${g.bad[1]} egymásba lógna.`, 'warn'); } push(g.before); touched();
   }
   // Séta: az egér a nézetet forgatja, mint egy belső nézetes játékban. Az egérmutatós szerelés tartalék (érintőképernyő, tiltott egérbefogás).
@@ -300,10 +306,10 @@ export function createFal(env) {
   function pump(dt, t) { if (!F.sim) return; acc = Math.min(0.1, acc + dt); while (acc >= DT) { acc -= DT; F.sim.step(); } if (t !== undefined) pumpHmi(t); }
   let lastDraw = 0;
   // a gépszekrény képe és a célzás a csarnok képkockájában (Mester mód)
-  function drawPanel(dt, busy) { if (F.pop && F.popLive) F.popLive(); if (!F.pop && !busy) track(); else if (busy) F.aim = null; F.ropes.run(dt); sounds(); show(dt); }
+  function drawPanel(dt, busy) { if (F.pop && F.popLive) F.popLive(); if (!F.pop && !busy) track(); else if (busy) F.aim = null; F.ropes.run(dt); keepRest(performance.now()); sounds(); show(dt); }
   function draw(dt) {
     const now = performance.now(); if (dt === undefined) dt = clamp((now - lastDraw) / 1000, 0, 0.05); lastDraw = now;
-    walk(dt); V.camera(F.me); V.focus(F.me); if (!F.pop) track(); else if (F.popLive) F.popLive(); F.ropes.run(dt); sounds();
+    walk(dt); V.camera(F.me); V.focus(F.me); if (!F.pop) track(); else if (F.popLive) F.popLive(); F.ropes.run(dt); keepRest(performance.now()); sounds();
     show(dt); V.showRoom(F.doc, F.sim); V.render(); hud();
   }
   function show(dt) {
