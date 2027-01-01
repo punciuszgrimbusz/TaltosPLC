@@ -111,6 +111,14 @@ export function stretch(doc, it, p) {
   const lo = free(0, add), hi = free(1, add), a = Math.min(lo, Math.max(add / 2, add - hi)), b = Math.min(hi, add - a), cut = (a + b) % 20;
   if (b >= cut) at(a, b - cut); else at(a - cut, b); return add - (it.p.len - len);
 }
+// Lerakáskor a vezetékcsatorna legfeljebb want hosszú: ha a mutatott helyen (x, y) ennyi nem fér el, a szabad oldal felé csúszik, és akkora lesz, amekkora ott elfér.
+// Visszatér: a tényleges hossz, vagy 0, ha a legrövidebb sem fér oda.
+export function fitDuct(doc, it, x, y, want) {
+  const full = Object.assign({}, it.p, { len: want }), v = it.rot % 2 ? 'y' : 'x', c = v === 'x' ? 'y' : 'x', at = { x, y }; Object.assign(it, { x, y, p: full }); if (!clash(doc, it)) return want;
+  it.p = Object.assign({}, it.p, { len: 100 });
+  for (const q of [0, 10, -10, 20, -20, 30, -30]) for (let k = 0; k <= 12; k++) { it[c] = at[c] + q; it[v] = at[v] + (k & 1 ? 10 : -10) * ((k + 1) >> 1); if (!clash(doc, it)) { stretch(doc, it, full); return it.p.len; } }
+  Object.assign(it, { x, y, p: full }); return 0;
+}
 // elem + a rajta lévő érzékelők együttes vizsgálata
 export const clashAll = (doc, ids) => { for (const i of doc.items) if (ids.includes(i.id) || ids.includes(i.host)) { const c = clash(doc, i); if (c) return [i.name, c]; } return null; };
 

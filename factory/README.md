@@ -94,12 +94,14 @@ felszereltél és bekötöttél. Induló minták a **Példák** menüben: két t
    csatlakozóira csavart fojtó-visszacsapó szelepekkel állítod.
 7. **Rendezés**: a kábelt a szekrényben és azon kívül is megfoghatod és a helyére húzhatod. A szekrény **vezetékcsatornájában** nem kell bilincs: a belehúzott vezetékek maguktól,
    több rétegben rendeződnek, te azt állítod, a fésű melyik résén bújjanak ki: fogd meg a vezetéket a csatornában, és húzd a másik réshez. A szekrényen kívüli **kábelcsatornában** ugyanígy, csak ott a vezeték oldalt vagy a csatorna végén lép ki.
-   Ha a vezetékcsatorna hosszát növeled, két irányba egyformán nő, akadálynál pedig a szabad oldala felé megy tovább.
+   Ha a vezetékcsatorna hosszát növeled, két irányba egyformán nő, akadálynál pedig a szabad oldala felé megy tovább. Kis szekrénybe a nagyobb is letehető: akkora lesz, amekkora ott elfér.
    Az *Elrendezés* (T) a csatornákban viszi végig a kábeleket, a kábel lazasága pedig a szekrényen belül és kívül külön állítható. A **kábelcsatorna**
    a padlóra vagy állítható magasságú állványra kerülhet, falra vagy keretre célozva pedig felszerelődik: laposan vízszintesen, laposan függőlegesen vagy konzolon (R váltja).
    A csatorna tömör: a kábel benne fut, a végén vagy a nyitott oldalán lép ki, és ahol két
    csatorna összeér, a közös oldaluk magától kinyílik. Egymásba is csúsztathatók: keresztbe, végével a másik oldalába vagy hosszában. Több szintben is mehetnek egymás fölött: ilyenkor az alsó áll lábon, a felsőt a két végén áthidalók kötik hozzá. Lerakáskor egy csatornára célozva a következő fölé kerül, az R keresztbe vagy alá teszi. A lábak maguktól kikerülik a többi csatornát, és eltűnnek, ha szalag vagy más elem kerül a helyükre: a csatornák és a konzolok alatt minden átvihető, ami magasságban elfér. A kábel és a cső bilincse a csatornákba, a falra és a gépelemek állványára, keretére is letehető, utána az elemmel együtt mozog. A **kis szerelőlap** nyitott szerelőfal-darab: egy szalag lábára, egy henger állványára vagy falra
    célozva odasimul, és vele együtt mozog (máshol a saját állványán áll). Szelepnek a henger mellé ideális: a lapnak nincs átvezetője, a csövek szabadon lógnak át a hengerre. A **kábelfésű** egyenletes közökkel tartja a vezetékeket.
+   **Lerakás előtt** a kézben lévő elem beállításai a jobb oldalon látszanak (séta közben a T billentyűre), a hossza Shift + görgővel, a magassága Ctrl + görgővel is állítható. A kábelcsatornák és a szállítópályák hossza negyed méterenként változik.
+   A csatorna egy közeli másikkal egy vonalba ugrik, akkor is, ha az egyik egy konvejor oldalán van, a másik a földről indul. Két közel azonos magasságú csatorna közé magától kerül egy lejtős átvezető, ha összeérnek, vagy legfeljebb 37 cm rés van köztük.
 8. **Feliratok**: az I/O szigeteknek és a többi elemnek saját felirata lehet, és külön feliratcsíkot is letehetsz.
 9. Alul az **Ellenőrzés** sorolja, mi nincs felszerelve, bekötve, vagy hol hiányzik a feszültség. Futás közben is kihúzhatsz egy kábelt: csak az az elem áll meg.
     Leállított gépnél a szekrény is áll: a szelepek és a relék nem kapcsolhatók, a tápkapcsolót viszont előre beállíthatod.

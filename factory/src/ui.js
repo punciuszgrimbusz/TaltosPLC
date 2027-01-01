@@ -13,10 +13,11 @@ import { createFal } from './fal/ui.js';
 import { HmiSet, NO_PLC, hmiMirror, hmiOptions } from './hmi.js';
 import { createWalk } from './walk.js';
 import { createGrab, SNAP, toLocal } from './grab.js';
+import { onGrid, resized } from './mester/magnet.js';
 import { createSound, HallEar } from './sound.js';
 import { MESTER_EXAMPLES, createMester, createMesterUi, fileData as mesterFile, normalizeMester } from './mester/ui.js';
 
-const VERSION = '0.28.2', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
+const VERSION = '0.29.0', AUTOSAVE_M = 'taltosgyar.mester.v1', WORLD = 'taltosgyar.vilag.v1', AUTOSAVE = 'taltosgyar.autosave.v1';
 const $ = (s) => document.querySelector(s);
 function h(tag, a, ...ch) {
   const e = document.createElement(tag);
@@ -237,16 +238,37 @@ function startPlace(type, src) {
   // új elem a kijelölt (vagy utoljára lerakott) elem munkamagasságán
   // (járószintnél a legutóbbi járószintén, így a lépcső, a híd és a pódium magától egy szintbe kerül)
   for (const k of ['h', 'top']) if (!src && k in A.place.p && !ELEMENTS[type].tray) { const d = ELEMENTS[type], ref = A.sel.map(elem).concat(A.scene.elems.slice().reverse()).find((e) => e && k in e.p && !ELEMENTS[e.type].tray === !d.tray && !ELEMENTS[e.type].plate === !d.plate && (k === 'h' || ELEMENTS[e.type].cat === d.cat)); if (ref) A.place.p = Sc.normalizeParams(type, Object.assign({}, A.place.p, { [k]: ref.p[k] })); }
-  A.sel = []; view.select([]); render();
+  A.sel = []; view.select([]); A.tab = 'elem'; render();
 }
+// ---- beállítás lerakás előtt: a kézben lévő elem paraméterei a Tulajdonságok lapon, séta közben a T ablakában, a hossz és a magasság görgővel is ----
+const placeP = () => A.place.free || A.place.p, EASY = (q) => q.kind === 'num' || q.kind === 'select';
+function setPlace(key, v) {
+  const g = A.place, p = (q) => Sc.normalizeParams(g.type, Object.assign({}, q, { [key]: v })); if (!g) return; if (g.free) g.free = p(g.free); g.p = p(g.p);
+  if (A.mester) M.placeSet(g, key); if (g.visible && !W.on && lastEv) movePlace(lastEv); else { view.setGhost(g); if (g.visible) checkPlace(); }
+}
+// dir: 1 vagy -1; true, ha volt mit állítani
+function tunePlace(key, dir) { const q = A.place && ELEMENTS[A.place.type].params.find((d) => d.key === key && (!d.show || d.show(placeP()))); if (!q) return false; setPlace(key, placeP()[key] + dir * q.step); render(); return true; }
+function panePlace(p) {
+  const g = A.place, d = ELEMENTS[g.type], v = placeP(), has = (k) => d.params.some((q) => q.key === k && (!q.show || q.show(v)));
+  p.append(h('h2', {}, d.name), h('p', { id: 'place-info' }, 'Beállítás lerakás előtt. Ha kész, kattints a helyére.')); const l = d.params.filter((q) => EASY(q) && !(A.mester && q.key === 'tarto') && (!q.show || q.show(v)));
+  for (const q of l) p.append(field(q, v[q.key], false, (x) => { setPlace(q.key, x); renderSide(); }));
+  const keys = [has('len') && 'Shift + görgő: hossz', has('h') && 'Ctrl + görgő: magasság', 'R: forgatás'].filter(Boolean); p.append(h('p', { class: 'dim' }, keys.join(', ') + '.'), h('div', { class: 'row' }, h('button', { id: 'place-cancel', onclick: cancelPlace }, 'Mégse')));
+}
+// egy paraméter mezője
+const field = (q, val, off, set) => (q.kind === 'num' ? h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: val, disabled: off, onchange: (ev) => set(ev.target.value) }), h('span', {}, q.unit)))
+  : h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: off, onchange: (ev) => set(ev.target.value) }, (q.kind === 'hmi' ? hmiOptions(src(), val) : Object.entries(q.options)).filter(([k]) => A.mester || !(q.mester || []).includes(k)).map(([k, l]) => h('option', { value: k, selected: val === k }, l)))));
 function cancelPlace() { if (!A.place) return; A.place = null; view.setBad(false); view.setGhost(null); render(); }
 const lim = (v) => Math.max(-Sc.LIMIT, Math.min(Sc.LIMIT, v)), grid = (v, s) => lim(Math.round(v / s) * s);
+// egy elem helye a mutatott pontnál: a végei a negyedméteres rácson, a kábelcsatorna egy másikkal egy vonalban is lehet
+const spotOf = (e, x, z) => { const m = A.mester && M.spot(e, x, z); return (m ? [m.x, m.z] : onGrid(e, x, z)).map(lim); };
+let lastEv = null;       // a mutató legutóbbi helye: beállításkor a kézben lévő elem ugyanoda igazodik újra
 function movePlace(ev) {
+  if (A.place) lastEv = ev || null;
   if (A.mester && A.place && M.onWall(ev, A.place)) { A.place.visible = true; view.setGhost(A.place); checkPlace(); return; }
   const p = view.onPlane(ev, 0); if (!A.place) return;
   // séta közben csak a látogató közelébe, a padlóra tehető
   if (!ev && (!p || p.distanceTo(view.cam.position) > 14)) { A.place.visible = false; A.place.hit = null; view.setGhost(A.place); return; } if (!p) return;
-  Object.assign(A.place, { x: grid(p.x, SNAP), z: grid(p.z, SNAP), visible: true }); view.setGhost(A.place); checkPlace();
+  const [x, z] = spotOf(A.place, p.x, p.z); Object.assign(A.place, { x, z, visible: true }); view.setGhost(A.place); checkPlace();
 }
 function checkPlace() { A.place.hit = hits(A.place, A.scene.elems)[0] || null; view.setBad(!!A.place.hit); }
 function putPlace(keep) {
@@ -257,10 +279,10 @@ function putPlace(keep) {
 }
 function select(ids) { A.teach = null; if (A.mester) M.F.sel = null; A.sel = ids; view.select(ids); if (ids.length) A.tab = 'elem'; render(); }
 function rotate() {
-  if (A.place) { if (!(A.mester && M.turnMount(A.place))) A.place.rot = (A.place.rot + 3) % 4; view.setGhost(A.place); if (A.place.visible) checkPlace(); return; }
+  if (A.place) { if (!(A.mester && M.turnMount(A.place))) { A.place.rot = (A.place.rot + 3) % 4; if (A.place.visible) [A.place.x, A.place.z] = onGrid(A.place, A.place.x, A.place.z); } view.setGhost(A.place); if (A.place.visible) checkPlace(); return; }
   if (A.sim || !A.sel.length) return;
   const es = A.sel.map(elem); if (A.mester && es.length === 1 && es[0].on && !ELEMENTS[es[0].type].plate) { tryChange(A.sel, () => M.turnMount(es[0])); renderSide(); return; } const cx = grid(es.reduce((s, e) => s + e.x, 0) / es.length, SNAP), cz = grid(es.reduce((s, e) => s + e.z, 0) / es.length, SNAP);
-  tryChange(A.sel, () => es.forEach((e) => { const dx = e.x - cx, dz = e.z - cz; if (es.length > 1) { e.x = lim(cx - dz); e.z = lim(cz + dx); } e.rot = (e.rot + 3) % 4; }));
+  tryChange(A.sel, () => es.forEach((e) => { const dx = e.x - cx, dz = e.z - cz; if (es.length > 1) { e.x = lim(cx - dz); e.z = lim(cz + dx); } e.rot = (e.rot + 3) % 4; if (e.p.len) [e.x, e.z] = onGrid(e, e.x, e.z); }));
 }
 function remove() { if (A.sim || !A.sel.length) return; if (A.mester && A.sel.some(M.isCab)) { toast('A gépszekrény nem törölhető: ebbe fut be a gép összes kábele.', 'warn'); A.sel = A.sel.filter((i) => !M.isCab(i)); if (!A.sel.length) { view.select([]); render(); return; } } change(() => { A.scene.elems = A.scene.elems.filter((e) => !A.sel.includes(e.id)); A.sel = []; if (A.mester) M.settle([]); }); view.select([]); render(); }
 function paste(list) {
@@ -337,6 +359,8 @@ function bindMouse() {
   };
   c.addEventListener('wheel', (e) => { if (!A.mester || W.on || A.world !== 'gyar' || !e.deltaY) return; if (M.wheel(Math.sign(e.deltaY))) { e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  // kézben lévő elemnél Shift + görgő a hossza, Ctrl + görgő a magassága
+  c.addEventListener('wheel', (e) => { const d = e.deltaY || e.deltaX; if (A.world !== 'gyar' || W.on || !A.place || !(e.shiftKey || e.ctrlKey || e.metaKey) || !d) return; if (tunePlace(e.shiftKey ? 'len' : 'h', d > 0 ? -1 : 1)) { e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
   c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (A.place && !W.on) cancelPlace(); });
 }
 // elem behúzása a katalógusból: kattintásra a kurzorra kerül, húzásnál az elengedés helyére
@@ -369,6 +393,7 @@ function bindKeys() {
     if (ctrl) { if (k === 'z') go(() => (e.shiftKey ? step(A.redo, A.undo) : step(A.undo, A.redo))); else if (k === 'y') go(() => step(A.redo, A.undo)); else if (k === 'c') { if (A.sel.length) { A.clip = structuredClone(A.sel.map(elem)); if (A.mester) { M.F.clip = null; A.clip = A.clip.filter((x) => !ELEMENTS[x.type].max); if (!A.clip.length) { A.clip = null; return; } } if (W.on) toast(`${A.clip[0].name} másolva. Ctrl+V: a másolat a kezedbe kerül.`, '', 2200); } } else if (k === 'v') go(() => (A.mester && M.paste() ? null : W.on ? A.clip && startPlace(null, A.clip[0]) : paste(A.clip))); else if (k === 'd') go(() => (W.on ? A.sel.length && startPlace(null, elem(A.sel[0])) : paste(A.sel.map(elem)))); else if (k === 'a' && !A.sim && !W.on) go(() => select(A.scene.elems.map((x) => x.id))); else if (k === 'o') go(openScene); return; }
     if (A.mester && k === 'b' && !ctrl && !e.repeat) { go(wiring); return; }
     if (k === 'tab' && (W.on || document.activeElement === document.body)) { go(() => (W.on ? W.set(false) : W.lock())); return; }
+    if (k === 't' && A.place) { go(() => { A.tab = 'elem'; renderSide(); const f = $('#side [data-p]'); if (f) { f.focus(); if (f.select) f.select(); } }); return; }
     if (k === 'escape') { if (A.teach) { A.teach = null; renderSide(); } else if (A.place) cancelPlace(); else if (A.unit) M.drop(); else select([]); } else if (k === 'r') rotate(); else if (k === 'delete' || k === 'backspace') remove(); else if (k === 'f') view.fit();
     else if (k === 'f5' && e.shiftKey) go(stopSim); else if (k === 'f5') go(() => (A.playing ? pause() : play()));
     else if (k.startsWith('arrow') && A.sel.length && !A.sim) go(() => { const s = e.shiftKey ? 1 / 16 : SNAP; nudge(k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0, k === 'arrowup' ? -s : k === 'arrowdown' ? s : 0); });
@@ -436,8 +461,8 @@ function renderSide() {
 function setParam(e, key, v) {
   tryChange([e.id], () => {
     if (A.mester && e.on && ELEMENTS[e.type].tray) { const old = { x: e.x, z: e.z, rot: e.rot, p: e.p, on: e.on, type: e.type, id: e.id }; e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [key]: v })); M.reseat(e, old); return; }
-    if (key === 'tarto') { mountSensor(e, v); return; }
-    const was = ELEMENTS[e.type].byPlace && signalsOf(e).map((s) => e.io[s.key]); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [key]: v })); if (!was) return;
+    if (key === 'tarto') { mountSensor(e, v); return; } const old = { x: e.x, z: e.z, rot: e.rot, p: e.p, type: e.type };
+    const was = ELEMENTS[e.type].byPlace && signalsOf(e).map((s) => e.io[s.key]); e.p = Sc.normalizeParams(e.type, Object.assign({}, e.p, { [key]: v })); if (key === 'len' && e.p.len !== old.p.len) { const l = resized(e, old).map((q) => q.map(lim)); [e.x, e.z] = l.find(([x, z]) => !hits(Object.assign({}, e, { x, z }), A.scene.elems).length) || l[0]; if (A.mester) { const d = toLocal(e, { x: old.x, z: old.z }); for (const o of A.scene.elems) if (o.on && o.on.id === e.id) o.on = Object.assign({}, o.on, { x: o.on.x + d.x, z: o.on.z + d.z }); } } if (!was) return;
     const now = signalsOf(e); e.io = {}; now.forEach((s, i) => { if (was[i]) e.io[s.key] = was[i]; }); if (now.length > was.length) assign([e]);
   }, A.mester ? () => M.fits() : null);
 }
@@ -453,6 +478,7 @@ function setSensor(e, type) {
   if (A.mester && A.scene.panel.cables.length < n) toast('Ehhez az érzékelőhöz másik kábel kell, a régit kihúztuk.', 'warn'); renderSide();
 }
 function paneElem(p) {
+  if (A.place) { panePlace(p); return; }
   const e = A.sel.length === 1 && elem(A.sel[0]), run = !!A.sim;
   if (A.sel.length > 1) { p.append(h('h2', {}, `${A.sel.length} elem kijelölve`), h('div', { class: 'row' }, h('button', { disabled: run, onclick: rotate }, 'Forgatás'), h('button', { disabled: run, onclick: () => paste(A.sel.map(elem)) }, 'Kettőzés'), h('button', { disabled: run, onclick: remove }, 'Törlés')));
     const lv = A.sel.map(elem).filter((x) => 'h' in x.p && !ELEMENTS[x.type].tray && !ELEMENTS[x.type].plate);
@@ -477,8 +503,7 @@ function paneElem(p) {
     if (q.kind === 'points') { panePoints(p, e, run, live); continue; }
     if (q.kind === 'colors') { paneColors(p, e, run); continue; }
     const set = (v) => setParam(e, q.key, v);
-    if (q.kind === 'num') p.append(h('label', { class: 'f' }, q.label, h('span', { class: 'u' }, h('input', { type: 'number', 'data-p': q.key, min: q.min, max: q.max, step: q.step, value: e.p[q.key], disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }), h('span', {}, q.unit))));
-    else p.append(h('label', { class: 'f wide' }, q.label, h('select', { 'data-p': q.key, disabled: run, onchange: (ev) => { set(ev.target.value); renderSide(); } }, (q.kind === 'hmi' ? hmiOptions(src(), e.p[q.key]) : Object.entries(q.options)).filter(([k]) => A.mester || !(q.mester || []).includes(k)).map(([k, l]) => h('option', { value: k, selected: e.p[q.key] === k }, l)))));
+    p.append(field(q, e.p[q.key], run, (v) => { set(v); renderSide(); }));
   }
   if (d.screen) paneHmi(p, A.hmi, e.id, e.name, live);
   if (d.info) p.append(h('p', { id: 'el-info' }, d.info(e.p)));
@@ -712,8 +737,8 @@ async function main() {
   M = createMesterUi(menv); M.env = menv; M.problems = () => M.F.problemList();
   // húzás közben a tulajdonságlap számai is követik a pontot
   const moved = (e, q) => { for (const k of ['x', 'z', 'rot']) { const i = $(`#side [data-point="${q.n}"] [data-k=${k}]`); if (i && A.sel.includes(e.id)) i.value = q[k]; } };
-  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, hold: (ids) => { if (A.mester) M.hold(ids); }, turn: (e, k) => !!A.mester && M.turnMount(e, k), lift: (e, o) => (A.mester ? M.lift(e, o) : null), snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
-  W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
+  G = A.grab = createGrab({ A, view, wall: (o) => (A.mester ? M.dragWall(o) : null), riders: (ids) => (A.mester ? M.riders(ids) : []), settle: (ids) => { if (A.mester) M.settle(ids); }, hold: (ids) => { if (A.mester) M.hold(ids); }, turn: (e, k) => !!A.mester && M.turnMount(e, k), spot: (e, x, z) => (A.mester ? M.spot(e, x, z) : null), lift: (e, o) => (A.mester ? M.lift(e, o) : null), snap, touched, toast, moved, idle: () => { if (!W.on) renderSide(); } }); bindMouse();
+  W = A.walk = createWalk({ A, view, h, $, toast, render: () => render(), pane: paneElem, tune: tunePlace, grab: G, cards, startPlace, stop: stopSim, dropPoint, movePlace, putPlace, cancelPlace, rotate, audio: () => snd.unlock() });
   thumbs = view.thumbs(Object.keys(ELEMENTS).map((t) => [t, Object.assign(defaultParams(t), t === 'szalag' || t === 'gorgos' ? { len: 2 } : t === 'lejto' ? { len: 2, h: 8, rise: 12 } : t === 'emelo' ? { up: 20, h: 8 } : {})]));
   bindKeys();
   F = A.fal = createFal({ ...falEnv, resize: () => { view.resize(); if (F) F.resize(); }, scale: (k) => { view.scale = k; } });

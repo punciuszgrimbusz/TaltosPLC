@@ -3,6 +3,7 @@
 import { pairs } from './collide.js';
 import { LIMIT, normalizeParams } from './scene.js';
 import { solve, why } from './scara.js';
+import { onGrid } from './mester/magnet.js';
 
 export const SNAP = 0.25, TURN = 15;      // elem lépése cellában, robotpont forgatása fokban
 const NEAR = 0.3;                         // ennyin belül a pont egy álló darab közepére ugrik
@@ -42,6 +43,7 @@ export function createGrab(env) {
     if (!bad) g.ok = g.org.map((o) => [o.e.x, o.e.z, o.e.rot, o.e.p, o.e.on]); view.setBad(!!bad); view.sync(A.scene.elems);
   }
   // p: ahová a fogás pontja került
+  // env.spot: a szabadon álló elem helye a mutatott ponthoz ({ x, z }: a rácson, vagy egy másik csatornával egy vonalban), vagy null
   // env.wall: a falra szerelhető elem helye, ha épp falra mutatsz ({ x, z, rot, p })
   G.to = (p) => {
     const g = G.on; if (!g) return; const o1 = g.k === 'elem' && g.org.length === 1 && g.org[0], w1 = o1 && env.wall && env.wall(o1);
@@ -50,14 +52,14 @@ export function createGrab(env) {
     // a falról elnézve az állványról vagy a padlóról hozott elem újra olyan, mint előtte volt
     if (g.wall) { if (!o1.on) { delete o1.e.on; o1.e.p = o1.p; o1.e.rot = g.wall.rot; } g.wall = null; }
     const dx = p.x - g.from.x, dz = p.z - g.from.z;
-    if (g.k === 'elem') { const x = Math.round(dx / SNAP) * SNAP, z = Math.round(dz / SNAP) * SNAP; if (x === g.dx && z === g.dz) return; g.dx = x; g.dz = z; if (g.lifted) { g.org[0].e.p = g.org[0].p; g.lifted = false; } for (const o of g.org) { o.e.x = lim(o.x + x); o.e.z = lim(o.z + z); } check(); return; }
+    if (g.k === 'elem') { let x = Math.round(dx / SNAP) * SNAP, z = Math.round(dz / SNAP) * SNAP; const q = o1 && env.spot && Math.hypot(dx, dz) > 0.08 && env.spot(o1.e, o1.x + dx, o1.z + dz); if (q) { x = q.x - o1.x; z = q.z - o1.z; } if (x === g.dx && z === g.dz) return; g.dx = x; g.dz = z; if (g.lifted) { g.org[0].e.p = g.org[0].p; g.lifted = false; } for (const o of g.org) { o.e.x = lim(o.x + x); o.e.z = lim(o.z + z); } check(); return; }
     let w = { x: g.at.x + dx, z: g.at.z + dz };
     if (A.sim) { let d = NEAR; for (const q of A.sim.parts) { const r = Math.hypot(q.pos.x - w.x, q.pos.z - w.z); if (r < d && Math.hypot(q.pos.x - q.pPos.x, q.pos.z - q.pPos.z) < 5e-4) { d = r; g.part = q; } } w = d < NEAR ? g.part.pos : w; }
     setPoint(toLocal(g.e, w));
   };
   G.turn = (k = 1) => {
     const g = G.on; if (!g) return;
-    if (g.k === 'mark') { let r = G.point().rot + k * TURN; if (r > 180) r -= 360; else if (r <= -180) r += 360; setPoint({ rot: r }); } else if (g.org.length === 1) { const e = g.org[0].e; if (env.turn && env.turn(e, k)) { g.org[0].d = null; check(); return; } e.rot = (e.rot + 4 - k) % 4; check(); }
+    if (g.k === 'mark') { let r = G.point().rot + k * TURN; if (r > 180) r -= 360; else if (r <= -180) r += 360; setPoint({ rot: r }); } else if (g.org.length === 1) { const e = g.org[0].e; if (env.turn && env.turn(e, k)) { g.org[0].d = null; check(); return; } e.rot = (e.rot + 4 - k) % 4; if (e.p.len) [e.x, e.z] = onGrid(e, e.x, e.z); check(); }
   };
   // keep = false: minden vissza az eredeti helyére
   G.end = (keep = true) => {

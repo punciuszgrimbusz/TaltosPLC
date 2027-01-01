@@ -14,24 +14,52 @@ const side = (T, s, d, t, n) => (axis(s) ? T.to(t, sign(s) * (T.L + d), n) : T.t
 const sideDir = (T, s) => (axis(s) ? T.V : T.U).map((q) => q * sign(s));
 function inside(T, p, slack) { const [u, v, n] = T.from(p); return Math.abs(u) <= T.L + slack && Math.abs(v) <= (T.long ? 4 : T.L) + (slack > 1 ? slack - 1 : 0) && n >= -1.6 && n <= T.wall + (T.vert ? 2.6 : 0.6); }
 
+// Szintváltó: két fekvő csatorna közt, amelyeknek kicsit más a magassága, magától átvezető lesz. Az egyik vége a másik végével néz szembe, vagy a másik oldalához ér.
+// → { b: a másik, step: { up: a magasabbik, gp: az átvezető függőleges lapja az A végétől (voxel, kifelé), H: a két fenék távolsága, s: a b vége, ha az csatlakozik } } vagy null
+const STEP_H = 8.5, STEP_GAP = 6, STEP_OVER = 4;
+function stepTo(trays, A, s) {
+  if (A.up || A.vert) return null; const d = sideDir(A, s), o = side(A, s, 0, 0, 0); let best = null;
+  for (const B of trays) {
+    if (B === A || B.up || B.g === undefined) continue; const [u, v, n] = B.from(o); if (Math.abs(n) < 1.5 || Math.abs(n) > STEP_H) continue; const up = n > 0 ? A : B, offer = (gap, gp, more) => { if (gap < -STEP_OVER || gap > STEP_GAP) return; const c = Math.abs(gap) + Math.abs(n) / 4; if (!best || c < best.c) best = { c, b: B, step: Object.assign({ up, gp, gap, H: Math.abs(n) }, more) }; };
+    // végével szemben: az átvezető a magasabbik végénél van
+    for (const t of B.open) { const e = sideDir(B, t); if (dot(d, e) !== -1) continue; const q = axis(t) ? u : v, r = axis(t) ? v : u, gap = sign(t) * r - B.L; if (Math.abs(q) > 2.5) continue; offer(gap, up === A ? 0 : gap, { s: t }); }
+    // az oldalához: a magasabbikból a másik belső falánál ereszkedik le, az alacsonyabbikból a másik oldala előtt megy fel
+    const k = dot(d, B.V); if (B.long && Math.abs(k) === 1 && Math.abs(u) <= B.L - 3) { const gap = -k * v - 4; offer(gap, up === A ? Math.max(0, gap + 1) : gap); }
+  }
+  return best && { b: best.b, step: best.step };
+}
+
+let count = 0;
 // Két csatorna találkozása: az egyik nyitott vége előtt (0,5–6 voxelen belül) a másik belseje van. Az egymásba csúsztatottakat előbb a merge.js bontja fel.
 export function buildNet(elems) {
-  const trays = split(elems.filter(isTray)), joins = [], free = new Map(); trays.forEach((T, i) => { T.i = i; T.g = i; T.joins = []; });
+  const trays = split(elems.filter(isTray)), joins = [], free = new Map(); trays.forEach((T) => { T.i = T.g = ++count; T.joins = []; T.skirt = [0, 0, 0, 0]; T.O1 = T.to(0, 0, 0)[1] * 16; });
   for (const A of trays) for (const s of A.open) {
     const d = sideDir(A, s); let hit = null;
     for (let k = 1; k <= 12 && !hit; k++) for (const B of trays) {
-      if (B === A || hit || !inside(B, side(A, s, k / 2, 0, 0.4), A.vert ? 5.2 : B.vert ? 2.6 : 0.5)) continue; const g = k / 2, along = dot(d, B.N), end = B.long && Math.abs(dot(d, B.U)) === 1;
+      if (B === A || hit || !A.up && !B.up && Math.abs(A.O1 - B.O1) > 1.5 || !inside(B, side(A, s, k / 2, 0, 0.4), A.vert ? 5.2 : B.vert ? 2.6 : 0.5)) continue; const g = k / 2, along = dot(d, B.N), end = B.long && Math.abs(dot(d, B.U)) === 1;
       if (g <= 2.6 || along === -1 && B.up || end) hit = B;
     }
-    if (!hit) { free.set(A.i + ':' + s, true); continue; } const B = hit; if (joins.some((j) => j.a === B && j.b === A && B.open.includes(j.s) && inside(A, side(B, j.s, 0, 0, 0.4), 6))) continue;
+    if (!hit) { const q = stepTo(trays, A, s); if (!q) free.set(A.i + ':' + s, true); else if (!joins.some((j) => j.a === q.b && j.b === A)) { const j = Object.assign({ a: A, s, d }, q); j.p = side(A, s, 0, 0, 0.4); joins.push(j); A.joins.push(j); q.b.joins.push(j); const z = q.step, low = z.up === A ? q.b : A, k = low === A ? s : z.s; if (k !== undefined) low.skirt[k] = Math.max(0, Math.ceil((z.H + 1 - low.wall) / 1.5) - z.gap + 0.3); } continue; } const B = hit; if (joins.some((j) => j.a === B && j.b === A && B.open.includes(j.s) && inside(A, side(B, j.s, 0, 0, 0.4), 6))) continue;
     const j = { a: A, b: B, s, d }; j.p = side(A, s, 0, 0, 0.4); joins.push(j); A.joins.push(j); B.joins.push(j);
   }
+  for (const j of joins) if (j.step && j.step.s !== undefined) free.delete(j.b.i + ':' + j.step.s);
   // a másik fél vége is foglalt, ha ott ugyanaz a találkozás van, vagy ha a csatlakozó csatorna éppen azt a véget zárja le
-  for (const j of joins) { const B = j.b, u = B.from(j.p)[0]; for (const s of B.open) if (dist(side(B, s, 0, 0, 0.4), j.p) < 0.4 || B.long && Math.abs(dot(j.d, B.N)) === 1 && sign(s) * u > B.L - 0.5) free.delete(B.i + ':' + s); }
+  for (const j of joins) { if (j.step) continue; const B = j.b, u = B.from(j.p)[0]; for (const s of B.open) if (dist(side(B, s, 0, 0, 0.4), j.p) < 0.4 || B.long && Math.abs(dot(j.d, B.N)) === 1 && sign(s) * u > B.L - 0.5) free.delete(B.i + ':' + s); }
   // sarok: ahová a másik csatorna éppen a végénél fut be oldalról, az a vég zárt
-  for (const j of joins) { const B = j.b, u = B.from(j.p)[0]; j.cap = []; if (B.long && Math.abs(dot(j.d, B.V)) === 1 && dot(j.a.N, B.N) === 1) for (const s of B.open) if (sign(s) * u > B.L - 5.5 && !joins.some((o) => o !== j && (o.a === B && o.s === s || o.b === B && dist(o.p, side(B, s, 0, 0, 0.4)) < 0.6))) { free.delete(B.i + ':' + s); j.cap.push(s); } }
+  for (const j of joins) { const B = j.b, u = B.from(j.p)[0]; j.cap = []; if (j.step) continue; if (B.long && Math.abs(dot(j.d, B.V)) === 1 && dot(j.a.N, B.N) === 1) for (const s of B.open) if (sign(s) * u > B.L - 5.5 && !joins.some((o) => o !== j && (o.a === B && o.s === s || o.b === B && dist(o.p, side(B, s, 0, 0, 0.4)) < 0.6))) { free.delete(B.i + ':' + s); j.cap.push(s); } }
   for (let k = 0; k < trays.length; k++) for (const j of joins) j.a.g = j.b.g = Math.min(j.a.g, j.b.g);
   return { trays, joins, free };
+}
+// Ami az előző hálózatból változatlan maradt (egy összefüggő csatornarendszer minden darabja ugyanott van), az a régi objektumaival megy tovább: így a benne futó
+// kábelek útját nem kell újraszámolni, ha máshol változott valami
+export function carryOn(net, old) {
+  const by = new Map(); for (const T of net.trays) { if (!by.has(T.g)) by.set(T.g, []); by.get(T.g).push(T); }
+  net.parts = new Map(); const seat = (e) => JSON.stringify([e.id, e.x, e.z, e.rot, e.p]); for (const l of by.values()) net.parts.set(l.map((T) => seat(T.e) + T.src.map((e) => e.id)).sort().join(), l);
+  if (!old || !old.parts) return net; const out = new Set(), back = [];
+  for (const [k, l] of net.parts) { const q = old.parts.get(k); if (!q || !q.every((T) => T.src.every((e) => l.some((o) => o.src.includes(e))))) continue; for (const T of l) out.add(T); back.push(...q); net.parts.set(k, q); }
+  if (!back.length) return net; const num = new Set(back.map((T) => String(T.i)));
+  net.trays = net.trays.filter((T) => !out.has(T)).concat(back); net.joins = [...new Set(net.trays.flatMap((T) => T.joins))];
+  const gone = new Set([...out].map((T) => String(T.i))); for (const k of [...net.free.keys()]) if (gone.has(k.split(':')[0])) net.free.delete(k); for (const [k, v] of old.free) if (num.has(k.split(':')[0])) net.free.set(k, v); return net;
 }
 // Egymásba csúszhat-e két átfedő csatorna: ha felbontva mindkettőből marad, és minden darabjuk egy hálózatba kerül
 export function joinable(a, b) {
@@ -43,6 +71,8 @@ export function trayAt(net, w) {
   for (const T of net.trays) {
     if (w[3]) { if (!T.up || (w[3] - code(T.e)) % 10) continue; const [u, v, n] = T.from([w[0], w[2], w[1]]); if (Math.abs(n) < 0.8 && Math.abs(u) <= T.L + 1.2 && Math.abs(v) <= 4) return T; } else if (!T.up && Math.abs((w[2] || 0) - T.e.p.h) < 0.03) { const [u, v] = T.from([w[0], 0, w[1]]); if (Math.abs(u) <= T.L + 0.1 && Math.abs(v) <= (T.long ? 3.95 : T.L)) return T; }
   }
+  // a szintváltó hézagában
+  if (!w[3]) for (const j of net.joins) if (j.step) { const { a, b, s } = j, h = w[2] || 0; if (Math.min(Math.abs(h - a.e.p.h), Math.abs(h - b.e.p.h)) > 0.03) continue; const [u, v] = a.from([w[0], 0, w[1]]), x = (axis(s) ? v : u) * sign(s) - a.L; if (x > 0 && x <= Math.max(0, j.step.gap) + 0.5 && Math.abs(axis(s) ? u : v) <= 4) return a; }
   return null;
 }
 // a legközelebbi alacsony, fekvő csatorna a padló e pontjához: { T, d: a testétől mért távolság (m), w: a pont a csatornába húzva }, legfeljebb lim-en belül
@@ -70,8 +100,8 @@ const EDGE = 2.9;      // ennél kijjebb tett töréspont: itt lép ki, ezen az 
 const uvOf = (T, w) => { const [u, v] = T.from(w); return [clamp(u, -T.L, T.L), v]; };
 // Ahol oldalról egy másik csatorna csatlakozik, ott nem lehet kilépni: a hely a csatlakozás mellé csúszik; null, ha ezen az oldalon nincs szabad hely
 function sideAt(T, g, u, r = 0.4) {
-  const lim = T.L - 1.5, gaps = T.joins.filter((j) => j.b === T && dot(j.d, T.V) === -g).map((j) => T.from(j.p)[0]), ok = (v) => Math.abs(v) <= lim && gaps.every((q) => Math.abs(v - q) >= 4.2 + r - 1e-6); let best = null;
-  for (const v of [clamp(u, -lim, lim), ...gaps.flatMap((q) => [q - 4.2 - r, q + 4.2 + r])]) if (ok(v) && (best === null || Math.abs(v - u) < Math.abs(best - u) - 1e-9)) best = v; return best;
+  const lim = T.L - 1.5, top = lim - T.skirt[0], low = -lim + T.skirt[2], gaps = T.joins.filter((j) => j.b === T && dot(j.d, T.V) === -g).map((j) => T.from(j.p)[0]), ok = (v) => v <= top && v >= low && gaps.every((q) => Math.abs(v - q) >= 4.2 + r - 1e-6); let best = null;
+  for (const v of [clamp(u, low, top), ...gaps.flatMap((q) => [q - 4.2 - r, q + 4.2 + r])]) if (ok(v) && (best === null || Math.abs(v - u) < Math.abs(best - u) - 1e-9)) best = v; return best;
 }
 const doorOut = (d) => { const { T } = d; if (d.k === 'end') return side(T, d.s, 1.2, 0, 1); if (d.k === 'oldal') return T.to(d.u, d.g * 4.5, T.wall + 0.4); return T.to(d.u, 0, T.wall + 1); };
 function door(net, T0, w, t, avoid, pin) {
@@ -147,10 +177,11 @@ function rank(x, y, S) {
 // A menetek helye a csatornákban: egymás mellett, a sorrendet a kanyarok és a kilépések adják, így a kábelek nem keresztezik egymást fölöslegesen; ha nem férnek, több rétegben.
 // runs: [{ r: sugár (voxel), ... }] → mindegyik kap: at (hely → sáv), n (magasság), pts (a kész vonal)
 const GAP = 0.05, WIDE = INNER * 2 - 0.3;
-export function slots(runs) {
+// draft: húzás közben elég az első elrendezés, a legjobbat az elengedés után keresi meg
+export function slots(runs, draft) {
   const by = new Map(); for (const q of runs) { if (!by.has(q.g)) by.set(q.g, []); by.get(q.g).push(q); }
   for (const l of by.values()) {
-    const sig = l.map((q) => q.no = q.no || ++serial).join(); if (l[0].sig === sig && l.every((q) => q.pts)) continue;
+    const sig = l.map((q) => q.no = q.no || ++serial).join(); if ((l[0].sig === sig || draft && l[0].sig === '~' + sig) && l.every((q) => q.pts)) continue;
     // az egymás mellett, ugyanott kilépők helyet adnak egymásnak
     const out = new Map(); for (const q of l) for (const D of [q.a, q.b]) if (D.k === 'oldal' || D.k === 'elol') { const k = D.T.i + D.k + (D.g || ''); if (!out.has(k)) out.set(k, []); if (D.u0 === undefined) D.u0 = D.u; out.get(k).push([D, q.r]); }
     for (const m of out.values()) { m.sort((x, y) => x[0].u0 - y[0].u0); const L = m[0][0].T.L - 0.4; let at = -Infinity; for (const [D, r] of m) { D.u = Math.max(D.u0, at + r + GAP); at = D.u + r; } at = Infinity; for (const [D, r] of m.slice().reverse()) { D.u = Math.min(D.u, Math.min(at, L) - r - GAP); at = D.u - r; } 
@@ -175,9 +206,9 @@ export function slots(runs) {
       if (wide <= WIDE) break;
     }
     if (flip) { const t = Math.max(...l.map((x) => x.lay)); for (const q of l) q.lay = t - q.lay; }
-    for (const q of l) { q.n = q.lay * pitch + q.r + 0.02; q.top = (Math.max(...l.map((x) => x.lay)) + 1) * pitch; q.pts = calm(lay(q)); } return hop(l, flip); };
+    for (const q of l) { q.n = q.lay * pitch + q.r + 0.02; q.top = (Math.max(...l.map((x) => x.lay)) + 1) * pitch; q.pts = calm(lay(q)); } return hop(l, flip, draft); };
     // ha így két kábel mégis összeér, más rétegekkel is megpróbálja, és a legjobb marad
-    let best = null; for (const [m, f] of [[0, false], [1, false], [0, true], [1, true], [2, false], [2, true]]) { const bad = plan(m, f); if (!best || bad < best.bad) best = { bad, m, f }; if (!bad) break; if (l.length > 60) break; } if (best.bad) plan(best.m, best.f); for (const q of l) { q.sig = sig; const was = q.was, same = was && was.pts.length === q.pts.length && was.pts.every((p, i) => p[0] === q.pts[i][0] && p[1] === q.pts[i][1] && p[2] === q.pts[i][2]); q.ver = same ? was.ver : ++serial; q.was = { pts: q.pts, ver: q.ver }; }
+    let best = null; for (const [m, f] of [[0, false], [1, false], [0, true], [1, true], [2, false], [2, true]]) { const bad = plan(m, f); if (!best || bad < best.bad) best = { bad, m, f }; if (!bad || draft) break; if (l.length > 60) break; } if (best.bad && !draft) plan(best.m, best.f); for (const q of l) { q.sig = (draft ? '~' : '') + sig; const was = q.was, same = was && was.pts.length === q.pts.length && was.pts.every((p, i) => p[0] === q.pts[i][0] && p[1] === q.pts[i][1] && p[2] === q.pts[i][2]); q.ver = same ? was.ver : ++serial; q.was = { pts: q.pts, ver: q.ver }; }
   }
   return runs;
 }
@@ -191,7 +222,7 @@ function calm(pts) {
   return pts;
 }
 // ahol két kábel mégis keresztezi egymást, ott a második átlép az első fölött
-function hop(l, back) {
+function hop(l, back, quick) {
   if (back) l = l.slice().reverse();
   const seg = (a, b, c, d) => { const u = sub3(b, a), v = sub3(d, c), w = sub3(a, c), A = dot(u, u), B = dot(u, v), C = dot(v, v), D = dot(u, w), E = dot(v, w), k = A * C - B * B; let s = k > 1e-9 * A * C ? clamp((B * E - C * D) / k, 0, 1) : 0, t = C > 1e-12 ? clamp((B * s + E) / C, 0, 1) : 0; s = A > 1e-12 ? clamp((B * t - D) / A, 0, 1) : 0; return [s, t, Math.hypot(...sub3(add3(a, u, s), add3(c, v, t)))]; };
   for (let i = 1; i < l.length; i++) for (let pass = 0; pass < 3; pass++) {
@@ -201,7 +232,7 @@ function hop(l, back) {
         if (rise) { const W = cross(N, sub3(b, a).map((v) => v / len)), x = dot(sub3(add3(c, cd, 0.5), a), W); hits.push({ m, at: s * len, len, N, up: 0, by: x > 0 ? x - R * 1.1 : x + R * 1.1 }); } else hits.push({ m, at: s * len, len, N, by: 0, up: Math.min(R * 1.1 + Math.max(0, dot(sub3(c, a), N)), 5 * R) }); } } });
     if (!hits.length) break; const pts = []; q.pts.forEach((b, m) => { const a = q.pts[m - 1], h = hits.filter((x) => x.m === m).sort((x, y) => x.at - y.at); if (h.length) { const len = h[0].len, at = (t, up, by = 0) => { let p = add3(add3(a, sub3(b, a), t / len), h[0].N, up); if (by) p = add3(p, cross(h[0].N, sub3(b, a).map((v) => v / len)), by); p.in = h[0].N; pts.push(p); }, F = 0.03, E = 0.07; let end = 0; for (let i = 0; i < h.length;) { let e = i, up = h[i].up, by = h[i].by; while (e + 1 < h.length && h[e + 1].at - h[e].at < 2 * E) { up = Math.max(up, h[++e].up); if (Math.abs(h[e].by) > Math.abs(by)) by = h[e].by; } const x0 = Math.max(end, h[i].at - E), x3 = Math.min(len, h[e].at + E); if (x0 > 0.001) at(x0, 0); at(Math.max(x0, h[i].at - F), up, by); at(Math.min(x3, h[e].at + F), up, by); if (x3 < len - 0.001) at(x3, 0); end = x3; i = e + 1; } } pts.push(b); }); q.pts = calm(pts);
   }
-  // hány összeérő pár maradt a csatornákon belül
+  if (quick) return 0; // hány összeérő pár maradt a csatornákon belül
   let bad = 0; const box = l.map((q) => [0, 1, 2].map((c) => [Math.min(...q.pts.map((p) => p[c])), Math.max(...q.pts.map((p) => p[c]))]));
   for (let i = 1; i < l.length; i++) for (let j = 0; j < i; j++) { const A = l[i], B = l[j], R = (A.r + B.r) / 16 * 0.9; if (box[i].some((x, c) => x[0] - R > box[j][c][1] || x[1] + R < box[j][c][0])) continue; let hit = false; for (let m = 1; m < A.pts.length && !hit; m++) for (let k = 1; k < B.pts.length && !hit; k++) { const a = A.pts[m - 1], b = A.pts[m], c = B.pts[k - 1], d = B.pts[k]; if (!(a.in || b.in) || !(c.in || d.in) || [0, 1, 2].some((x) => Math.min(a[x], b[x]) - R > Math.max(c[x], d[x]) || Math.max(a[x], b[x]) + R < Math.min(c[x], d[x]))) continue; hit = seg(a, b, c, d)[2] < R; } if (hit) bad++; }
   return bad;
@@ -212,9 +243,15 @@ function lay(q) {
   const IN = (B, p) => { p.in = B.N; return p; }, uv = (p) => IN(T, T.to(p[0], p[1], n)), S = 2.4;
   // idomon belül: derékszögű kanyar, vagy ha szemközt megy tovább, ferdén tér át
   const move = (p, t) => { const du = t[0] - p[0], dv = t[1] - p[1]; if (Math.abs(du) < 0.05 || Math.abs(dv) < 0.05) return; if (T.long) return; const flat = (x) => Math.abs(Math.abs(x[0]) - T.L) < Math.abs(Math.abs(x[1]) - T.L); if (flat(p) !== flat(t)) { out.push(uv(flat(p) ? [t[0], p[1]] : [p[0], t[1]])); return; } const k = flat(p) ? 0 : 1, m = (p[k] + t[k]) / 2, g = Math.sign(t[k] - p[k]) * Math.min(1.2, Math.abs(t[k] - p[k]) / 3); out.push(uv(k ? [p[0], m - g] : [m - g, p[1]]), uv(k ? [t[0], m + g] : [m + g, t[1]])); };
+  // szintváltó: a kábel a függőleges lap előtt megy le vagy fel, a lentebbi csatorna felőli oldalon, a réteg vastagságával távolabb: a rétegek egymásba simulva fordulnak
+  function stepGate(j, t, vb) {
+    const { a, b, s, step: z } = j, down = z.up === a, cut = (x) => side(a, s, x, t, n); let x = z.gp + (down ? n + 0.5 : -n - 0.5); const at = (w, h) => { const e = b.from(cut(w)); return [e[0], e[1], h]; };
+    if (z.s === undefined) { const k = dot(j.d, b.V), q = b.from(cut(0))[1] * k, l = vb * k - q; if (down) x = Math.min(x, Math.max(l, z.gp + r + 0.5)); const e = at(x, n), E = b.from(cut(x)), u = clamp(e[0], -b.L + 0.3, b.L - 0.3); return { ua: axis(s) ? [t, sign(s) * (a.L + x)] : [sign(s) * (a.L + x), t], ub: [u, vb], pts: [IN(b, b.to(E[0], E[1], n)), IN(b, b.to(u, vb, n))] }; }
+    const e = at(x, n), ub = b.long ? [e[0], lane(e[1])] : axis(z.s) ? [lane(e[0]), e[1]] : [e[0], lane(e[1])]; return { ua: axis(s) ? [t, sign(s) * (a.L + x)] : [sign(s) * (a.L + x), t], ub, pts: [IN(b, b.to(...ub, n))] };
+  }
   // a kapu: az a csatorna vége felől a b felé; t az a sávja, vb a b sávja, ha az hosszú
   function gate(j, t, vb) {
-    const { a, b, s, d: dj } = j, C = axis(s) ? a.U : a.V, flat = Math.abs(dot(C, b.N)) === 1;
+    if (j.step) return stepGate(j, t, vb); const { a, b, s, d: dj } = j, C = axis(s) ? a.U : a.V, flat = Math.abs(dot(C, b.N)) === 1;
     if (flat) { const w0 = b.from(side(a, s, 0, -lim, n))[2], w1 = b.from(side(a, s, 0, lim, n))[2], w = b.from(side(a, s, 0, t, n)), z = b.up ? n + (b.wall - r - n) * clamp((w[2] - Math.min(w0, w1)) / Math.abs(w1 - w0 || 1), 0, 1) : w[2], e = a.from(b.to(w[0], w[1], z)); t = lane(axis(s) ? e[0] : e[1]); }
     const E = side(a, s, 0, t, n), e = b.from(E), ua = axis(s) ? [t, sign(s) * a.L] : [sign(s) * a.L, t], pts = [], put = (u, v, h) => pts.push(IN(b, b.to(u, v, h))), L = b.L - 0.3, u = clamp(e[0], -L, L), v = b.long ? vb : clamp(e[1], -L, L);
     if (Math.abs(dot(dj, b.N)) === 1) {      // a feneke vagy az eleje felől
@@ -255,14 +292,24 @@ const armOf = (T, p) => { const [u, v] = T.from(p); return Math.abs(u) > Math.ab
 // vályúja tölti ki, a sarok külső oldala zárt.
 let openMemo = {};      // húzás közben képkockánként kérik: ugyanarra a csatornasorra nem számol újra
 export function openings(elems) { const key = JSON.stringify(elems.filter(isTray).map((e) => [e.id, e.x, e.z, e.rot, e.p])); if (openMemo.key !== key) openMemo = { key, out: findOpenings(elems) }; return openMemo.out; }
+// a szintváltó lemezei: a felső csatorna fenekének nyúlványa, a függőleges lap, kétoldalt ferde oldallap, és ahol a kábel átlép, ott nyitott fal
+function ramp(j, add, get, seen) {
+  const { a, b, s, step: z } = j, down = z.up === a, low = down ? b : a, nb = down ? -z.H : z.H, lo = Math.min(0, nb), hi = Math.max(0, nb), P = (x, t, n) => side(a, s, x, t, n), put = (T, x, t, n) => { const p = P(x, t, n), k = p.map((v) => Math.floor(v * 16 + 1e-4)).join(); if (p[1] > 0 && !seen.has(k)) { seen.add(k); add(T, p); } }, q = down ? 1 : -1, end = z.s !== undefined;
+  const gut = (T, x0, x1, n0) => { for (let x = x0 + 0.5; x < x1; x++) for (let t = -3.5; t < 4; t++) { put(T, x, t, n0 - 0.5); if (Math.abs(t) > INNER) for (let n = 0.5; n < T.wall; n++) put(T, x, t, n0 + n); } };
+  gut(a, 0, z.gp, 0); if (down && end) gut(b, z.gp, sign(z.s) * (axis(z.s) ? b.from(P(0, 0, 0))[1] : b.from(P(0, 0, 0))[0]) - b.L, nb);
+  for (let n = lo + 0.5; n < hi; n++) for (let t = -3.5; t < 4; t++) put(low, z.gp - q / 2, t, n);
+  if (!down || end) for (let i = 0; ; i++) { const top = hi + 1 - i * 1.5; if (top <= lo + low.wall) break; for (const t of [-3.5, 3.5]) for (let n = lo + 0.5; n < top; n++) put(low, z.gp + q * (i + 0.5), t, n); }
+  const cut = (T, x0, x1, n0, n1, lid) => { const c = [P(x0, -INNER, n0), P(x1, INNER, n1)].map((w) => { const l = toLocal(T.e, { x: w[0], z: w[2] }); return [l.x, w[1] * 16, l.z].map(Math.round); }), m = [0, 1, 2].map((k) => Math.min(c[0][k], c[1][k])); (lid ? get(T).luk : get(T).nyit).push([...m, ...[0, 1, 2].map((k) => Math.max(c[0][k], c[1][k]) - m[k])]); };
+  if (!down && !end) cut(b, z.gp, z.gp + 1, hi, hi + b.wall); if (low.lid) cut(low, z.gp, z.gp + q * 3, lo + low.wall, lo + low.wall + 1, true);
+}
 function findOpenings(elems) {
-  const { trays, joins } = buildNet(elems), out = new Map(), get = (T) => { if (!out.has(T.e.id)) out.set(T.e.id, { nyit: [], told: [] }); return out.get(T.e.id); };
+  const { trays, joins } = buildNet(elems), out = new Map(), get = (T) => { if (!out.has(T.e.id)) out.set(T.e.id, { nyit: [], told: [], luk: [] }); return out.get(T.e.id); };
   const bodyN = (T) => (T.wall === 2 && !T.up ? 0 : -1), body = (T, p) => { const [u, v, n] = T.from(p); return Math.abs(u) < T.L && Math.abs(v) < (T.long ? 4 : T.L) && n > bodyN(T) && n < T.wall + (T.lid ? 1 : 0); };
-  for (const T of trays) T.ext = [1, 1, 1, 1];
+  const seen = new Set(); for (const T of trays) T.ext = [1, 1, 1, 1];
   const add = (T, p, own) => { const q = toLocal(T.e, { x: p[0], z: p[2] }), c = [Math.floor(q.x + 1e-4), Math.floor(p[1] * 16 + 1e-4), Math.floor(q.z + 1e-4)]; if (c[1] < 0 || trays.some((o) => (!own || o !== T) && body(o, p))) return; const g = get(T), k = c.join(); if (!(g.set || (g.set = new Set())).has(k)) { g.set.add(k); g.told.push(c); } };
   const profile = (T, fn) => { for (let v = -3.5; v < 4; v++) { fn(v, -0.5); if (Math.abs(v) > INNER) { fn(v, 0.5); fn(v, 1.5); } } };
   for (const j of joins) {
-    const { a, b, s, d } = j, C = axis(s) ? a.U : a.V, byN = Math.abs(dot(d, b.N)) === 1, c = b.from(side(a, s, 0, 0, 0.4));
+    if (j.step) { ramp(j, add, get, seen); continue; } const { a, b, s, d } = j, C = axis(s) ? a.U : a.V, byN = Math.abs(dot(d, b.N)) === 1, c = b.from(side(a, s, 0, 0, 0.4));
     // a belseje: meddig kell kinyúlnia, hogy a szomszéd belsejébe érjen
     let k = 0; for (; k < 9; k++) { const q = b.from(side(a, s, k + 0.5, 0, 1)); if (byN ? q[2] < b.wall && q[2] > 0 : q[2] < b.wall + 1 && Math.abs(q[0]) < b.L && Math.abs(q[1]) < (b.long ? INNER : b.L)) break; } a.ext[s] = Math.max(a.ext[s], Math.min(8, k + 1));
     // a vályú folytatása a szomszéd testéig
@@ -286,5 +333,5 @@ function findOpenings(elems) {
       }
     }
   }
-  return dressed(elems.filter(isTray), trays, new Map([...out].map(([k, q]) => [k, { nyit: q.nyit, told: q.told }])));
+  return dressed(elems.filter(isTray), trays, new Map([...out].map(([k, q]) => [k, { nyit: q.nyit, told: q.told, luk: q.luk }])));
 }

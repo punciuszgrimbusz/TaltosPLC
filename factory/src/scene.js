@@ -22,7 +22,7 @@ export function createElem(scene, type, x, z, rot, p) {
   return e;
 }
 
-const clampNum = (v, d) => { v = +v; if (!Number.isFinite(v)) v = d.def; return Math.min(d.max, Math.max(d.min, v)); };
+const clampNum = (v, d) => { v = +v; if (!Number.isFinite(v)) v = d.def; if (d.key === 'len' && d.step === 0.25) v = Math.round(v * 4) / 4; return Math.min(d.max, Math.max(d.min, v)); };
 export function normalizeParams(type, p) {
   const out = {}; if (type === 'szin') p = renew(type, p)[1];
   for (const d of ELEMENTS[type].params) {

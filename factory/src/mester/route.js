@@ -7,7 +7,7 @@ import { toLocal, toWorld } from '../grab.js';
 import { hostOf, isPlate } from './mount.js';
 import { code, normalOf, onPlate, upright, vertical } from './tray.js';
 import { ownerOf } from './merge.js';
-import { along, buildNet, centred, joined, nearTray, slots, trace, trayAt, trayOf } from './net.js';
+import { along, buildNet, carryOn, centred, joined, nearTray, slots, trace, trayAt, trayOf } from './net.js';
 import { gridOf } from '../collide.js';
 import { Loose } from './loose.js';
 import { withLegs } from './legs.js';
@@ -182,6 +182,12 @@ export function neatWay(s, ids) {
 // ---- a csarnok a szabadon lógó kábel szemszögéből (loose.js): a padlón fekvő csatornák teteje és az álló gépelemek voxelei, a nagy szekrény mm-rendszerében.
 // A kábelek lépésenként több ezerszer kérdezik, ezért az alaprajz CH voxeles négyzetei tudják, mi van bennük (és két voxelen belül körülöttük): a hely nagy része üres ----
 const CH = 8, SPAN = 128, ids = new Map(), idOf = (k) => { let n = ids.get(k); if (n === undefined) ids.set(k, n = ids.size); return n; };
+const TALL = 96, cellMemo = new Map();
+function solidCell(i, gs) {
+  const key = i + '|' + gs.map((g) => g.no).join(), was = cellMemo.get(key); if (was) return was; const o = new Uint8Array(CH * CH * TALL), x0 = (i % SPAN - SPAN / 2) * CH, z0 = (Math.floor(i / SPAN) - SPAN / 2) * CH;
+  for (const g of gs) for (let z = 0; z < CH; z++) { const k = z0 + z - g.z; if (k < 0 || k >= g.d) continue; for (let x = 0; x < CH; x++) { const u = x0 + x - g.x; if (u < 0 || u >= g.w) continue; for (let y = Math.max(0, g.y); y < Math.min(TALL, g.y + g.h); y++) if (g.c[u + g.w * (y - g.y + g.h * k)] & 1) o[x + CH * (z + CH * y)] = 1; } }
+  if (cellMemo.size > 4000) cellMemo.clear(); cellMemo.set(key, o); return o;
+}
 let envMemo = { key: '', env: null };
 function envOf(s, net, cab) {
   const l = withLegs(s.elems), key = JSON.stringify([cab.x, cab.z, cab.rot, l.map((e) => [e.type, e.x, e.z, e.rot, e.p])]); if (envMemo.key === key) return envMemo.env;
@@ -193,9 +199,19 @@ function envOf(s, net, cab) {
   // mm → voxel: a szekrény negyedfordulatai miatt egyszerű csere és előjel
   const X = (x, z) => (cab.x + (x * cs - (z / 1000 + PLATE) * 1000 * sn) / 1000) * 16, Z = (x, z) => (cab.z + (x * sn + (z / 1000 + PLATE) * 1000 * cs) / 1000) * 16;
   const at = (x, z) => { const i = Math.floor(X(x, z) / CH) + SPAN / 2, j = Math.floor(Z(x, z) / CH) + SPAN / 2; return i < 0 || j < 0 || i >= SPAN || j >= SPAN ? null : cells[j * SPAN + i]; };
+  // a négyzet tömör voxelei egyben (CH × CH × TALL), csak ahol egy kábel tényleg kérdez; ami nem változott, az a következő változásnál is megmarad
+  const grids = new Array(SPAN * SPAN), full = (x, y, z) => {
+    x = Math.floor(x) + CH * SPAN / 2; z = Math.floor(z) + CH * SPAN / 2; y = Math.floor(y); if (x < 0 || y < 0 || z < 0 || x >= CH * SPAN || z >= CH * SPAN || y >= TALL) return false; const i = (z >> 3) * SPAN + (x >> 3), c = cells[i]; if (!c || !c.g.length) return false;
+    return (grids[i] || (grids[i] = solidCell(i, c.g)))[(x & 7) + 8 * ((z & 7) + 8 * y)] === 1;
+  };
   const env = { key, at,
     top: (x, z) => { const c = at(x, z); let y = -1e9; if (c) for (const t of c.t) if (x > t[0] && x < t[2] && z > t[1] && z < t[3] && t[4] > y) y = t[4]; return y; },
-    solid: (x, y, z) => { const c = at(x, z); if (!c || !c.g.length) return false; const u = Math.floor(X(x, z)), v = Math.floor((y / 1000 + BASE) * 16), w = Math.floor(Z(x, z)); for (const g of c.g) { const i = u - g.x, j = v - g.y, k = w - g.z; if (i >= 0 && j >= 0 && k >= 0 && i < g.w && j < g.h && k < g.d && g.c[i + g.w * (j + g.h * k)] & 1) return true; } return false; },
+    solid: (x, y, z) => full(X(x, z), (y / 1000 + BASE) * 16, Z(x, z)),
+    // az a–b szakasz n részre osztva belevág-e valamibe, m-mel jobbra vagy balra eltolva is; skip: melyik fele nem számít (Loose.hits)
+    cuts: (a, b, m, n, skip) => {
+      const x0 = X(a[0], a[2]), z0 = Z(a[0], a[2]), y0 = (a[1] / 1000 + BASE) * 16, dx = X(b[0], b[2]) - x0, dz = Z(b[0], b[2]) - z0, dy = (b[1] - a[1]) * 0.016, mx = X(m, m) - X(0, 0), mz = Z(m, m) - Z(0, 0);
+      for (let i = 0; i <= n; i++) { const t = i / n; if (skip && (t - 0.5) * skip > -0.01) continue; const x = x0 + dx * t, y = y0 + dy * t, z = z0 + dz * t; if (full(x + mx, y, z + mz) || full(x - mx, y, z - mz)) return true; } return false;
+    },
     // ami a megadott dobozban van: ha változik, a kábel felébred
     near: (lo, hi) => { let k = ''; for (const { b, no } of list) if (b[0] < hi[0] && b[3] > lo[0] && b[1] < hi[1] && b[4] > lo[1] && b[2] < hi[2] && b[5] > lo[2]) k += no + ';'; for (const t of tops) if (t[0] < hi[0] && t[2] > lo[0] && t[1] < hi[2] && t[3] > lo[2]) k += 't' + t.no + ';'; return k; },
   };
@@ -203,8 +219,11 @@ function envOf(s, net, cab) {
 }
 // A kábel vázlata a két vége közt: ami csatornában van, az merev, és a belsejében fut (net.js); minden más szakasz szabadon lóg a szomszédos rögzített pontok közt.
 // Két lépésben: plan = merre megy (melyik csatornákon, hol lép be és ki), utána a slots() minden kábelnek helyet ad, és a thread rakja össze a pontokat.
+// melyik csatornában van a töréspont (vagy amelyikbe a padlóról beugrik: near)
+function spot(net, w) { const t = trayAt(net, w); if (t || w[3] || w[2]) return { t, near: null }; const near = nearTray(net, w[0], w[1], 0.2); return { t: null, near }; }
+const spots = (net, way) => way.map((w) => { const { t, near } = spot(net, w); return t || near && near.T || null; });
 function plan(net, cab, A, B, way, r, y) {
-  const mm = (w) => toPanel(cab, w), wd = (p) => fromPanel(cab, p), nodes = [{ p: A[A.length - 1] }, ...way.map((w) => { const [x, z, h, k] = w; let t = trayAt(net, w); if (!t && !k && !h) { const o = nearTray(net, x, z, 0.2); if (o) { const q = [o.w[0], o.w[2] || 0, o.w[1]]; return { t: o.T, w: q, p: mm(q) }; } } if (t) return { t, w: [x, h || 0, z], p: mm([x, h || 0, z]) }; const p = mm([x, k ? h : 0, z]); return { p: k ? p : [p[0], y, p[2]] }; }), { p: B[B.length - 1] }];
+  const mm = (w) => toPanel(cab, w), wd = (p) => fromPanel(cab, p), nodes = [{ p: A[A.length - 1] }, ...way.map((w) => { const [x, z, h, k] = w, { t, near: o } = spot(net, w); if (o) { const q = [o.w[0], o.w[2] || 0, o.w[1]]; return { t: o.T, w: q, p: mm(q) }; } if (t) return { t, w: [x, h || 0, z], p: mm([x, h || 0, z]) }; const p = mm([x, k ? h : 0, z]); return { p: k ? p : [p[0], y, p[2]] }; }), { p: B[B.length - 1] }];
   const parts = [], runs = []; let used = '';
   for (let i = 0; i < nodes.length;) {
     if (!nodes[i].t) { parts.push({ p: nodes[i].p, clip: i && i < nodes.length - 1 ? i - 1 : undefined }); used = ''; i++; continue; }
@@ -232,21 +251,28 @@ export function moveClips(s, held) {
 // ami alól eltűnt a csatorna vagy az állvány, az a bilincs a padlóra esik
 export function dropClips(s) { const net = netOf(s); for (const c of fieldCables(s)) (c.way || []).forEach((w, i) => { if (w[2] && !trayAt(net, w) && !(w[3] && hostOf(s.elems, w))) c.way[i] = [w[0], w[1]]; }); }
 let netMemo = { key: '', net: null };
-export function netOf(s) { const l = s.elems.filter((e) => ELEMENTS[e.type].tray), key = JSON.stringify(l.map((e) => [e.id, e.x, e.z, e.rot, e.p])); if (netMemo.key !== key) netMemo = { key, net: buildNet(l) }; return netMemo.net; }
+export function netOf(s) { const l = s.elems.filter((e) => ELEMENTS[e.type].tray), key = JSON.stringify(l.map((e) => [e.id, e.x, e.z, e.rot, e.p])); if (netMemo.key !== key) netMemo = { key, net: carryOn(buildNet(l), netMemo.net) }; return netMemo.net; }
 // → Map: '<kábel>~' → szabadon lógó kábel (Loose, a rope.js alakjában); way: a töréspontok, at: a sorszámuk a pontok közt (a képhez és a megfogáshoz)
 // ami nem változott, az nem számolódik újra; egy új kábel viszont a csatornában a többi helyét is módosíthatja
 const plans = new WeakMap();
-export const routes = (s) => steady(s, () => routesOf(s));
-function routesOf(s) {
+// draft: 1 = a szabad szakaszokból csak vázlat készül, a végleges alakot képkockánként a polish() adja meg; 2 = (elem húzása közben) a csatornában sem keres jobb elrendezést.
+// own: ezeknek a kábeleknek a vázlat mellett is a végleges alakja kell
+export const routes = (s, draft = 0, own = null) => steady(s, () => routesOf(s, draft, own));
+// a vázlatos kábelek végleges alakja, legfeljebb ms ideig; true, ha van még hátra
+export function polish(s, ms) {
+  const was = plans.get(s), map = s.panel.routes; if (!was || !map) return false; const t0 = performance.now();
+  for (const o of map.values()) if (o.rough) { if (performance.now() - t0 > ms) return true; const w = was.get(o.of); if (w && w.o) o.shape(w.seq, w.o); else o.rough = false; } return false;
+}
+function routesOf(s, draft, own) {
   const doc = s.panel, cab = cabinetOf(s), out = new Map(), old = doc.routes; if (!cab) return out; const net = netOf(s), env = envOf(s, net, cab);
   let was = plans.get(s); if (!was) plans.set(s, was = new Map()); const list = [], cabKey = [cab.x, cab.z, cab.rot].join();
   fieldCables(s).forEach((c, n) => {
-    const q = ends(s, cab, c, n); if (!q) return; const way = c.way || [], key = JSON.stringify([cabKey, q.A.pts, q.B.pts, way, q.r, q.y]), w = was.get(c.id); list.push({ c, q, way, key, w: w && w.key === key && w.net === net ? w : { key, net, plan: plan(net, cab, q.A.pts, q.B.pts, way, q.r, q.y) } });
+    const q = ends(s, cab, c, n); if (!q) return; const way = c.way || [], key = JSON.stringify([cabKey, q.A.pts, q.B.pts, way, q.r, q.y]), w = was.get(c.id), same = (w, ts) => ts.every((t, i) => t === w.ts[i]); list.push({ c, q, way, key, w: w && w.key === key && (w.net === net || same(w, spots(net, way))) ? w : { key, ts: spots(net, way), plan: plan(net, cab, q.A.pts, q.B.pts, way, q.r, q.y) } });
   });
-  plans.set(s, new Map(list.map((l) => [l.c.id, l.w]))); slots(list.flatMap((l) => l.w.plan.runs));
+  plans.set(s, new Map(list.map((l) => [l.c.id, l.w]))); slots(list.flatMap((l) => l.w.plan.runs), draft > 1);
   for (const { c, q, way, w } of list) {
-    const id = c.id + '~', { A, B, r, y, lane, kind } = q, fa = !!A.p, fb = !!B.p, o = old && old.get(id) || new Loose(id), pos = w.plan.runs.map((u) => u.ver).join(';'); if (w.pos !== pos) { w.pos = pos; w.seq = thread(cab, A.pts, B.pts, w.plan.parts); }
-    o.shape(w.seq, { slack: outSlack(doc, c), air: kind === 'air', r, y, lane, env });
+    w.net = net; const id = c.id + '~', { A, B, r, y, lane, kind } = q, fa = !!A.p, fb = !!B.p, o = old && old.get(id) || new Loose(id), pos = w.plan.runs.map((u) => u.ver).join(';'); if (w.pos !== pos) { w.pos = pos; w.seq = thread(cab, A.pts, B.pts, w.plan.parts); }
+    w.o = { slack: outSlack(doc, c), air: kind === 'air', r, y, lane, env }; o.shape(w.seq, draft && !(own && own.includes(c.id)) ? Object.assign({ draft: true }, w.o) : w.o);
     Object.assign(o, { of: c.id, sides: [fa ? A.p.side || null : null, fb ? B.p.side || null : null], gland: fa ? (fb ? 0 : 2) : fb ? 1 : 3, dirs: [A.dir, B.dir], pw: [fa ? A.p.w : 0, fb ? B.p.w : 0], way, own: way.length > 0, tray: way.map((w) => !!trayAt(net, w)), nor: way.map((w) => { if (!w[3]) return null; const m = normalOf(w[3]), [x, z] = spin(-cab.rot, m[0], m[2]); return [x, 0, z]; }) }); out.set(id, o);
   }
   return out;

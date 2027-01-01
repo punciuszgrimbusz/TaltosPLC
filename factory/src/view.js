@@ -71,7 +71,7 @@ export class View {
   lights() {
     this.scene.add(new THREE.HemisphereLight(0xdce8f2, 0x7a6c5c, 1.5));
     const s = this.sun = new THREE.DirectionalLight(0xffe9c8, 3.1);
-    s.castShadow = true; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.02; s.shadow.radius = 3;
+    s.castShadow = true; s.shadow.autoUpdate = false; s.shadow.mapSize.set(2048, 2048); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.02; s.shadow.radius = 3;
     Object.assign(s.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 60 });
     this.scene.add(s, s.target);
   }
@@ -290,7 +290,13 @@ export class View {
     let t = this.cam.position;
     if (!this.walking) { this.ctl.update(); t = this.ctl.target; t.x = Math.max(-18, Math.min(18, t.x)); t.z = Math.max(-18, Math.min(18, t.z)); t.y = Math.max(0, Math.min(6, t.y)); }
     this.sun.target.position.set(Math.round(t.x), 0, Math.round(t.z)); this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(9, 19, 11));
-    this.r.render(this.scene, this.cam);
+    this.scene.matrixWorldAutoUpdate = false; this.scene.updateMatrixWorld(); this.shade(); this.r.render(this.scene, this.cam);
+  }
+  // Az árnyéktérkép csak akkor készül újra, ha valami, ami árnyékot vet, elmozdult vagy megváltozott; folyamatos mozgásnál legfeljebb kb. 40-szer másodpercenként
+  shade() {
+    const t = this.sun.position; let a = t.x * 31 + t.z * 7, b = 0, n = 0;
+    this.scene.traverseVisible((m) => { if (!m.castShadow || !m.isMesh) return; const e = m.matrixWorld.elements, g = m.geometry, k = ++n % 97 + 1; a += k * (e[12] + e[13] * 3.1 + e[14] * 7.3) + (e[0] * 1.7 + e[5] * 2.3 + e[2] * 5.9 + e[4] * 0.7) * k; b += k * (g.id + g.attributes.position.version * 13 + (m.isInstancedMesh ? m.instanceMatrix.version * 17 + m.count : 0)); });
+    const key = `${n}|${a.toFixed(5)}|${b}`, now = performance.now(); if (key === this.shadeKey || now - (this.shadeAt || 0) < 25) return; this.shadeKey = key; this.shadeAt = now; this.sun.shadow.needsUpdate = true;
   }
   // A vászon képpontjai pontosan a képernyő képpontjaira esnek (törtszámú Windows-nagyításnál is), különben a böngésző átméretezi és elmossa a képet.
   // box: a színpad mérete fizikai képpontban (a ResizeObservertől); scale: ennél finomabb vagy durvább rajzolás (a gyakorlófal állítja)

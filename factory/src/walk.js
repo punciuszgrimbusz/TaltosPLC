@@ -118,17 +118,18 @@ export function createWalk(env) {
     const b = W.bot && elem(W.bot); if (!b || Math.hypot(b.x - c.x, b.z - c.z) > b.p.reach + 5) W.bot = null; view.setBots(W.bot ? [W.bot] : []);
     const k = view.pickMark(null); W.mark = k && k.dist < REACH + 1 ? k : null; view.setHot(W.mark);
   }
+  const tunes = (k) => ELEMENTS[A.place.type].params.find((q) => q.key === k && (!q.show || q.show(A.place.free || A.place.p)));
   // állandó, halvány emlékeztető a kép alján
   function tips() {
     let o = $('#tips'); if (!o) { o = h('div', { id: 'tips' }); $('#stage').append(o); }
-    const l = W.pop || A.place || grab.on || A.unit || P() && P().held() ? [] : A.sim ? [['F5', A.playing ? 'szünet' : 'folytatás'], ['Shift+F5', 'leállítás és építés'], ['Tab', 'kilépés']] : [['E', 'új elem'], ['Kattintás', 'beállítás'], ['Nyomva tartva', 'áthelyezés'], ['R', 'forgatás'], ['F5', 'indítás'], ...(P() ? [['T', 'kábel elrendezése'], ['X', 'kihúzás']] : []), ['Tab', 'kilépés']], k = l.join();
+    const l = A.place && !W.pop ? [['T', 'beállítás'], ...(tunes('len') ? [['Shift + görgő', 'hossz']] : []), ...(tunes('h') ? [['Ctrl + görgő', 'magasság']] : []), ['R', 'forgatás'], ['Jobb gomb', 'mégse']] : W.pop || A.place || grab.on || A.unit || P() && P().held() ? [] : A.sim ? [['F5', A.playing ? 'szünet' : 'folytatás'], ['Shift+F5', 'leállítás és építés'], ['Tab', 'kilépés']] : [['E', 'új elem'], ['Kattintás', 'beállítás'], ['Nyomva tartva', 'áthelyezés'], ['R', 'forgatás'], ['F5', 'indítás'], ...(P() ? [['T', 'kábel elrendezése'], ['X', 'kihúzás']] : []), ['Tab', 'kilépés']], k = l.join();
     if (o.dataset.k !== k) { o.dataset.k = k; o.replaceChildren(...l.map(([a, b]) => h('span', {}, h('b', {}, a), ' ' + b))); }
   }
   const num = (v) => String(v).replace('.', ',').replace('-', '−');
   function hud() {
     tips();
     const e = $('#hud'), a = W.aim, el = a && a.id && elem(a.id), d = el && ELEMENTS[el.type]; let t = '', s = '', hit = false;
-    if (W.pop) { /* a beállítóablak beszél */ } else if (P() && (A.unit || P().focus) && !held && !A.place) { [t, s] = P().hud(); hit = P().hot(); } else if (A.place) { t = ELEMENTS[A.place.type].name; s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : P() && P().placeTip(A.place) || ELEMENTS[A.place.type].tip || 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
+    if (W.pop) { /* a beállítóablak beszél */ } else if (P() && (A.unit || P().focus) && !held && !A.place) { [t, s] = P().hud(); hit = P().hot(); } else if (A.place) { { const q = tunes('len'); t = ELEMENTS[A.place.type].name + (q ? `, ${num(A.place.p.len)} ${q.unit}` : ''); } s = A.place.hit ? `Itt nem fér el: ütközik ezzel: ${A.place.hit.name}` : P() && P().placeTip(A.place) || ELEMENTS[A.place.type].tip || 'Kattints a helyére. R vagy görgő: forgatás, Shift + kattintás: több, jobb gomb: mégse'; }
     else if (grab.on && grab.on.k === 'mark') { const q = grab.point(), w = grab.why(); t = `${q.n}. ${q.name}`; s = w ? `Nem érhető el: ${w}` : `X ${num(q.x)}, Z ${num(q.z)}, ${num(q.rot)}°. R vagy görgő: forgatás, engedd el a helyén, jobb gomb: mégse`; hit = true; }
     else if (grab.on) { const o = grab.on, n = o.org[0].e; t = n.name; s = o.bad ? `Itt nem fér el: ütközik ezzel: ${(o.bad[0] === n ? o.bad[1] : o.bad[0]).name}` : 'R vagy görgő: forgatás, engedd el a helyén, jobb gomb: mégse'; hit = true; }
     else if (W.mark && elem(W.mark.id) && !held) { const b = elem(W.mark.id), q = b.p.points.find((x) => x.n === W.mark.n), w = q && why(b.p, q); if (q) { t = `${q.n}. ${q.name}`; s = (w ? `Nem érhető el: ${w}. ` : '') + 'Tartsd nyomva, és húzd a helyére'; hit = true; } }
@@ -164,6 +165,8 @@ export function createWalk(env) {
     $('#stage').append(h('div', { id: 'pop', class: 'gyar', role: 'dialog', 'aria-label': 'Beállítások: ' + elem(id).name })); fill(); hud();
     const f = $('#pop [data-p]') || $('#pop input'); if (f) { f.focus(); if (f.select) f.select(); }
   }
+  // a kézben lévő elem beállítása lerakás előtt
+  function openPlace() { W.pop = '+'; W.keys.clear(); W.zoom = false; if (document.pointerLockElement === canvas) document.exitPointerLock(); $('#stage').append(h('div', { id: 'pop', class: 'gyar', role: 'dialog', 'aria-label': 'Beállítás lerakás előtt' })); fill(); hud(); const f = $('#pop [data-p]'); if (f) { f.focus(); if (f.select) f.select(); } }
   // elempaletta: a kiválasztott elem a kézbe kerül
   function palette() {
     if (A.sim && !P()) { toast('Építeni álló gépnél lehet. Leállítás: Shift + F5.', 'warn'); return; } if (A.place) env.cancelPlace(); if (P()) P().drop0();
@@ -173,9 +176,9 @@ export function createWalk(env) {
     if (P()) P().palAt(); put(); $('#stage').append(o); hud();
   }
   function fill() {
-    if (!W.pop || W.pop === '*' || W.pop === '#') return; if (!elem(W.pop) || A.sel[0] !== W.pop || A.place) { close(); return; }
+    if (!W.pop || W.pop === '*' || W.pop === '#') return; const pl = W.pop === '+'; if (pl ? !A.place : !elem(W.pop) || A.sel[0] !== W.pop || A.place) { close(); return; }
     const o = $('#pop'), keep = o.scrollTop, act = o.contains(document.activeElement) ? document.activeElement.dataset.p : null, p = h('div', { class: 'pane' }); env.pane(p);
-    o.replaceChildren(h('button', { id: 'pop-x', title: 'Bezárás (Esc)', 'aria-label': 'Bezárás', onclick: () => close() }, '✕'), p, h('p', { class: 'back' }, 'Esc vagy kattintás a képre: vissza a sétához')); o.scrollTop = keep; const f = act && o.querySelector(`[data-p="${act}"]`); if (f) f.focus();
+    o.replaceChildren(h('button', { id: 'pop-x', title: 'Bezárás (Esc)', 'aria-label': 'Bezárás', onclick: () => close() }, '✕'), p, h('p', { class: 'back' }, pl ? 'Esc vagy kattintás a képre: vissza, utána kattints a helyére' : 'Esc vagy kattintás a képre: vissza a sétához')); o.scrollTop = keep; const f = act && o.querySelector(`[data-p="${act}"]`); if (f) f.focus();
   }
   W.open = open;
   function shut() { if (!W.pop) return; if (W.pop === '#') { P().closePop(); return; } const a = document.activeElement, o = $('#pop'); if (o && a && o.contains(a)) a.blur(); W.pop = null; A.sel = []; view.select([]); if ($('#pop')) $('#pop').remove(); }
@@ -188,18 +191,19 @@ export function createWalk(env) {
   canvas.addEventListener('mousedown', (e) => { if (!active()) return; env.audio(); if (W.pop) { e.preventDefault(); close(); return; } if (e.button === 0) { release(); down(e.shiftKey); } else if (e.button === 2) drop(); else e.preventDefault(); });
   window.addEventListener('mouseup', (e) => { if (active() && e.button === 0) release(true); });
   canvas.addEventListener('mousemove', (e) => { if (!active() || W.pop) return; const s = 0.0021 * W.fov / FOV, c = (v) => clamp(v, -250, 250); W.yaw = Math.atan2(Math.sin(W.yaw - c(e.movementX) * s), Math.cos(W.yaw - c(e.movementX) * s)); W.pitch = clamp(W.pitch - c(e.movementY) * s, -1.5, 1.5); });
-  canvas.addEventListener('wheel', (e) => { if (!active()) return; e.preventDefault(); if (grab.on && e.deltaY) grab.turn(e.deltaY > 0 ? 1 : -1); else if (P() && !W.pop && !A.place && e.deltaY) P().wheel(Math.sign(e.deltaY)); else if (A.place && e.deltaY) for (let i = e.deltaY > 0 ? 1 : 3; i; i--) env.rotate(); }, { passive: false });
+  canvas.addEventListener('wheel', (e) => { if (!active()) return; e.preventDefault(); if (grab.on && e.deltaY) grab.turn(e.deltaY > 0 ? 1 : -1); else if (P() && !W.pop && !A.place && e.deltaY) P().wheel(Math.sign(e.deltaY)); else if (A.place && !W.pop && (e.shiftKey || e.ctrlKey || e.metaKey)) { const d = e.deltaY || e.deltaX; if (d) env.tune(e.shiftKey ? 'len' : 'h', d > 0 ? -1 : 1); } else if (A.place && e.deltaY) for (let i = e.deltaY > 0 ? 1 : 3; i; i--) env.rotate(); }, { passive: false });
   document.addEventListener('pointerlockchange', () => { if (A.world !== 'gyar') return; const l = document.pointerLockElement === canvas; if (!l && W.pop) return; if (l !== W.on) set(l); });
   window.addEventListener('keyup', (e) => { W.keys.delete(e.code); if (e.code === 'KeyQ') W.zoom = false; }); window.addEventListener('blur', () => { W.keys.clear(); W.zoom = false; release(); });
   // true: a billentyű a sétáé volt
   function key(e) {
-    const k = e.key.toLowerCase(); if (W.pop === '#') return P().key(e); if (W.pop) { const a = document.activeElement, field = a && a.tagName === 'INPUT'; if (k === 'escape') { e.preventDefault(); if (field) a.value = a.defaultValue; close(); return true; } if (W.pop === '*' && k === 'e') { e.preventDefault(); close(); return true; } if (k === 'enter' && field) { e.preventDefault(); close(); return true; } return false; }
+    const k = e.key.toLowerCase(); if (W.pop === '#') return P().key(e); if (W.pop) { const a = document.activeElement, field = a && a.tagName === 'INPUT'; if (k === 'escape') { e.preventDefault(); if (field) a.value = a.defaultValue; close(); return true; } if (W.pop === '*' && k === 'e' || W.pop === '+' && k === 't') { e.preventDefault(); close(); return true; } if (k === 'enter' && field) { e.preventDefault(); close(); return true; } return false; }
     if ((e.ctrlKey || e.metaKey) && grab.on) { e.preventDefault(); return true; }
     if (P() && !grab.on && !A.place && !/^Key[WASDCQEF]$/.test(e.ctrlKey || e.metaKey ? '' : e.code) && P().key(e)) return true;
     if (e.ctrlKey || e.metaKey) { if (k === 'c' || k === 'd') A.sel = W.aim && W.aim.id ? [W.aim.id] : []; return false; }
     if (e.code === 'KeyC') { if (!e.repeat) W.duck = !W.duck; return true; }      // guggolás: egy nyomás le, a következő fel
     if (/^Key[WASD]$|^Shift|^Space$|^Arrow/.test(e.code)) { if (/^(Space|Arrow)/.test(e.code)) e.preventDefault(); if (e.code !== 'Space') W.keys.add(e.code); else if (!e.repeat) W.keys.add('jump'); return true; }
     if (e.code === 'KeyQ') { W.zoom = true; return true; } if (k === 'f') { left = null; start(); return true; }
+    if (k === 't' && A.place) { e.preventDefault(); openPlace(); return true; }
     if (k === 'e' && !grab.on) { e.preventDefault(); palette(); return true; }
     if (grab.on) { if (k === 'r') grab.turn(); return k !== 'tab'; }
     // a célzott robotpont forgatása, törlése

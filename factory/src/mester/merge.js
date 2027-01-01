@@ -84,12 +84,13 @@ function voxels(e, p, fn) {
 // trays: a felbontott csatornák, open: az átmeneteik (net.js: openings) → az open kiegészül a jelenet elemeinek { nyit, told } adataival
 export function dressed(elems, trays, open) {
   const kept = new Set(trays.map((T) => T.e.id)), lost = elems.filter((e) => !kept.has(e.id)); if (!lost.length) return open;
+  const luk = new Map(lost.map((e) => [e.id, trays.filter((T) => T.e.part && T.src.includes(e)).flatMap((T) => { const q = toLocal(e, T.e); return ((open.get(T.e.id) || {}).luk || []).map(([x, y, z, ...r]) => [x + q.x, y, z + q.z, ...r]); })]));
   const want = new Map(), done = new Set(), lids = new Set();      // want: a kívánt fém voxelei → melyik elemé legyen, ha senki sem fedi
   for (const T of trays) if (T.e.part) { voxels(T.e, Object.assign({}, T.e.p, open.get(T.e.id), { fedel: 'nyitott' }), (k) => want.set(k, T)); open.delete(T.e.id); }
   for (const e of lost) {
     const nyit = [], base = new Set(), off = (k, l) => { const t = nyit[nyit.length - 1]; if (t && t[1] === l[1] && t[2] === l[2] && t[0] + t[3] === l[0]) t[3]++; else nyit.push([l[0], l[1], l[2], 1, 1, 1]); };
     voxels(e, Object.assign({}, e.p, { fedel: 'nyitott' }), (k, l) => { base.add(k); if (!want.has(k) || done.has(k)) off(k, l); else done.add(k); });
-    if (e.p.fedel === 'zart') voxels(e, e.p, (k, l) => { if (base.has(k)) return; if (lids.has(k)) off(k, l); else lids.add(k); }); open.set(e.id, { nyit, told: [] });
+    if (e.p.fedel === 'zart') voxels(e, e.p, (k, l) => { if (base.has(k)) return; if (lids.has(k)) off(k, l); else lids.add(k); }); open.set(e.id, { nyit, told: [], luk: luk.get(e.id) });
   }
   for (const [k, T] of want) if (!done.has(k)) { const [x, y, z] = k.split(',').map((v) => +v + 0.5), p = [x / 16, y / 16, z / 16], e = ownerOf(T, p), q = toLocal(e, { x: p[0], z: p[2] }); open.get(e.id).told.push([Math.floor(q.x + 1e-4), Math.floor(y), Math.floor(q.z + 1e-4)]); }
   return open;
