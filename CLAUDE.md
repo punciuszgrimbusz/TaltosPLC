@@ -736,6 +736,7 @@ doboz-bemenet elé csak logikai elem, SET_BF / RESET_BF / JMP / JMPN / JMP_LIST 
 **Közös oszlopok, előnézet a létrán belül** (Studio 0.34.0 – a felhasználó kérésére, 2027-01-02): minden elem `CELL` (120) széles, a doboz ennek többszöröse, az ágak nem tolnak el semmit: a függőlegesek `VX`-re az oszlophatártól, a rajzjelek közti üres sávban futnak
 (`wireEnds`). **Új elemnél is `cells()` adja a szélességet**, különben szétcsúsznak az oszlopok; megfigyeléskor az 1/0 jel a vonal alatt van, ezért nem szélesít. Húzáskor a `showGhost` a hálózat másolatát rajzolja ki a beszúrt elemmel (`placeNew`, `placeMove`); az eredeti rajz átlátszóan
 a helyén marad, a célpontokat az adja, így az előnézet nem ugrál. Beszúrási pont: a vonalra mutatva jelenik meg (`onWireHover`), kattintással kijelölhető (zöld marad), az utasításra kattintás oda teszi. Kijelölés nélkül az elem a kiválasztott hálózat **végére** kerül (érintkező is; csak a JMP, RET és társai elé).
+Studio 0.34.1: a doboz előtti hely (`OPL`) csak akkora, amekkora a lábak feliratának kell; a láb elé kötött logika az előző elemek alatt fut (`room`), a kijelölés mezője (`selBox`) a dobozt és feliratait fogja körül.
 
 ### Az alapkészlet többi létra-utasítása (Studio 0.5.8, fw 0.4.0 – a felhasználó kérésére, 2026-12-14, a V20 alapkészlete szerint)
 Új dobozok (`BOX`, id 90–141): **EXP, LN, SIN, COS, TAN, ASIN, ACOS, ATAN, FRAC** (Real, nem véges eredménynél ENO 0), **EXPT**

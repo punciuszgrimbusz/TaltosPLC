@@ -167,6 +167,14 @@ with sync_playwright() as p:
     pg.click('.edbar [data-drag="0:0"]'); pg.wait_for_timeout(200); esc(); ok(tree() == 'I0.0 I0.1 ? =Q0.0', 'kattintás a felső sávon: a kijelölt pontra: ' + tree())
     put("[C('%I0.0'), O('%Q0.0')], [C('%I0.1')]"); pg.click('.network[data-net="0"] .net-h b'); pg.click('.edbar [data-drag="0:0"]'); pg.wait_for_timeout(200); esc()
     ok(tree() == 'I0.0 =Q0.0 ?' and tree(1) == 'I0.1', 'kijelölés nélkül a kiválasztott hálózat végére: ' + tree())
+    # --- a doboz mezője nem nagyobb a kelleténél: a láb elé kötött logika az előző elemek alatt fut ---
+    R = "{ t: 'S', items: [C('%M1.0')] }"; R2 = "{ t: 'S', items: [C('%M1.0'), C('%M1.1'), C('%M1.2')] }"
+    sr = lambda r: f"{{ t: 'B', k: 'SR', pins: {{ OP: '%M5.0' }}, pinNets: {{ R1: {r} }} }}"
+    put(f"[C('%I0.0'), C('%I0.1'), {sr(R)}], [C('%I0.0'), C('%I0.1'), {sr(R2)}], [{sr(R)}], [P(Se(C('%I0.0')), Se(C('%I0.1'))), {sr(R)}, O('%Q0.0')], [C('%I0.0'), {{ t: 'B', k: 'CTU', dt: 'Int', inst: 'Szamlalo', pins: {{ PV: '5' }}, pinNets: {{ R: {R} }} }}], [C('%I0.0'), {{ t: 'B', k: 'TON', inst: 'Ido', pins: {{ PT: 'T#1s' }} }}]")
+    G = pg.evaluate('''() => [...document.querySelectorAll('#editor .network')].map((n) => { const f = n.querySelector('.elem.box .elem-bg').getBoundingClientRect(), b = n.querySelector('.box-r').getBoundingClientRect(); return [Math.round(b.left - f.left), Math.round(f.right - b.right)]; })''')
+    ok(all(a < 60 for a, _ in G[:4]), 'az SR mezője szorosan a doboz körül: ' + str(G)); ok(not pg.evaluate(CLASH), 'a feliratok és a rajzjelek nem érnek egymásra ' + str(pg.evaluate(CLASH)))
+    cl = pg.evaluate('''() => [...document.querySelectorAll('.network[data-net="0"] .elem:not(.box) .elem-bg')].map((e) => Math.round(e.getBoundingClientRect().left))''')
+    ok(len(cl) == 3 and len(set(cl)) == 2, 'az R1 érintkezője az első oszlopban marad: ' + str(cl)); pg.evaluate('''() => { const S = window.TaltosStudio; S.S.sel = { net: 0, ids: [nets()[0].root.items[2].id] }; S.renderAll(); }'''); pg.screenshot(path=out + '/ladder_sr.png', full_page=True)
     # --- 7. Enter: ugrás a következő üres kötelező operandusra; részletnézet a projektfa alatt ---
     put("[C(''), C('%I0.1'), C(''), O('')]")
     pg.locator('.network[data-net="0"] [data-op].op-missing').first.click(); pg.wait_for_timeout(100)
