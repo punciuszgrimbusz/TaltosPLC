@@ -11,7 +11,7 @@
   const MIN = 28, MAX = 2000, EDGE = 5;
 
   window.TPLC_COLS = function (env) {
-    const { h, ctxMenu } = env;
+    const { h, ctxMenu, headMenu } = env;
     let store = {};
     try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* megtelt vagy tiltott tároló */ } };
@@ -106,7 +106,7 @@
     }
     function fit(t, idx) {
       const w = widthsOf(t), c = colsOf(t)[idx];
-      let best = c.th.colSpan === 1 ? contentWidth(c.th) : 0;
+      let best = c.th.colSpan === 1 ? contentWidth(c.th) + (c.th.classList.contains('sortable') ? 14 : 0) : 0;
       for (const tb of t.tBodies) for (const tr of tb.rows) {
         let i = 0;
         for (const td of tr.cells) {
@@ -196,6 +196,7 @@
       e.preventDefault(); e.stopPropagation();
       const kind = kindOf(t), idx = colsOf(t).findIndex((c) => c.th === th);
       ctxMenu(e.clientX, e.clientY, [
+        ...(headMenu ? headMenu(t, th) : []),
         { head: 'Oszlopszélesség' },
         { l: 'Oszlop a tartalomhoz igazítása', k: 'dupla katt. a határon', f: () => { fit(t, idx); applyKind(kind); save(); } },
         { l: 'Minden oszlop a tartalomhoz', f: () => { colsOf(t).forEach((c, i) => fit(t, i)); applyKind(kind); save(); } },

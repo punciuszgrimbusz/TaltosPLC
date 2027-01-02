@@ -896,6 +896,12 @@ table.cw th { white-space: nowrap; }
 table.cw td:has(> .g-fill) { overflow: visible; }
 table.cw td input, table.cw td select { min-width: 0; max-width: 100%; }
 .cw-host { overflow-x: auto; padding-bottom: 5px; }
+/* Rendezés az oszlopcímre kattintva (sorttab.js, Studio 0.35.0) */
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--sel); }
+th.sortable::after { content: '▲'; display: inline-block; width: 10px; margin-left: 4px; font-size: 9px; visibility: hidden; }
+th.srt::after { visibility: visible; color: var(--sel); }
+th.srt[aria-sort=descending]::after { content: '▼'; }
 .cw-line { position: fixed; z-index: 1001; width: 2px; background: var(--sel); pointer-events: none; }
 body.cw-over th { cursor: col-resize !important; }
 body.resizing-v, body.resizing-v * { cursor: col-resize !important; user-select: none !important; }
