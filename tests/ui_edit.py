@@ -57,10 +57,10 @@ with sync_playwright() as p:
     pg.keyboard.type('%Q0.2'); pg.keyboard.press('Enter'); pg.wait_for_timeout(200)
     items = S('return S.project.blocks[0].networks[2].root.items.map(x => x.t + ":" + x.k + ":" + (x.op||""))')
     ok(items[-1] == 'O:=:%Q0.2', 'tekercs a végén: %s' % items)
-    # Ág nyitása az érintkező köré
+    # Párhuzamos ág az érintkező köré (a Shift+F8 a kijelölt elem UTÁN nyit ágat, lásd ui_ladder.py)
     eid = S('return S.project.blocks[0].networks[2].root.items[0].id')
     pg.click(f'.network[data-net="2"] .elem[data-id="{eid}"] .elem-bg')
-    pg.keyboard.press('Shift+F8'); pg.wait_for_timeout(200)
+    pg.click('.edbar .ib[title^="Párhuzamos ág"]'); pg.wait_for_timeout(200)
     pg.keyboard.type('Start'); pg.keyboard.press('Enter'); pg.wait_for_timeout(200)
     first = S('return S.project.blocks[0].networks[2].root.items[0]')
     ok(first['t'] == 'P' and first['branches'][1]['items'][0]['op'] == '"Start"', 'párhuzamos ág "Start"-tal')

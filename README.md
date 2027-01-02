@@ -13,7 +13,7 @@ ipari automatizálás oktatására és otthoni automatizálásra.
   (Input/Output/InOut/Static/Temp/Return), `#lokális` és `"DB".változó` hivatkozás, FB-n belüli időzítők példányonként
 - **LAD (létra)** és **FBD (funkcióblokk)** szerkesztő – ugyanaz a program mindkét nézetben
 - Húzd-és-ejtsd utasításlista a TIA Portal V20 „Basic instructions” szerkezetében
-- TIA-s gyorsbillentyűk (Shift+F2/F3/F7/F8), operandus-szerkesztés Tab-bal, „változó definiálása”
+- TIA-s gyorsbillentyűk (F9, F10, F8, Shift+F7, Shift+F8/F9), operandus-szerkesztés Tab-bal, „változó definiálása”
 - Fordítás hibalistával, visszavonás/újra, másolás/beillesztés, automatikus mentés
 - **Beépített szimulátor (PLCSIM-szerű)**: kapcsolók, nyomógombok, analóg csúszka, LED-ek
 - **Online megfigyelés**: zöld áramút, élő értékek, időzítők/számlálók belső állapota

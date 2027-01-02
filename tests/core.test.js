@@ -272,13 +272,72 @@ test('ág végének áthelyezése: kiterjesztés és rövidítés, eleje is', ()
   const { par } = E.branchBetween(root, root.id, 1, 2, () => ({ t: 'C', k: 'NO', op: '"X"' })); // B körül
   const names = (s) => s.items.map((x) => (x.t === 'P' ? 'P' : x.op.replace(/"/g, ''))).join('');
   assert.strictEqual(names(root), 'APCD');
-  assert.ok(E.moveBranchEnd(root, par.id, 'R', root.id, 4)); // vég a D után
-  assert.strictEqual(names(root), 'AP'); assert.strictEqual(names(par.branches[0]), 'BCD');
-  assert.ok(E.moveBranchEnd(root, par.id, 'R', par.branches[0].id, 1)); // vissza a B utánra
-  assert.strictEqual(names(root), 'APCD'); assert.strictEqual(names(par.branches[0]), 'B');
-  assert.ok(E.moveBranchEnd(root, par.id, 'L', root.id, 0)); // eleje az A elé
-  assert.strictEqual(names(root), 'PCD'); assert.strictEqual(names(par.branches[0]), 'AB');
-  assert.ok(!E.moveBranchEnd(root, par.id, 'R', par.branches[0].id, 0), 'a felső ág nem ürülhet ki');
+  const X = par.branches[1].id, blk = () => root.items.find((x) => x.t === 'P');
+  const mv = (side, s, i) => { const br = blk().branches.find((b) => b.items[0].op === '"X"'); return E.moveBranchEnd(root, br.id, side, { s, i }); };
+  assert.ok(X && mv('R', root.id, 4)); // vég a D után
+  assert.strictEqual(names(root), 'AP'); assert.strictEqual(names(blk().branches[0]), 'BCD');
+  assert.ok(mv('R', blk().branches[0].id, 1)); // vissza a B utánra
+  assert.strictEqual(names(root), 'APCD'); assert.strictEqual(names(blk().branches[0]), 'B');
+  assert.ok(mv('L', root.id, 0)); // eleje az A elé
+  assert.strictEqual(names(root), 'PCD'); assert.strictEqual(names(blk().branches[0]), 'AB');
+  const keep = E.cloneTree(root);
+  assert.ok(!mv('R', blk().branches[0].id, 0), 'rövidzár: a két vége ugyanaz a csomópont lenne');
+  Object.assign(root, keep);
+  assert.ok(!mv('R', root.id, 0), 'jobbról balra nem folyhat áram');
+});
+// A hálózat mint irányított gráf (érintkező = él két villamos csomópont közt): az újrakötés után ugyanazt az
+// igazságtáblát kell adnia, mint a gráfnak az áthelyezett éllel – bármilyen rajzú hálózatban.
+test('ágak bekötése és áthelyezése: véletlen hálózatokon megegyezik a villamos gráffal', () => {
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  let names = 0;
+  const C = () => ({ t: 'C', k: 'NO', op: 'x' + names++ });
+  const gen = (d) => { const it = []; for (let n = 1 + rnd(3); n > 0; n--) it.push(d > 0 && rnd(3) === 0 ? { t: 'P', branches: Array.from({ length: 2 + rnd(2) }, () => gen(d - 1)) } : C()); return { t: 'S', items: it }; };
+  const edges = (root) => { const nn = E.netNodes(root), o = []; for (const s of nn.series) s.items.forEach((x, i) => { if (x.t === 'C') o.push([nn.at({ s: s.id, i }), nn.at({ s: s.id, i: i + 1 }), x.op]); }); return { o, a: nn.at({ s: root.id, i: 0 }), b: nn.at({ s: root.id, i: root.items.length }) }; };
+  const evG = (g, on) => { const seen = new Set([g.a]); for (let ch = true; ch;) { ch = false; for (const [u, v, x] of g.o) if (on.has(x) && seen.has(u) && !seen.has(v)) { seen.add(v); ch = true; } } return seen.has(g.b); };
+  const evT = (s, on) => s.items.every((x) => (x.t === 'C' ? on.has(x.op) : x.branches.some((b) => !b.open && evT(b, on))));
+  let done = 0, moved = 0, refused = 0;
+  for (let r = 0; r < 600; r++) {
+    names = 0;
+    const root = E.normalize(E.ensureIds(gen(2)));
+    const nn = E.netNodes(root), points = (n) => n.series.flatMap((s) => Array.from({ length: s.items.length + 1 }, (_, i) => ({ s: s.id, i }))), pts = points(nn);
+    const all = Array.from({ length: names + 1 }, (_, i) => 'x' + i);
+    const check = (g, t, what) => { for (let q = 0; q < 24; q++) { const on = new Set(all.filter(() => rnd(3))); assert.strictEqual(evT(t, on), evG(g, on), what + ' ' + JSON.stringify(t)); } };
+    check(edges(root), root, 'alap');
+    // 1) nyitott leágazás egy pontból, rajta egy érintkező, a vége egy másik pontba
+    const from = pts[rnd(pts.length)], to = pts[rnd(pts.length)];
+    const g = edges(root), t1 = E.cloneTree(root), ob = E.openBranchAt(t1, from.s, from.i);
+    if (ob) {
+      const el = C(); E.insertAt(ob.br, 0, el); E.normalize(t1);
+      const g1 = edges(t1), n1 = E.netNodes(t1), p1 = points(n1).filter((p) => p.s !== ob.br.id), to1 = p1[rnd(p1.length)], end = n1.at(to1);
+      if (E.closeOpenBranch(t1, null, ob.br.id, to1)) { done++; check(Object.assign({}, g1, { o: g1.o.map((e) => (e[2] === el.op ? [e[0], end, e[2]] : e)) }), t1, 'bekötés'); } else refused++;
+    }
+    // 2) egy meglévő ág végének vagy elejének áthelyezése
+    const brs = nn.series.filter((s) => { const p = E.findParent(root, s.id); return p && p.branchOf && s.items.length === 1 && s.items[0].t === 'C'; });
+    if (!brs.length) continue;
+    const br = brs[rnd(brs.length)], side = rnd(2) ? 'R' : 'L', t2 = E.cloneTree(root);
+    if (E.moveBranchEnd(t2, br.id, side, to)) {
+      moved++;
+      const g2 = { a: g.a, b: g.b, o: g.o.map((e) => (e[2] !== br.items[0].op ? e : side === 'R' ? [e[0], nn.at(to), e[2]] : [nn.at(to), e[1], e[2]])) };
+      check(g2, t2, 'áthelyezés');
+    }
+  }
+  assert.ok(done > 60 && moved > 40 && refused > 60, `bekötve ${done}, áthelyezve ${moved}, elutasítva ${refused}`);
+});
+test('ágak: a második sorba bekötött ág egy közös blokkba kerül, a sínre ejtett elem új áramút', () => {
+  const it = (n) => ({ t: 'C', k: 'NO', op: '"' + n + '"' });
+  const show = (s) => s.items.map((x) => (x.t === 'P' ? '(' + x.branches.map((b) => (b.open ? '>' : '') + show(b)).join('|') + ')' : x.op.replace(/"/g, ''))).join('');
+  const root = E.ensureIds({ t: 'S', items: [{ t: 'P', branches: [{ t: 'S', items: [it('A')] }, { t: 'S', items: [it('B')] }] }, { t: 'O', k: '=', op: '"Q"' }] });
+  E.addRung(root, [it('C')]); assert.strictEqual(show(root), '((A|B)Q|>C)');
+  const par = root.items[0], c = par.branches[1], b = par.branches[0].items[0].branches[1];
+  assert.ok(E.closeOpenBranch(root, par.id, c.id, { s: b.id, i: 1 })); assert.strictEqual(show(root), '(A|B|C)Q', 'nem egymásba ágyazva');
+  const c2 = root.items[0].branches[2];
+  assert.ok(E.detachBranchEnd(root, c2.id)); assert.strictEqual(show(root), '(A|B|>C)Q');
+  E.closeOpenBranch(root, null, c2.id, { s: root.id, i: 1 }); assert.strictEqual(show(root), '(A|B|C)Q');
+  E.insertAt(root.items[0].branches[1], 1, it('D')); E.ensureIds(root);
+  const bd = root.items[0].branches[1];
+  assert.ok(E.moveBranchEnd(root, root.items[0].branches[2].id, 'R', { s: bd.id, i: 1 })); assert.strictEqual(show(root), '(A|(B|C)D)Q');
+  assert.ok(E.openBranchAt(root, bd.id, bd.items.length), 'egy ág végéből is nyitható (a blokk utáni csomópont)');
+  const e2 = E.ensureIds({ t: 'S', items: [] }); E.addRung(e2, [it('Z')]); assert.strictEqual(show(e2), 'Z');
 });
 test('bemenet-logika forráspontja: csak a sín vagy a doboz előtti pont', () => {
   const a = { t: 'C', k: 'NO', op: '"A"' }, stop = { t: 'C', k: 'NO', op: '"S"' };

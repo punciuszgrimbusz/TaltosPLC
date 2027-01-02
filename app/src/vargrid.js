@@ -239,10 +239,14 @@
       if (!tr) return;
       const num = e.target.closest('td.num');
       if (num && !isNew(tr)) {
-        e.preventDefault(); e.stopPropagation();
-        selectRows(tr, e.shiftKey);
-        const c = cellsOf(tr).find((x) => cur && x.dataset.c === cur.c) || cellsOf(tr)[0];
-        if (c) focusEl(c, 'nav');
+        e.stopPropagation();
+        const pick = (ev) => {
+          selectRows(tr, ev.shiftKey);
+          const c = cellsOf(tr).find((x) => cur && x.dataset.c === cur.c) || cellsOf(tr)[0];
+          if (c) focusEl(c, 'nav');
+        };
+        // húzható sorfej (változó húzása a programba): a kijelölés a kattintáskor történik, hogy a húzás elindulhasson
+        if (num.draggable) num.onclick = pick; else { e.preventDefault(); pick(e); }
         return;
       }
       if (!e.shiftKey && sel) { sel = null; markSel(); }

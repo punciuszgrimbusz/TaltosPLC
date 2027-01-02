@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '0.32.1';
+  const VERSION = '0.33.0';
 
   // ------------------------------------------------------------------
   // Memóriaterületek és adattípusok
@@ -384,8 +384,8 @@
   const BI = (k, name) => Object.assign({ name: name || k, desc: BOX[k].desc }, B(k));
   const CATALOG = [
     { cat: 'Bitlogikai műveletek', items: [
-      Object.assign({ name: '-| |-', fbd: 'Bemenet (&)', desc: CONTACTS.NO.desc, key: 'Shift+F2' }, C('NO')),
-      Object.assign({ name: '-|/|-', fbd: 'Negált bemenet', desc: CONTACTS.NC.desc, key: 'Shift+F3' }, C('NC')),
+      Object.assign({ name: '-| |-', fbd: 'Bemenet (&)', desc: CONTACTS.NO.desc, key: 'F9' }, C('NO')),
+      Object.assign({ name: '-|/|-', fbd: 'Negált bemenet', desc: CONTACTS.NC.desc, key: 'F10' }, C('NC')),
       Object.assign({ name: '-|NOT|-', fbd: 'NOT', desc: CONTACTS.NOT.desc }, C('NOT')),
       Object.assign({ name: '-( )-', fbd: '=', desc: COILS['='].desc, key: 'Shift+F7' }, O('=')),
       Object.assign({ name: '-(/)-', fbd: '/=', desc: COILS['/'].desc }, O('/')),
@@ -1597,24 +1597,93 @@
     else if (node.t === 'P') node.branches.forEach((x) => walk(x, fn));
     else { fn(node); for (const [, ps] of pinSeriesList(node)) walk(ps, fn); }
   }
-  // Rendrakás: üres ágak törlése, egyágú párhuzamos kiterítése
-  function normalize(series) {
-    const out = [];
-    for (const it of series.items) {
+  // Bemenet-forráspontok követése: a pont az „after” elem mögött van (beszúrás/törlés után is ugyanott marad)
+  function syncTaps(root) {
+    walk(root, (el) => {
+      for (const [, ps] of pinSeriesList(el)) if (ps.tap && ps.tap.after !== undefined) {
+        const ser = ps.tap.s === root.id ? root : findNode(root, ps.tap.s);
+        if (!ser || ser.t !== 'S') continue;
+        if (ps.tap.after === null) ps.tap.i = 0;
+        else { const ix = ser.items.findIndex((x) => x.id === ps.tap.after); if (ix >= 0) ps.tap.i = ix + 1; }
+      }
+    });
+  }
+  // Rendrakás: üres ágak törlése, egyágú párhuzamos kiterítése, és a csak egy párhuzamos blokkból álló ág
+  // beolvasztása a külsőbe (villamosan ugyanaz a két csomópont → egy közös függőleges, mint az iparban).
+  // pts: { s, i } pontok, amelyeket az átrendezés közben követni kell (a doboz-bemenetek forráspontjait magától követi).
+  function normalize(series, pts) {
+    syncTaps(series);
+    const taps = [];
+    walk(series, (el) => { for (const [, ps] of pinSeriesList(el)) if (ps.tap) taps.push(ps.tap); });
+    tidySeries(series, (pts || []).concat(taps));
+    for (const t of taps) if (t.after !== undefined) {
+      const ser = t.s === series.id ? series : findNode(series, t.s);
+      if (ser && ser.t === 'S') t.after = t.i > 0 && ser.items[t.i - 1] ? ser.items[t.i - 1].id : null;
+    }
+    return series;
+  }
+  function tidySeries(ser, pts) {
+    for (let k = 0; k < ser.items.length; k++) {
+      const it = ser.items[k];
       if (it.t === 'B' && it.pinNets) {
-        for (const [pn, ps] of pinSeriesList(it)) { normalize(ps); if (!ps.items.length) delete it.pinNets[pn]; }
+        for (const [pn, ps] of pinSeriesList(it)) { tidySeries(ps, pts); if (!ps.items.length) delete it.pinNets[pn]; }
         if (!Object.keys(it.pinNets).length) delete it.pinNets;
       }
-      if (it.t === 'P') {
-        it.branches.forEach(normalize);
-        it.branches = it.branches.filter((b) => b.items.length > 0 || b.open);
-        if (it.branches.length === 0 || (it.branches.length === 1 && it.branches[0].open)) { if (it.branches.length) out.push(...it.branches[0].items); continue; }
-        if (it.branches.length === 1) { out.push(...it.branches[0].items); continue; }
+      if (it.t !== 'P') continue;
+      it.branches.forEach((b) => tidySeries(b, pts));
+      const out = [];
+      for (const b of it.branches) {
+        if (!b.open && b.items.length === 1 && b.items[0].t === 'P') {
+          for (const q of pts) if (q.s === b.id) { q.s = ser.id; q.i = k + (q.i ? 1 : 0); }
+          out.push(...b.items[0].branches);
+        } else if (b.items.length || b.open) out.push(b);
+        else for (const q of pts) if (q.s === b.id) { q.s = ser.id; q.i = k; }
       }
-      out.push(it);
+      // a fő áramút mindig zárt ág (ha csak nyitott maradt, az első lesz az)
+      if (out.length && out[0].open) { const c = out.findIndex((b) => !b.open); if (c > 0) out.unshift(out.splice(c, 1)[0]); else delete out[0].open; }
+      it.branches = out;
+      if (out.length > 1) continue;
+      const top = out[0], n = top ? top.items.length : 0;
+      for (const q of pts) {
+        if (q.s === ser.id) { if (q.i > k) q.i += n - 1; }
+        else if (top && q.s === top.id) { q.s = ser.id; q.i += k; }
+      }
+      ser.items.splice(k, 1, ...(top ? top.items : []));
+      k += n - 1;
     }
-    series.items = out;
-    return series;
+  }
+  // A hálózat villamos csomópontjai: két pont ({ s, i }) azonos, ha vezeték köti össze őket (egy párhuzamos blokk
+  // eleje = az ágai eleje, a vége = a zárt ágai vége; a bemenet-logika eleje = a forráspontja).
+  function netNodes(root) {
+    const up = new Map(), list = [];
+    const key = (s, i) => s + '|' + i;
+    const find = (k) => { while (up.has(k)) k = up.get(k); return k; };
+    const join = (a, b) => { a = find(a); b = find(b); if (a !== b) up.set(a, b); };
+    (function visit(ser) {
+      list.push(ser);
+      ser.items.forEach((it, k) => {
+        if (it.t === 'P') for (const b of it.branches) {
+          join(key(b.id, 0), key(ser.id, k));
+          if (!b.open) join(key(b.id, b.items.length), key(ser.id, k + 1));
+          visit(b);
+        }
+        for (const [, ps] of pinSeriesList(it)) { join(key(ps.id, 0), ps.tap ? key(ps.tap.s, ps.tap.i) : key(root.id, 0)); visit(ps); }
+      });
+    })(root);
+    return { series: list, at: (pt) => find(key(pt.s, pt.i)) };
+  }
+  // Ág bekötése két tetszőleges pont közé (az áram A-tól B felé folyik). null: nem köthető (rövidzár, visszafelé folyna
+  // az áram, vagy olyan kereszteződés lenne, amely nem soros-párhuzamos).
+  function linkPoints(root, A, B, items, prefer) {
+    const nn = netNodes(root), a = nn.at(A), b = nn.at(B);
+    if (a === b || !items.length) return null;
+    const list = nn.series.filter((x) => x.id === prefer).concat(nn.series.filter((x) => x.id !== prefer));
+    for (const ser of list) {
+      let i = -1, j = -1;
+      for (let q = 0; q <= ser.items.length; q++) { const c = nn.at({ s: ser.id, i: q }); if (c === a) i = q; if (c === b && j < 0) j = q; }
+      if (i >= 0 && j > i) return branchBetween(root, ser.id, i, j, () => items);
+    }
+    return null;
   }
   function insertAfter(root, refId, el) {
     ensureIds(el);
@@ -1683,8 +1752,16 @@
   // Nyitott leágazás (TIA „ág nyitása”): a sor egy pontjából induló ág, amelynek a vége szabad.
   // Rá bármit lehet tenni; a végén tekercs/doboz = párhuzamos kimenet, különben a vége behúzandó.
   function openBranchAt(root, seriesId, index) {
-    const ser = seriesId === root.id ? root : findNode(root, seriesId);
-    if (!ser || ser.t !== 'S' || index < 0 || index >= ser.items.length) return null;
+    let ser = seriesId === root.id ? root : findNode(root, seriesId);
+    if (!ser || ser.t !== 'S' || index < 0) return null;
+    if (index >= ser.items.length) {
+      // egy ág vége: ugyanaz a csomópont, mint a párhuzamos blokk utáni pont
+      const nn = netNodes(root), c = nn.at({ s: ser.id, i: ser.items.length });
+      let hit = null;
+      for (const x of nn.series) for (let q = 0; q < x.items.length && !hit; q++) if (nn.at({ s: x.id, i: q }) === c) hit = [x, q];
+      if (!hit) return null;
+      [ser, index] = hit;
+    }
     const rest = ser.items.slice(index);
     const br = ensureIds({ t: 'S', open: true, items: [] });
     if (rest.length === 1 && rest[0].t === 'P') { rest[0].branches.push(br); return { par: rest[0], br }; }
@@ -1725,85 +1802,83 @@
     });
     return n;
   }
-  // A bal sín (a fő sor eleje) vagy a fő sor egy pontja – azonos-e két forrás
-  function sameSource(root, a, b) {
-    const rail = (t) => !t || (t.s === root.id && t.i === 0);
-    if (rail(a) || rail(b)) return rail(a) && rail(b);
-    return a.s === b.s && a.i === b.i;
+  // A doboz bemenet-logikájának forráspontja egy tetszőleges pontból: null = bal sín, undefined = ide nem köthető
+  function tapPoint(root, boxId, pt) {
+    const nn = netNodes(root), c = nn.at(pt);
+    if (c === nn.at({ s: root.id, i: 0 })) return null;
+    for (const [sid, ix] of pathTo(root, boxId) || []) for (let i = 0; i <= ix; i++) if (nn.at({ s: sid, i }) === c) return makeTap(root, sid, i);
+    return undefined;
   }
+  // Ág kivétele a blokkjából; pts a megmaradó hálózat pontjai (követi őket)
+  function takeBranch(root, p, pts) {
+    const par = p.branchOf, at = par.branches.indexOf(p.branch);
+    const prev = at > 0 ? par.branches[at - 1].id : null;
+    par.branches.splice(at, 1);
+    normalize(root, pts);
+    return { items: p.branch.items, prev };
+  }
+  // Az újrakötött ág maradjon a korábbi szomszédja alatt, ha egy blokkban vannak
+  function putLinked(root, res, prev) {
+    if (!res) return false;
+    const L = res.par.branches, i = L.indexOf(res.br), k = L.findIndex((b) => b.id === prev);
+    if (i >= 0 && k >= 0 && k + 1 < i) L.splice(k + 1, 0, L.splice(i, 1)[0]);
+    normalize(root);
+    return true;
+  }
+  const insideOf = (node, sid) => node.id === sid || !!findNode(node, sid);
   // Nyitott leágazás végének behúzása: target = { s: sor id, i: pont } vagy { pinOf: elem id, pin }.
-  // Elfogadott célok: a kezdőpont utáni pont ugyanabban a sorban (→ zárt ág), egy doboz Bool bemenete
-  // (→ bemenet-logika a kezdőpontról), vagy egy azonos forrású bemenet-logika pontja (→ VAGY).
+  // A cél bármely pont, ahová a leágazás kezdőpontjából az áram balról jobbra eljuthat (ugyanannak vagy egy szomszédos
+  // ágnak a pontja is), illetve egy doboz Bool bemenete. Hamis: nem köthető (a fa ekkor módosulhatott – másolaton próbáld).
   function closeOpenBranch(root, parId, brId, target) {
-    const pp = findParent(root, parId);
-    if (!pp || !pp.series) return false;
-    const parent = pp.series, k = pp.index, par = parent.items[k];
-    if (!par || par.t !== 'P') return false;
-    const br = par.branches.find((b) => b.id === brId);
-    if (!br || !br.open || !br.items.length) return false;
-    const items = br.items;
-    par.branches = par.branches.filter((b) => b !== br);
-    const top = par.branches[0];
-    let A, unwrapped = false;
-    if (par.branches.length === 1) { parent.items.splice(k, 1, ...top.items); unwrapped = true; A = { s: parent.id, i: k }; }
-    else A = { s: top.id, i: 0 };
-    const tapOf = (pt) => makeTap(root, pt.s, pt.i);
-    if (target.pinOf) {
-      const box = findNode(root, target.pinOf);
-      if (!box || box.t !== 'B') return false;
-      box.pinNets = box.pinNets || {};
-      const ex = box.pinNets[target.pin];
-      if (ex && ex.items.length) {
-        if (!sameSource(root, ex.tap, tapOf(A))) return false;
-        ex.items = [ensureIds({ t: 'P', branches: [ensureIds({ t: 'S', items: ex.items }), ensureIds({ t: 'S', items })] })];
-        return true;
-      }
-      const ps = ensureIds({ t: 'S', items });
-      const tp = tapOf(A); if (tp) ps.tap = tp;
-      box.pinNets[target.pin] = ps;
-      if (box.pins) delete box.pins[target.pin];
-      return true;
+    const p = findParent(root, brId);
+    if (!p || !p.branchOf || !p.branch.open || !p.branch.items.length) return false;
+    if (insideOf(p.branch, target.pinOf || target.s)) return false;
+    const A = { s: p.parentSeries.id, i: p.parIndex }, prefer = A.s;
+    const T = target.pinOf ? null : { s: target.s, i: target.i };
+    const { items, prev } = takeBranch(root, p, T ? [A, T] : [A]);
+    if (T) { delete p.branch.open; return putLinked(root, linkPoints(root, A, T, items, prefer), prev); }
+    const box = findNode(root, target.pinOf);
+    if (!box || box.t !== 'B') return false;
+    const src = tapPoint(root, box.id, A);
+    if (src === undefined) return false;
+    const ex = box.pinNets && box.pinNets[target.pin];
+    if (ex && ex.items.length) {
+      const nn = netNodes(root);
+      if (nn.at({ s: ex.id, i: 0 }) !== nn.at(A)) return false;
+      return putLinked(root, linkPoints(root, { s: ex.id, i: 0 }, { s: ex.id, i: ex.items.length }, items, ex.id), null);
     }
-    let T = { s: target.s, i: target.i };
-    if (unwrapped && T.s === top.id) T = { s: parent.id, i: k + T.i };
-    if (T.s === A.s && T.i > A.i) return !!branchBetween(root, A.s, A.i, T.i, () => items);
-    // bemenet-logika egy pontja, azonos forrással
-    const tp = findParent(root, T.s);
-    if (tp && tp.pinOf && T.i > 0 && sameSource(root, tp.pinSeries.tap, tapOf(A))) return !!branchBetween(root, T.s, 0, T.i, () => items);
-    return false;
+    const ps = ensureIds({ t: 'S', items });
+    if (src) ps.tap = src;
+    box.pinNets = box.pinNets || {};
+    box.pinNets[target.pin] = ps;
+    if (box.pins) delete box.pins[target.pin];
+    return true;
   }
-  // Meglévő ág elejének (side 'L') vagy végének ('R') áthelyezése egy másik pontra:
-  // a szülő sor egy pontjára → az ág kiterjed; a felső ág egy belső pontjára → az ág rövidül.
-  function moveBranchEnd(root, parId, side, seriesId, index) {
-    const pp = findParent(root, parId);
-    if (!pp || !pp.series) return false;
-    const parent = pp.series, k = pp.index, par = parent.items[k];
-    if (!par || par.t !== 'P') return false;
-    const top = par.branches[0];
-    if (side === 'R') {
-      if (seriesId === parent.id && index > k + 1) {
-        const mv = parent.items.splice(k + 1, index - k - 1);
-        top.items.push(...mv);
-        return true;
-      }
-      if (seriesId === top.id && index > 0 && index < top.items.length) {
-        const mv = top.items.splice(index);
-        parent.items.splice(k + 1, 0, ...mv);
-        return true;
-      }
-    } else {
-      if (seriesId === parent.id && index < k) {
-        const mv = parent.items.splice(index, k - index);
-        top.items.unshift(...mv);
-        return true;
-      }
-      if (seriesId === top.id && index > 0 && index < top.items.length) {
-        const mv = top.items.splice(0, index);
-        parent.items.splice(k, 0, ...mv);
-        return true;
-      }
-    }
-    return false;
+  // Zárt ág elejének (side 'L') vagy végének ('R') áthelyezése egy másik pontra; a többi ág a helyén marad
+  function moveBranchEnd(root, brId, side, target) {
+    const p = findParent(root, brId);
+    if (!p || !p.branchOf || p.branch.open || p.branchOf.branches.filter((b) => !b.open).length < 2) return false;
+    if (insideOf(p.branch, target.s)) return false;
+    const ser = p.parentSeries.id, k = p.parIndex;
+    const fix = { s: ser, i: side === 'R' ? k : k + 1 }, T = { s: target.s, i: target.i };
+    const { items, prev } = takeBranch(root, p, [fix, T]);
+    return putLinked(root, side === 'R' ? linkPoints(root, fix, T, items, ser) : linkPoints(root, T, fix, items, ser), prev);
+  }
+  // Ág végének lekötése: újra nyitott leágazás lesz (TIA: a bekötő vezeték törlése)
+  function detachBranchEnd(root, brId) {
+    const p = findParent(root, brId);
+    if (!p || !p.branchOf || p.branch.open || p.branchOf.branches.filter((b) => !b.open).length < 2) return false;
+    p.branch.open = true;
+    normalize(root);
+    return true;
+  }
+  // Új áramút a bal sínről (elem ejtése a sínre): üres hálózatban a fő sorba kerül, különben alatta új, nyitott végű ág
+  function addRung(root, els) {
+    els.forEach(ensureIds);
+    if (!root.items.length) { root.items.push(...els); return els; }
+    openBranchAt(root, root.id, 0).br.items.push(...els);
+    normalize(root);
+    return els;
   }
 
   // Új azonosítók egy másolt részfának (sorok, ágak, doboz-bemenetek logikája is)
@@ -5997,15 +6072,7 @@
       p.tags = p.tags.filter((t) => !(t.name && dbVars.has(String(t.name).toLowerCase())));
       if (fixed || before !== p.tags.length) Object.defineProperty(p, 'dbRefsFixed', { value: fixed + (before - p.tags.length), enumerable: false, configurable: true });
     }
-    // bemenet-forráspontok követése: a pont az „after” elem mögött van (beszúrás/törlés után is ugyanott marad)
-    for (const b of p.blocks) for (const nw of b.networks || []) if (nw.root) walk(nw.root, (el) => {
-      for (const [, ps] of pinSeriesList(el)) if (ps.tap && ps.tap.after !== undefined) {
-        const ser = ps.tap.s === nw.root.id ? nw.root : findNode(nw.root, ps.tap.s);
-        if (!ser || ser.t !== 'S') continue;
-        if (ps.tap.after === null) ps.tap.i = 0;
-        else { const ix = ser.items.findIndex((x) => x.id === ps.tap.after); if (ix >= 0) ps.tap.i = ix + 1; }
-      }
-    });
+    for (const b of p.blocks) for (const nw of b.networks || []) if (nw.root) syncTaps(nw.root);
     // Régi, módosítatlan alapkiosztás cseréje az aktuálisra (pl. C6 SuperMini: 0.2.1-ig GPIO21-23 is kellett)
     const prof = p.device && PROFILES[p.device.profile];
     if (prof && prof.legacyPins && Array.isArray(p.device.pins)) {
@@ -7474,7 +7541,7 @@
     SPACES, isFictive, fictiveOf, SIM_CPU, SIM_MODULES, isVirtual, maxImageOf, syncRack, addModule, growRack, rackProblems, setCpu,
     PROFILES, DEVICE_CATALOG, catalogPlc, cpuOf, catalogOf, hasRs485, hasEth, COMM_LOAD, commLoadOf, singleCore, ethPinsOf, ethOnDevice, extFw, extOffered, isRaw, isMcp, mcpChName, EXT_MODULES, EXT_PINS, ETH_LINES, MCP_LAYOUTS, busPinsOf, extsOf, extPlan, addExt, removeExt, mcpRows, dropRawExts, defaultPins, rtuUsed, catalogPins, pinsOutdated, pfailPinOf, COMM_PAIR, pinRemap, applyPinRemap, createPlc, createSolution, isSolution, toSolution, normalizeSolution, hostNameFor, plcsOf, uniqueDeviceName, checkSolution, TDD_FORMAT, TDD_TYPES, TDD_FUNCS, TDD_CATEGORIES, BUILTIN_TDD, validateTdd, tddRequests, tddIoSize, findTdd, fieldDevicesOf, fieldPointAddrs, fieldStatusAddrs, plcContext, usedIoBytes, assignFieldAddrs, assignScaleAddr, autoScaleAddrs, autoAddrs, freeSysByte, sysTagDefs, setSysTagsOf, isSysTag, scaleAreaFree, programMBytes, crossRefs, assignmentList, fieldScaleOf, fieldScaledPoints, createFieldDevice, fieldDeviceTags, modbusFrameHex, PANEL_MODELS, PANEL_CONNS, panelsOf, panelWdMs, createPanel, panelTags, assignPanelAddr, panelAddrFree, compilePanel, normalizePanelHmi, panelHmiProject, copyHmi, PIN_KIND, AIX_MODES, i2cPinsOf, MB_BAUDS, MB_FORMATS, MB_FUNCS, MB_DEFAULT_PINS, modbusDefaults, mbStatusText, mbIsWrite, INPUT_FILTERS, DEFAULT_FILTER, filterIndex, MAX_TRACE,
     parseTime, formatTime, isBareDuration, parseAddress, parseOperand, parseVarType, arrayTypeText, arrayElemAddr, ARRAY_MAX, splitArrayValues, setArrayValue, buildSymbols, boxOperandPins, boxDefOf, varPinCount, varPinIndex, insertVarPin, removeVarPin, parseCalc, SWITCH_CMPS, TIMER_KINDS, instMember,
-    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
+    newId, ensureIds, pinSeriesList, logicPins, findParent, findNode, walk, normalize, insertAfter, insertAt, removeNode, wrapParallel, branchBetween, openBranchAt, closeOpenBranch, moveBranchEnd, detachBranchEnd, addRung, linkPoints, netNodes, tapPoint, validTapPoint, repairTaps, makeTap, reIdTree, moveItems, coverItems, removeBranch, cloneTree,
     isOutput, isInlineBox, isLogicLeaf, newNetwork, createProject,
     OB_KINDS, obKindOf, obStartInfo, obCycleOf, obPrioOf, hwEventsOf,
     SYS_INST_NAMES, sysInstSt, sysInstTypeFor, sysInstKind, sysInstFits,
