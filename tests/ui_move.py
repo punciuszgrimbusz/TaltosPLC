@@ -64,13 +64,13 @@ with sync_playwright() as p:
     ok(len(ops(pg, 1)) == 5 and ops(pg, 1)[4] == '=', 'tekercs a kijelölt pontra (párhuzamos kimenet helyett a sor végére): %s' % ops(pg, 1))
     pg.locator(N).screenshot(path=f'{out}/move_02.png')
 
-    # 5b. beszúrási jel: kijelölt pontnál kék „ide” jel + állapotsor
+    # 5b. beszúrási jel: kijelölt pontnál zöld jel + állapotsor
     pg.locator(f'{N} [data-slot="{root()}|1"]:not(.rail-slot)').click(); pg.wait_for_timeout(250)
-    ok(pg.locator(f'{N} .pick-mark').count() == 1, 'kijelölt pont: látható „ide” jel')
+    ok(pg.locator(f'{N} .sv.picked').count() == 1, 'kijelölt pont: látható zöld jel')
     ok('Beszúrás' in pg.inner_text('#status'), 'állapotsor jelzi a beszúrási pontot')
     pg.mouse.move(5, 5); pg.locator(N).screenshot(path=f'{out}/move_04_ide.png')
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
-    ok(pg.locator(f'{N} .pick-mark').count() == 0, 'Esc: beszúrási pont megszüntetve')
+    ok(pg.locator(f'{N} .sv.picked').count() == 0, 'Esc: beszúrási pont megszüntetve')
     # 5c. lasszó: üres helyről húzott téglalap az első két elem köré
     bb = pg.locator(f'{N} .net-body').bounding_box()
     e1 = pg.locator(f'{N} .elem-bg').nth(0).bounding_box(); e2 = pg.locator(f'{N} .elem-bg').nth(1).bounding_box()
@@ -85,9 +85,9 @@ with sync_playwright() as p:
     pg.keyboard.press('Control+v'); pg.wait_for_timeout(300)
     ok(len(ops(pg, 1)) == before + 2, 'a kijelölt 2 elem beillesztve a kijelölt pontra')
 
-    # 5d. új leágazásnál is megjelenik az „ide” jel, és a Shift+F2 oda szúr be
+    # 5d. új leágazásnál is megjelenik az zöld jel, és a Shift+F2 oda szúr be
     pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{N} [data-slot="{root()}|1"]:not(.rail-slot)'), force=True); pg.wait_for_timeout(400)
-    ok(pg.locator(f'{N} .pick-mark').count() == 1, 'új leágazás: „ide” jel az üres helyén')
+    ok(pg.locator(f'{N} .sv.picked').count() == 1, 'új leágazás: zöld jel az üres helyén')
     pg.locator(N).screenshot(path=f'{out}/move_05_leagazas_ide.png')
     pg.mouse.move(5, 5); pg.keyboard.press('Shift+F2'); pg.wait_for_timeout(400)
     brs = pg.evaluate('''() => { const r = window.TaltosStudio.S.project.blocks[0].networks[1].root; const o = []; r.items.forEach((x) => { if (x.t === 'P') x.branches.forEach((b) => { if (b.open) o.push(b.items.length); }); }); return o; }''')

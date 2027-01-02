@@ -437,21 +437,27 @@ body.branching, body.branching * { cursor: crosshair !important; }
 .sysbits { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding-left: 24px; }
 .sysbits code { font-family: var(--mono); color: var(--text); }
 
-/* kijelölt csomópont (célzott beszúrás / beillesztés) */
-.net-svg .slot.picked { fill: rgba(47,123,234,.35); stroke: var(--sel); stroke-width: 1.5; }
-/* elem húzása: az elem képe és a felirat a mutató mellett */
+/* beszúrási pontok nyugalomban: a vonalra mutatva látszanak, a kijelölt megmarad (célzott beszúrás / beillesztés) */
+.net-svg .slot:not(.rail-slot), .net-svg .empty-slot { cursor: pointer; }
+.net-svg .sv.hov { opacity: .75; }
+.net-svg .sv.hov .sv-b, .net-svg .sv.picked .sv-b { visibility: hidden; }
+.net-svg .sv.picked { opacity: 1; }
+.net-svg .sv.picked .sv-e { stroke: #2fb344; stroke-width: 6; }
+.net-svg.fbd .slot.picked { fill: rgba(47,123,234,.35); stroke: var(--sel); stroke-width: 1.5; }
+/* elem húzása: felirat a mutató mellett, az előnézet a létrán belül (az eredeti rajz átlátszóan a helyén marad) */
+.net-body.previewing { position: relative; }
+.net-body.previewing > .net-svg:not(.ghost-net) { opacity: 0; }
+.ghost-net, .ghost-net * { pointer-events: none !important; }
+.ghost-net { position: absolute; }
+body.dragging .ghost-net .sv { opacity: 0; }
+.net-svg .ghost-el > .elem-bg { fill: rgba(47,179,68,.14); stroke: #2fb344; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.net-svg .ghost-el .w, .net-svg .ghost-el .sym, .net-svg .ghost-el .box-r, .net-svg .ghost-el .pin { stroke: #2fb344; }
+.net-svg circle.ghost-el { fill: #2fb344; stroke: #2fb344; }
 .drag-prev { position: fixed; z-index: 2000; pointer-events: none; opacity: .92; }
-.drag-prev svg { display: block; background: var(--panel); border: 1px solid #2fb344; border-radius: 5px; margin-bottom: 4px; }
 .drag-prev .drag-ghost { position: static; display: inline-block; background: #23843a; }
-.drag-prev.no svg { border-color: var(--err); opacity: .55; }
 .drag-prev.no .drag-ghost { background: var(--err); }
 .drag-ghost { position: fixed; z-index: 2000; pointer-events: none; padding: 3px 8px; border-radius: 5px; background: var(--sel); color: #fff; font-size: 12px; box-shadow: 0 4px 12px var(--shadow); }
 
-.net-svg .pick-mark line { stroke: var(--sel); stroke-width: 3; }
-.net-svg .pick-mark path { fill: var(--sel); }
-.net-svg .pick-t { font-size: 10px; font-weight: 700; fill: var(--sel); }
-@keyframes pickblink { 50% { opacity: .35; } }
-.net-svg .pick-mark { animation: pickblink 1s steps(2) infinite; pointer-events: none; }
 .lasso { position: fixed; z-index: 1500; border: 1.5px dashed var(--sel); background: rgba(47,123,234,.08); pointer-events: none; }
 
 .net-svg .op-auto-t { font-size: 10px; fill: var(--muted); font-style: italic; opacity: .7; }
