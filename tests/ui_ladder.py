@@ -150,6 +150,21 @@ with sync_playwright() as p:
     # változó húzása a blokk-interfészből
     if not pg.locator('tr[data-if="Temp:0"]').is_visible(): pg.locator('.iface .tw, .iface button').first.click(); pg.wait_for_timeout(150)
     drag(box('tr[data-if="Temp:0"] td.num'), box('.network[data-net="0"] [data-op]')); ok('#Seged' in tree(), 'változó húzása az operandus helyére: ' + tree())
+    # --- 7. Enter: ugrás a következő üres kötelező operandusra; részletnézet a projektfa alatt ---
+    put("[C(''), C('%I0.1'), C(''), O('')]")
+    pg.locator('.network[data-net="0"] [data-op].op-missing').first.click(); pg.wait_for_timeout(100)
+    ins = lambda: pg.locator('.op-editor').count()
+    pg.keyboard.type('%I0.0'); pg.keyboard.press('Enter'); pg.wait_for_timeout(200); pg.keyboard.type('%I0.2'); pg.keyboard.press('Enter'); pg.wait_for_timeout(200)
+    ok(tree() == 'I0.0 I0.1 I0.2 =?' and ins() == 1, 'Enter: a kitöltött operandust átugorva a következő üresre lép: ' + tree())
+    pg.keyboard.press('Enter'); pg.wait_for_timeout(250); ok(tree() == 'I0.0 I0.1 I0.2 =?' and ins() == 0, 'üres mezőn az Enter bezár, nem tölt ki semmit')
+    pg.locator('.network[data-net="0"] [data-op].op-missing').first.click(); pg.keyboard.type('%Q0.0'); pg.keyboard.press('Enter'); pg.wait_for_timeout(250)
+    ok(tree() == 'I0.0 I0.1 I0.2 =Q0.0' and ins() == 0, 'az utolsó után nem nyílik újabb mező')
+    pg.evaluate('''() => { window.TaltosStudio.mutate(() => { window.TaltosStudio.S.project.tags.push({ name: 'Inditas', type: 'Bool', addr: '%I0.5', comment: '' }); }); window.TaltosStudio.renderAll(); }'''); pg.wait_for_timeout(150)
+    drag(box('#detail [data-dv=\'"Inditas"\']'), box('.network[data-net="0"] [data-op]'), lambda: pg.screenshot(path=out + '/ladder_reszletnezet.png'))
+    ok(tree().startswith('"Inditas" I0.1'), 'PLC-változó a részletnézetből az operandus helyére: ' + tree())
+    pg.select_option('#dv-src', 'Data_block_1'); pg.wait_for_timeout(100); drag(box('#detail .dv-row:has-text("STOP")'), box('.network[data-net="0"] [data-op] >> nth=1'))
+    ok('"Data_block_1".STOP' in tree(), 'adatblokk eleme a részletnézetből: ' + tree())
+    pg.click('#dv-tog'); ok(pg.locator('.dv-row').count() == 0, 'a részletnézet összecsukható'); pg.click('#dv-tog')
     b.close()
 
 ok(not errors, 'nincs JS-hiba ' + str(errors))
