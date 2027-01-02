@@ -1743,4 +1743,11 @@ test('Vezetékes Ethernet a programképben (ETH1, fw 0.16.0)', () => {
   // nem létező láb
   { const [s, p] = mk('esp32-devkit'); T.addExt(s, p, 'eth'); p.device.w5500.mosi = 34; assert.ok(comp(s, p).errors.some((e) => /MOSI/.test(e.msg))); }
 });
+test('A webes Studio címét a firmware is elfogadja (CORS), a régi, felszabadult név sehol sem maradt', () => {
+  const fs = require('fs'), path = require('path'), rd = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const ui = rd('app/src/ui.js'), net = rd('firmware/TaltosPLC_Runtime/tplc_net.h'), old = 'punciusz' + 'grimbusz';
+  const origin = new URL(/FW_ONLINE = '([^']+)'/.exec(ui)[1]).origin;
+  assert.ok(net.includes(`!strcmp(o, "${origin}")`), origin);
+  for (const f of ['app/src/ui.js', 'firmware/TaltosPLC_Runtime/tplc_net.h', 'desktop/gyar-main.js', 'launcher/OLVASS_EL.txt', 'README.md', 'factory/README.md']) assert.ok(!rd(f).includes(old), f);
+});
 console.log(`\n${passed} teszt sikeres` + (process.exitCode ? ', VAN HIBA!' : '.'));

@@ -2,7 +2,7 @@
 const { app, BrowserWindow, ipcMain, Menu, shell, dialog } = require('electron');
 const path = require('path'), fs = require('fs');
 const { createBridge } = require('./bridge');
-const RELEASES = 'https://github.com/punciuszgrimbusz/TaltosPLC/releases/latest';
+const RELEASES = 'https://github.com/TaltosMuvek/TaltosPLC/releases/latest';
 let win = null, bridge = null, ready = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();

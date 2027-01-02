@@ -99,7 +99,7 @@ inline bool fromHex(const char *s, size_t nBytes, uint8_t *out) {
 // A Studio oldalai, amelyek bekapcsolt mérnöki hozzáféréskor (CORS) olvashatják az API válaszait: a GitHub Pages-en futó webes
 // változat, az asztali alkalmazás (file:// → „null” vagy „file://”) és a helyi fejlesztői kiszolgáló. Más weboldal nem.
 inline bool corsOk(const char *o) {
-  if (!strcmp(o, "https://punciuszgrimbusz.github.io") || !strcmp(o, "null") || !strcmp(o, "file://")) return true;
+  if (!strcmp(o, "https://taltosmuvek.github.io") || !strcmp(o, "null") || !strcmp(o, "file://")) return true;
   static const char *loc[] = { "http://localhost", "http://127.0.0.1" };
   for (const char *p : loc) {
     size_t l = strlen(p);
