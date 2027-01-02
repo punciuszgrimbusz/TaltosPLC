@@ -65,7 +65,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .panel-h { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; font-weight: 600; background: var(--panel2); border-bottom: 1px solid var(--line); color: var(--heading); text-transform: none; flex: none; }
 .panel-h .sp { flex: 1; }
 #tree { grid-area: tree; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-#tree .body { overflow: auto; padding: 6px 0; flex: 1; }
+#tree .body { overflow: auto; padding: 6px 0; flex: 1; min-height: 0; }
+#detail { flex: 0 1 30%; min-height: 96px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+#detail.shut { flex: none; min-height: 0; }
+#detail select { max-width: 55%; min-width: 0; font-size: 12px; padding: 1px 4px; }
+.dv-tog { border: 0; background: none; color: inherit; font: inherit; font-weight: 600; padding: 0; cursor: pointer; white-space: nowrap; }
+.dv-list { overflow: auto; flex: 1; min-height: 0; padding: 4px 0; }
+.dv-list .hint { padding: 4px 10px; }
+.dv-row { display: flex; gap: 8px; padding: 2px 10px; font-size: 12px; cursor: grab; user-select: none; }
+.dv-row:hover { background: var(--panel2); }
+.dv-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dv-t, .dv-a { color: var(--muted); flex: none; }
 .ti { display: flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; user-select: none; }
 .ti:hover { background: var(--panel2); }
 .ti.on { background: var(--sel-bg); }

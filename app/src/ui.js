@@ -646,6 +646,32 @@
       ] }),
     );
     tr.append(h('div', { class: 'panel-h' }, 'Projektnavigátor'), body);
+    if (S.project) tr.append(detailView());
+  }
+  // Részletnézet a projektfa alatt (0.33.1): a PLC-változók vagy egy adatblokk elemei, innen húzhatók a létra operandus-helyére,
+  // mert a változótábla és a program nem látszik egyszerre. A legutóbb megnyitott változótáblát / adatblokkot követi.
+  const DV_KEY = 'taltosplc.detail.v1';
+  let dvOpen = true, dvSeen = '';
+  try { dvOpen = localStorage.getItem(DV_KEY) !== '0'; } catch (e) { /* */ }
+  function toggleDetail() {
+    dvOpen = !dvOpen;
+    try { localStorage.setItem(DV_KEY, dvOpen ? '1' : '0'); } catch (e) { /* */ }
+    renderTree();
+  }
+  function detailView() {
+    const all = operandCandidates(), dbs = [...new Set(all.filter((c) => c.group === 2).map((c) => c.db))], cur = activeBlock();
+    const seen = S.project.id + (S.active || '');
+    if (seen !== dvSeen) { dvSeen = seen; if (S.active === 'tags') S.dvDb = ''; else if (cur && cur.type === 'DB') S.dvDb = cur.name; }
+    const db = dbs.includes(S.dvDb) ? S.dvDb : '';
+    const rows = !dvOpen ? [] : all.filter((c) => (db ? c.group === 2 && c.db === db : c.group === 1)).slice(0, 500);
+    const src = h('select', { id: 'dv-src', title: 'Mit mutasson a részletnézet?', onchange: (e) => { S.dvDb = e.target.value; renderTree(); } },
+      h('option', { value: '', selected: !db }, 'PLC-változók'), dbs.map((d) => h('option', { value: d, selected: d === db }, d)));
+    const row = (c) => h('div', { class: 'dv-row', 'data-dv': c.text, draggable: 'true', title: `${c.text} · ${c.type} ${c.detail}${c.comment ? ' – ' + c.comment : ''} (húzd egy operandus helyére)`,
+      ondragstart: (e) => startOpDrag(e, c.text), ondragend: endDrag },
+    h('span', { class: 'dv-n' }, c.name), h('span', { class: 'dv-t' }, c.type), h('span', { class: 'dv-a' }, /^%/.test(c.detail) ? c.detail : ''));
+    return h('div', { id: 'detail', class: dvOpen ? '' : 'shut' },
+      h('div', { class: 'panel-h' }, h('button', { class: 'dv-tog', id: 'dv-tog', title: dvOpen ? 'Összecsukás' : 'Kinyitás', onclick: toggleDetail }, (dvOpen ? '▾' : '▸') + ' Részletnézet'), h('span', { class: 'sp' }), dvOpen ? src : null),
+      dvOpen ? h('div', { class: 'dv-list' }, rows.length ? rows.map(row) : h('div', { class: 'hint' }, 'Még nincs változó.')) : null);
   }
 
   // ---------------- Fülek ----------------
@@ -2332,10 +2358,10 @@
       Object.assign(box.style, { left: Math.max(4, Math.min(r.left, window.innerWidth - 424)) + 'px', top: below ? (r.bottom + 2) + 'px' : '', bottom: below ? '' : (window.innerHeight - r.top + 2) + 'px' });
     };
     const groupName = ['Lokális (blokk-interfész)', 'PLC-változók', 'Adatblokkok'];
-    const pick = (it, move) => {
+    const pick = (it, move, enter) => {
       if (it.folder) { input.value = `"${it.folder}".`; input.focus(); const n = input.value.length; input.setSelectionRange(n, n); refresh(false); return; }
       if (it.back) { input.value = ''; input.focus(); refresh(true); return; }
-      close(); opts.onPick(it.text, move);
+      close(); opts.onPick(it.text, move, enter);
     };
     const render = () => {
       box.innerHTML = '';
@@ -2416,7 +2442,7 @@
       else if (e.key === 'ArrowUp') { hi = Math.max(0, hi - 1); render(); }
       else if (e.key === 'ArrowRight' && cur && cur.folder && atEnd) pick(cur, 0);
       else if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && /^"[^"]+"\.$/.test(input.value.trim()) && atEnd) { input.value = ''; refresh(true); }
-      else if ((e.key === 'Enter' || e.key === 'Tab') && hi >= 0 && cur) pick(cur, e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : 0);
+      else if ((e.key === 'Enter' || e.key === 'Tab') && hi >= 0 && cur) pick(cur, e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : 0, e.key === 'Enter');
       else if (e.key === 'Escape') { close(); }
       else return;
       e.preventDefault(); e.stopImmediatePropagation();
@@ -2495,7 +2521,8 @@
     opEd = { input, ni, key, id, field };
     input.focus(); input.select();
     let done = false;
-    const commit = (move) => {
+    // move: Tab / Shift+Tab; next: Enter – kitöltött mező után a hálózat következő üres kötelező operandusára ugrik
+    const commit = (move, next) => {
       if (done) return; done = true;
       const v = normalizeOperand(input.value, field);
       const old = fieldGet(el, field);
@@ -2512,13 +2539,17 @@
         const i = keys.indexOf(key);
         const nk = keys[i + (move > 0 ? 1 : -1)];
         if (nk) { const nEl = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(nk)}"]`); if (nEl) startOpEdit(ni, nk, nEl); }
+      } else if (next && v && v !== old && !$('.modal')) {
+        const all = $$(`#editor .network[data-net="${ni}"] [data-op]`), i = all.findIndex((x) => x.dataset.op === key);
+        const n = i < 0 ? null : all.find((x, j) => j > i && x.classList.contains('op-missing'));
+        if (n) { S.sel = { net: ni, ids: [splitKey(n.dataset.op)[0]] }; markSelection(); startOpEdit(ni, n.dataset.op, n); }
       }
     };
     // GET/PUT: a helyi terület (RD_1 / SD_1) bármilyen típusú változó lehet – ugyanaz a lenyíló lista, mint a többi lábnál;
     // a távoli ADDR_1 a partner címe, ahhoz a saját változóink nem ajánlhatók (mint az iparban)
     const ptrLocal = el.t === 'B' && field.startsWith('pin:') && /^(RD|SD)_\d+$/.test(field.slice(4)) && boxDefOf(el).remote;
     if (!plainField(field) && expectedType(el, field) !== null || field === 'op' || ptrLocal) {
-      const sg = attachSuggest(input, { want: expectedType(el, field), openNow: !input.value, onPick: (text, move) => { input.value = text; commit(move); } });
+      const sg = attachSuggest(input, { want: expectedType(el, field), openNow: !input.value, onPick: (text, move, enter) => { input.value = text; commit(move, enter); } });
       // TIA-szerű lenyíló gomb a mező jobb szélén: a változók listája (felül a PLC-változók, alattuk az adatblokkok)
       const dd = h('button', { class: 'op-dd', tabindex: '-1', title: 'Változók listája (Le nyíl)', html: triSvg(true),
         onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); input.focus(); sg.toggle(); } });
@@ -2527,7 +2558,7 @@
       opEd.dd = dd; input._dd = dd;
     }
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); commit(0); }
+      if (e.key === 'Enter') { e.preventDefault(); commit(0, true); }
       else if (e.key === 'Escape') { done = true; closeOpEditor(); }
       else if (e.key === 'Tab') { e.preventDefault(); commit(e.shiftKey ? -1 : 1); }
       e.stopPropagation();
@@ -3314,7 +3345,10 @@
   }
   function editFirst(ni, el, text) {
     const k = firstEditKey(el);
-    if (k) setTimeout(() => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(el.id + '|' + k)}"]`); if (a) { startOpEdit(ni, el.id + '|' + k, a); if (text && opEd) { opEd.input.value = text; opEd.input.dispatchEvent(new Event('input', { bubbles: true })); } } }, text ? 0 : 30);
+    if (!k) return;
+    const open = () => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(el.id + '|' + k)}"]`); if (a) { startOpEdit(ni, el.id + '|' + k, a); if (text && opEd) { opEd.input.value = text; opEd.input.dispatchEvent(new Event('input', { bubbles: true })); } } };
+    // gépeléskor azonnal: a késleltetett megnyitás alatt érkező leütések elvesznének
+    if (text) open(); else setTimeout(open, 30);
   }
   // Ág zárása billentyűvel / menüből: a kijelölt elem utáni pontra, különben a leágazás végéhez legközelebbi, fölötte lévő pontra
   function closeBranchCmd() {
@@ -8985,7 +9019,7 @@
   function shortcutsHelp() {
     const k = [['F9', 'Záróérintkező / ÉS bemenet'], ['F10', 'Nyitóérintkező / negált bemenet'], ['Shift+F7', 'Tekercs / hozzárendelés'], ['F8', 'Üres doboz (utasítás kiválasztása)'], ['Shift+F8', 'Ág nyitása a kijelölt elem után (LAD) / VAGY a kijelölés köré (FBD)'], ['Shift+F9', 'Ág zárása (bekötése)'], ['Nyilak, Home, End', 'Lépkedés az elemek között'], ['Enter vagy gépelés', 'A kijelölt elem operandusának beírása'], ['Húzás két pont között', 'Új párhuzamos ág (LAD)'], ['Húzás az ág elején / végén', 'Az ág átkötése egy zölddel jelölt pontra'], ['Ejtés a bal sínre', 'Új áramút a hálózatban'], ['Esc húzás közben', 'A húzás elvetése'], ['Érintkező a doboz bemenetére', 'Logika a doboz R / R1 / S1 … bemenete elé'],
       ['Del', 'Kijelölt elem / üres hálózat törlése'], ['Ctrl+A', 'A hálózat összes eleme'], ['Ctrl+X', 'Kivágás'], ['Ctrl+C / Ctrl+V', 'Elem vagy hálózat másolása / beillesztése'], ['Ctrl+Z / Ctrl+Y', 'Visszavonás / újra'], ['Ctrl+S', 'Mentés'], ['Ctrl+O', 'Megnyitás'],
-      ['Ctrl+B', 'Fordítás'], ['F11', 'Kereszthivatkozások (a kijelölt operandusra)'], ['Ctrl+L', 'Letöltés'], ['Ctrl+K', 'Online kapcsolat'], ['Ctrl+M', 'Megfigyelés be/ki'], ['Ctrl+E', 'Kapcsolgatás kattintással be/ki'], ['Jobb klikk', 'Típus cseréje, adattípus, műveletek'], ['Tab', 'Operandus-szerkesztésnél: következő operandus'], ['Shift+kattintás', 'Több elem kijelölése']];
+      ['Ctrl+B', 'Fordítás'], ['F11', 'Kereszthivatkozások (a kijelölt operandusra)'], ['Ctrl+L', 'Letöltés'], ['Ctrl+K', 'Online kapcsolat'], ['Ctrl+M', 'Megfigyelés be/ki'], ['Ctrl+E', 'Kapcsolgatás kattintással be/ki'], ['Jobb klikk', 'Típus cseréje, adattípus, műveletek'], ['Tab', 'Operandus-szerkesztésnél: következő operandus'], ['Enter', 'Operandus-szerkesztésnél: rögzítés, ugrás a következő üres operandusra'], ['Shift+kattintás', 'Több elem kijelölése']];
     modal('Gyorsbillentyűk', h('div', { class: 'kbd-list' }, k.flatMap(([a, b]) => [h('kbd', {}, a), h('span', {}, b)])), [{ label: 'Bezárás', value: 1, cls: 'pri' }]);
   }
   function gettingStarted() {
