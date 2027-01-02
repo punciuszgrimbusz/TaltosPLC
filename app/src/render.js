@@ -279,15 +279,18 @@
     s.items.forEach((it, i) => {
       if (it.t !== 'B' || !it.pinNets || i === 0) return;
       let start = i;
-      for (const [, ps] of T.pinSeriesList(it)) {
+      // room: ennyi hely van a láb logikájának a forrása és a doboz helye között (az előtte álló elemek alatt)
+      const room = {};
+      for (const [pin, ps] of T.pinSeriesList(it)) {
         if (!ps.items.length) continue;
-        if (!ps.tap || (ps.tap.s === ctx.rootId && ps.tap.i === 0)) start = 0;
-        else if (ps.tap.s === s.id) start = Math.min(start, ps.tap.i);
-        else start = 0;
+        const from = ps.tap && ps.tap.s === s.id ? Math.min(i, ps.tap.i) : 0;
+        start = Math.min(start, from);
+        room[pin] = items.slice(from, i).reduce((a, q) => a + q.w, 0);
       }
+      if (start === i) return;
       let below = 0;
       for (let k = start; k < i; k++) below = Math.max(below, items[k].h - items[k].ry);
-      if (below > 26) items[i] = layoutBoxLad(it, ctx, { clearBelow: below });
+      items[i] = layoutBoxLad(it, ctx, { clearBelow: below > 26 ? below : 0, room });
     });
     if (!items.length) {
       return { w: CELL, h: LH, ry: RY, draw(g, x, y, pw, ext) {
@@ -609,8 +612,12 @@
     const none = { w: 0, extra: 0 }, pinOf = (q) => (el.pins || {})[q.n];
     const tb = b.top ? nameBox(pinOf(b.top), ctx) : none, bb = b.bottom && pinOf(b.bottom) ? nameBox(pinOf(b.bottom), ctx) : none;
     const side = Math.ceil((Math.max(tb.w, bb.w, b.inst && el.inst ? nameW('"' + el.inst + '"') + 14 : 0) - BW) / 2);
-    const OPL = Math.ceil(Math.max(108, side, ...left.filter((p) => !p.flow).map((p) => (pinL[p.n] ? pinL[p.n].w + 36 : lw(p.n) + 22))) / (CELL / 2)) * (CELL / 2);
+    // a doboz előtti hely: a lábak feliratának, ill. a láb elé kötött logika azon részének, amely nem fér el az előző elemek alatt
+    const room = (opt && opt.room) || {}, texts = left.filter((p) => !p.flow && !pinL[p.n]).map((p) => lw(p.n) + 22);
+    const lead = Math.max(36, side, ...texts);
+    const OPL = Math.ceil(Math.max(lead, texts.length ? 108 : 0, ...Object.keys(pinL).map((n) => pinL[n].w + 36 - (room[n] || 0))) / (CELL / 2)) * (CELL / 2);
     const OPR = Math.max(24, side, ...(right.length > 1 ? [108].concat(right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)) : []));
+    const tail = Math.max(24, side, ...right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)); // a kijelölés mezőjéhez
     const top = (b.top || b.inst ? 34 : 12) + tb.extra;
     const y0 = top;
     const ry = y0 + 24 + 14;
@@ -636,7 +643,8 @@
       draw(g, x, y, pw, e) {
         const [x0, x1] = wireEnds(x, w, e);
         const gg = S('g', { class: 'elem box', 'data-id': el.id }, g);
-        selBox(gg, el, x, y + 2, w, h - 4, ctx);
+        // a kijelölés mezője a dobozt és a feliratait fogja körül, a körülötte lévő üres helyet nem
+        selBox(gg, el, x + Math.max(0, OPL - lead), y + 2, Math.min(lead, OPL) + BW + tail, h - 4, ctx);
         const bx = x + OPL, by = y + y0;
         const on = pw && pw.out;
         S('rect', { x: bx, y: by, width: BW, height: boxH, rx: 3, class: 'box-r' + (on ? ' on' : '') + (b.isCall ? ' call' : '') + (b.missing ? ' missing' : '') }, gg);
