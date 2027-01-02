@@ -485,7 +485,8 @@ FILE_* (HMI), NET_INFO, DIAG_LOG, OTA_* – a NET_SET, USERS_SET, NET_SCAN hál�
 tulajdonost, és nem nyithat új kaput). Végrehajtás a postafiókon át (`mbKind` 3, `engJob`, 15 s várakozás), a válasz a `sendFrame`
 helyett a `capBuf`-ba kerül. `/api/hello` 4. sora = `engMax` (egy kérés legnagyobb adatrésze, 4096; fw_sim-ben 1000; 0 = ki) – a
 Studio ebből választja a darabméretet (`link.chunk`). **CORS** csak bekapcsolt mérnöki hozzáféréskor és csak `/api/`-ra, eredet-fehérlista
-`tnet::corsOk` (GitHub Pages, `null`/`file://` = asztali alkalmazás, localhost), OPTIONS-előkérés kezelve. Kikapcsoláskor a munkamenetek
+`tnet::corsOk` (GitHub Pages, `null`/`file://` = asztali alkalmazás, localhost), OPTIONS-előkérés kezelve. A Pages címe `https://taltosmuvek.github.io` (fw 0.18.1-től; a GitHub-név cseréje előtti
+cím szándékosan kikerült, mert a felszabadult nevet bárki lefoglalhatja) – névváltáskor ide, a ui.js-be (`FW_ONLINE`, `REPO`, `DOC_RAW`) és az asztali Gyárba is az új név kell. Kikapcsoláskor a munkamenetek
 törlődnek. **Böngésző**: https oldalról (Pages) a `http://192.168.4.1` elérése Chrome-ban a helyi hálózat engedélyével megy
 (Local Network Access: `fetch(…, { targetAddressSpace: 'local' })` – a `link.js` `openHttp` `local` opciója); az Electron engedélykezelője
 a `local-network` engedélyt megadja. Studio: eszköztár „WiFi” gomb / PLC → „Online kapcsolat WiFin…” (Ctrl+Shift+K), `connectNet`,
@@ -1203,7 +1204,7 @@ A valódi ESP32-fordítást a GitHub Actions végzi (4 lap).
 
 ## Kiadás és terjesztés
 - Push a `main` ágra → Actions-építés (tesztek, firmware 4 lapra), majd **GitHub Pages**
-  (webes változat + `firmware/` csomag; a felhasználó ezen tesztel). Egyetlen workflow: `build.yml`.
+  (https://taltosmuvek.github.io/TaltosPLC/, a Gyár a `gyar/` alatt: webes változat + `firmware/` csomag; a felhasználó ezen tesztel). Egyetlen workflow: `build.yml`.
 - `v*` címke → GitHub Release az exe-kkel és a firmware-rel.
 - **Windows-telepítő csak külön indításra** (a felhasználó kérésére, 2026-12-29: szól, ha mehet): Actions → „Építés és tesztek” → Run workflow a `main` ágon
   (`workflow_dispatch`); a PR-eken és a main-pushnál a `windows` job kimarad, így a Windowsos próbák is csak ilyenkor futnak. Ez GitHub Release-t is ad (`v<desktop/package.json verzió>`, „Latest”; azonos verziónál a fájlok

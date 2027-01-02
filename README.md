@@ -36,11 +36,11 @@ léptetés (SHL, SHR, ROL, ROR), programvezérlés (JMP, JMPN, LABEL, RET).
 
 ## Kipróbálás böngészőben (telepítés nélkül)
 
-**https://punciuszgrimbusz.github.io/TaltosPLC/** – mindig a legfrissebb változat. Chrome-ban, Edge-ben és
+**https://taltosmuvek.github.io/TaltosPLC/** – mindig a legfrissebb változat. Chrome-ban, Edge-ben és
 Firefox 151+ alatt az ESP32-höz is tud kapcsolódni USB-n (Firefoxszal még nem teszteltük).
 
 Hibát találtál? Súgó → **Hibajelentés…** → másold ki a diagnosztikát, és nyiss egy
-[hibajelentést](https://github.com/punciuszgrimbusz/TaltosPLC/issues/new/choose).
+[hibajelentést](https://github.com/TaltosMuvek/TaltosPLC/issues/new/choose).
 
 ## Kézikönyvek
 

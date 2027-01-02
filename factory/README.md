@@ -2,7 +2,7 @@
 
 Önálló, voxeles 3D folyamatszimulátor: kis automatizált gépek építése és PLC-program kipróbálása hardver nélkül.
 
-- Webes változat: https://punciuszgrimbusz.github.io/TaltosPLC/gyar/
+- Webes változat: https://taltosmuvek.github.io/TaltosPLC/gyar/
 - Windows-alkalmazás: `TaltosGyar-telepito.exe` vagy `TaltosGyar-hordozhato.exe` a kiadások között (Releases). A telepített Studiót magától megtalálja.
 - Helyi build: `npm ci && npm run build` → `../dist/TaltosGyar.html` (egy fájl, internet nélkül is fut)
 

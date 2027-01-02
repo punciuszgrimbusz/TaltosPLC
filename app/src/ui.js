@@ -5730,6 +5730,7 @@
       items.push(h('li', {}, 'Vezetékes Ethernetnél: ég-e a kábel LED-je a modulon, és a géped IP-címe ugyanabban az alhálózatban van-e, mint a PLC-é (pl. PLC 192.168.0.1, gép 192.168.0.100, maszk 255.255.255.0)? Közvetlen kábelnél a gépnek kézzel kell fix címet adni.'));
       items.push(h('li', {}, 'Gépnévvel is mehet: ', h('code', {}, '<gépnév>.local'), ' (pl. taltos-plc-1.local).'));
       if (location.protocol === 'https:') items.push(h('li', {}, 'A böngésző engedélyt kér a ', h('b', {}, 'helyi hálózat'), ' elérésére – ezt engedélyezd. Ha korábban letiltottad: a címsor melletti lakat → Webhelybeállítások → Helyi hálózat → Engedélyezés.'));
+      if (location.origin === new URL(FW_ONLINE).origin) items.push(h('li', {}, 'A weboldal címe 2027 januárjában megváltozott: innen csak a ', h('b', {}, '0.18.1-es vagy újabb'), ' firmware-ű PLC érhető el hálózaton. Régebbinél frissítsd a firmware-t (PLC → Firmware telepítése, USB-n), vagy használd az asztali alkalmazást.'));
       items.push(h('li', {}, 'A PLC saját hálózatán nincs internet: a Studiót előbb nyisd meg (vagy használd az asztali alkalmazást), utána válts a PLC WiFi-jére.'));
     }
     return h('div', {}, h('p', {}, h('b', {}, e ? e.message : 'Hiba'), addr ? h('span', { class: 'muted' }, ` (${addr})`) : null), items.length ? h('ul', {}, items) : null);
@@ -8347,7 +8348,7 @@
   // ==================================================================
   // Firmware telepítése (beépített feltöltő, Arduino IDE nélkül)
   // ==================================================================
-  const FW_ONLINE = 'https://punciuszgrimbusz.github.io/TaltosPLC/firmware/';
+  const FW_ONLINE = 'https://taltosmuvek.github.io/TaltosPLC/firmware/';
   async function fwFetch(base, name, bin) {
     if (base === 'desktop') {
       const buf = await window.taltosDesktop.readFirmware(name);
@@ -8741,7 +8742,7 @@
         h('li', {}, h('b', {}, 'Megfigyelés'), ' (Ctrl+M) – a hálózatokban zölden látszik az áramút, a dobozok mellett az aktuális értékek.')),
       h('p', { class: 'hint' }, 'Tipp: a Projektnavigátorban a Példaprojektek között kész feladatokat találsz.')), [{ label: 'Kezdjük!', value: 1, cls: 'pri' }], { width: '620px' });
   }
-  const REPO = 'https://github.com/punciuszgrimbusz/TaltosPLC';
+  const REPO = 'https://github.com/TaltosMuvek/TaltosPLC';
   // ---------- Kézikönyvek (docs/*.md): a build beágyazza (window.TPLC_DOCS), fejlesztői módban a ../docs/-ból töltődik ----------
   // A képek a GitHubról jönnek (a beágyazott Studio kicsi marad); internet nélkül a kép helyén a felirata látszik.
   const DOCS = { prog: { file: 'Programozas_kezikonyv.md', title: 'Programozási kézikönyv – adattípusok, példányok, megszakítások, idő' }, putget: { file: 'PUT_GET_kezikonyv.md', title: 'PUT/GET kézikönyv – adatcsere két PLC között' },
@@ -8749,7 +8750,7 @@
     eszkozkomm: { file: 'Eszkozkommunikacio_kezikonyv.md', title: 'Hálózati eszközök kommunikációs leírása – regiszterek, hibakódok, saját FB' } };
   // az eszközleíró azonosítója → a kommunikációs leírás fejezete (a címsorban szereplő típusnév)
   const DEV_DOC = Object.assign({ 'xy-md02': 'XY-MD02' }, Object.fromEntries(Object.entries(T.SIM_DEVS).map(([id, k]) => [id, k.model])));
-  const DOC_RAW = 'https://raw.githubusercontent.com/punciuszgrimbusz/TaltosPLC/main/docs/';
+  const DOC_RAW = 'https://raw.githubusercontent.com/TaltosMuvek/TaltosPLC/main/docs/';
   const docSlug = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
   // egyszerű Markdown → DOM (címsor, bekezdés, lista, jelölőnégyzet, táblázat, idézet, kép, hivatkozás, kód, kiemelés)
   function mdToDom(md, onAnchor) {

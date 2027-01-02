@@ -28,4 +28,4 @@
    A program áramszünet után is megmarad, és magától RUN-ban indul.
 
 A projektet a Mentés (Ctrl+S) .taltos fájlba menti.
-Forráskód és újdonságok: https://github.com/punciuszgrimbusz/TaltosPLC
+Forráskód és újdonságok: https://github.com/TaltosMuvek/TaltosPLC
