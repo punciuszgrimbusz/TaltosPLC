@@ -41,10 +41,12 @@ with sync_playwright() as p:
     mdrag(pg, pg.locator(f'{N} .elem.contact').first, pg.locator(f'{N} [data-slot="{root()}|0"]:not(.rail-slot)'), ctrl=True)
     ok(ops(pg, 1) == ['Motor', 'TON', 'Motor', 'Lampa'], 'Ctrl-lal másolás a sor elejére: %s' % ops(pg, 1))
     # 3. áthúzás másik hálózatba (1. hálózat elejére)
+    # az 1. hálózat párhuzamos ággal kezdődik: előtte a sín van, külön pont nincs – a cél a P utáni pont
     O = '.network[data-net="0"]'
-    oroot = pg.locator(f'{O} [data-slot]').last.get_attribute('data-slot').split('|')[0]
-    mdrag(pg, pg.locator(f'{N} .elem.contact').first, pg.locator(f'{O} [data-slot="{oroot}|0"]:not(.rail-slot)'))
-    ok(ops(pg, 0)[0] == 'Motor' and ops(pg, 1) == ['TON', 'Motor', 'Lampa'], 'áthelyezés másik hálózatba')
+    oroot = pg.locator(f'{O} .rail-slot').get_attribute('data-slot').split('|')[0]
+    ok(pg.locator(f'{O} [data-slot="{oroot}|0"]:not(.rail-slot)').count() == 0, 'a sínről induló ágak előtt nincs fölösleges pont')
+    mdrag(pg, pg.locator(f'{N} .elem.contact').first, pg.locator(f'{O} [data-slot="{oroot}|1"]:not(.rail-slot)'))
+    ok(ops(pg, 0)[:2] == ['P', 'Motor'] and ops(pg, 1) == ['TON', 'Motor', 'Lampa'], 'áthelyezés másik hálózatba')
     pg.locator(N).screenshot(path=f'{out}/move_01.png')
 
     # 4. csomópont kijelölése + Ctrl+C / Ctrl+V célzottan

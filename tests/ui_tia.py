@@ -47,9 +47,9 @@ with sync_playwright() as p:
     N = f'.network[data-net="{n}"]'
     pg.locator('#cards .ci:has-text("Set/reset")').first.drag_to(pg.locator(f'{N} .empty-slot').first); pg.wait_for_timeout(300)
     pg.keyboard.type('Lampa'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
-    pg.locator('.fav').first.drag_to(pg.locator(f'{N} [data-slot]').first, force=True); pg.wait_for_timeout(400)
+    pg.locator('.fav').first.drag_to(pg.locator(f'{N} [data-slot$="|0"]:not(.rail-slot)').first, force=True); pg.wait_for_timeout(400)   # magára a sínre ejtve új áramút lenne
     pg.keyboard.type('Start'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
-    pg.locator('.fav').first.drag_to(pg.locator(f'{N} [data-slot]').nth(1), force=True); pg.wait_for_timeout(400)
+    pg.locator('.fav').first.drag_to(pg.locator(f'{N} [data-slot$="|1"]:not(.rail-slot)').first, force=True); pg.wait_for_timeout(400)
     pg.keyboard.type('Motor'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
     pg.locator('.fav').nth(1).drag_to(pg.locator(f'{N} [data-pinslot$="|R1"]').first, force=True); pg.wait_for_timeout(400)
     ok(pg.locator('.op-editor').count() == 1, 'érintkező a doboz R1 bemenete elé, szerkesztő nyitva')
@@ -87,7 +87,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
     pg.locator(f'{M} [data-op$="|pin:PV"]').first.click(); pg.wait_for_timeout(150)
     pg.keyboard.type('10'); pg.keyboard.press('Enter'); pg.wait_for_timeout(250)
-    pg.locator('.fav').first.drag_to(pg.locator(f'{M} [data-slot]').first, force=True); pg.wait_for_timeout(400)
+    pg.locator('.fav').first.drag_to(pg.locator(f'{M} [data-slot$="|0"]:not(.rail-slot)').first, force=True); pg.wait_for_timeout(400)
     pg.keyboard.type('Start'); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
     mroot = pg.locator(f'{M} [data-slot]').last.get_attribute('data-slot').split('|')[0]
     pg.locator('.fav[title^="Leágazás"]').first.drag_to(pg.locator(f'{M} [data-slot="{mroot}|0"]:not(.rail-slot)'), force=True); pg.wait_for_timeout(400)

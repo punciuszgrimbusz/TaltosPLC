@@ -700,8 +700,8 @@ Minden levélelem után `TRACE` → a megfigyelés ebből rajzolja a zöld áram
 Bool Input…; `logicPins`). Fordítás új opkód nélkül: `PUSH1 [CT_NO megcsapolás] … COIL rejtett DROP`, a doboz a rejtett
 bitet olvassa. `tap = { s: sor id, i: pont }`: a forrás a fő sor egy pontja (ott `COIL` rejtett bitbe), különben a bal sín.
 A fa-műveletek (`findNode/findParent/walk/normalize/removeNode/ensureIds`) bejárják a `pinNets`-et.
-**Ágak egérrel** (LAD): `branchBetween` (két pont közé új ág), `moveBranchEnd` (ág eleje/vége áthelyezése); a rajzon
-`data-slot` = csomópont, `data-bh` = fogantyú (`par|id|L/R`, `tap|elemId|láb`, `open|parId|ágId`), `data-pinslot` = doboz-láb ejtési hely.
+**Ágak egérrel** (LAD): `branchBetween` (két pont közé új ág), `moveBranchEnd(root, ágId, 'L'|'R', {s,i})` (egyetlen ág elejét / végét viszi át); a rajzon
+`data-slot` = kattintható csomópont, `data-bh` = fogantyú (`par|ágId|L/R`, `tap|elemId|láb`, `open|parId|ágId`), `data-pinslot` = doboz-láb ejtési hely.
 **Nyitott leágazás** (TIA „ág nyitása”): `P` ága `open: true` → fordításkor `DUP … DROP` (nem VAGY-ol vissza, csak a saját
 kimenetei hatnak); kimenet nélkül fordítási hiba. `openBranchAt` nyitja (kedvencek „Leágazás”, eszköztár, vagy egy pontból
 lefelé húzás), `closeOpenBranch` köti be: a kezdőpont utáni pontra (→ zárt ág), doboz Bool bemenetére (→ `pinNets` a
@@ -711,16 +711,24 @@ beszúrás/törlés után is a helyén marad. Érvényes: a sín vagy a doboz el
 a UI máshová nem engedi, a fordító hibát jelez, betöltéskor a `repairTaps` a sínre állítja (fordításkor szándékosan nem).
 LAD-rajz: a sorkezdő (és a sínről/megcsapolásból induló bemenet-logika eleji) `P` ágai közvetlenül a sínből/a betápláló
 vonalról indulnak (`ctx.atRail`); a bemenet-logika sora a doboz előtti elemek alá kerül (`clearBelow`); a bal sín teljes
-hossza ejtési pont (`.rail-slot`, = sor eleje). Új DB-változó alapból Bool.
+hossza ejtési pont (`.rail-slot`; 0.33.0-tól a sínre ejtett elem **új áramutat** kezd). Új DB-változó alapból Bool.
 **Elemek húzása** (0.2.5): egérrel (`startElemDrag`) egy csomópontra (`moveItems`, egymás melletti kijelölt elemek is,
 hálózatok között is; Ctrl = másolás `reIdTree`-vel) vagy doboz-bemenetre. **Csomópont kijelölése** kattintással
-(`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a Shift+F2/F3/F7; jobb klikk a ponton: helyi menü. A kijelölt pontot
+(`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a billentyűvel beszúrt elem (F9 / F10 / F8 / Shift+F7); jobb klikk a ponton: helyi menü. A kijelölt pontot
 villogó „ide” jel (`.pick-mark`) és az állapotsor mutatja, Esc megszünteti. **Lasszó**: üres helyről húzott téglalap
 (`startLasso`, Shift/Ctrl: hozzáadás); másolás/húzás a `coverItems`-szel a legmélyebb közös sor összefüggő tartományát veszi.
 Új leágazásnál az üres hely lesz a kijelölt pont. **Ág törlése** (`removeBranch`): jobb klikk az ág vonalán / pontján,
 Del üres ág kijelölt pontján; a kiürülő nyitott leágazás magától megszűnik. **Élbit** (P/N érintkező, P/N tekercs,
 M_BIT) – TIA-tól eltérően nem kötelező: üresen rejtett bit, a rajzon halvány „auto” (`memText`); FC-ben figyelmeztetés.
 Kimenet utáni érintkező / sorba kötött tekercsek: nincs figyelmeztetés (S7-1200 is engedi).
+
+### Létraszerkesztő a TIA V20 menete szerint (Studio 0.33.0 – a felhasználó kérésére, 2027-01-02)
+Kérése: a hosszú címzést ne takarja a létra vonala, a behúzás és az ágak bekötése olyan legyen, mint a TIA-ban, és ne legyen fölösleges csatlakozási mező. Forrás: a V20 súgója (docs.tia.siemens.cloud).
+**Rajz** (`render.js`): a név több sorba törik (`nameBox`, `wrapName`, legfeljebb 150 px × 4 sor), az elem szélessége és a sor magassága ehhez igazodik. Az egy pontban záródó, egymásba ágyazott párhuzamos ágak egyetlen közös függőlegesen zárnak (`seriesSlots` `ext`).
+**Csatlakozási pontok**: nyugalomban semmi sem látszik; húzás közben a `markPoints` csak a megengedett `[data-sv]` pontokat teszi zölddé (`ok`), a `nearestPoint` a legközelebbire ugrik (`hot`). Ami köthető, azt az `elemsFit` (elemek) és a `branchPred` (ágvégek) dönti el – **új szabály ide kerüljön**:
+doboz-bemenet elé csak logikai elem, SET_BF / RESET_BF / JMP / JMPN / JMP_LIST / SWITCH / RET csak az áramút végére, ág visszafelé vagy önmagába nem. A magban a `linkPoints`, `tidySeries`, `syncTaps` tartja rendben a fát; `detachBranchEnd` = a bekötés bontása (újra nyitott ág).
+**Honnan húzható**: utasításlista, kedvencek, projekt blokkjai, a felső sáv gombjai (`data-drag`), meglévő elem; a mutatónál az elem rajza az előnézet (`R.preview`), Esc elveti. A blokk-interfész sorszáma (`td.num`) a hálózat operandus-helyére húzható (`startOpDrag`). Kijelölt elem sarkában narancs háromszög = utasításcsere (`data-repl`).
+**Billentyűk**: F9 záró, F10 nyitó, F8 üres doboz, Shift+F7 tekercs, Shift+F8 ág nyitása / Shift+F9 zárása a kijelölt elem **után**, nyilak, Home / End, Enter / F2 / gépelés = operandus, Ctrl+X, Ctrl+A. A régi Shift+F2 / F3 is megy. Teszt: `tests/ui_ladder.py`, `core.test.js` (véletlen ágműveletek).
 
 ### Az alapkészlet többi létra-utasítása (Studio 0.5.8, fw 0.4.0 – a felhasználó kérésére, 2026-12-14, a V20 alapkészlete szerint)
 Új dobozok (`BOX`, id 90–141): **EXP, LN, SIN, COS, TAN, ASIN, ACOS, ATAN, FRAC** (Real, nem véges eredménynél ENO 0), **EXPT**
@@ -1189,7 +1197,7 @@ node tests/core.test.js && node tests/blocks.test.js && node tests/flasher.test.
 g++ -O2 -std=c++17 -I firmware/TaltosPLC_Runtime tests/vm_host.cpp -o tests/vm_host && node tests/cross_check.js 400
 g++ -O1 -std=gnu++17 -I tests/fw_sim -I firmware/TaltosPLC_Runtime tests/fw_sim/main.cpp -o tests/fw_sim/fw_sim && node tests/firmware_protocol.test.js
 node tools/build.js
-python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
+python3 tests/ui_smoke.py /tmp/shots && python3 tests/ui_edit.py /tmp/shots && python3 tests/ui_ladder.py /tmp/shots && python3 tests/ui_features.py /tmp/shots && python3 tests/ui_blocks.py /tmp/shots && python3 tests/ui_flash.py /tmp/shots && python3 tests/ui_tia.py /tmp/shots && python3 tests/ui_move.py /tmp/shots
 python3 tests/ui_hmi.py /tmp/shots && python3 tests/ui_hmi_web.py /tmp/shots && python3 tests/ui_netconn.py /tmp/shots && python3 tests/ui_devices.py /tmp/shots && python3 tests/ui_wifi.py /tmp/shots && python3 tests/ui_modbus.py /tmp/shots && python3 tests/ui_netview.py /tmp/shots && python3 tests/ui_define.py /tmp/shots && python3 tests/ui_hmi2.py /tmp/shots && python3 tests/ui_instr.py /tmp/shots && python3 tests/ui_arrays.py /tmp/shots && python3 tests/ui_panel.py /tmp/shots && python3 tests/ui_comm.py /tmp/shots && python3 tests/ui_remote_io.py /tmp/shots && python3 tests/ui_addr.py /tmp/shots && python3 tests/ui_io_flash.py /tmp/shots && python3 tests/ui_grid.py /tmp/shots && python3 tests/ui_layout.py /tmp/shots && python3 tests/ui_expand.py /tmp/shots && python3 tests/ui_ipcfg.py /tmp/shots && python3 tests/ui_docs.py /tmp/shots && python3 tests/ui_pgparams.py /tmp/shots && python3 tests/ui_scroll.py /tmp/shots && python3 tests/ui_xref.py /tmp/shots && python3 tests/ui_struct.py /tmp/shots && python3 tests/ui_clock.py /tmp/shots && python3 tests/ui_irq.py /tmp/shots && python3 tests/ui_inst.py /tmp/shots && python3 tests/ui_simcpu.py /tmp/shots && python3 tests/ui_simdev.py /tmp/shots && python3 tests/ui_spaces.py /tmp/shots && python3 tests/ui_devblocks.py /tmp/shots && python3 tests/ui_cols.py /tmp/shots && python3 tests/ui_ext.py /tmp/shots && python3 tests/ui_twoboards.py /tmp/shots && python3 tests/ui_tables.py /tmp/shots && python3 tests/ui_watch.py /tmp/shots && python3 tests/ui_gyarreal.py /tmp/shots
 (cd desktop && npm install) && NODE_PATH=$(npm root -g) xvfb-run -a node tests/ui_desktop.js /tmp/shots     # a két asztali alkalmazás
 g++ -O1 -std=c++17 -I firmware/TaltosPLC_Runtime -I firmware/TaltosHMI_Panel tests/panel_link.test.cpp -o tests/panel_link && tests/panel_link
