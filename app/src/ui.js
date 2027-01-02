@@ -1211,6 +1211,7 @@
     const table = h('table', { class: 'grid iface-t' },
       h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), isFB ? h('th', {}, 'Alapérték') : null, h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
       h('tbody', {}, rows));
+    sortT(table, 'if:' + b.id);
     wrap.append(table);
     if (!isRo(b)) for (const sn of secs) G.attach(table, ifaceGridSpec(b.id, sn));
     return wrap;
@@ -1358,6 +1359,7 @@
       ? h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Alapérték'), h('th', {}, 'Megfigyelt érték'))
       : h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', { class: 'off' }, 'Eltolás'), h('th', {}, 'Kezdőérték'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}));
     const table = h('table', { class: 'grid' + (db.optimized && !db.instanceOf ? ' db-opt' : '') }, h('thead', {}, hdr), h('tbody', {}, rows));
+    sortT(table, 'db:' + db.id);
     if (!db.instanceOf) head.insertBefore(G.toolbar('db:' + db.id), head.querySelector('.grow').nextSibling);
     ed.append(head, h('div', { class: 'tblwrap' }, table),
       h('div', { class: 'tblwrap hint' }, 'A kezdőértékek letöltéskor és memóriatörléskor (MRES) töltődnek be. ' + (db.optimized && !db.instanceOf
@@ -1388,6 +1390,7 @@
         h('td', { style: { padding: '0 6px', color: 'var(--muted)' } }, m.readOnly ? 'csak olvasható' : 'írható (-(PT)-, MOVE)'), h('td', { class: 'val', 'data-dbv': m.name })));
     }
     const table = h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Eltolás'), h('th', {}, 'Elérés'), h('th', {}, 'Megfigyelt érték'))), h('tbody', {}, rows));
+    sortT(table, 'db:' + db.id);
     ed.append(head, h('div', { class: 'tblwrap' }, table),
       h('div', { class: 'tblwrap hint', id: 'sysdb-users' }, (users.length ? 'Használja: ' + users.join('; ') + '. ' : 'Egyetlen utasítás sem használja. ')
         + `Méret: ${st.size} bájt. A rendszer-adattípus tagjai rögzítettek; a DB a projektfában a Programblokkok → Rendszerblokkok → Programerőforrások alatt van.`));
@@ -1522,6 +1525,7 @@
       mutate(() => list.push({ name: nm, type: 'Bool', start: '', comment: '' }));
     } }))));
     const table = h('table', { class: 'grid udt-t' }, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', { class: 'off' }, 'Eltolás'), h('th', {}, 'Alapérték'), h('th', {}, 'Megjegyzés'), h('th', {}))), h('tbody', {}, rows));
+    sortT(table, 'udt:' + u.id);
     head.insertBefore(G.toolbar('udt:' + u.id), head.querySelector('.grow').nextSibling);
     ed.append(head,
       errs.length ? h('div', { class: 'tblwrap', id: 'udt-errs' }, errs.map((e) => h('div', { class: 'msg err' }, '⚠ ' + e.msg))) : null,
@@ -3715,12 +3719,12 @@
     const io = (L, off, len) => (len ? `%${L}B${off}…%${L}B${off + len - 1} (${len} bájt)` : '–');
     ed.append(
       h('div', { class: 'edbar' }, tagTabs(), h('span', { class: 'hint' }, 'A hozzá kötött terepi eszközök hardverazonosítói. A funkcióblokkok LADDR bemenetére és a DPRD_DAT / DPWR_DAT utasításhoz valók; a nevük az eszköz nevét követi.')),
-      h('div', { class: 'tblwrap' }, list.length ? h('table', { class: 'grid', id: 'sysc-tab' },
+      h('div', { class: 'tblwrap' }, list.length ? sortT(h('table', { class: 'grid', id: 'sysc-tab' },
         h('thead', {}, h('tr', {}, ['Név', 'Adattípus', 'Érték', 'Eszköz', 'Bemenetek', 'Kimenetek'].map((t) => h('th', {}, t)))),
         h('tbody', {}, list.map((x) => h('tr', { 'data-hw': x.name },
           h('td', { class: 'mono' }, x.name), h('td', {}, 'HW_IO'), h('td', { class: 'mono' }, String(x.id)),
           h('td', {}, h('button', { class: 'linkbtn', onclick: () => { S.netSel = { kind: 'dev', id: x.dev }; openTab('net'); } }, `${x.devName} (${x.model})`)),
-          h('td', { class: 'mono' }, io('I', x.iOff, x.iLen)), h('td', { class: 'mono' }, io('Q', x.qOff, x.qLen))))))
+          h('td', { class: 'mono' }, io('I', x.iOff, x.iLen)), h('td', { class: 'mono' }, io('Q', x.qOff, x.qLen)))))), 'sysc')
         : h('p', { class: 'hint', style: { padding: '12px' } }, 'Ehhez a PLC-hez még nincs terepi eszköz kötve. Eszközt az „Eszközök és hálózatok” nézetben tudsz felvenni és bekötni.')));
   }
   function renderTagEditor(ed) {
@@ -3750,6 +3754,7 @@
     const table = h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Adattípus'), h('th', {}, 'Cím'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Megjegyzés'), h('th', {}))),
       h('tbody', {}, rows, newRow));
+    sortT(table, 'tags');
     ed.append(
       h('div', { class: 'edbar' }, tagTabs(), h('b', { style: { color: 'var(--heading)', marginRight: '12px' } }, 'PLC-változók – Alapértelmezett változótábla'),
         h('span', { class: 'hint' }, 'Bool: %I0.0 / %Q0.0 / %M0.0 · Byte: %MB · Int/Word: %MW · DInt/Real/Time: %MD (big-endian, mint az S7-ben)'),
@@ -3979,9 +3984,9 @@
             h('button', { class: 'btn pri', id: 'pins-fix', onclick: () => resetPins(prof) }, 'Átállás a nyák sorrendjére…')) : null,
           netIfSection(S.project),
           raw ? extSection(S.project, prof) : null,
-          virt ? rackSection(d, hwCell) : h('table', { class: 'grid pin-t' },
+          virt ? rackSection(d, hwCell) : sortT(h('table', { class: 'grid pin-t' },
             h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Láb'), h('th', {}, 'Negált'), h('th', {}, 'Felhúzó'), h('th', { title: 'Bemeneti szűrés (pergésmentesítés), ill. analóg kalibráció' }, 'Szűrés / kalibr.'), h('th', { title: 'Hardveres megszakítás: a bemenet élére a hozzárendelt OB (40–47) fut' }, 'Megszakítás'), h('th', {}, 'Megjegyzés'), h('th', {}))),
-            h('tbody', {}, rows)),
+            h('tbody', {}, rows)), 'pins'),
           virt ? null : h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DI'), kind: 'DI', gpio: freeGpio(prof), invert: true, pullup: true, comment: '' })) }, '+ Bemenet'),
             h('button', { class: 'btn', onclick: () => mutate(() => d.pins.push({ addr: nextPinAddr('DO'), kind: 'DO', gpio: freeGpio(prof), invert: false, pullup: false, comment: '' })) }, '+ Kimenet'),
@@ -4100,10 +4105,10 @@
         h('div', { class: 'rack-h' }, h('b', {}, `${d.modules.indexOf(sel) + 1}. hely: ${M[sel.t].name}`), h('span', { class: 'hint' }, M[sel.t].desc),
           h('label', {}, 'Kezdőcím: %' + (M[sel.t].kind === 'DO' ? 'Q' : 'I') + 'B ', h('input', { type: 'number', id: 'rack-at', min: 0, max: 64 - M[sel.t].bytes, step: M[sel.t].kind === 'AI' ? 2 : 1, value: sel.at, onchange: (e) => mutate(() => { sel.at = Math.max(0, Math.min(63, Math.round(+e.target.value) || 0)); T.syncRack(d); }) })),
           h('span', { class: 'sp' }), h('button', { class: 'btn warn', id: 'rack-del', onclick: () => del(sel) }, 'Modul törlése')),
-        h('div', { class: 'rack-ch' }, h('table', { class: 'grid' },
+        h('div', { class: 'rack-ch' }, sortT(h('table', { class: 'grid' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Csatorna'), h('th', {}, 'Cím'), h('th', {}, 'PLC-változó'), M[sel.t].kind === 'DI' ? h('th', { title: 'Hardveres megszakítás: a bemenet élére a hozzárendelt OB (40–47) fut' }, 'Megszakítás') : null, h('th', {}, 'Megjegyzés'))),
           h('tbody', {}, d.pins.map((p, i) => (p.mod !== sel.id ? null : h('tr', { 'data-ch': p.addr }, h('td', { class: 'num' }, p.ch), h('td', { class: 'mono' }, p.addr), h('td', {}, tagOf.get(p.addr) || ''), p.kind === 'DI' ? h('td', {}, hwCell(p, i)) : null,
-            h('td', {}, h('input', { value: p.comment || '', 'aria-label': p.addr + ' megjegyzése', onchange: (e) => { S.undo.push(snapUndo()); d.pins[i].comment = e.target.value; afterChange({ render: false }); } })))))))))
+            h('td', {}, h('input', { value: p.comment || '', 'aria-label': p.addr + ' megjegyzése', onchange: (e) => { S.undo.push(snapUndo()); d.pins[i].comment = e.target.value; afterChange({ render: false }); } }))))))), 'rack:' + sel.id)))
         : h('p', { class: 'hint' }, 'A modulsor üres: adj hozzá legalább egy modult.'));
   }
   // ---------- Modbus RTU master (RS485) ----------
@@ -4206,9 +4211,9 @@
       on || fds.length ? busForm : h('p', { class: 'hint' }, 'A PLC RS485-portja (Modbus RTU master) kikapcsolva. Ha bekapcsolod, itt állíthatod a lábait, a sebességét és a keretformátumát; ha az „Eszközök és hálózatok” nézetben eszközt kötsz rá, magától bekapcsol.'),
       general.length ? h('p', { class: 'cat-warn' }, general.join(' ')) : null,
       devHint,
-      legacy ? h('table', { class: 'grid', id: 'mb-items', style: { marginTop: '8px' } },
+      legacy ? sortT(h('table', { class: 'grid', id: 'mb-items', style: { marginTop: '8px' } },
         h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Slave'), h('th', {}, 'Funkció'), h('th', {}, 'Regiszter'), h('th', {}, 'Db'), h('th', {}, 'PLC-cím'), h('th', {}, 'Állapot'), h('th', {}, 'Időköz (ms)'), h('th', {}, 'Megjegyzés'), h('th', {}))),
-        h('tbody', {}, rows)) : null,
+        h('tbody', {}, rows)), 'mb') : null,
       convertBtn ? h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } }, convertBtn) : null,
       prof.virtual ? null : h('p', { class: 'hint' }, 'Bekötés: „SCM” TTL–RS485 modul (automatikus irányváltás): VCC → 3,3 V, TXD/RXD → a fenti TX/RX láb (ha nem válaszol, cseréld fel), A/B → az eszközök A+/B− kapcsa. MAX485 modul: 5 V-ról, a DE+RE lábbal, és az RO → RX ágba 10k/18k osztó kell (a C6 nem bírja az 5 V-ot). Több eszköz egy buszon: mindegyiknek más slave-cím kell.'));
   }
@@ -4279,9 +4284,9 @@
           h('input', { type: 'number', id: 'srv-wd', min: 0, max: 60000, step: 100, value: srv.wdMs || 0, onchange: (e) => setS('wdMs', Math.max(0, Math.min(60000, Math.round(+e.target.value) || 0))) }),
           h('label', { title: 'Állapotbájt az I-területen: 0 = a master a felügyeleti időn belül kérdezett, 1 = lejárt, 16#FF = még nem volt kérés' }, 'Állapotbájt (%IB)'),
           h('input', { id: 'srv-st', value: srv.statusAddr || '', placeholder: '%IB46', onchange: (e) => setS('statusAddr', e.target.value.trim() ? (T.parseAddress(e.target.value) || { text: e.target.value.trim() }).text : '') })),
-        h('table', { class: 'grid', id: 'srv-areas', style: { marginTop: '8px' } },
+        sortT(h('table', { class: 'grid', id: 'srv-areas', style: { marginTop: '8px' } },
           h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név'), h('th', {}, 'Irány'), h('th', {}, 'Szavak'), h('th', {}, 'PLC-cím'), h('th', {}, 'Regiszter'), h('th', {}, 'Megjegyzés'), h('th', {}))),
-          h('tbody', {}, areaRows)),
+          h('tbody', {}, areaRows)), 'srv'),
         h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'srv-add', onclick: addArea }, '+ Átadási terület')))
         : null,
       // TIA: Protection & Security → Connection mechanisms – a partner oldali engedély, a szerver-módtól függetlenül
@@ -4289,9 +4294,9 @@
       h('label', { class: 'chk', style: { display: 'block', margin: '4px 0' } }, h('input', { type: 'checkbox', id: 'srv-pg', checked: !!srv.putget, onchange: (e) => setS('putget', e.target.checked) }), h('b', {}, 'PUT/GET-hozzáférés engedélyezése a távoli partnereknek'), ' – más PLC-k GET utasítással olvashatják ennek a PLC-nek az I/Q/M/DB-területét, PUT-tal írhatják az M/DB-területét (a TáltosNeten az 502-es porton; csak szabványos elérésű DB-k)'),
       srv.putget ? h('p', { class: 'cat-warn' }, 'Figyelem: a Modbusnak nincs jelszava – a hálózaton bárki, aki eléri a PLC-t, olvashatja és (M/DB) írhatja a memóriáját. Csak zárt, saját hálózaton kapcsold be; programletöltés, RUN/STOP és a beállítások hálózatról továbbra sem érhetők el.') : null,
       h('h5', {}, 'PUT/GET-kapcsolatok (a GET/PUT utasítás ID-je)'),
-      conns.length ? h('table', { class: 'grid', id: 'pg-conns' },
+      conns.length ? sortT(h('table', { class: 'grid', id: 'pg-conns' },
         h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, 'Név'), h('th', {}, 'Út'), h('th', {}, 'Partner'), h('th', {}, 'Cím'), h('th', {}))),
-        h('tbody', {}, connRows)) : h('p', { class: 'hint' }, 'Nincs kapcsolat. A kapcsolatot legegyszerűbben a GET / PUT doboz konfigurációjában hozod létre (a doboz sarkában lévő ikon → Kapcsolati paraméterek → partner); ide is felveheted. A partneren engedélyezni kell a PUT/GET-hozzáférést.'),
+        h('tbody', {}, connRows)), 'conns') : h('p', { class: 'hint' }, 'Nincs kapcsolat. A kapcsolatot legegyszerűbben a GET / PUT doboz konfigurációjában hozod létre (a doboz sarkában lévő ikon → Kapcsolati paraméterek → partner); ide is felveheted. A partneren engedélyezni kell a PUT/GET-hozzáférést.'),
       h('div', { style: { display: 'flex', gap: '8px', marginTop: '6px' } }, h('button', { class: 'btn', id: 'pg-add', onclick: addConn }, '+ PUT/GET-kapcsolat'),
         h('button', { class: 'btn', id: 'pg-doc', title: 'Lépésről lépésre: két PLC adatcseréje GET/PUT utasítással', onclick: () => openDoc('putget') }, 'Kézikönyv…')),
       msgs.length ? h('div', { id: 'comm-msgs' }, msgs.map((m) => h('p', { class: m.err ? 'cat-warn bad' : 'cat-warn' }, m.msg))) : null);
@@ -4646,9 +4651,9 @@
         h('button', { class: 'tb', html: svgI('<path d="M5 5l14 14M19 5L5 19"/>') + '<span>Kényszerítések megszüntetése</span>', onclick: () => clearForces(w) }),
         h('div', { class: 'grow' }),
         h('button', { class: 'tb', html: IC.trash + '<span>Tábla törlése</span>', onclick: async () => { if (await confirmBox('Megfigyelőtábla törlése', `Törlöd: ${w.name}?`, 'Törlés')) { closeTab('watch:' + wi); mutate(() => S.project.watch.splice(wi, 1)); } } })),
-      h('div', { class: 'tblwrap' }, h('table', { class: 'grid' },
+      h('div', { class: 'tblwrap' }, sortT(h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Név / cím'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Formátum'), h('th', {}, 'Megfigyelt érték'), h('th', {}, 'Módosító érték'), h('th', {}, h('span', { title: 'Módosításra kijelölve' }, '✎')), h('th', {}, 'Kényszerítés'), h('th', {}))),
-        h('tbody', {}, rows, newRow))),
+        h('tbody', {}, rows, newRow)), 'watch:' + w.name)),
       h('div', { class: 'tblwrap hint' }, 'Módosítás: írd be az új értéket, pipáld ki a ✎ oszlopban, majd „Kijelöltek módosítása most”. Kényszerítés: bemenet/kimenet bitekre; a módosító érték (TRUE/FALSE) lesz a kényszerített érték – a PLC addig tartja, amíg meg nem szünteted.'));
     updateValueCells();
   }
@@ -4745,9 +4750,9 @@
         h('button', { class: 'tb', onclick: () => { list.forEach((g) => S.xrefOpenSet.add(g.key)); renderEditor(); } }, 'Mind kibontása'),
         h('button', { class: 'tb', onclick: () => { S.xrefOpenSet.clear(); renderEditor(); } }, 'Mind összecsukása'),
         h('button', { class: 'tb', onclick: () => { S.compiled = null; renderEditor(); } }, 'Frissítés')),
-      h('div', { class: 'tblwrap' }, h('table', { class: 'grid xref-t', id: 'xref-table' },
+      h('div', { class: 'tblwrap' }, sortT(h('table', { class: 'grid xref-t', id: 'xref-table' },
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Objektum'), h('th', {}, 'Darab'), h('th', {}, 'Hely'), h('th', {}, 'Elérés'), h('th', {}, 'Mint'), h('th', {}, 'Cím'), h('th', {}, 'Típus'), h('th', {}, 'Megjegyzés'))),
-        h('tbody', {}, rows.length ? rows : [h('tr', {}, h('td', { colspan: 9, class: 'hint' }, S.xrefFilter ? 'Nincs találat.' : 'A program még nem hivatkozik változóra.'))]))),
+        h('tbody', {}, rows.length ? rows : [h('tr', {}, h('td', { colspan: 9, class: 'hint' }, S.xrefFilter ? 'Nincs találat.' : 'A program még nem hivatkozik változóra.'))])), 'xref', { only: ['Objektum', 'Darab', 'Cím', 'Típus', 'Megjegyzés'], child: '.xr-ref' })),
       h('div', { class: 'tblwrap hint' }, 'A hely nevére kattintva a szerkesztő a hivatkozó hálózatra ugrik. A kereszthivatkozást a programban egy elem jobb klikkes menüjéből vagy az F11 billentyűvel is megnyithatod.'));
   }
 
@@ -4836,7 +4841,7 @@
     });
     return h('div', {},
       h('div', { class: 'seg', style: { margin: '6px 0' } }, ...['I', 'Q', 'M'].map((L) => h('button', { class: 'tb' + (L === area ? ' active' : ''), 'data-aarea': L, onclick: () => { S.assignArea = L; renderEditor(); } }, { I: 'Bemenetek (I)', Q: 'Kimenetek (Q)', M: 'Bitmemória (M)' }[L]))),
-      h('table', { class: 'grid assign-t', id: 'assign-table' }, h('thead', {}, head), h('tbody', {}, rows.length ? rows : [h('tr', {}, h('td', { colspan: 11, class: 'hint' }, 'Ezen a területen nincs foglalt cím.'))])),
+      sortT(h('table', { class: 'grid assign-t', id: 'assign-table' }, h('thead', {}, head), h('tbody', {}, rows.length ? rows : [h('tr', {}, h('td', { colspan: 11, class: 'hint' }, 'Ezen a területen nincs foglalt cím.'))])), 'assign', { only: ['Bájt', 'PLC-változók'] }),
       h('p', { class: 'hint' }, '■ = a program írja, □ = a program csak olvassa, · = lábhoz rendelt, de a program nem használja. A B/W/D oszlop a bájtos, szavas és duplaszavas elérést mutatja.'));
   }
   function onlineReady() {
@@ -8256,7 +8261,7 @@
             master ? h('button', { class: 'btn', id: 'nv-fd-unlink', title: 'Az eszköz leválik a PLC RS485-buszáról, de a projektben (a vásznon) megmarad.', onclick: () => disconnectField(d) }, 'Leválasztás a hálózatról') : null,
             h('button', { class: 'btn warn', id: 'nv-fd-del', onclick: () => deleteField(d) }, 'Törlés a projektből…'))),
         tdd ? h('div', {},
-          h('table', { class: 'grid nv-pts' },
+          sortT(h('table', { class: 'grid nv-pts' },
             h('thead', {}, h('tr', {}, h('th', {}, 'Adatpont'), h('th', {}, 'Modbus'), h('th', {}, 'Típus'), h('th', {}, 'PLC-cím'), h('th', {}, 'PLC-változó'), h('th', {}, 'Érték'))),
             h('tbody', {}, T.fieldPointAddrs(d, tdd).map((x) => {
               const pt = x.point, sc = x.area === 'I' ? T.fieldScaleOf(d, pt) : null, sp = sc && sc.on ? scaledList.find((y) => y.index === x.index) : null;
@@ -8265,7 +8270,7 @@
                 h('td', { class: 'mono' }, master ? (sp && sp.out ? `${x.addr} → ${sp.out}` : x.addr) : '—'),
                 h('td', {}, master && shown ? ioTagIn(master, shown, sp && sp.out ? 'Real' : pt.type) : '—'),
                 h('td', { class: 'mono', 'data-fdv': master ? `${x.addr}|${pt.type}|${sp ? sp.mul : 1}|${pt.unit}|${sp ? sp.off : 0}` : '' }, '—'));
-            }).concat(master ? T.fieldStatusAddrs(d, tdd).filter(Boolean).map((a, k, all) => h('tr', {}, h('td', { title: '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, 'Állapotbájt' + (all.length > 1 ? ' ' + (k + 1) : '')), h('td', {}, '—'), h('td', {}, 'Byte'), h('td', { class: 'mono' }, a), h('td', {}, ioTagIn(master, a, 'Byte')), h('td', { class: 'mono', 'data-fdv': `${a}|Byte|1||0` }, '—'))) : []))),
+            }).concat(master ? T.fieldStatusAddrs(d, tdd).filter(Boolean).map((a, k, all) => h('tr', {}, h('td', { title: '0 = rendben, 1 = nem válaszol, 2 = hibás keret, 16#8x = kivétel, 16#FF = még nincs adat' }, 'Állapotbájt' + (all.length > 1 ? ' ' + (k + 1) : '')), h('td', {}, '—'), h('td', {}, 'Byte'), h('td', { class: 'mono' }, a), h('td', {}, ioTagIn(master, a, 'Byte')), h('td', { class: 'mono', 'data-fdv': `${a}|Byte|1||0` }, '—'))) : []))), 'pts:' + d.id, { live: 'Érték' }),
           readPts.length ? h('table', { class: 'grid nv-pts nv-scale', id: 'nv-scale' },
             h('thead', {}, h('tr', {}, h('th', { colspan: 2, title: 'A PLC minden ciklus elején, a program előtt kiszámolja: valós érték = nyers × szorzó + eltolás (Real, az M-területen). A PLC-változó ezt kapja, a nyers érték „_Nyers” végű változó lesz.' }, 'Skálázás (valós érték)'), h('th', {}, '× szorzó'), h('th', {}, '+ eltolás'))),
             h('tbody', {}, readPts.map((x) => {
@@ -8318,10 +8323,10 @@
     const pick = (f, k, cur) => h('select', { 'data-stch': f + '|' + k, onchange: (e) => { if (e.target.value !== '') setCh(f, k, +e.target.value); } }, k < 0 && cur < 0 ? h('option', { value: '', selected: true }, 'csatornánként eltérő') : null, opts[f].map((t, i) => h('option', { value: i, selected: i === cur }, t)));
     const table = (x) => {
       const a = T.parseAddress(x.addr); if (!a) return null; const pt = x.point, f = !st ? '' : x.area === 'Q' ? 'stop' : isIoPoint(tdd, pt) ? 'delay' : '', all = f && st[f].every((v) => v === st[f][0]) ? st[f][0] : -1;
-      return h('table', { class: 'grid nv-pts nv-ch', 'data-ioch': pt.name },
+      return sortT(h('table', { class: 'grid nv-pts nv-ch', 'data-ioch': pt.name },
         h('thead', {}, h('tr', {}, h('th', {}, x.area === 'Q' ? 'Kimenet' : isIoPoint(tdd, pt) ? 'Bemenet' : pt.label), h('th', {}, 'Cím'), h('th', {}, 'PLC-változó'), f ? h('th', { title: f === 'stop' ? 'Mit tegyen a kimenet, ha a PLC STOP-ba megy, vagy megszakad a kapcsolat' : 'Ennél rövidebb jelet a bemenet nem vesz észre (zavar- és pergésszűrés)' }, f === 'stop' ? 'Reakció CPU STOP-ra' : 'Bemeneti késleltetés') : null, h('th', {}, 'Érték'))),
         h('tbody', {}, f ? h('tr', { class: 'nv-all' }, h('td', { colspan: 3 }, 'Minden csatorna'), h('td', {}, pick(f, -1, all)), h('td', {})) : null,
-          pt.bits.map((bn, k) => { if (!bn) return null; const ad = `%${x.area}${a.offset + (k >> 3)}.${k & 7}`; return h('tr', {}, h('td', {}, bn), h('td', { class: 'mono' }, ad), h('td', {}, ioTagIn(plc, ad, 'Bool')), f ? h('td', {}, pick(f, k, st[f][k])) : null, h('td', { class: 'mono', 'data-fdv': `${ad}|Bool|1||0` }, '—')); })));
+          pt.bits.map((bn, k) => { if (!bn) return null; const ad = `%${x.area}${a.offset + (k >> 3)}.${k & 7}`; return h('tr', {}, h('td', {}, bn), h('td', { class: 'mono' }, ad), h('td', {}, ioTagIn(plc, ad, 'Bool')), f ? h('td', {}, pick(f, k, st[f][k])) : null, h('td', { class: 'mono', 'data-fdv': `${ad}|Bool|1||0` }, '—')); }))), 'io:' + d.id + ':' + pt.name, { live: 'Érték' });
     };
     const pts = T.fieldPointAddrs(d, tdd).filter((x) => Array.isArray(x.point.bits) && x.point.type === 'Word' && x.addr), io = pts.filter((x) => isIoPoint(tdd, x.point)), rest = pts.filter((x) => io.indexOf(x) < 0);
     return h('div', {}, io.length ? h('h4', { class: 'nv-ioh' }, 'I/O-változók') : null, io.length ? h('p', { class: 'hint' }, 'Annak a csatornának adj nevet, amelyiket használod: ebből lesz a PLC-változó, és ugyanaz jelenik meg a PLC-változók táblájában. Több nevet táblázatkezelőből egyszerre is beilleszthetsz.') : null, io.length ? h('div', { class: 'nv-iot2' }, io.map(table)) : null,
@@ -9710,12 +9715,15 @@
   // Indítás
   // ==================================================================
   let HE = null;
+  let SRT = null;   // rendezés az oszlopcímre kattintva (sorttab.js)
+  const sortT = (table, key, opts) => SRT.attach(table, (S.project ? S.project.id : '') + '|' + key, opts);
   let G = null;   // változótáblák táblázatszerű szerkesztése (vargrid.js)
   function init() {
     HE = window.TPLC_HMIED({ h, $, $$, S, T, H: window.TPLC_HMI, mutate, toast, modal, withSuggest, openTab, log,
       renderEditor: () => { renderEditor(); }, renderInsp: () => renderInsp(), symCtx: () => symCtxFor(null), disconnect: () => disconnectPlc(), renderStatus: () => renderStatus() });
+    SRT = window.TPLC_SORT({ T });
     G = window.TPLC_GRID({ h, S, T, mutate, toast, ctxMenu, undo, redo });
-    window.TPLC_COLS({ h, ctxMenu });   // húzható oszlopszélességek (colsize.js)
+    window.TPLC_COLS({ h, ctxMenu, headMenu: SRT.menu });   // húzható oszlopszélességek (colsize.js)
     window.addEventListener('error', (e) => { try { log('err', 'Programhiba: ' + (e.message || e.error) + (e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno})` : '')); } catch (x) { /* */ } });
     window.addEventListener('unhandledrejection', (e) => { try { log('err', 'Programhiba (async): ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (x) { /* */ } });
     applyTheme();

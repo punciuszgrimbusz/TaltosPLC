@@ -14,7 +14,7 @@
     const { h, S, T, mutate, toast, ctxMenu } = env;
     const specs = new Map();       // kulcs → leíró (minden rajzoláskor újra regisztrálva)
     let cur = null;                // { key, i, c } – az aktuális cella
-    let sel = null;                // { key, a, b } – kijelölt sorok (a: horgony, b: vég)
+    let sel = null;                // { key, a, b, ids } – kijelölt sorok (a: horgony, b: vég, ids: a sorok indexei a látott sorrendben)
     let clip = null;               // { text, rows } – a legutóbb másolt sorok
     let navFocus = false;          // a következő fókusz navigációs módba tesz
     let wantFocus = false;         // újrarajzolás után a fókusz visszakerüljön az aktuális cellára
@@ -62,10 +62,18 @@
     function markSel() {
       document.querySelectorAll('#editor table.vgrid tr[data-gk]').forEach((tr) => {
         const i = +tr.dataset.gi;
-        tr.classList.toggle('gsel', !!sel && tr.dataset.gk === sel.key && !isNew(tr) && i >= Math.min(sel.a, sel.b) && i <= Math.max(sel.a, sel.b));
+        tr.classList.toggle('gsel', !!sel && tr.dataset.gk === sel.key && !isNew(tr) && sel.ids.includes(i));
       });
     }
-    function selRange() { return sel ? [Math.min(sel.a, sel.b), Math.max(sel.a, sel.b)] : null; }
+    // a tábla rendezve is állhat (sorttab.js): a tartomány a látott sorok szerint értendő, a modellben az indexek szórtak lehetnek
+    const visIdx = (key) => Array.from(document.querySelectorAll(`#editor tr[data-gk="${CSS.escape(key)}"]`)).filter((tr) => !isNew(tr)).map((tr) => +tr.dataset.gi);
+    function mkSel(key, a, b) {
+      const v = visIdx(key), pa = v.indexOf(a), pb = v.indexOf(b);
+      return pa < 0 || pb < 0 ? newSel(key, Math.min(a, b), Math.abs(a - b) + 1) : { key, a, b, ids: v.slice(Math.min(pa, pb), Math.max(pa, pb) + 1) };
+    }
+    const newSel = (key, at, n) => ({ key, a: at, b: at + n - 1, ids: Array.from({ length: n }, (_, k) => at + k) });
+    // [a legfelső, a legalsó kijelölt sor indexe]
+    function selRange() { return sel && sel.ids.length ? [sel.ids[0], sel.ids[sel.ids.length - 1]] : null; }
 
     // ---------------------------------------------------------------- fókusz és mód
     function setMode(el, mode) {
@@ -198,7 +206,7 @@
         if (e.shiftKey && k === ' ') { stop(); selectRows(tr, false); return; }
         if (ctrl && lc(k) === 'z') { stop(); wantFocus = true; env.undo(); return; }
         if (ctrl && lc(k) === 'y') { stop(); wantFocus = true; env.redo(); return; }
-        if (ctrl && lc(k) === 'a') { stop(); const n = listOf(key).length; if (n) { sel = { key, a: 0, b: n - 1 }; markSel(); } return; }
+        if (ctrl && lc(k) === 'a') { stop(); const v = visIdx(key); if (v.length) { sel = mkSel(key, v[0], v[v.length - 1]); markSel(); } return; }
         if (ctrl || e.altKey) return;   // Ctrl+C/X/V: a copy/cut/paste esemény intézi; a többi (Ctrl+S, Ctrl+L …) a főablaké
         if (el.tagName === 'INPUT' && (k.length === 1 || k === 'Backspace')) { startEdit(el, true); if (k === 'Backspace') e.preventDefault(); return; }
         return;
@@ -220,14 +228,15 @@
     function selectRows(tr, extend) {
       if (isNew(tr)) return;
       const key = tr.dataset.gk, i = +tr.dataset.gi;
-      if (extend && sel && sel.key === key) sel.b = i; else sel = { key, a: i, b: i };
+      sel = mkSel(key, extend && sel && sel.key === key ? sel.a : i, i);
       markSel();
     }
     function extendSel(tr, d) {
-      const key = tr.dataset.gk, n = listOf(key).length;
-      const i = isNew(tr) ? n - 1 : +tr.dataset.gi;
-      if (!sel || sel.key !== key) sel = { key, a: i, b: i };
-      else sel.b = Math.max(0, Math.min(n - 1, sel.b + d));
+      const key = tr.dataset.gk, v = visIdx(key);
+      if (!v.length) return;
+      const i = isNew(tr) ? v[v.length - 1] : +tr.dataset.gi;
+      if (!sel || sel.key !== key) sel = mkSel(key, i, i);
+      else sel = mkSel(key, sel.a, v[Math.max(0, Math.min(v.length - 1, v.indexOf(sel.b) + d))]);
       markSel();
       const r = rowEl(key, sel.b);
       if (r && cur) { const c = cellsOf(r).find((x) => x.dataset.c === cur.c) || cellsOf(r)[0]; if (c) focusEl(c, 'nav'); }
@@ -279,7 +288,7 @@
       wantFocus = true;
       const c = cur && cur.key === key ? cur.c : 'name';
       mutate(() => { const list = spec.list(); list.splice(Math.max(0, Math.min(idx, list.length)), 0, ...rows); });
-      sel = rows.length > 1 || msg ? { key, a: idx, b: idx + rows.length - 1 } : null;
+      sel = rows.length > 1 || msg ? newSel(key, idx, rows.length) : null;
       cur = { key, i: idx, c };
       if (msg) toast(msg(rows), 'ok', 4000);
       if (!pending) restoreAll();
@@ -296,9 +305,12 @@
       const key = sel.key;
       wantFocus = true;
       const spec = specOf(key);
-      mutate(() => { const list = spec.list(); for (let k = Math.min(r[1], list.length - 1); k >= r[0]; k--) if (!(spec.skip && spec.skip(list[k]))) list.splice(k, 1); });
+      const ids = sel.ids.slice().sort((a, b) => b - a);
+      // utána a törölt sorok alatt látott sor lesz az aktuális (ha nincs, a fölötte lévő)
+      const v = visIdx(key), next = v[v.indexOf(r[1]) + 1] !== undefined ? v[v.indexOf(r[1]) + 1] : v[v.indexOf(r[0]) - 1];
+      mutate(() => { const list = spec.list(); for (const k of ids) if (list[k] && !(spec.skip && spec.skip(list[k]))) list.splice(k, 1); });
       sel = null;
-      cur = { key, i: r[0], c: cur && cur.key === key ? cur.c : 'name' };
+      cur = { key, i: next === undefined ? 0 : next - ids.filter((k) => k < next).length, c: cur && cur.key === key ? cur.c : 'name' };
       if (!pending) restoreAll();
     }
     function rowsText(spec, rows) {
@@ -308,7 +320,7 @@
       const r = selRange();
       const spec = sel && specOf(sel.key);
       if (!r || !spec) return null;
-      const rows = clone(spec.list().slice(r[0], r[1] + 1).filter((x) => !(spec.skip && spec.skip(x))));
+      const rows = clone(sel.ids.map((k) => spec.list()[k]).filter((x) => x && !(spec.skip && spec.skip(x))));
       clip = { text: rowsText(spec, rows), rows };
       return clip;
     }
@@ -387,11 +399,11 @@
       const i = isNew(tr) ? n : +tr.dataset.gi;
       if (!isNew(tr)) {
         const r = selRange();
-        if (!r || sel.key !== key || i < r[0] || i > r[1]) { sel = { key, a: i, b: i }; markSel(); }
+        if (!r || sel.key !== key || !sel.ids.includes(i)) { sel = mkSel(key, i, i); markSel(); }
       }
       cur = { key, i, c: (el && el.dataset.c) || 'name' };
       const r = selRange();
-      const cnt = r && sel.key === key ? r[1] - r[0] + 1 : 0;
+      const cnt = r && sel.key === key ? sel.ids.length : 0;
       ctxMenu(e.clientX, e.clientY, [
         { l: 'Sor beszúrása fölé', k: 'Insert', f: () => insertRow(key, r ? r[0] : i) },
         { l: 'Sor beszúrása alá', k: 'Shift+Insert', f: () => insertRow(key, r ? r[1] + 1 : Math.min(i + 1, n)) },
@@ -481,7 +493,7 @@
       const rows = nm.map((name, k) => { const r = clone(src); r.name = name; if (spec.fillExtra) spec.fillExtra(r, src, k + 1); return r; });
       wantFocus = true;
       mutate(() => spec.list().splice(i + 1, 0, ...rows));
-      sel = { key, a: i + 1, b: i + rows.length };
+      sel = newSel(key, i + 1, rows.length);
       cur = { key, i: i + rows.length, c: spec.fillCol };
       toast(`${rows.length} változó létrehozva: ${rows[0].name}${rows.length > 1 ? ' … ' + rows[rows.length - 1].name : ''}.`, 'ok', 4000);
       if (!pending) restoreAll();
