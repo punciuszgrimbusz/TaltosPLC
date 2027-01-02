@@ -1808,6 +1808,7 @@
     for (const a of Array.from(n.attributes)) {
       let v = a.value;
       if (a.name === 'class' && o.classList && o.classList.contains('hot')) v += ' hot';
+      if (a.name === 'class' && o.classList && o.classList.contains('hov')) v += ' hov';
       if (o.getAttribute(a.name) !== v) o.setAttribute(a.name, v);
     }
     const oc = o.childNodes, nc = Array.from(n.childNodes);
@@ -1932,7 +1933,7 @@
       S.selSlot = { net: ni, sid, idx: +idx };
       S.sel = { net: ni, ids: [] };
       refreshEditorLive(true); markSelection(); renderStatus();
-      if (!S.pickHint) { S.pickHint = true; toast('Beszúrási pont kijelölve (kék „ide” jel): Ctrl+V, F9, F10, Shift+F7, vagy kattints egy utasításra. Esc: megszüntetés.', 'ok', 6000); }
+      if (!S.pickHint) { S.pickHint = true; toast('Beszúrási pont kijelölve (zöld jel): kattints egy utasításra, vagy F9, F10, Shift+F7, Ctrl+V. Esc: megszüntetés.', 'ok', 6000); }
       return;
     }
     if (S.selSlot) { S.selSlot = null; refreshEditorLive(true); renderStatus(); }
@@ -1973,6 +1974,7 @@
     $$('#editor .elem-bg').forEach((r) => r.classList.toggle('sel', ids.has(r.getAttribute('data-id'))));
     const pk = S.selSlot ? S.selSlot.sid + '|' + S.selSlot.idx : null;
     $$('#editor [data-slot]:not(.rail-slot)').forEach((r) => r.classList.toggle('picked', !!pk && r.getAttribute('data-slot') === pk && +r.closest('.network').dataset.net === S.selSlot.net));
+    $$('#editor .sv').forEach((m) => m.classList.toggle('picked', !!pk && m.getAttribute('data-sv') === pk && +m.closest('.network').dataset.net === S.selSlot.net));
     renderInsp();
   }
   function selectedElement() {
@@ -2856,7 +2858,11 @@
     if (roStop()) return;
     where = where || {};
     // kijelölt csomópont (kattintással): oda kerül az új elem (TIA: a vezeték egy pontjának kijelölése)
-    if (!where.slot && !where.ref && !where.rail && S.selSlot && S.selSlot.net === ni) { where = { slot: { seriesId: S.selSlot.sid, index: S.selSlot.idx } }; S.selSlot = null; }
+    if (!where.slot && !where.ref && !where.rail && S.selSlot && S.selSlot.net === ni) { 
+      const q = { s: S.selSlot.sid, i: S.selSlot.idx };
+      if (block().lang !== 'FBD' && !elemsFit(block().networks[ni].root, [el], q, null)) { toast('Ez az utasítás a kijelölt pontra nem köthető.', 'err'); return; }
+      where = { slot: { seriesId: q.s, index: q.i } }; S.selSlot = null;
+    }
     // időzítő / számláló / él: előbb a hívási beállítások (TIA: Call options), mégse = nem kerül be
     if (sysInstEl(el) && !el.inst && S.callOpts !== false) {
       const blk = block();
@@ -2889,16 +2895,22 @@
           return;
         }
       }
-      if (logic) {
-        const idx = root.items.findIndex((x) => x.t !== 'P' && T.isOutput(x));
-        if (idx >= 0) { root.items.splice(idx, 0, el); return; }
-      }
-      root.items.push(el);
+      // nincs kijelölve semmi: a hálózat végére (az áramutat lezáró utasítás, pl. JMP, RET mögé nem köthető semmi)
+      const last = root.items[root.items.length - 1];
+      root.items.splice(last && endOnly(last) ? root.items.length - 1 : root.items.length, 0, el);
     }, { keepEditor: false });
     S.sel = { net: ni, ids: [el.id] };
     markSelection();
     const k = firstEditKey(el);
     if (k) setTimeout(() => { const a = $(`#editor .network[data-net="${ni}"] [data-op="${CSS.escape(el.id + '|' + k)}"]`); if (a) startOpEdit(ni, el.id + '|' + k, a); }, 30);
+  }
+  function attachPin(b, pin, el) {
+    b.pinNets = b.pinNets || {};
+    // a láb eddigi operandusa az új érintkezőbe költözik (pl. R: "Reset" → -| |- "Reset")
+    const old = b.pins && b.pins[pin], ps = b.pinNets[pin];
+    if (old && el.t === 'C' && el.k !== 'NOT' && !el.op) el.op = old;
+    if (b.pins) delete b.pins[pin];
+    if (ps && ps.items) T.insertAt(ps, ps.items.length, el); else b.pinNets[pin] = T.ensureIds({ t: 'S', items: [el] });
   }
   // Doboz Bool bemenete elé logika (TIA: érintkező a doboz R/R1/S1/… bemenete elé)
   function insertPinLogic(ni, elId, pinName, newEl) {
@@ -2910,13 +2922,7 @@
     if (!box || box.t !== 'B') return;
     mutate(() => {
       const b = T.findNode(block().networks[ni].root, elId);
-      b.pinNets = b.pinNets || {};
-      const old = b.pins && b.pins[pinName];
-      // a láb eddigi operandusa az új érintkezőbe költözik (pl. R: "Reset" → -| |- "Reset")
-      if (old && newEl.t === 'C' && newEl.k !== 'NOT' && !newEl.op) newEl.op = old;
-      if (b.pins) delete b.pins[pinName];
-      if (b.pinNets[pinName] && b.pinNets[pinName].items) T.insertAt(b.pinNets[pinName], b.pinNets[pinName].items.length, newEl);
-      else b.pinNets[pinName] = T.ensureIds({ t: 'S', items: [newEl] });
+      attachPin(b, pinName, newEl);
     }, { keepEditor: false });
     S.sel = { net: ni, ids: [newEl.id] };
     markSelection();
@@ -2996,12 +3002,12 @@
     let res = null;
     mutate(() => { res = T.openBranchAt(block().networks[ni].root, sid, idx); });
     if (!res) { undo(); S.redo.pop(); toast('Ide nem nyitható leágazás (a sor végén nincs mit leágaztatni – oda tegyél párhuzamos ágat).', 'err'); return; }
-    // a leágazás üres helye lesz a kijelölt beszúrási pont („ide” jel): Shift+F2/F3/F7, Ctrl+V vagy utasításra kattintás oda megy
+    // a leágazás üres helye lesz a kijelölt beszúrási pont (zöld jel): F9 / F10 / Shift+F7, Ctrl+V vagy utasításra kattintás oda megy
     S.sel = { net: ni, ids: [] };
     S.selSlot = { net: ni, sid: res.br.id, idx: 0 };
     refreshEditorLive(true); renderStatus();
     markSelection();
-    toast('Leágazás nyitva (kék „ide” jel): F9, F10, Shift+F7, Ctrl+V vagy húzz rá elemeket, majd a végén lévő nyilat egy zöld pontra vagy egy doboz bemenetére (Shift+F9 is bekötheti; tekerccsel a végén párhuzamos kimenet).', 'ok', 7000);
+    toast('Leágazás nyitva, a zöld jel a beszúrás helye: F9, F10, Shift+F7, Ctrl+V vagy húzz rá elemeket, majd a végén lévő nyilat egy zöld pontra vagy egy doboz bemenetére (Shift+F9 is bekötheti; tekerccsel a végén párhuzamos kimenet).', 'ok', 7000);
   }
   function addNetwork() {
     if (roStop()) return;
@@ -3197,16 +3203,51 @@
     return !(prev && endOnly(prev) && !(moving && moving.has(prev.id)));
   }
 
-  // ---------- a húzott elem képe a mutató mellett ----------
-  let prev = null;
-  function showPreview(el, label) {
-    hidePreview();
-    let svg = null;
-    if (el) { try { svg = R.preview(T.ensureIds(T.cloneTree(el)), edCtx()); } catch (e) { svg = null; } }
-    prev = { box: h('div', { class: 'drag-prev' }, svg, h('div', { class: 'drag-ghost' })), label };
-    if (svg) { const k = Math.min(1, 200 / svg.getAttribute('width')); svg.setAttribute('width', svg.getAttribute('width') * k); svg.setAttribute('height', svg.getAttribute('height') * k); }
+  // ---------- előnézet húzás közben: a létrán belül, az elem leendő helyén ----------
+  // A hálózat képe már a beszúrt elemmel látszik. Az eredeti rajz a helyén marad (átlátszóan), a célpontokat továbbra is
+  // az adja, így az előnézet miatt elcsúszó elemek nem ugráltatják a célt. A mutató mellett csak felirat van.
+  let prev = null, ghostNet = null;
+  function showPreview(label) {
+    hidePreview(); wireHover(null);
+    prev = { box: h('div', { class: 'drag-prev' }, h('div', { class: 'drag-ghost' })), label };
     prev.box.style.left = '-999px';
     document.body.append(prev.box);
+  }
+  function clearGhost() {
+    if (!ghostNet) return;
+    ghostNet.svg.remove(); ghostNet.body.classList.remove('previewing'); ghostNet.body.style.minHeight = '';
+    ghostNet = null;
+  }
+  // place(root, t): a beszúrás / áthelyezés a hálózat másolatán; az új elemek azonosítóit adja vissza (hamis: nincs előnézet)
+  function showGhost(t, mode, place) {
+    const key = t && t.node && !t.newnet ? t.ni + '~' + t.node.getAttribute('data-sv') + '~' + mode : '';
+    if ((ghostNet ? ghostNet.key : '') === key) return;
+    clearGhost();
+    const box = key && $(`#editor .network[data-net="${t.ni}"]`), old = box && box.querySelector('.net-svg.lad');
+    if (!old) return;
+    let svg, ids;
+    try {
+      const net = T.cloneTree(block().networks[t.ni]);
+      ids = place(net.root, t);
+      if (!ids) return;
+      T.normalize(net.root);
+      svg = R.renderNetwork(net, Object.assign(edCtx(), { monitor: null, sel: new Set(), errIds: null, picked: null }));
+    } catch (e) { return; }
+    for (const id of ids) svg.querySelectorAll(`.elem[data-id="${CSS.escape(id)}"],[data-bh$="|${CSS.escape(id)}"]`).forEach((x) => x.classList.add('ghost-el'));
+    svg.classList.add('ghost-net');
+    const body = box.querySelector('.net-body');
+    Object.assign(svg.style, { left: (old.getBoundingClientRect().left - body.getBoundingClientRect().left + body.scrollLeft) + 'px', top: (old.getBoundingClientRect().top - body.getBoundingClientRect().top) + 'px' });
+    body.classList.add('previewing'); body.append(svg);
+    body.style.minHeight = (+svg.getAttribute('height') + 14) + 'px';
+    ghostNet = { key, svg, body };
+  }
+  const allIds = (els) => { const o = []; T.walk({ t: 'S', items: els }, (x) => o.push(x.id)); return o; };
+  function placeNew(root, t, el) {
+    T.ensureIds(el);
+    if (t.rail) T.addRung(root, [el]);
+    else if (t.pin) attachPin(T.findNode(root, t.pin[0]), t.pin[1], el);
+    else T.insertAt(seriesOf(root, t.s), t.i, el);
+    return allIds([el]);
   }
   function movePreview(x, y, ok, label) {
     if (!prev) return;
@@ -3215,7 +3256,7 @@
     const t = ok ? (label || prev.label) : 'Ide nem köthető';
     if (prev.box.lastChild.textContent !== t) prev.box.lastChild.textContent = t;
   }
-  function hidePreview() { if (prev) prev.box.remove(); prev = null; }
+  function hidePreview() { clearGhost(); if (prev) prev.box.remove(); prev = null; }
 
   // ---------- ágak húzása egérrel (TIA-szerű) ----------
   // • két pont (csomópont) között húzva: új párhuzamos ág; lefelé, üres helyre: nyitott leágazás
@@ -3303,7 +3344,7 @@
     if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
     if (!d.moved) {
       if (d.kind === 'open') { const b = T.findNode(block().networks[d.ni].root, d.a[2]); if (!b || !b.items.length) { branchStop(); emptyBranchToast(); return; } }
-      d.moved = true; document.body.classList.add('branching'); closeOpEditor(); markPoints(d.box, branchPred(d));
+      d.moved = true; wireHover(null); document.body.classList.add('branching'); closeOpEditor(); markPoints(d.box, branchPred(d));
       d.ghost = document.createElementNS('http://www.w3.org/2000/svg', 'path'); d.ghost.setAttribute('class', 'branch-ghost'); d.svg.appendChild(d.ghost);
     }
     const t = branchAim(d, e);
@@ -3380,6 +3421,16 @@
     mutate(() => { ok = T.detachBranchEnd(block().networks[ni].root, brId); });
     if (!ok) { undo(); S.redo.pop(); return; }
     toast('Az ág vége szabad: húzd a nyilat az új helyére (zöld pontok), vagy Shift+F9.', 'ok');
+  }
+
+  // Nyugalomban a létra vonalára mutatva az adott sor beszúrási pontjai jelennek meg; kattintással kijelölhetők
+  function wireHover(list) { $$('#editor .sv.hov').forEach((x) => { if (!list || !list.includes(x)) x.classList.remove('hov'); }); if (list) list.forEach((x) => x.classList.add('hov')); }
+  function onWireHover(e) {
+    if (e.buttons || dragItem || branchDrag || elemDrag || lasso || !inCodeEditor() || block().lang === 'FBD' || S.toggleMode || activeRo()) return;
+    const svg = e.target.closest && e.target.closest('.net-svg.lad');
+    if (!svg) { wireHover(null); return; }
+    const tol = 12 * S.zoom, row = [...svg.querySelectorAll('.sv:not(.sv-j):not(.sv-rail):not([data-sv^="pin|"])')].filter((x) => { const r = svBox(x); return Math.abs(r.top + r.height / 2 - e.clientY) <= tol; });
+    wireHover(row.length ? row : null);
   }
 
   // ---------- kijelölés téglalappal (lasszó, mint a TIA-ban): üres helyről húzva ----------
@@ -3468,11 +3519,15 @@
     if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
     if (!d.moved) {
       d.moved = true; closeOpEditor(); document.body.classList.add('dragging');
-      showPreview(d.ids.length === 1 ? T.findNode(block().networks[d.ni].root, d.ids[0]) : null, '');
+      showPreview('');
       d.box.querySelectorAll('.elem').forEach((x) => x.classList.toggle('moving', d.ids.includes(x.getAttribute('data-id'))));
     }
     if (d.copy !== e.ctrlKey) markElemPoints(d, e.ctrlKey);
     const t = dropTarget(e); hotTarget(t);
+    showGhost(t, e.ctrlKey ? 'copy' : 'move', (root, q) => {
+      const r = placeMove(q.ni === d.ni ? root : T.cloneTree(block().networks[d.ni].root), root, q, d.ids, e.ctrlKey);
+      return r.res && allIds(r.res);
+    });
     const n = d.ids.length > 1 ? ` (${d.ids.length} elem)` : '';
     movePreview(e.clientX, e.clientY, !!t, (e.ctrlKey ? 'Másolás' : 'Áthelyezés') + n + (t && t.rail && block().networks[t.ni].root.items.length ? ' – új áramút a sínről' : t && t.newnet ? ' – új hálózatba' : ''));
   }
@@ -3491,6 +3546,24 @@
     if (d && d.moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 300); }
     return !!d;
   }
+  // Áthelyezés / másolás a megadott fákon (az előnézet egy másolaton hívja): { res } vagy { err }
+  function placeMove(src, dst, t, ids, copy) {
+    let { s, i } = t;
+    // a bal sínre ejtve: új áramút (nyitott végű ág) a meglévők alatt
+    if (t.rail && dst.items.length) { s = T.openBranchAt(dst, dst.id, 0).br.id; i = 0; }
+    if (s) {
+      const res = T.moveItems(src, ids, dst, s, i, copy);
+      return res ? { res } : { err: ids.length > 1 ? 'Együtt csak egy soron belüli, egymás melletti elemek húzhatók (önmagába sem).' : 'Ide nem húzható (önmagába nem lehet).' };
+    }
+    // doboz Bool bemenetére: egyetlen érintkező / összehasonlító
+    const el0 = T.findNode(src, ids[0]), box = T.findNode(dst, t.pin[0]);
+    if (ids.length !== 1 || !el0 || !T.isLogicLeaf(el0) || !box) return { err: 'Doboz bemenetére csak egy érintkező vagy összehasonlító húzható.' };
+    let el = el0;
+    if (copy) el = T.reIdTree(T.cloneTree(el0)); else { const pp = T.findParent(src, el0.id); if (pp && pp.series) pp.series.items.splice(pp.index, 1); }
+    attachPin(box, t.pin[1], el);
+    T.normalize(src); if (dst !== src) T.normalize(dst);
+    return { res: [el] };
+  }
   function onElemUp(e) {
     const t = elemDrag && elemDrag.moved ? dropTarget(e) : null;
     const d = elemStop();
@@ -3498,34 +3571,13 @@
     suppressClick = true; setTimeout(() => { suppressClick = false; }, 50);
     if (!t) return;
     const copy = e.ctrlKey;
-    let res = null, err = '';
+    let r = null;
     mutate(() => {
-      if (t.newnet) { block().networks.push(T.newNetwork([])); t.ni = block().networks.length - 1; }
-      const src = block().networks[d.ni].root, dst = block().networks[t.ni].root;
-      if (t.newnet) { t.s = dst.id; t.i = 0; }
-      // a bal sínre ejtve: új áramút (nyitott végű ág) a meglévők alatt
-      if (t.rail && dst.items.length) { const ob = T.openBranchAt(dst, dst.id, 0); t.s = ob.br.id; t.i = 0; }
-      if (t.s) {
-        res = T.moveItems(src, d.ids, dst, t.s, t.i, copy);
-        if (!res) { err = d.ids.length > 1 ? 'Együtt csak egy soron belüli, egymás melletti elemek húzhatók (önmagába sem).' : 'Ide nem húzható (önmagába nem lehet).'; return; }
-        if (copy) res.forEach((x) => T.walk({ t: 'S', items: [x] }, (q) => { if (hasOwnInst(q)) q.inst = ''; prepareNew(q); }));
-        return;
-      }
-      // doboz Bool bemenetére: egyetlen érintkező / összehasonlító
-      const el0 = T.findNode(src, d.ids[0]);
-      const box = T.findNode(dst, t.pin[0]);
-      if (d.ids.length !== 1 || !el0 || !T.isLogicLeaf(el0) || !box) { err = 'Doboz bemenetére csak egy érintkező vagy összehasonlító húzható.'; return; }
-      let el = el0;
-      if (copy) { el = T.reIdTree(T.cloneTree(el0)); } else { const pp = T.findParent(src, el0.id); if (pp && pp.series) pp.series.items.splice(pp.index, 1); }
-      box.pinNets = box.pinNets || {};
-      const old = box.pins && box.pins[t.pin[1]];
-      if (old && el.t === 'C' && el.k !== 'NOT' && !el.op) el.op = old;
-      if (box.pins) delete box.pins[t.pin[1]];
-      const ps = box.pinNets[t.pin[1]];
-      if (ps && ps.items) ps.items.push(el); else box.pinNets[t.pin[1]] = T.ensureIds({ t: 'S', items: [el] });
-      T.normalize(src); if (dst !== src) T.normalize(dst);
-      res = [el];
+      if (t.newnet) { block().networks.push(T.newNetwork([])); t.ni = block().networks.length - 1; t.s = block().networks[t.ni].root.id; t.i = 0; }
+      r = placeMove(block().networks[d.ni].root, block().networks[t.ni].root, t, d.ids, copy);
+      if (r.res && copy) r.res.forEach((x) => T.walk({ t: 'S', items: [x] }, (q) => { if (hasOwnInst(q)) q.inst = ''; prepareNew(q); }));
     });
+    const { res, err } = r;
     if (err) { undo(); S.redo.pop(); toast(err, 'err'); return; }
     S.selSlot = null;
     S.sel = { net: t.ni, ids: res.map((x) => x.id) };
@@ -3559,7 +3611,7 @@
     if (it.mk) return { label: it.name, el: it.mk() };
     return { label: it.name, el: { t: 'B', k: 'CALL', block: it.name, pins: {} }, hide: !!it.lib };
   }
-  let dragOp = null, noImg = null;
+  let dragOp = null, noImg = null, dragNew = null;
   function startDrag(e, key) {
     dragItem = key;
     e.dataTransfer.setData('text/plain', 'tplc:' + key);
@@ -3567,18 +3619,19 @@
     document.body.classList.add('dragging');
     if (!inCodeEditor() || activeRo()) return;
     closeOpEditor();
-    // a böngésző saját húzási képe helyett az elem LAD-képe követi a mutatót
+    // a böngésző saját húzási képe helyett az előnézet a létrán belül látszik
     if (!noImg) { noImg = document.createElement('canvas'); noImg.width = noImg.height = 1; }
     if (e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(noImg, 0, 0);
     const q = dragSample(key) || { label: '' };
-    showPreview(q.hide || block().lang === 'FBD' ? null : q.el, q.label);
+    showPreview(q.label);
+    dragNew = q.el || null;
     $$('#editor .network').forEach((box) => markPoints(box, key === 'newnet' ? () => false : key === 'openbranch'
       ? (t, root) => !t.pin && !inPinLogic(root, t.s) && !!T.openBranchAt(T.cloneTree(root), t.s, t.i)
       : (t, root) => !!q.el && elemsFit(root, [q.el], t, null)));
   }
   function endDrag() { dragItem = null; dragOp = null; document.body.classList.remove('dragging'); clearPoints(); hidePreview(); $$('#editor .opnd.hot').forEach((x) => x.classList.remove('hot')); }
   // az előnézet az egész ablakban követi a mutatót
-  function onDocDragOver(e) { if (dragItem && prev && !(e.target.closest && e.target.closest('#editor'))) movePreview(e.clientX, e.clientY, true); }
+  function onDocDragOver(e) { if (dragItem && prev && !(e.target.closest && e.target.closest('#editor'))) { hotTarget(null); clearGhost(); movePreview(e.clientX, e.clientY, true); } }
   function onEditorDragOver(e) {
     if (dragOp) {
       const o = opDropAt(e);
@@ -3590,6 +3643,10 @@
     e.preventDefault();
     const t = inCodeEditor() ? dropTarget(e, true) : null;
     hotTarget(t);
+    showGhost(t, 'new', (root, q) => {
+      if (dragItem === 'openbranch') { const r = T.openBranchAt(root, q.s, q.i); return r && [r.br.id]; }
+      return dragNew && placeNew(root, q, T.cloneTree(dragNew));
+    });
     e.dataTransfer.dropEffect = t || activeRo() ? 'copy' : 'none';
     movePreview(e.clientX, e.clientY, !!t, t && t.rail && block().networks[t.ni].root.items.length && dragItem !== 'openbranch' ? prev && prev.label + ' – új áramút a sínről' : '');
   }
@@ -9672,6 +9729,8 @@
     ed.addEventListener('mousedown', onEditorMouseDown);
     ed.addEventListener('dragover', onEditorDragOver);
     ed.addEventListener('drop', onEditorDrop);
+    ed.addEventListener('mousemove', onWireHover);
+    ed.addEventListener('mouseleave', () => wireHover(null));
     document.addEventListener('dragover', onDocDragOver);
     ed.addEventListener('contextmenu', onEditorContext);
     document.addEventListener('mousedown', (e) => { if (!e.target.closest('.ctxmenu')) closeCtxMenu(); });

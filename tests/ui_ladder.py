@@ -68,16 +68,25 @@ with sync_playwright() as p:
     ok(len(xs) == 2, 'egy záró és egy belső nyitó függőleges van ' + str(xs))
     ok(pg.locator('.network[data-net="0"] [data-bh^="par|"][data-bh$="|R"]').count() == 3, 'minden alsó ág végén külön fogantyú van')
 
+    # közös oszlopok: különböző hosszú nevekkel is egymás alatt vannak a rajzjelek, egyforma közzel; a doboz bemenete előtti sor is
+    put(f'''[P(Se(C({L('START_állapot')}), C('%I0.1'), C({L('Szivattyu_inditas_engedelyezve_kezi')})), Se(C('%I0.3'), P(Se(C('%I0.4')), Se(C({L('STOP')})))), Se(C('%I0.5'))), P(Se(C('%I0.6')), Se(C('%I0.7'))), C('%M0.1'), O('%Q0.0')],
+      [C({L('START_állapot')}), C({L('STOP')}), C('%I0.1'), {{ t: 'B', k: 'SR', pins: {{ OP: '%M5.0' }}, pinNets: {{ R1: Se(C('%I0.2')) }} }}, O('%Q0.1')]''')
+    COLS = '''(n) => [...document.querySelectorAll(`.network[data-net="${n}"] .elem.contact, .network[data-net="${n}"] .elem.coil`)].map((g) => { const r = g.querySelector('.sym').getBBox(); return Math.round((r.x - (g.classList.contains('coil') ? 2 : 0)) - 64); })'''
+    c0, c1 = pg.evaluate(COLS, 0), pg.evaluate(COLS, 1)
+    ok(all(x % 120 in (0, 1, 2, 119) for x in c0 + c1), f'minden rajzjel a 120-as oszlopokban áll {c0} {c1}')
+    bad = pg.evaluate(CLASH); ok(not bad, 'a tört nevek így sem takarnak semmit ' + str(bad)); pg.screenshot(path=out + '/ladder_oszlopok.png')
+
     # --- 3. elem behúzása a listából: előnézet, csak a megengedett pontok, a legközelebbire ugrik ---
     put("[C('%I0.0'), C('%I0.1'), O('%Q0.0')]")
+    ghosts = lambda: pg.locator('.ghost-net .elem.ghost-el').count()
     def look():
-        return dict(prev=pg.locator('.drag-prev svg').count(), ok=oks(), hot=pg.locator('.sv.hot').count(), vis=pg.evaluate("() => [...document.querySelectorAll('.sv')].filter((x) => +getComputedStyle(x).opacity > 0).length"))
+        return dict(prev=pg.locator('.ghost-net .elem.ghost-el').count(), ok=oks(), hot=pg.locator('.sv.hot').count(), vis=pg.evaluate("() => [...document.querySelectorAll('.sv')].filter((x) => +getComputedStyle(x).opacity > 0).length"))
     e1 = elem('%I0.1')
     r = drag(box('.fav[title^="Záró"]'), (e1[0] - 30, e1[1] + 25), lambda: (pg.screenshot(path=out + '/ladder_behuzas.png'), look())[1])
-    ok(r['prev'] == 1 and r['hot'] == 1, 'húzás közben előnézet és egy kiszemelt pont ' + str(r))
+    ok(r['prev'] == 1 and r['hot'] == 1, 'húzás közben előnézet a létrán belül és egy kiszemelt pont ' + str(r))
     ok(r['ok'] == 5 and r['vis'] == r['ok'], 'csak a megengedett pontok látszanak (4 pont + a sín)')
     esc(); ok(tree() == 'I0.0 ? I0.1 =Q0.0', 'az elem a legközelebbi pontra került: ' + tree())
-    ok(pg.locator('.drag-prev').count() == 0 and pg.locator('.sv.ok').count() == 0, 'ejtés után nem marad jel')
+    ok(pg.locator('.drag-prev,.ghost-net,.previewing').count() == 0 and pg.locator('.sv.ok').count() == 0, 'ejtés után nem marad jel')
     # a felső sávból ugyanígy; SET_BF csak az áramút végére
     e1 = elem('%Q0.0'); drag(box('.edbar [data-drag="0:1"]'), (e1[0] + 30, e1[1] + 10)); esc()
     ok(tree() == 'I0.0 ? I0.1 =Q0.0 /?', 'behúzás a felső sávból: ' + tree())
@@ -97,13 +106,13 @@ with sync_playwright() as p:
     put("[C('%I0.0'), { t: 'B', k: 'SR', pins: { OP: '%M0.0' } }]")
     pin = lambda: pg.locator('.sv.ok[data-sv^="pin|"]').count()
     r = drag(box('.edbar [data-drag="0:3"]'), box('.network[data-net="0"] [data-pinslot]'), pin); r += tree() != 'I0.0 SR'; esc()
-    r2 = drag(box('.edbar [data-drag="0:0"]'), box('.network[data-net="0"] [data-pinslot]'), pin); esc()
+    r2 = drag(box('.edbar [data-drag="0:0"]'), box('.network[data-net="0"] [data-pinslot]'), lambda: pin() * ghosts()); esc()
     ok(r == 0 and r2 == 1 and tree() == 'I0.0 SR[R1:?]', f'doboz bemenete elé csak érintkező tehető ({r}/{r2}): ' + tree())
 
     # --- 4. meglévő elem áthelyezése; Esc elveti ---
     put("[C('%I0.0'), C('%I0.1'), C('%I0.2'), O('%Q0.0')]")
     e0, e2 = elem('%I0.0'), elem('%I0.2')
-    r = drag(e0, (e2[0] + 30, e2[1]), lambda: oks()); ok(r == 4, f'a saját helye nem cél ({r} pont)')
+    g, r = drag(e0, (e2[0] + 30, e2[1]), lambda: (ghosts(), oks())); ok(g == 1, 'áthelyezéskor is a létrán belüli előnézet'); ok(r == 4, f'a saját helye nem cél ({r} pont)')
     ok(tree() == 'I0.1 I0.2 I0.0 =Q0.0', 'áthelyezés: ' + tree())
     e0 = elem('%I0.1'); at(e0); pg.mouse.down(); at((e0[0] + 150, e0[1])); pg.keyboard.press('Escape'); pg.mouse.up(); pg.wait_for_timeout(100)
     ok(tree() == 'I0.1 I0.2 I0.0 =Q0.0' and pg.locator('.drag-prev').count() == 0, 'Esc: a húzás elvetve')
@@ -150,6 +159,14 @@ with sync_playwright() as p:
     # változó húzása a blokk-interfészből
     if not pg.locator('tr[data-if="Temp:0"]').is_visible(): pg.locator('.iface .tw, .iface button').first.click(); pg.wait_for_timeout(150)
     drag(box('tr[data-if="Temp:0"] td.num'), box('.network[data-net="0"] [data-op]')); ok('#Seged' in tree(), 'változó húzása az operandus helyére: ' + tree())
+    # --- beszúrási pont: a vonalra mutatva megjelenik, kattintásra kijelölt marad, a felső sáv oda teszi; kijelölés nélkül a hálózat végére ---
+    put("[C('%I0.0'), C('%I0.1'), O('%Q0.0')]"); rid = pg.evaluate('() => nets()[0].root.id'); hov = lambda: pg.locator('.sv.hov').count()
+    at((700, 950)); pg.wait_for_timeout(50); ok(hov() == 0, 'nyugalomban nincs jel'); at(s(2)); pg.wait_for_timeout(50); ok(hov() == 4, f'a vonalra mutatva látszanak a pontok ({hov()})')
+    pg.screenshot(path=out + '/ladder_ramutat.png'); pg.mouse.click(*s(2)); at((700, 950)); pg.wait_for_timeout(100)
+    ok(pg.locator('.sv.picked').count() == 1 and 'ide' not in pg.locator('.net-svg text').all_text_contents(), 'a kijelölt pont zölden megmarad, nincs „ide” felirat'); pg.screenshot(path=out + '/ladder_pont.png')
+    pg.click('.edbar [data-drag="0:0"]'); pg.wait_for_timeout(200); esc(); ok(tree() == 'I0.0 I0.1 ? =Q0.0', 'kattintás a felső sávon: a kijelölt pontra: ' + tree())
+    put("[C('%I0.0'), O('%Q0.0')], [C('%I0.1')]"); pg.click('.network[data-net="0"] .net-h b'); pg.click('.edbar [data-drag="0:0"]'); pg.wait_for_timeout(200); esc()
+    ok(tree() == 'I0.0 =Q0.0 ?' and tree(1) == 'I0.1', 'kijelölés nélkül a kiválasztott hálózat végére: ' + tree())
     # --- 7. Enter: ugrás a következő üres kötelező operandusra; részletnézet a projektfa alatt ---
     put("[C(''), C('%I0.1'), C(''), O('')]")
     pg.locator('.network[data-net="0"] [data-op].op-missing').first.click(); pg.wait_for_timeout(100)

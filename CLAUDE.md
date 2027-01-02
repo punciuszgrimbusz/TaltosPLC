@@ -715,7 +715,7 @@ hossza ejtési pont (`.rail-slot`; 0.33.0-tól a sínre ejtett elem **új áramu
 **Elemek húzása** (0.2.5): egérrel (`startElemDrag`) egy csomópontra (`moveItems`, egymás melletti kijelölt elemek is,
 hálózatok között is; Ctrl = másolás `reIdTree`-vel) vagy doboz-bemenetre. **Csomópont kijelölése** kattintással
 (`S.selSlot`, `.slot.picked`): ide kerül a Ctrl+V és a billentyűvel beszúrt elem (F9 / F10 / F8 / Shift+F7); jobb klikk a ponton: helyi menü. A kijelölt pontot
-villogó „ide” jel (`.pick-mark`) és az állapotsor mutatja, Esc megszünteti. **Lasszó**: üres helyről húzott téglalap
+zöld jel (`.sv.picked`) és az állapotsor mutatja, Esc megszünteti. **Lasszó**: üres helyről húzott téglalap
 (`startLasso`, Shift/Ctrl: hozzáadás); másolás/húzás a `coverItems`-szel a legmélyebb közös sor összefüggő tartományát veszi.
 Új leágazásnál az üres hely lesz a kijelölt pont. **Ág törlése** (`removeBranch`): jobb klikk az ág vonalán / pontján,
 Del üres ág kijelölt pontján; a kiürülő nyitott leágazás magától megszűnik. **Élbit** (P/N érintkező, P/N tekercs,
@@ -724,12 +724,15 @@ Kimenet utáni érintkező / sorba kötött tekercsek: nincs figyelmeztetés (S7
 
 ### Létraszerkesztő a TIA V20 menete szerint (Studio 0.33.0 – a felhasználó kérésére, 2027-01-02)
 Kérése: a hosszú címzést ne takarja a létra vonala, a behúzás és az ágak bekötése olyan legyen, mint a TIA-ban, és ne legyen fölösleges csatlakozási mező. Forrás: a V20 súgója (docs.tia.siemens.cloud).
-**Rajz** (`render.js`): a név több sorba törik (`nameBox`, `wrapName`, legfeljebb 150 px × 4 sor), az elem szélessége és a sor magassága ehhez igazodik. Az egy pontban záródó, egymásba ágyazott párhuzamos ágak egyetlen közös függőlegesen zárnak (`seriesSlots` `ext`).
-**Csatlakozási pontok**: nyugalomban semmi sem látszik; húzás közben a `markPoints` csak a megengedett `[data-sv]` pontokat teszi zölddé (`ok`), a `nearestPoint` a legközelebbire ugrik (`hot`). Ami köthető, azt az `elemsFit` (elemek) és a `branchPred` (ágvégek) dönti el – **új szabály ide kerüljön**:
+**Rajz** (`render.js`): a név több sorba törik (`nameBox`, `wrapName`), a sor magassága ehhez igazodik, az oszlop szélessége nem (lásd lent). Az egy pontban záródó, egymásba ágyazott párhuzamos ágak egyetlen közös függőlegesen zárnak (`seriesSlots` `ext`).
+**Csatlakozási pontok**: nyugalomban csak a vonalra mutatva látszanak; húzás közben a `markPoints` csak a megengedett `[data-sv]` pontokat teszi zölddé (`ok`), a `nearestPoint` a legközelebbire ugrik (`hot`). Ami köthető, azt az `elemsFit` (elemek) és a `branchPred` (ágvégek) dönti el – **új szabály ide kerüljön**:
 doboz-bemenet elé csak logikai elem, SET_BF / RESET_BF / JMP / JMPN / JMP_LIST / SWITCH / RET csak az áramút végére, ág visszafelé vagy önmagába nem. A magban a `linkPoints`, `tidySeries`, `syncTaps` tartja rendben a fát; `detachBranchEnd` = a bekötés bontása (újra nyitott ág).
-**Honnan húzható**: utasításlista, kedvencek, projekt blokkjai, a felső sáv gombjai (`data-drag`), meglévő elem; a mutatónál az elem rajza az előnézet (`R.preview`), Esc elveti. A blokk-interfész sorszáma (`td.num`) a hálózat operandus-helyére húzható (`startOpDrag`). Kijelölt elem sarkában narancs háromszög = utasításcsere (`data-repl`).
+**Honnan húzható**: utasításlista, kedvencek, projekt blokkjai, a felső sáv gombjai (`data-drag`), meglévő elem; az előnézet a létrán belül látszik (lásd lent), Esc elveti. A blokk-interfész sorszáma (`td.num`) a hálózat operandus-helyére húzható (`startOpDrag`). Kijelölt elem sarkában narancs háromszög = utasításcsere (`data-repl`).
 **Billentyűk**: F9 záró, F10 nyitó, F8 üres doboz, Shift+F7 tekercs, Shift+F8 ág nyitása / Shift+F9 zárása a kijelölt elem **után**, nyilak, Home / End, Enter / F2 / gépelés = operandus, Ctrl+X, Ctrl+A. A régi Shift+F2 / F3 is megy.
 **Enter és Részletnézet** (Studio 0.33.1): operandus-szerkesztésnél az Enter rögzít és a hálózat következő üres kötelező operandusára (`op-missing`) lép (üres mezőn csak bezár); a projektfa alatti Részletnézetből (`detailView`, `#detail`: PLC-változók vagy egy adatblokk) a változók az operandus helyére húzhatók. Teszt: `tests/ui_ladder.py`, `core.test.js` (véletlen ágműveletek).
+**Közös oszlopok, előnézet a létrán belül** (Studio 0.34.0 – a felhasználó kérésére, 2027-01-02): minden elem `CELL` (120) széles, a doboz ennek többszöröse, az ágak nem tolnak el semmit: a függőlegesek `VX`-re az oszlophatártól, a rajzjelek közti üres sávban futnak
+(`wireEnds`). **Új elemnél is `cells()` adja a szélességet**, különben szétcsúsznak az oszlopok; megfigyeléskor az 1/0 jel a vonal alatt van, ezért nem szélesít. Húzáskor a `showGhost` a hálózat másolatát rajzolja ki a beszúrt elemmel (`placeNew`, `placeMove`); az eredeti rajz átlátszóan
+a helyén marad, a célpontokat az adja, így az előnézet nem ugrál. Beszúrási pont: a vonalra mutatva jelenik meg (`onWireHover`), kattintással kijelölhető (zöld marad), az utasításra kattintás oda teszi. Kijelölés nélkül az elem a kiválasztott hálózat **végére** kerül (érintkező is; csak a JMP, RET és társai elé).
 
 ### Az alapkészlet többi létra-utasítása (Studio 0.5.8, fw 0.4.0 – a felhasználó kérésére, 2026-12-14, a V20 alapkészlete szerint)
 Új dobozok (`BOX`, id 90–141): **EXP, LN, SIN, COS, TAN, ASIN, ACOS, ATAN, FRAC** (Real, nem véges eredménynél ENO 0), **EXPT**

@@ -36,7 +36,7 @@
     return w;
   }
   // Hosszú név több sorban: a pontok után, ha így sem fér el, az aláhúzások után törik
-  const NAME_MAX = 150, NAME_LH = 13, NAME_LINES = 4;
+  const NAME_MAX = 98, NAME_LH = 13, NAME_LINES = 5;
   function wrapName(s) {
     s = String(s || '');
     if (nameW(s) <= NAME_MAX) return [s];
@@ -58,10 +58,10 @@
     if (out.length > NAME_LINES) { out.length = NAME_LINES; out[NAME_LINES - 1] = out[NAME_LINES - 1].replace(/.{0,2}$/, '') + '…'; }
     return out;
   }
-  // Egy középre írt operandus helyigénye: szélesség (megfigyeléskor az 1/0 jelzővel) és a plusz sorok magassága
-  function nameBox(text, ctx) {
+  // Egy középre írt operandus helyigénye: szélesség (megfigyeléskor az 1/0 jelzővel, ha az a név mellé kerül) és a plusz sorok magassága
+  function nameBox(text, ctx, noMark) {
     const d = opDisplay(text, ctx), lines = wrapName(d.l2);
-    const mark = ctx.monitor || (ctx.forces && ctx.forces.size) ? 46 : 0;
+    const mark = noMark ? 0 : ctx.monitor || (ctx.forces && ctx.forces.size) ? 46 : 0;
     return { w: Math.max(...lines.map(nameW), textW(d.l1, 5.8)) + 14 + mark, extra: (lines.length - 1) * NAME_LH };
   }
 
@@ -129,15 +129,17 @@
     else if (d.cls === 'op-opt') S('title', {}, grp).textContent = 'Nem kötelező kimenet – kattints, ha változóba kötnéd';
     d.raw = opRaw(d, ctx);
     if (d.raw !== null && d.o.type === T.T.BOOL && opts.pill !== false) {
-      const px = a === 'middle' ? x + tw / 2 + 5 : a === 'start' ? x + tw + 5 : x - tw - 20;
-      pill(grp, px, yl - 10, d.raw);
+      // opts.mark: érintkezőnél, tekercsnél a rajz mellé (a vonal alá), hogy a név mellett ne kelljen hely; 'under' = a név alá
+      const px = opts.mark === 'under' ? x - 7.5 : opts.mark ? x + 20 : a === 'middle' ? x + tw / 2 + 5 : a === 'start' ? x + tw + 5 : x - tw - 20;
+      pill(grp, px, opts.mark === 'under' ? yl + 4 : opts.mark ? opts.mark : yl - 10, d.raw);
     }
     // kényszerített I/Q bit: piros „F” jel (mint a TIA-ban)
     if (ctx.forces && d.o && d.o.kind === 'mem' && d.o.area <= 1 && d.o.type === T.T.BOOL && ctx.forces.has(d.o.area + '|' + d.o.offset + '|' + d.o.bit)) {
-      const fx = a === 'middle' ? x - tw / 2 - 19 : a === 'start' ? x - 19 : x - tw - 38;
+      const fy = opts.mark === 'under' ? yl + 4 : opts.mark || yl - 11;
+      const fx = opts.mark ? x - 34 : a === 'middle' ? x - tw / 2 - 19 : a === 'start' ? x - 19 : x - tw - 38;
       const fg = S('g', { class: 'force-mark' }, grp);
-      S('rect', { x: fx, y: yl - 11, width: 14, height: 13, rx: 2 }, fg);
-      txt(fg, fx + 7, yl - 1, 'F', '');
+      S('rect', { x: fx, y: fy, width: 14, height: 13, rx: 2 }, fg);
+      txt(fg, fx + 7, fy + 10, 'F', '');
       S('title', {}, fg).textContent = 'Kényszerítve: ' + ctx.forces.get(d.o.area + '|' + d.o.offset + '|' + d.o.bit);
     }
     if (opts.showValue !== false) {
@@ -156,7 +158,7 @@
   // Élbit (P/N érintkező, P/N tekercs, P_TRIG/N_TRIG M_BIT): nem kötelező – üresen a fordító rejtett bitet foglal.
   // Üresen halvány „auto” felirat látszik (kattintva megadható saját változó), nem piros hiányjel.
   function memText(g, x, y, text, ctx, key, wrap) {
-    if (String(text || '').trim()) return opText(g, x, y, text, ctx, key, 'middle', { wrap });
+    if (String(text || '').trim()) return opText(g, x, y, text, ctx, key, 'middle', { wrap, mark: 'under' });
     const grp = S('g', { class: 'opnd op-auto', 'data-op': key }, g);
     S('rect', { x: x - 22, y: y - 13, width: 44, height: 18, class: 'op-hit' }, grp);
     txt(grp, x, y, 'auto', 'op-auto-t');
@@ -228,7 +230,13 @@
   // ------------------------------------------------------------------
   // LAD elrendezés
   // ------------------------------------------------------------------
-  const CW = 96, RY = 44, LH = 70, PAD = 12;
+  // Közös oszlopok: minden elem CELL széles (a doboz ennek többszöröse), így az egymás alatti ágak rajzjelei egy oszlopba
+  // esnek, és az egymás utániak távolsága egyforma. A hosszú név az oszlopon belül törik, az oszlop nem szélesedik miatta.
+  // A párhuzamos ágak függőlegesei VX-re az oszlophatártól, a rajzjelek közti üres sávban futnak.
+  const CELL = 120, VX = 7, RY = 44, LH = 70;
+  const cells = (w) => Math.max(1, Math.ceil(w / CELL)) * CELL;
+  // Az elem vezetékének eleje és vége: ág elején / végén a függőlegesig ér (e.l, e.r), nem az oszlophatárig
+  const wireEnds = (x, w, e) => [e && e.l !== undefined ? e.l : x, e && e.r !== undefined ? Math.min(x + w, e.r) : x + w];
 
   function wire(g, x1, y1, x2, y2, on) { if (x1 === x2 && y1 === y2) return; S('line', { x1, y1, x2, y2, class: on ? 'w on' : 'w' }, g); }
 
@@ -241,17 +249,11 @@
     return { w: 20, h: LH, ry: RY, draw() {} };
   }
 
-  // Kijelölt beszúrási pont: függőleges kurzor + nyíl + felirat
-  function pickMark(g, x, y) {
-    const pm = S('g', { class: 'pick-mark' }, g);
-    S('line', { x1: x, y1: y - 24, x2: x, y2: y + 24 }, pm);
-    S('path', { d: `M ${x - 6} ${y - 34} L ${x + 6} ${y - 34} L ${x} ${y - 26} Z` }, pm);
-    txt(pm, x, y - 38, 'ide', 'pick-t');
-  }
-  // Egy csatlakozási pont jele. Csak húzás közben látszik, és csak ott, ahová a húzott dolog valóban köthető (a UI teszi rá
-  // az „ok” osztályt): elemnél kis négyzet, ág végénél a vezeték zöld szakasza.
-  function svMark(g, x, y, key, joint) {
-    const m = S('g', { class: 'sv' + (joint ? ' sv-j' : ''), 'data-sv': key }, g);
+  // Egy csatlakozási pont jele. Húzás közben csak ott látszik, ahová a húzott dolog valóban köthető (a UI teszi rá az „ok”
+  // osztályt): elemnél kis négyzet, ág végénél a vezeték zöld szakasza. Nyugalomban a vonalra mutatva jelenik meg (.wire-hov),
+  // a kijelölt beszúrási pont pedig végig látszik (picked).
+  function svMark(g, x, y, key, joint, picked) {
+    const m = S('g', { class: 'sv' + (joint ? ' sv-j' : '') + (picked ? ' picked' : ''), 'data-sv': key }, g);
     S('line', { x1: x - 9, y1: y, x2: x + 9, y2: y, class: 'sv-b' }, m);
     S('rect', { x: x - 4, y: y - 4, width: 8, height: 8, class: 'sv-e' }, m);
   }
@@ -259,15 +261,14 @@
   function seriesSlots(g, s, xs, y, ctx, hidden, ext) {
     xs.forEach((x, i) => {
       const key = s.id + '|' + i, picked = ctx.picked === key;
-      if (picked) pickMark(g, x, y);
       if (hidden(i)) {
         // az ág végén álló blokk: külön pont nincs, de a közös függőleges itt is köthető (csak ághúzáskor látszik)
         const jx = ext && (i === 0 ? ext.xl : ext.xr);
-        if (jx !== undefined && jx !== null && jx !== ctx.railX) svMark(g, jx, y, key, true);
+        if (jx !== undefined && jx !== null && jx !== ctx.railX) svMark(g, jx, y, key, true, picked);
         return;
       }
-      S('rect', { x: x - 9, y: y - 16, width: 18, height: 32, rx: 4, class: 'slot' + (picked ? ' picked' : ''), 'data-slot': key }, g);
-      svMark(g, x, y, key);
+      S('rect', { x: x - 11, y: y - 14, width: 22, height: 28, rx: 4, class: 'slot' + (picked ? ' picked' : ''), 'data-slot': key }, g);
+      svMark(g, x, y, key, false, picked);
     });
   }
 
@@ -289,43 +290,42 @@
       if (below > 26) items[i] = layoutBoxLad(it, ctx, { clearBelow: below });
     });
     if (!items.length) {
-      return { w: 48, h: LH, ry: RY, draw(g, x, y, pw) {
-        wire(g, x, y + RY, x + 48, y + RY, pw && pw.in);
+      return { w: CELL, h: LH, ry: RY, draw(g, x, y, pw, ext) {
+        const [x0, x1] = wireEnds(x, CELL, ext), cx = x + CELL / 2;
+        wire(g, x0, y + RY, x1, y + RY, pw && pw.in);
         const key = s.id + '|0', picked = ctx.picked === key;
-        if (picked) pickMark(g, x + 24, y + RY);
-        S('rect', { x: x + 14, y: y + RY - 10, width: 20, height: 20, class: 'empty-slot' + (picked ? ' picked' : ''), 'data-slot': key }, g);
-        svMark(g, x + 24, y + RY, key);
+        S('rect', { x: cx - 10, y: y + RY - 10, width: 20, height: 20, class: 'empty-slot' + (picked ? ' picked' : ''), 'data-slot': key }, g);
+        svMark(g, cx, y + RY, key, false, picked);
       } };
     }
     const ry = Math.max(...items.map((i) => i.ry));
     const h = Math.max(...items.map((i) => ry - i.ry + i.h));
-    // két egymást követő párhuzamos blokk közé rövid vezeték (különben az összekötőik egybeolvadnak)
     const isP = (k) => !!s.items[k] && s.items[k].t === 'P', last = s.items.length - 1;
-    const gap = s.items.map((it, i) => (i > 0 && isP(i) && isP(i - 1) ? 28 : 0));
-    const w = items.reduce((a, i) => a + i.w, 0) + gap.reduce((a, b) => a + b, 0) + (isP(last) ? 22 : 10);
+    // csak a fő áramút végén marad egy kis szabad vezeték; az ágak pontosan egész oszlopnyiak
+    const w = items.reduce((a, i) => a + i.w, 0) + (s.id === ctx.rootId ? (isP(last) ? 22 : 10) : 0);
     return {
       w, h, ry,
       // ext: { xl, xr, on } – a külső párhuzamos blokk függőlegesei: az ág elején / végén álló belső blokk ugyanarra a
       // csomópontra köt, ezért ugyanazt a függőlegest használja (nincs lépcsőzetes, egymásba ágyazott összekötés)
       draw(g, x, y, pwIn, ext) {
         let cx = x;
-        const jx = [x], slotX = [x + 3];
+        const jx = [x], slotX = [!ext ? x + 3 : ext.xl >= x ? x + 22 : x + 6];
         let p = pwIn ? pwIn.in : 0;
         s.items.forEach((it, i) => {
           const L = items[i];
-          if (gap[i]) { wire(g, cx, y + ry, cx + gap[i], y + ry, p); jx[i] = slotX[i] = cx + gap[i] / 2; cx += gap[i]; }
           if (ctx.jpos) ctx.jpos.set(s.id + '|' + i, { x: cx, y: y + ry });
           const pw = ctx.power ? ctx.power.get(it.id) : null;
           const e = {};
+          if (ext) { if (i === 0) e.l = ext.l; if (i === last) e.r = ext.r; }
           if (it.t === 'P' && ext) { if (i === 0) e.xl = ext.xl; if (i === last) { e.xr = ext.xr; e.on = ext.on; } }
           L.draw(g, cx, y + ry - L.ry, pw || { in: p, out: p }, e);
           cx += L.w;
           jx.push(cx);
           // párhuzamos blokk mellett a pont a függőleges vonaltól kicsit arrébb van (előtte / utána)
-          slotX.push(cx + (isP(i) ? 14 : isP(i + 1) ? -14 : i === last ? 5 : 0));
+          slotX.push(cx + (isP(i) ? (isP(i + 1) ? 0 : 9) : isP(i + 1) ? -9 : i < last ? 0 : ext ? -22 : 5));
           if (pw) p = pw.out;
         });
-        wire(g, cx, y + ry, x + w, y + ry, p);
+        if (x + w > cx) wire(g, cx, y + ry, x + w, y + ry, p);
         if (ctx.jpos) jx.forEach((sx, i) => ctx.jpos.set(s.id + '|' + i, { x: sx, y: y + ry }));
         // ahol egy blokk közvetlenül a sínnél (a külső ág elején, végén) áll, ott nincs külön pont: az a külső csomópont
         const ar = ctx.atRail && isP(0) && ctx.atRail.has(s.items[0].id);
@@ -337,8 +337,7 @@
 
   function layoutParLad(par, ctx) {
     const brs = par.branches.map((b) => layoutSeriesLad(b, ctx));
-    const inner = Math.max(...brs.map((b) => b.w));
-    const w = inner + PAD * 2;
+    const w = Math.max(...brs.map((b) => b.w));
     const h = brs.reduce((a, b) => a + b.h, 0) + 6 * (brs.length - 1);
     const ry = brs[0].ry;
     return {
@@ -349,8 +348,9 @@
         // megcsapolásból induló ágnál az összekötő pontosan a betápláló függőleges vonalon fut
         const ar = ctx.atRail && ctx.atRail.get(par.id);
         const atRail = !!(ar && ar.rail), atTap = !!(ar && ar.tap);
-        const xl = ext && ext.xl !== undefined ? ext.xl : atRail ? ctx.railX : atTap ? x : x + 1;
-        const xr = ext && ext.xr !== undefined ? ext.xr : x + w - 1;
+        const xl = ext && ext.xl !== undefined ? ext.xl : atRail ? ctx.railX : atTap ? x : x + VX;
+        const xr = ext && ext.xr !== undefined ? ext.xr : x + w - VX;
+        const end0 = wireEnds(x, w, ext)[1], l0 = ext ? ext.l : undefined, r0 = ext ? ext.r : undefined;
         const ys = [], tops = [];
         let cy = y;
         brs.forEach((L) => { tops.push(cy); ys.push(cy + L.ry); cy += L.h + 6; });
@@ -369,15 +369,16 @@
         if (!atRail) wire(g, xl, ys[0], xl, lastY, pin);
         if (closed.length > 1) wire(g, xr, ys[closed[0]], xr, lastC, on);
         par.branches.forEach((b, i) => {
-          const L = brs[i], by = ys[i], ex = x + PAD + L.w;
-          wire(g, i === 0 ? x : xl, by, x + PAD, by, pin);
-          L.draw(g, x + PAD, tops[i], { in: pin, out: pin }, b.open ? { xl } : { xl, xr, on });
+          const L = brs[i], by = ys[i], ex = x + L.w, end = i === 0 ? end0 : xr, l = i === 0 ? l0 : xl;
+          L.draw(g, x, tops[i], { in: pin, out: pin }, b.open ? { xl, l } : { xl, xr, on, l, r: i === 0 ? r0 : xr });
           // a rövidebb ág kiegészítése
-          if (!b.open) wire(g, ex, by, i === 0 ? x + w : xr, by, outs[i]);
+          if (!b.open && ex < end) wire(g, ex, by, end, by, outs[i]);
         });
+        // a záró csomópont után már a közös áram folyik
+        if (closed.length > 1 && xr < end0) wire(g, xr, ys[0], end0, ys[0], on);
         // fogantyúk: minden ág eleje és vége külön áthúzható; a nyitott leágazás végén nyíl van
         par.branches.forEach((b, i) => {
-          const by = ys[i], ex = x + PAD + brs[i].w;
+          const by = ys[i], ex = x + brs[i].w;
           if (b.open) {
             const last = b.items[b.items.length - 1], out = !!last && last.t !== 'P' && T.isOutput(last);
             const oc = S('g', { class: 'open-end' + (out ? ' oe-out' : '') }, g);
@@ -414,12 +415,13 @@
   function layoutContact(el, ctx) {
     const def = T.CONTACTS[el.k] || {};
     const hasMem = def.mem;
-    const nb = el.k === 'NOT' ? { w: 0, extra: 0 } : nameBox(el.op, ctx), mb = hasMem && el.mem ? nameBox(el.mem, ctx) : { w: 0, extra: 0 };
-    const w = Math.max(CW, nb.w, mb.w), ry = RY + nb.extra;
+    const nb = el.k === 'NOT' ? { w: 0, extra: 0 } : nameBox(el.op, ctx, true), mb = hasMem && el.mem ? nameBox(el.mem, ctx, true) : { w: 0, extra: 0 };
+    const w = cells(Math.max(nb.w, mb.w)), ry = RY + nb.extra;
     const h = (hasMem ? LH + 30 : LH) + nb.extra + mb.extra;
     return {
       w, h, ry,
-      draw(g, x, y, pw) {
+      draw(g, x, y, pw, e) {
+        const [x0, x1] = wireEnds(x, w, e);
         const gg = S('g', { class: 'elem contact', 'data-id': el.id }, g);
         selBox(gg, el, x, y + 2, w, h - 4, ctx);
         const cy = y + ry;
@@ -428,8 +430,8 @@
         const cd = el.k === 'NOT' ? null : opDisplay(el.op, ctx);
         const raw = opRaw(cd, ctx);
         const closed = raw === null ? on : el.k === 'NO' ? !!raw : el.k === 'NC' ? !raw : on;
-        wire(gg, x, cy, a, cy, pw && pw.in);
-        wire(gg, b, cy, x + w, cy, on);
+        wire(gg, x0, cy, a, cy, pw && pw.in);
+        wire(gg, b, cy, x1, cy, on);
         if (el.k === 'NOT') {
           S('rect', { x: a - 4, y: cy - 12, width: b - a + 8, height: 24, class: 'sym' + (on ? ' on' : '') }, gg);
           txt(gg, (a + b) / 2, cy + 4, 'NOT', 'sym-t');
@@ -441,7 +443,7 @@
         if (closed) S('rect', { x: a, y: cy - 14, width: b - a, height: 28, class: 'sym-fill' + (on ? ' on' : '') }, gg);
         if (el.k === 'NC') S('line', { x1: a + 4, y1: cy + 12, x2: b - 4, y2: cy - 12, class: 'sym' + (on ? ' on' : '') }, gg);
         if (el.k === 'P' || el.k === 'N') txt(gg, (a + b) / 2, cy + 5, el.k, 'sym-t');
-        opText(gg, x + w / 2, cy - 20, el.op, ctx, el.id + '|op', 'middle', { wrap: 'up' });
+        opText(gg, x + w / 2, cy - 20, el.op, ctx, el.id + '|op', 'middle', { wrap: 'up', mark: cy + 5 });
         if (hasMem) memText(gg, x + w / 2, cy + 40, el.mem || '', ctx, el.id + '|mem', 'down');
         replMark(gg, b + 14, cy - 16, el);
       },
@@ -453,19 +455,20 @@
     const extra = def.mem || def.count || def.timer || def.pt ? 30 : 0;
     const wide = ['SET_BF', 'RESET_BF', 'JMP', 'JMPN', 'RET', 'TP', 'TON', 'TOF', 'TONR', 'RT', 'PT'].indexOf(el.k) >= 0;
     const inst = def.timer || def.timerRef, none = { w: 0, extra: 0 };
-    const nb = el.k === 'RET' ? none : inst ? { w: nameW(el.inst ? '"' + el.inst + '"' : '') + 14, extra: 0 } : def.label ? { w: nameW(el.op) + 24, extra: 0 } : nameBox(el.op, ctx);
-    const below = inst ? (def.timer || def.pt ? el.pt : '') : def.mem ? el.mem : '', mb = below ? nameBox(below, ctx) : none;
-    const w = Math.max(wide ? CW + 20 : CW, nb.w, mb.w), ry = RY + nb.extra, h = LH + extra + nb.extra + mb.extra;
+    const nb = el.k === 'RET' ? none : inst ? { w: nameW(el.inst ? '"' + el.inst + '"' : '') + 14, extra: 0 } : def.label ? { w: nameW(el.op) + 24, extra: 0 } : nameBox(el.op, ctx, true);
+    const below = inst ? (def.timer || def.pt ? el.pt : '') : def.mem ? el.mem : '', mb = below ? nameBox(below, ctx, true) : none;
+    const w = cells(Math.max(nb.w, mb.w)), ry = RY + nb.extra, h = LH + extra + nb.extra + mb.extra;
     return {
       w, h, ry,
-      draw(g, x, y, pw) {
+      draw(g, x, y, pw, e) {
+        const [x0, x1] = wireEnds(x, w, e);
         const gg = S('g', { class: 'elem coil', 'data-id': el.id }, g);
         selBox(gg, el, x, y + 2, w, h - 4, ctx);
         const cy = y + ry;
         const on = pw && pw.in;
         const a = x + w / 2 - 15, b = x + w / 2 + 15;
-        wire(gg, x, cy, a, cy, on);
-        wire(gg, b, cy, x + w, cy, on);
+        wire(gg, x0, cy, a, cy, on);
+        wire(gg, b, cy, x1, cy, on);
         if (!def.label && !def.noOp && !def.count && !def.timer && !def.timerRef) {
           const raw = opRaw(opDisplay(el.op, ctx), ctx);
           if (raw) S('rect', { x: a + 3, y: cy - 12, width: b - a - 6, height: 24, rx: 11, class: 'sym-fill' + (on ? ' on' : '') }, gg);
@@ -488,7 +491,7 @@
           txt(grp, x + w / 2, cy - 20, L || '<???>', 'op-name');
           return;
         }
-        opText(gg, x + w / 2, cy - 20, el.op, ctx, el.id + '|op', 'middle', { wrap: 'up' });
+        opText(gg, x + w / 2, cy - 20, el.op, ctx, el.id + '|op', 'middle', { wrap: 'up', mark: cy + 5 });
         if (def.mem) memText(gg, x + w / 2, cy + 40, el.mem || '', ctx, el.id + '|mem', 'down');
         if (def.count) {
           const grp = S('g', { class: 'opnd op-const', 'data-op': el.id + '|n' }, gg);
@@ -509,17 +512,18 @@
   function layoutCmp(el, ctx) {
     const b = T.boxDefOf(el);
     const p1 = b.in[0].n, p2 = b.in[1] ? b.in[1].n : null;
-    const n1 = nameBox((el.pins || {})[p1], ctx), n2 = p2 ? nameBox((el.pins || {})[p2], ctx) : { w: 0, extra: 0 };
-    const w = Math.max(CW + 16, n1.w, n2.w), h = 128 + n1.extra + n2.extra, ry = 62 + n1.extra;
+    const n1 = nameBox((el.pins || {})[p1], ctx, true), n2 = p2 ? nameBox((el.pins || {})[p2], ctx, true) : { w: 0, extra: 0 };
+    const w = cells(Math.max(n1.w, n2.w)), h = 128 + n1.extra + n2.extra, ry = 62 + n1.extra;
     return {
       w, h, ry,
-      draw(g, x, y, pw) {
+      draw(g, x, y, pw, e) {
+        const [x0, x1] = wireEnds(x, w, e);
         const gg = S('g', { class: 'elem box cmp', 'data-id': el.id }, g);
         selBox(gg, el, x, y + 2, w, h - 4, ctx);
         const cy = y + ry;
         const bx = x + w / 2 - 26, bw = 52;
-        wire(gg, x, cy, bx, cy, pw && pw.in);
-        wire(gg, bx + bw, cy, x + w, cy, pw && pw.out);
+        wire(gg, x0, cy, bx, cy, pw && pw.in);
+        wire(gg, bx + bw, cy, x1, cy, pw && pw.out);
         S('rect', { x: bx, y: cy - 16, width: bw, height: 36, rx: 2, class: 'box-r' + (pw && pw.out ? ' on' : '') }, gg);
         txt(gg, x + w / 2, cy + 2, b.title, 'box-title');
         const dtg = S('g', { class: 'dt', 'data-op': el.id + '|dt' }, gg);
@@ -605,8 +609,8 @@
     const none = { w: 0, extra: 0 }, pinOf = (q) => (el.pins || {})[q.n];
     const tb = b.top ? nameBox(pinOf(b.top), ctx) : none, bb = b.bottom && pinOf(b.bottom) ? nameBox(pinOf(b.bottom), ctx) : none;
     const side = Math.ceil((Math.max(tb.w, bb.w, b.inst && el.inst ? nameW('"' + el.inst + '"') + 14 : 0) - BW) / 2);
-    const OPL = Math.max(108, side, ...left.filter((p) => !p.flow).map((p) => (pinL[p.n] ? pinL[p.n].w + 36 : lw(p.n) + 22)));
-    const OPR = Math.max(28, side, ...(right.length > 1 ? [108].concat(right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)) : []));
+    const OPL = Math.ceil(Math.max(108, side, ...left.filter((p) => !p.flow).map((p) => (pinL[p.n] ? pinL[p.n].w + 36 : lw(p.n) + 22))) / (CELL / 2)) * (CELL / 2);
+    const OPR = Math.max(24, side, ...(right.length > 1 ? [108].concat(right.filter((p) => !p.flow).map((p) => lw(p.n) + 22)) : []));
     const top = (b.top || b.inst ? 34 : 12) + tb.extra;
     const y0 = top;
     const ry = y0 + 24 + 14;
@@ -626,10 +630,11 @@
     const boxH = 56 + lastOff;
     const bottom = (b.bottom ? 40 : 10) + bb.extra;
     const h = Math.max(y0 + boxH + bottom + 6, ry + LO.offs[LO.offs.length - 1] + LO.lastBelow + 8);
-    const w = OPL + BW + OPR;
+    const w = cells(OPL + BW + OPR);
     return {
       w, h, ry,
-      draw(g, x, y, pw) {
+      draw(g, x, y, pw, e) {
+        const [x0, x1] = wireEnds(x, w, e);
         const gg = S('g', { class: 'elem box', 'data-id': el.id }, g);
         selBox(gg, el, x, y + 2, w, h - 4, ctx);
         const bx = x + OPL, by = y + y0;
@@ -650,7 +655,7 @@
         left.forEach((p, i) => {
           const py = y + ry + LO.offs[i];
           if (p.flow) {
-            wire(gg, x, py, bx, py, pw && pw.in);
+            wire(gg, x0, py, bx, py, pw && pw.in);
             if (p.n) txt(gg, bx + 6, py + 4, p.n, 'pin-n', 'start');
           } else if (pinL[p.n]) {
             // bemenet elé kötött logika: a bal sínről indul (rövid sín-darab jelzi)
@@ -662,8 +667,8 @@
             // megcsapolásnál a csomópont alatt), onnan vezeték megy a lábig. Ha nem fér el, a láb mellé kerül.
             const fromRail = !ps.tap || (ps.tap.s === ctx.rootId && ps.tap.i === 0);
             const j = !fromRail && ctx.jpos ? ctx.jpos.get(ps.tap.s + '|' + ps.tap.i) : null;
-            const x0 = fromRail ? ctx.rootX : j ? j.x : null;
-            const lx = x0 !== null && x0 !== undefined && x0 + L.w <= bx - 12 ? x0 : bx - 12 - L.w;
+            const sx = fromRail ? ctx.rootX : j ? j.x : null;
+            const lx = sx !== null && sx !== undefined && sx + L.w <= bx - 12 ? sx : ctx.rootX + Math.floor((bx - 12 - L.w - ctx.rootX) / CELL) * CELL;
             // a forrás (bal sín vagy a fő sor egy pontja) bekötését a hálózat végén rajzoljuk
             if (ctx.tapWires) ctx.tapWires.push({ el, pin: p.n, tap: ps.tap || null, x: lx, y: py, on: srcOn });
             L.draw(g, lx, py - L.ry, { in: srcOn, out: srcOn });
@@ -682,7 +687,7 @@
         right.forEach((p, i) => {
           const py = y + ry + i * 26;
           if (p.flow) {
-            wire(gg, bx + BW, py, x + w, py, on);
+            wire(gg, bx + BW, py, x1, py, on);
             if (p.n) txt(gg, bx + BW - 6, py + 4, p.n, 'pin-n', 'end');
           } else {
             S('line', { x1: bx + BW, y1: py, x2: bx + BW + 12, y2: py, class: 'pin' }, gg);
@@ -1121,19 +1126,9 @@
     return svg;
   }
 
-  // Egy elem kicsinyített képe a húzás előnézetéhez
-  function preview(el, ctx) {
-    const c = Object.assign({}, ctx, { monitor: null, power: null, sel: null, errIds: null, picked: null, forces: null, jpos: null, tapWires: null, atRail: null });
-    const L = ctx.lang === 'FBD' ? null : layoutLad(el, c), w = L ? L.w : 0, h = L ? L.h : 0;
-    if (!L) return null;
-    const svg = S('svg', { class: 'net-svg lad', width: w, height: h, viewBox: `0 0 ${w} ${h}` });
-    L.draw(svg, 0, 0, { in: 0, out: 0 });
-    return svg;
-  }
-
   function renderNetwork(net, ctx) {
     return ctx.lang === 'FBD' ? renderFbd(net, ctx) : renderLad(net, ctx);
   }
 
-  root.TPLC_RENDER = { renderNetwork, preview, opDisplay, computePower };
+  root.TPLC_RENDER = { renderNetwork, opDisplay, computePower };
 })(typeof self !== 'undefined' ? self : this);
